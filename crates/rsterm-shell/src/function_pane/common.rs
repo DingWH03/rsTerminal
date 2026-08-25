@@ -29,20 +29,20 @@ pub fn nav_button(
             ui.visuals().text_color()
         };
 
-        let mut text_left = rect.left() + 6.0;
+        let mut text_left = rect.left() + tokens::space::MD;
         if let Some(icon) = icon {
             let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.left() + 12.0, rect.center().y),
+                egui::pos2(rect.left() + tokens::space::XL, rect.center().y),
                 egui::vec2(14.0, 14.0),
             );
             vector_icons::paint(ui, icon_rect, icon, color, 1.4);
-            text_left = rect.left() + 24.0;
+            text_left = rect.left() + tokens::size::TOOLBAR_WIDTH;
         }
 
         let galley = ui.fonts_mut(|f| {
             f.layout(
                 label.to_string(),
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(tokens::text::BODY),
                 color,
                 f32::INFINITY,
             )
@@ -59,18 +59,14 @@ pub fn nav_button(
 
 /// Optional hamburger-only row (brand text removed).
 pub fn hamburger_row(ui: &mut egui::Ui, pane: &mut FunctionPane) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
+    use crate::uiframe::components::toolbar_button::icon_toolbar_button;
+    let resp = icon_toolbar_button(
+        ui,
+        egui::Id::new("function_pane_hamburger_row"),
+        Icon::Hamburger,
+    );
     if resp.clicked() {
         pane.hamburger_click();
-    }
-    if ui.is_rect_visible(rect) {
-        vector_icons::paint(
-            ui,
-            rect,
-            Icon::Hamburger,
-            ui.visuals().weak_text_color(),
-            1.5,
-        );
     }
 }
 

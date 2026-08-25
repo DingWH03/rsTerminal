@@ -74,6 +74,7 @@ fn paint_command_row(
         leading: None,
         selected: false,
         accent_stripe: None,
+        title_color: None,
         sense: egui::Sense::click(),
         trailing_width: 24.0,
         menu_open: menu_state.is_open(&cmd.id),

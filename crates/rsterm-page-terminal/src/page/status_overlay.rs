@@ -1,5 +1,8 @@
 use rsterm_connection::ConnectionState;
 use rsterm_session_core::{ActiveSession, ConnectionViewAction};
+use rsterm_uiframe::animation::Fade;
+use rsterm_uiframe::buttons;
+use rsterm_uiframe::overlay;
 use rsterm_uiframe::style;
 use rsterm_uiframe::tokens;
 
@@ -16,8 +19,10 @@ pub(super) fn render(
         return Some(render_disconnected(ui, session, area_size, msg, &labels));
     }
     if matches!(session.core.handle.state, ConnectionState::Connecting) {
-        let scrim = overlay_scrim(ui, 180);
+        let scrim = overlay::pane_scrim(ui, 180);
+        let opacity = tick_overlay_fade(ui, egui::Id::new("terminal_connecting_fade"));
         egui::Frame::new().fill(scrim).show(ui, |ui| {
+            ui.set_opacity(opacity);
             ui.set_min_size(area_size);
             ui.vertical_centered(|ui| {
                 ui.add_space(area_size.y * 0.35);
@@ -31,6 +36,21 @@ pub(super) fn render(
         return Some(ConnectionViewAction::None);
     }
     None
+}
+
+fn tick_overlay_fade(ui: &mut egui::Ui, fade_id: egui::Id) -> f32 {
+    let mut fade = ui
+        .ctx()
+        .data(|d| d.get_temp::<Fade>(fade_id))
+        .unwrap_or_else(Fade::hidden);
+    fade.show();
+    let dt = ui.input(|i| i.stable_dt);
+    if fade.tick(dt) {
+        ui.ctx().request_repaint();
+    }
+    let opacity = fade.opacity().max(0.4);
+    ui.ctx().data_mut(|d| d.insert_temp(fade_id, fade));
+    opacity
 }
 
 fn render_disconnected(
@@ -50,8 +70,10 @@ fn render_disconnected(
     let mut reconnect = false;
     let mut close = false;
 
-    let scrim = overlay_scrim(ui, 220);
+    let scrim = overlay::pane_scrim(ui, 220);
+    let opacity = tick_overlay_fade(ui, egui::Id::new("terminal_disconnected_fade"));
     egui::Frame::new().fill(scrim).show(ui, |ui| {
+        ui.set_opacity(opacity);
         ui.set_min_size(area_size);
         ui.vertical_centered(|ui| {
             ui.add_space(area_size.y * 0.25);
@@ -69,17 +91,24 @@ fn render_disconnected(
             );
             ui.add_space(tokens::space::XL);
             if can_reconnect {
-                let btn = style::primary_button(&labels.reconnect)
-                    .min_size(egui::vec2(120.0, tokens::size::BUTTON));
-                if ui.add(btn).clicked() {
+                if ui
+                    .add(
+                        buttons::primary(ui, &labels.reconnect)
+                            .min_size(egui::vec2(120.0, tokens::size::BUTTON)),
+                    )
+                    .clicked()
+                {
                     reconnect = true;
                 }
                 ui.add_space(tokens::space::LG);
             }
-            let close_btn = egui::Button::new(&labels.close)
-                .corner_radius(style::CORNER_RADIUS_SM)
-                .min_size(egui::vec2(100.0, tokens::size::BUTTON));
-            if ui.add(close_btn).clicked() {
+            if ui
+                .add(
+                    buttons::secondary(ui, &labels.close)
+                        .min_size(egui::vec2(buttons::BTN_W_PRIMARY, tokens::size::BUTTON)),
+                )
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -92,12 +121,4 @@ fn render_disconnected(
         return ConnectionViewAction::CloseSession;
     }
     ConnectionViewAction::None
-}
-
-fn overlay_scrim(ui: &egui::Ui, alpha: u8) -> egui::Color32 {
-    if ui.visuals().dark_mode {
-        egui::Color32::from_rgba_unmultiplied(13, 13, 15, alpha)
-    } else {
-        egui::Color32::from_rgba_unmultiplied(246, 247, 249, alpha)
-    }
 }

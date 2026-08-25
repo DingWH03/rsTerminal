@@ -123,6 +123,7 @@ pub fn toolbar_button() -> egui::Button<'static> {
 }
 
 /// Modern pill-shaped button.
+#[deprecated(note = "prefer buttons::* helpers; pill styling is unused in chrome")]
 pub fn pill_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(label)
         .corner_radius(CORNER_RADIUS)
@@ -130,6 +131,8 @@ pub fn pill_button(label: &str) -> egui::Button<'_> {
 }
 
 /// Modern primary (accent) button.
+///
+/// Prefer [`crate::buttons::primary`] when a `Ui` is available (theme-aware accent).
 pub fn primary_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(label)
         .fill(ACCENT)

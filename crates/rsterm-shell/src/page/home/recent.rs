@@ -112,6 +112,7 @@ pub fn recent_connections_view(
                     leading: Some(icon),
                     selected: false,
                     accent_stripe: None,
+                    title_color: None,
                     sense: egui::Sense::click(),
                     trailing_width: 0.0,
                     menu_open: false,

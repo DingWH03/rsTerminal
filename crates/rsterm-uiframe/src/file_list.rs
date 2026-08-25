@@ -1017,18 +1017,7 @@ fn list_label(ent: &impl FileRow, focused: bool) -> String {
 }
 
 fn format_bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 {
-        format!("{} {}", n, UNITS[i])
-    } else {
-        format!("{v:.1} {}", UNITS[i])
-    }
+    crate::util::format_bytes(n)
 }
 
 fn format_modified(t: Option<SystemTime>) -> String {

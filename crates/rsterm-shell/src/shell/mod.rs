@@ -206,6 +206,7 @@ impl AppShell {
             }
 
             let inner = panel.show_inside(ui, |ui| {
+                let page_before = self.layout.function_page;
                 let pane_action = function_pane::render(
                     ui,
                     &mut self.function_pane,
@@ -219,6 +220,9 @@ impl AppShell {
                     prefs,
                     self.animations.page_slide.current,
                 );
+                if self.layout.function_page != page_before {
+                    self.animations.on_function_page_changed();
+                }
                 result.function_action.merge_from(pane_action);
             });
 
@@ -395,9 +399,10 @@ impl AppShell {
                 ui.label(crate::i18n_bridge::tr("about_placeholder"));
                 ui.add_space(crate::uiframe::tokens::space::XL);
                 let ok_label = crate::i18n_bridge::tr("ok");
-                let close_btn = crate::uiframe::style::primary_button(&ok_label)
-                    .min_size(egui::vec2(80.0, crate::uiframe::tokens::size::BUTTON));
-                if ui.add(close_btn).clicked() {
+                if ui
+                    .add(crate::uiframe::buttons::primary(ui, &ok_label))
+                    .clicked()
+                {
                     dismiss = true;
                 }
             }) == DialogOutcome::Closed

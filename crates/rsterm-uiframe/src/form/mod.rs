@@ -8,7 +8,7 @@ mod list;
 pub use fields::*;
 pub use list::*;
 
-use super::{interactive, style, tokens};
+use super::{buttons, interactive, style, tokens};
 
 /// Fixed label column width (left side of labeled rows).
 pub const LABEL_WIDTH: f32 = 108.0;
@@ -21,9 +21,9 @@ pub const FOOTER_GAP: f32 = tokens::space::XL;
 /// Dialog action button height.
 pub const BTN_H: f32 = tokens::size::BUTTON;
 /// Cancel button min width.
-pub const BTN_W_CANCEL: f32 = 88.0;
+pub const BTN_W_CANCEL: f32 = buttons::BTN_W_CANCEL;
 /// Primary/save button min width.
-pub const BTN_W_PRIMARY: f32 = 96.0;
+pub const BTN_W_PRIMARY: f32 = buttons::BTN_W_PRIMARY;
 
 /// Kept for call sites that still pass an explicit combo width.
 pub const COMBO_WIDTH: f32 = 220.0;
@@ -177,15 +177,14 @@ pub fn dialog_footer(
     ui.add_space(FOOTER_GAP);
     let mut action = FooterAction::None;
     ui.horizontal(|ui| {
-        let cancel_btn = egui::Button::new(egui::RichText::new(cancel).size(13.5))
-            .min_size(egui::vec2(BTN_W_CANCEL, BTN_H))
-            .corner_radius(style::CORNER_RADIUS_SM);
-        if ui.add(cancel_btn).clicked() {
+        if ui.add(buttons::cancel(ui, &cancel)).clicked() {
             action = FooterAction::Cancel;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let save_btn = style::primary_button(&save).min_size(egui::vec2(BTN_W_PRIMARY, BTN_H));
-            if ui.add_enabled(can_save, save_btn).clicked() {
+            if ui
+                .add_enabled(can_save, buttons::primary_dialog(ui, &save))
+                .clicked()
+            {
                 action = FooterAction::Save;
             }
         });

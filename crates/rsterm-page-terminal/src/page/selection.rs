@@ -574,7 +574,7 @@ pub fn paint_selection_handles(
 
     // Only paint handles that are within the visible viewport
     let handle_radius = 5.0;
-    let handle_color = egui::Color32::from_rgb(74, 158, 255); // accent blue
+    let handle_color = rsterm_uiframe::tokens::ACCENT; // accent blue
     let handle_outline = egui::Color32::WHITE;
 
     // ---- Start handle (left edge of the first selected cell) ----

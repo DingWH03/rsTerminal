@@ -4,6 +4,7 @@ use egui::{Color32, FontId, Id, Response, Sense, Ui, Vec2};
 
 use crate::interactive;
 use crate::style;
+use crate::text_fit;
 use crate::tokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub struct CompactListRow<'a> {
     pub leading: Option<&'a str>,
     pub selected: bool,
     pub accent_stripe: Option<Color32>,
+    /// Override title color (e.g. pane accent). `None` uses theme text color.
+    pub title_color: Option<Color32>,
     pub sense: Sense,
     pub trailing_width: f32,
     pub menu_open: bool,
@@ -113,24 +116,30 @@ impl<'a> CompactListRow<'a> {
             }
 
             let title_w = (text_right - text_left).max(24.0).min(text_w);
+            let title_color = self
+                .title_color
+                .unwrap_or_else(|| ui.visuals().text_color());
             let title_top = if self.subtitle.is_some() {
                 row_rect.top() + 2.0
             } else {
                 row_rect.center().y - self.density.title_size() * 0.55
             };
+            let fitted = text_fit::truncate_to_width(
+                ui,
+                self.title,
+                self.density.title_size(),
+                title_w,
+                title_color,
+            );
             let title_g = ui.fonts_mut(|f| {
                 f.layout(
-                    self.title.to_string(),
+                    fitted,
                     FontId::proportional(self.density.title_size()),
-                    ui.visuals().text_color(),
+                    title_color,
                     title_w,
                 )
             });
-            painter.galley(
-                egui::pos2(text_left, title_top),
-                title_g,
-                ui.visuals().text_color(),
-            );
+            painter.galley(egui::pos2(text_left, title_top), title_g, title_color);
 
             if let Some(subtitle) = self.subtitle {
                 let sub_g = ui.fonts_mut(|f| {

@@ -5,6 +5,7 @@ use rsterm_config::UiTheme;
 use crate::host_hooks;
 use crate::page::settings::SettingsPageCtx;
 use crate::uiframe::form;
+use crate::uiframe::tokens;
 
 mod layout;
 
@@ -69,11 +70,16 @@ fn theme_page(ui: &mut egui::Ui, ctx: &mut SettingsPageCtx<'_>) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for c in colors {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(tokens::size::TOOLBAR_WIDTH, tokens::size::TOOLBAR_HEIGHT),
+                    egui::Sense::hover(),
+                );
                 if ui.is_rect_visible(rect) {
-                    ui.painter()
-                        .rect_filled(rect, 3.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
+                    ui.painter().rect_filled(
+                        rect,
+                        tokens::radius::XS,
+                        egui::Color32::from_rgb(c[0], c[1], c[2]),
+                    );
                 }
             }
         });

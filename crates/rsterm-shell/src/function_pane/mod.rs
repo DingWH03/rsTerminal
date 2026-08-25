@@ -13,6 +13,7 @@ use crate::function_pane::pages::FunctionPage;
 use crate::layout::WorkspaceLayout;
 use crate::session_host::WorkspaceSession;
 use crate::shell::messages::FunctionAction;
+use crate::uiframe::tokens;
 use crate::uiframe::{TabBar, TabBarItem};
 use rsterm_data::persist::types::{ConnectionType, FavoriteCommand, SavedConnection};
 use rsterm_data::prefs::Prefs;
@@ -92,17 +93,13 @@ impl FunctionPane {
     }
 
     pub fn hamburger(&mut self, ui: &mut egui::Ui) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
-        if ui.is_rect_visible(rect) {
-            crate::uiframe::vector_icons::paint(
-                ui,
-                rect,
-                crate::uiframe::vector_icons::Icon::Hamburger,
-                ui.visuals().weak_text_color(),
-                1.5,
-            );
-        }
-        resp
+        use crate::uiframe::components::toolbar_button::icon_toolbar_button;
+        use crate::uiframe::vector_icons::Icon;
+        icon_toolbar_button(
+            ui,
+            egui::Id::new("function_pane_hamburger"),
+            Icon::Hamburger,
+        )
     }
 }
 
@@ -168,7 +165,7 @@ pub fn render(
     favorite_commands: &[FavoriteCommand],
     auth_users: &[rsterm_data::persist::types::AuthUser],
     prefs: &Prefs,
-    _page_slide: f32,
+    page_slide: f32,
 ) -> FunctionAction {
     let focused = workspace.focused_session_id();
     let show_files = files_tab_visible(pane, sessions, focused);
@@ -183,8 +180,8 @@ pub fn render(
     let mut action = FunctionAction::empty();
 
     // Compact sidebar chrome (outer panel already has 1px inset).
-    ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
-    ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0);
+    ui.spacing_mut().item_spacing = egui::vec2(tokens::space::SM, tokens::space::XS);
+    ui.spacing_mut().button_padding = egui::vec2(tokens::space::SM, tokens::space::XS);
 
     let active_tip = crate::i18n_bridge::tr("sidebar_tab_active");
     let conn_tip = crate::i18n_bridge::tr("sidebar_tab_connections");
@@ -240,7 +237,10 @@ pub fn render(
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show_inside(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
+            use crate::uiframe::animation::ease_out_cubic;
+            let fade = ease_out_cubic(page_slide.clamp(0.0, 1.0));
+            ui.set_opacity(0.55 + 0.45 * fade);
+            ui.spacing_mut().item_spacing = egui::vec2(tokens::space::SM, tokens::space::XS);
             let body_action = match *page {
                 FunctionPage::Active => workspace_view::render(
                     ui,

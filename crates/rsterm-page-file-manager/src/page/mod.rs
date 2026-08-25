@@ -41,7 +41,6 @@ use rsterm_uiframe::hover_panel::{
 };
 
 use rsterm_uiframe::PaneChrome;
-use rsterm_uiframe::style;
 use rsterm_uiframe::tokens;
 
 use crate::labels;
@@ -1055,73 +1054,68 @@ fn paint_bottom_action_bar(
         return;
     }
     let labels = labels::labels();
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.set_min_height(BOTTOM_BAR_H);
-        ui.style_mut().spacing.button_padding = egui::vec2(tokens::space::MD, tokens::space::SM);
-        if select_mode {
-            ui.add_enabled_ui(has_selection, |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(&labels.copy)
-                            .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                    )
-                    .clicked()
-                {
-                    ops.bulk_copy = Some(selected.iter().copied().collect());
-                    ops.dismiss_multiselect = true;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(&labels.cut)
-                            .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                    )
-                    .clicked()
-                {
-                    ops.bulk_cut = Some(selected.iter().copied().collect());
-                    ops.dismiss_multiselect = true;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(&labels.delete)
-                            .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                    )
-                    .clicked()
-                {
-                    ops.bulk_delete = Some(selected.iter().copied().collect());
-                    ops.dismiss_multiselect = true;
-                }
-            });
-            if ui
-                .add(
-                    egui::Button::new(&labels.cancel)
-                        .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                )
-                .clicked()
-            {
+    use rsterm_uiframe::action_bar::{ActionBarItem, paint_action_bar};
+
+    if select_mode {
+        let items = [
+            ActionBarItem {
+                label: &labels.copy,
+                enabled: has_selection,
+                primary: false,
+            },
+            ActionBarItem {
+                label: &labels.cut,
+                enabled: has_selection,
+                primary: false,
+            },
+            ActionBarItem {
+                label: &labels.delete,
+                enabled: has_selection,
+                primary: false,
+            },
+            ActionBarItem {
+                label: &labels.cancel,
+                enabled: true,
+                primary: false,
+            },
+        ];
+        match paint_action_bar(ui, &items) {
+            Some(0) => {
+                ops.bulk_copy = Some(selected.iter().copied().collect());
                 ops.dismiss_multiselect = true;
             }
-        } else if has_clipboard {
-            if ui
-                .add(
-                    egui::Button::new(&labels.paste)
-                        .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                )
-                .clicked()
-            {
-                ops.paste = true;
+            Some(1) => {
+                ops.bulk_cut = Some(selected.iter().copied().collect());
+                ops.dismiss_multiselect = true;
             }
-            if ui
-                .add(
-                    egui::Button::new(&labels.cancel)
-                        .min_size(egui::vec2(0.0, tokens::size::BUTTON)),
-                )
-                .clicked()
-            {
-                *clipboard = None;
+            Some(2) => {
+                ops.bulk_delete = Some(selected.iter().copied().collect());
+                ops.dismiss_multiselect = true;
             }
+            Some(3) => {
+                ops.dismiss_multiselect = true;
+            }
+            _ => {}
         }
-    });
+    } else if has_clipboard {
+        let items = [
+            ActionBarItem {
+                label: &labels.paste,
+                enabled: true,
+                primary: true,
+            },
+            ActionBarItem {
+                label: &labels.cancel,
+                enabled: true,
+                primary: false,
+            },
+        ];
+        match paint_action_bar(ui, &items) {
+            Some(0) => ops.paste = true,
+            Some(1) => *clipboard = None,
+            _ => {}
+        }
+    }
 }
 
 fn paint_fm_top_bar(
@@ -1164,16 +1158,16 @@ fn paint_fm_top_bar(
 
             if transfer_ui.active {
                 ui.add_space(tokens::space::SM);
-                ui.add(
-                    egui::ProgressBar::new(transfer_ui.progress.clamp(0.0, 1.0))
-                        .desired_width(72.0)
-                        .show_percentage(),
+                let out = rsterm_uiframe::progress::paint_transfer_chrome(
+                    ui,
+                    rsterm_uiframe::TransferChrome {
+                        progress: transfer_ui.progress,
+                        label: &transfer_ui.label,
+                        bar_width: rsterm_uiframe::TOOLBAR_BAR_WIDTH,
+                        stop_label: None,
+                    },
                 );
-                ui.label(
-                    egui::RichText::new(&transfer_ui.label)
-                        .size(tokens::text::CAPTION)
-                        .color(ui.visuals().weak_text_color()),
-                );
+                let _ = out;
             } else if let Some(msg) = &session.status {
                 ui.add_space(tokens::space::SM);
                 ui.add(
@@ -1194,11 +1188,7 @@ fn paint_fm_top_bar(
             if transfer_ui.active {
                 let stop = ui
                     .push_id(egui::Id::new("fm_topbar_stop"), |ui| {
-                        ui.add(
-                            egui::Button::new(&labels.stop)
-                                .corner_radius(style::CORNER_RADIUS_SM)
-                                .min_size(egui::vec2(56.0, tokens::size::TOOLBAR_HEIGHT)),
-                        )
+                        ui.add(rsterm_uiframe::buttons::toolbar_text(ui, &labels.stop))
                     })
                     .inner;
                 if stop.clicked() {
@@ -1287,18 +1277,7 @@ fn row_detail_for_active_pane(
 }
 
 fn format_bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 {
-        format!("{} {}", n, UNITS[i])
-    } else {
-        format!("{v:.1} {}", UNITS[i])
-    }
+    rsterm_uiframe::format_bytes(n)
 }
 
 fn format_modified_label(t: SystemTime, labels: &labels::FileManagerLabels) -> String {
@@ -1378,13 +1357,16 @@ fn paint_transfer_queue_panel(
         .show(ui, |ui| {
             if transfer_ui.active {
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::ProgressBar::new(transfer_ui.progress.clamp(0.0, 1.0))
-                            .desired_width(200.0)
-                            .show_percentage(),
+                    let out = rsterm_uiframe::progress::paint_transfer_chrome(
+                        ui,
+                        rsterm_uiframe::TransferChrome {
+                            progress: transfer_ui.progress,
+                            label: &transfer_ui.label,
+                            bar_width: rsterm_uiframe::QUEUE_BAR_WIDTH,
+                            stop_label: Some(&labels.stop),
+                        },
                     );
-                    ui.label(egui::RichText::new(&transfer_ui.label).size(tokens::text::CAPTION));
-                    if ui.button(&labels.stop).clicked() {
+                    if out.stop_clicked {
                         session.transfer.request_cancel();
                     }
                 });

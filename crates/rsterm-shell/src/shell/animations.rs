@@ -6,6 +6,7 @@ use crate::layout::PaneId;
 use crate::uiframe::animation::Spring;
 
 pub struct ShellAnimations {
+    /// Function-pane content fade after tab change (0 → 1).
     pub page_slide: Spring,
     pub session_fade: HashMap<PaneId, Spring>,
     pub preview_ratio: Spring,
@@ -15,7 +16,7 @@ pub struct ShellAnimations {
 impl ShellAnimations {
     pub fn new() -> Self {
         Self {
-            page_slide: Spring::new(0.0),
+            page_slide: Spring::new(1.0),
             session_fade: HashMap::new(),
             preview_ratio: Spring::new(0.5),
             preview_active: false,
@@ -37,12 +38,18 @@ impl ShellAnimations {
         repaint
     }
 
-    pub fn on_page_connections(&mut self) {
+    /// Pulse content fade when the function-pane tab changes.
+    pub fn on_function_page_changed(&mut self) {
+        self.page_slide.snap_to(0.35);
         self.page_slide.set_target(1.0);
     }
 
+    pub fn on_page_connections(&mut self) {
+        self.on_function_page_changed();
+    }
+
     pub fn on_page_workspace(&mut self) {
-        self.page_slide.set_target(0.0);
+        self.on_function_page_changed();
     }
 
     pub fn fade_in_pane(&mut self, pane: PaneId) {

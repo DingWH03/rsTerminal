@@ -2,6 +2,7 @@
 
 use egui::{Align2, Context, FontId, Id, Order, Pos2, Rect, Response, Vec2};
 
+use crate::animation::Fade;
 use crate::style;
 use crate::tokens;
 
@@ -39,6 +40,7 @@ pub struct HoverPanelState {
     hover_target: Option<Id>,
     hover_elapsed: f32,
     close_label: String,
+    fade: Fade,
 }
 
 const POINTER_HOVER_DELAY: f32 = 0.3;
@@ -55,6 +57,7 @@ impl HoverPanelState {
         self.active = None;
         self.hover_target = None;
         self.hover_elapsed = 0.0;
+        self.fade.snap_hidden();
     }
 
     /// Returns true if a persistent panel was dismissed (for Android back).
@@ -75,6 +78,8 @@ impl HoverPanelState {
         });
         self.hover_target = None;
         self.hover_elapsed = 0.0;
+        self.fade.snap_hidden();
+        self.fade.show();
     }
 
     pub fn is_persistent_open(&self) -> bool {
@@ -82,12 +87,20 @@ impl HoverPanelState {
     }
 
     fn set_pointer_hover(&mut self, target: Id, anchor: Pos2, detail: HoverDetail) {
+        let was_same = self
+            .active
+            .as_ref()
+            .is_some_and(|p| !p.persistent && self.hover_target == Some(target));
         self.active = Some(ActivePanel {
             detail,
             anchor,
             persistent: false,
         });
         self.hover_target = Some(target);
+        if !was_same {
+            self.fade.snap_hidden();
+            self.fade.show();
+        }
     }
 
     fn tick_pointer_hover(&mut self, target: Id, hovered: bool, dt: f32) {
@@ -180,10 +193,16 @@ pub fn paint_hover_panel(ctx: &Context, state: &mut HoverPanelState) {
     let panel_id = Id::new("rsterm_hover_panel");
     let mut dismissed = false;
     let close_label = state.close_label.clone();
+    let dt = ctx.input(|i| i.stable_dt);
+    if state.fade.tick(dt) {
+        ctx.request_repaint();
+    }
+    let opacity = state.fade.opacity().max(0.15);
     egui::Area::new(panel_id)
         .order(Order::Tooltip)
         .fixed_pos(fixed_pos)
         .show(ctx, |ui| {
+            ui.set_opacity(opacity);
             egui::Frame::popup(ui.style())
                 .corner_radius(style::CORNER_RADIUS_SM)
                 .inner_margin(PANEL_PAD)

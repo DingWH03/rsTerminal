@@ -3,7 +3,7 @@ use egui::Key;
 use rsterm_fs::local;
 use rsterm_fs::sftp::join_remote;
 use rsterm_session_core::{FileActivePane, FileManagerSession, InfoLine};
-use rsterm_uiframe::style;
+use rsterm_uiframe::buttons;
 use rsterm_uiframe::tokens;
 
 use crate::labels;
@@ -30,10 +30,7 @@ pub(super) fn show_info_dialog(ctx: &egui::Context, session: &mut FileManagerSes
                 }
             });
         ui.add_space(tokens::space::XL);
-        let close_btn = egui::Button::new(&labels.close)
-            .corner_radius(style::CORNER_RADIUS_SM)
-            .min_size(egui::vec2(80.0, tokens::size::BUTTON));
-        if ui.add(close_btn).clicked() {
+        if ui.add(buttons::secondary(ui, &labels.close)).clicked() {
             close = true;
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -73,15 +70,13 @@ pub(super) fn show_rename_dialog(ctx: &egui::Context, session: &mut FileManagerS
         name_edit.request_focus();
         ui.add_space(tokens::space::XL);
         ui.horizontal(|ui| {
-            let cancel_btn = egui::Button::new(&labels.cancel)
-                .corner_radius(style::CORNER_RADIUS_SM)
-                .min_size(egui::vec2(80.0, tokens::size::BUTTON));
-            if ui.add(cancel_btn).clicked() {
+            if ui.add(buttons::cancel(ui, &labels.cancel)).clicked() {
                 close = true;
             }
-            let confirm_btn = style::primary_button(&labels.confirm)
-                .min_size(egui::vec2(90.0, tokens::size::BUTTON));
-            if ui.add(confirm_btn).clicked() {
+            if ui
+                .add(buttons::primary_dialog(ui, &labels.confirm))
+                .clicked()
+            {
                 confirm = true;
             }
         });

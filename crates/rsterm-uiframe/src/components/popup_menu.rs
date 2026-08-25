@@ -3,6 +3,7 @@
 use egui::containers::menu::menu_style;
 use egui::{Align, Context, FontId, Id, Layout, Response, Ui};
 
+use crate::animation::Fade;
 use crate::style;
 use crate::tokens;
 
@@ -25,6 +26,7 @@ pub struct PopupMenuOutcome {
 pub struct PopupMenuState {
     open_base: Option<Id>,
     generation: u32,
+    fade: Fade,
 }
 
 impl PopupMenuState {
@@ -42,6 +44,8 @@ impl PopupMenuState {
         }
         self.generation = self.generation.wrapping_add(1);
         self.open_base = Some(base_id);
+        self.fade.snap_hidden();
+        self.fade.show();
         egui::Popup::open_id(ctx, self.popup_id(base_id));
     }
 
@@ -55,6 +59,7 @@ impl PopupMenuState {
 
     pub fn close(&mut self) {
         self.open_base = None;
+        self.fade.snap_hidden();
     }
 
     pub fn close_synced(&mut self, ctx: &Context) {
@@ -62,6 +67,7 @@ impl PopupMenuState {
             egui::Popup::close_id(ctx, base.with(self.generation));
         }
         self.open_base = None;
+        self.fade.snap_hidden();
     }
 }
 
@@ -147,6 +153,11 @@ pub fn popup_from_response(
     }
 
     menu_popup(anchor, popup_id, width_hint).show(|ui| {
+        let dt = ui.input(|i| i.stable_dt);
+        if state.fade.tick(dt) {
+            ui.ctx().request_repaint();
+        }
+        ui.set_opacity(state.fade.opacity().max(0.2));
         popup_menu_content_width(ui, width_hint, build);
     });
 
