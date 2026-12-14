@@ -1,8 +1,22 @@
 //! Terminal selection and touch interaction state.
-
-use egui::Pos2;
+//!
+//! Kept UI-framework agnostic: positions are plain points so the same state can
+//! be driven by egui or Flutter.
 
 use rsterm_terminal::screen::{Screen, cell_display_width};
+
+/// Framework-neutral 2D point.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Point2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point2 {
+    pub fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellPos {
@@ -42,11 +56,10 @@ impl TerminalSelection {
 #[derive(Debug, Clone, Default)]
 pub struct TerminalTouchState {
     pub touch_select_mode: bool,
-    pub scroll_last_pos: Option<Pos2>,
+    pub scroll_last_pos: Option<Point2>,
     pub scroll_remainder_rows: f32,
     pub scrolled_this_touch: bool,
     pub show_handles: bool,
-    pub long_press_pos: Option<Pos2>,
     pub show_touch_popup: bool,
 }
 

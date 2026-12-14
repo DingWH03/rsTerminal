@@ -1,0 +1,47 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rsterm/src/features/terminal/key_encoder.dart';
+
+KeyDownEvent _key(LogicalKeyboardKey key, String? character) => KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.keyC,
+      logicalKey: key,
+      character: character,
+      timeStamp: Duration.zero,
+    );
+
+void main() {
+  const encoder = TerminalKeyEncoder();
+
+  test('Ctrl+letter becomes a control byte', () {
+    final bytes = encoder.encode(
+      _key(LogicalKeyboardKey.keyC, 'c'),
+      appCursorKeys: false,
+      ctrl: true,
+      alt: false,
+      shift: false,
+    );
+    expect(bytes, [3]);
+  });
+
+  test('Alt prefixes ESC', () {
+    final bytes = encoder.encode(
+      _key(LogicalKeyboardKey.keyA, 'a'),
+      appCursorKeys: false,
+      ctrl: false,
+      alt: true,
+      shift: false,
+    );
+    expect(bytes, [0x1b, 0x61]);
+  });
+
+  test('application cursor keys use SS3', () {
+    final bytes = encoder.encode(
+      _key(LogicalKeyboardKey.arrowUp, null),
+      appCursorKeys: true,
+      ctrl: false,
+      alt: false,
+      shift: false,
+    );
+    expect(bytes, [0x1b, 0x4f, 0x41]);
+  });
+}

@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::galley_cache::RowGalleyCache;
 use super::selection_state::{CellPos, TerminalSelection, TerminalTouchState};
 
 #[derive(Default)]
@@ -12,7 +11,6 @@ pub struct PortViewState {
     pub selection: Option<TerminalSelection>,
     pub selection_pointer: Option<CellPos>,
     pub touch_state: TerminalTouchState,
-    pub row_galley_cache: RowGalleyCache,
     pub mouse_motion_last: Option<(usize, usize)>,
 }
 
@@ -26,7 +24,6 @@ pub struct TerminalViewState {
     pub touch_state: TerminalTouchState,
     pub want_terminal_focus: bool,
     pub terminal_had_focus: bool,
-    pub row_galley_cache: RowGalleyCache,
     pub layout_font_size: f32,
     pub last_pty_rows: u16,
     pub last_pty_cols: u16,

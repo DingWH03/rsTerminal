@@ -114,13 +114,18 @@ impl FileTransferState {
         self.join = Some(handle);
     }
 
+    /// Whether a transfer is running or queued (callers may keep repainting).
+    pub fn is_busy(&self) -> bool {
+        self.is_active() || !self.queue.is_empty()
+    }
+
     /// Poll finished job; auto-starts next queued job. Returns done for the finished job.
-    pub fn poll(&mut self, ctx: &egui::Context) -> Option<TransferDone> {
+    ///
+    /// UI-framework agnostic: the caller decides whether to schedule a repaint
+    /// while [`Self::is_busy`] is true.
+    pub fn poll(&mut self) -> Option<TransferDone> {
         let finished = self.snapshot.lock().map(|s| s.finished).unwrap_or(false);
         if !finished {
-            if self.is_active() || !self.queue.is_empty() {
-                ctx.request_repaint();
-            }
             return None;
         }
 

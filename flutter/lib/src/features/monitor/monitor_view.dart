@@ -1,0 +1,324 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/app.dart';
+import '../../rust/api/types.dart';
+import '../../shared/widgets.dart';
+
+class MonitorView extends StatefulWidget {
+  const MonitorView({super.key});
+
+  @override
+  State<MonitorView> createState() => _MonitorViewState();
+}
+
+class _MonitorViewState extends State<MonitorView> {
+  Timer? _timer;
+  MonitorData _data = const MonitorData(available: false, history: []);
+  String? _sessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _poll() {
+    if (!mounted) return;
+    final controller = AppScope.of(context);
+    final id = controller.activeSessionId;
+    if (id == null) {
+      if (_data.available) {
+        setState(() => _data = const MonitorData(available: false, history: []));
+      }
+      _sessionId = null;
+      return;
+    }
+    final session = controller.sessionById(id);
+    if (session?.kind != 'terminal' || session?.connType != 'ssh') {
+      if (_data.available) {
+        setState(() => _data = const MonitorData(available: false, history: []));
+      }
+      _sessionId = id;
+      return;
+    }
+    if (_sessionId != id) _sessionId = id;
+    try {
+      final data = controller.bridge.monitor(id);
+      if (mounted) setState(() => _data = data);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final session = controller.sessionById(controller.activeSessionId);
+    final isSsh = session?.kind == 'terminal' && session?.connType == 'ssh';
+    if (!isSsh) {
+      return EmptyState(
+        icon: Icons.monitor_heart_outlined,
+        title: l10n.t('sidebar_monitor_no_terminal'),
+        hint: l10n.t('sidebar_monitor_ssh_only_hint'),
+      );
+    }
+    if (!_data.available) {
+      return EmptyState(
+        icon: Icons.monitor_heart_outlined,
+        title: l10n.t('sidebar_monitor_waiting'),
+        hint: l10n.t('sidebar_monitor_waiting_hint'),
+      );
+    }
+    final status = _data.status;
+    final history = _data.history;
+    return ListView(
+      padding: const EdgeInsets.all(6),
+      children: [
+        SectionCard(
+          title: l10n.t('sidebar_tab_monitor'),
+          subtitle: status?.hostname ?? (session?.label ?? ''),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (status != null) ...[
+                _MetricRow(
+                  label: l10n.t('sidebar_monitor_cpu'),
+                  value: status.cpuUsagePercent != null
+                      ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
+                      : status.cpuLoad1.toStringAsFixed(2),
+                  detail:
+                      'load ${status.cpuLoad1.toStringAsFixed(2)} / '
+                      '${status.cpuLoad5.toStringAsFixed(2)} / '
+                      '${status.cpuLoad15.toStringAsFixed(2)}',
+                  ratio: status.cpuLoad1 / 8,
+                ),
+                const SizedBox(height: 6),
+                _MetricRow(
+                  label: l10n.t('sidebar_monitor_mem'),
+                  value:
+                      '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
+                  detail: status.memTotal == BigInt.zero
+                      ? ''
+                      : formatPercent(status.memUsed.toDouble() /
+                            status.memTotal.toDouble()),
+                  ratio: status.memTotal == BigInt.zero
+                      ? 0
+                      : status.memUsed.toDouble() /
+                            status.memTotal.toDouble(),
+                ),
+                const SizedBox(height: 6),
+                _MetricRow(
+                  label: l10n.t('sidebar_monitor_disk'),
+                  value:
+                      '${formatBytes(status.diskTotal - status.diskAvail)} / ${formatBytes(status.diskTotal)}',
+                  detail: status.diskMount ?? '',
+                  ratio: status.diskTotal == BigInt.zero
+                      ? 0
+                      : (status.diskTotal - status.diskAvail).toDouble() /
+                            status.diskTotal.toDouble(),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        l10n.t('sidebar_monitor_uptime', {
+                          'time': formatUptime(status.uptimeSecs?.toInt()),
+                        }),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        SectionCard(
+          title: l10n.t('sidebar_monitor_cpu'),
+          child: SizedBox(
+            height: 68,
+            child: _Sparkline(
+              values: history.map((p) => p.load1).toList(),
+              color: const Color(0xFF3B8EEA),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SectionCard(
+          title: l10n.t('sidebar_monitor_mem'),
+          child: SizedBox(
+            height: 68,
+            child: _Sparkline(
+              values: history.map((p) => p.memUsedRatio).toList(),
+              color: const Color(0xFF3FB27F),
+              maxValue: 1,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SectionCard(
+          title: l10n.t('sidebar_monitor_disk'),
+          child: SizedBox(
+            height: 68,
+            child: _Sparkline(
+              values: history.map((p) => p.diskUsedRatio).toList(),
+              color: const Color(0xFFD99A2B),
+              maxValue: 1,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MetricRow extends StatelessWidget {
+  const _MetricRow({
+    required this.label,
+    required this.value,
+    required this.ratio,
+    this.detail = '',
+  });
+
+  final String label;
+  final String value;
+  final double ratio;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(label, style: const TextStyle(fontSize: 12)),
+            const Spacer(),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: ratio.clamp(0, 1),
+            minHeight: 5,
+            backgroundColor: color.withValues(alpha: .12),
+          ),
+        ),
+        if (detail.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              detail,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Sparkline extends StatelessWidget {
+  const _Sparkline({required this.values, required this.color, this.maxValue});
+
+  final List<double> values;
+  final Color color;
+  final double? maxValue;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _SparkPainter(
+        values: values,
+        color: color,
+        maxValue: maxValue,
+        gridColor: Theme.of(context).dividerColor,
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _SparkPainter extends CustomPainter {
+  _SparkPainter({
+    required this.values,
+    required this.color,
+    required this.gridColor,
+    this.maxValue,
+  });
+
+  final List<double> values;
+  final Color color;
+  final Color gridColor;
+  final double? maxValue;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = gridColor.withValues(alpha: .5)
+      ..strokeWidth = 1;
+    for (var i = 0; i <= 3; i++) {
+      final y = size.height * i / 3;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+    if (values.isEmpty) return;
+    var max = maxValue ?? values.reduce((a, b) => a > b ? a : b);
+    if (max <= 0) max = 1;
+    final line = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final path = Path();
+    for (var i = 0; i < values.length; i++) {
+      final x = values.length == 1
+          ? size.width
+          : size.width * i / (values.length - 1);
+      final y = size.height - (values[i].clamp(0, max) / max) * size.height;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, line);
+    final fill = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      fill,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: .22), color.withValues(alpha: 0)],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparkPainter old) =>
+      old.values != values || old.color != color;
+}

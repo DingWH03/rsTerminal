@@ -439,3 +439,11 @@ settings_pane_colors_desc: "Sidebar labels match the accent border on each works
 settings_pane_colors_theme: "Use theme palette"
 settings_pane_colors_reset: "Reset to default"
 settings_pane_color: "Color"
+
+# ---- Flutter shell additions ----
+favorite: "Favorite"
+split: "Split pane"
+input_placeholder: "Type into the terminal…"
+connected: "Connected"
+select_all: "Select all"
+close_session: "Close session"

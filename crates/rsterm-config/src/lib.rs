@@ -2,9 +2,21 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use rsterm_uiframe::keyboard::KeyboardMode;
-
 pub use rsterm_connection::ssh::SSH_OSC7_PROMPT_COMMAND;
+
+/// Virtual keyboard layout mode (persisted on terminal profiles).
+///
+/// This lives in the UI-independent config layer so the Flutter bridge and
+/// headless runtime can use it without pulling in egui.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardMode {
+    /// Function / arrow keys only.
+    Special,
+    /// Full alphanumeric keyboard.
+    #[default]
+    Full,
+}
 
 // ─── Language / UI theme (no i18n methods; labels live in the app `i18n` module) ─
 

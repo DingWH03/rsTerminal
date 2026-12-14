@@ -19,27 +19,12 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install GUI build dependencies
+      - name: Install core build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libasound2-dev \
-            libudev-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libegl1-mesa-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libdbus-1-dev
-
+            build-essential pkg-config cmake clang \
+            libdbus-1-dev libudev-dev
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 

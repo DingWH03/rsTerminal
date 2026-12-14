@@ -531,6 +531,10 @@ pub struct Screen {
 
     /// Reused empty row for [`Self::scroll_up`] (avoids allocating every wrapped line).
     scroll_scratch: Vec<Cell>,
+
+    /// Monotonic BEL counter. The UI polls this to play a bell without
+    /// depending on a UI framework.
+    pub bell_seq: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,6 +612,7 @@ impl Screen {
             in_zsh_line_pad: false,
             postdisplay_leading_space: false,
             scroll_scratch: Vec::new(),
+            bell_seq: 0,
         }
     }
 
@@ -1925,7 +1930,11 @@ impl TermHandler for Screen {
 
     fn execute(&mut self, byte: u8) {
         match byte {
-            0x07 => {} // BEL - ignore
+            0x07 => {
+                // BEL: increment a monotonic counter; the UI decides whether
+                // to flash / beep according to the terminal profile.
+                self.bell_seq = self.bell_seq.wrapping_add(1);
+            }
             0x08 => {
                 self.flush_pending_cr(false);
                 self.backspace();

@@ -1,35 +1,29 @@
-# Shared platform builds: Linux / Windows / Android / Debian matrix.
 name: Reusable Build
 
 on:
   workflow_call:
     inputs:
       build_linux:
-        description: Build and test Linux x64 release binary
         type: boolean
         default: true
       build_windows:
-        description: Build and test Windows x64 release binary
         type: boolean
         default: true
       build_android:
-        description: Build Android arm64 release APK
         type: boolean
         default: true
       build_deb:
-        description: Build Debian packages for amd64/arm64/i386/armhf
         type: boolean
         default: false
       upload_artifacts:
-        description: Upload build artifacts
         type: boolean
         default: true
       run_tests:
-        description: Run cargo test on Linux/Windows jobs
         type: boolean
         default: true
 
 env:
+  FLUTTER_VERSION: 3.50.1
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
@@ -37,45 +31,43 @@ jobs:
   linux:
     name: Linux x64
     if: inputs.build_linux
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install GUI build dependencies
+      - name: Install desktop dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libasound2-dev \
-            libudev-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libegl1-mesa-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libdbus-1-dev
-
-      - name: cargo build --release
-        run: cargo build --release
-
-      - name: cargo test
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libxcb-render0-dev libxkbcommon-dev libasound2-dev libudev-dev \
+            libwayland-dev libx11-dev libxi-dev libxrandr-dev libegl1-mesa-dev
+      - name: Rust quality
         if: inputs.run_tests
-        run: cargo test --workspace
-
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo test --workspace
+      - name: Flutter analyze & tests
+        if: inputs.run_tests
+        working-directory: flutter
+        run: |
+          flutter --no-version-check pub get
+          flutter analyze
+          flutter test
+      - name: Build Linux bundle
+        working-directory: flutter
+        run: flutter --no-version-check build linux --release
       - uses: actions/upload-artifact@v4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-linux-x64
-          path: target/release/rsTerminal
+          path: flutter/build/linux/x64/release/bundle
           if-no-files-found: error
 
   windows:
@@ -84,64 +76,58 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: cargo build --release
-        run: cargo build --release
-
-      - name: cargo test
-        if: inputs.run_tests
-        run: cargo test --workspace
-
+      - name: Build Windows bundle
+        working-directory: flutter
+        run: |
+          flutter --no-version-check pub get
+          flutter --no-version-check build windows --release
       - uses: actions/upload-artifact@v4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-windows-x64
-          path: target/release/rsTerminal.exe
+          path: flutter/build/windows/x64/runner/Release
           if-no-files-found: error
 
   android:
-    name: Android APK (arm64)
+    name: Android APK
     if: inputs.build_android
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
-
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK / NDK
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          # NDK revision may differ from your machine (e.g. 30.x locally, 27.x on CI); both work with API 34.
-          sdkmanager \
-            "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "ndk;27.0.12077973"
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
+          sdkmanager "platforms;android-36" "platforms;android-35" \
+            "build-tools;36.1.0" "ndk;28.2.13676358"
       - name: Build APK
+        working-directory: flutter
         run: |
-          chmod +x packaging/build-apk.sh packaging/android-env.sh
-          ./packaging/build-apk.sh release
-
+          flutter --no-version-check pub get
+          flutter --no-version-check build apk --release --split-per-abi
       - uses: actions/upload-artifact@v4
         if: inputs.upload_artifacts
         with:
-          name: rsTerminal-android-arm64
-          path: dist/rsTerminal-android-arm64-release.apk
+          name: rsTerminal-android
+          path: flutter/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
 
   deb:
@@ -153,77 +139,33 @@ jobs:
       matrix:
         include:
           - deb_arch: amd64
-            rust_target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-            use_cross: "0"
+            flutter_arch: x64
+            runner: ubuntu-24.04
           - deb_arch: arm64
-            rust_target: aarch64-unknown-linux-gnu
+            flutter_arch: arm64
             runner: ubuntu-24.04-arm
-            use_cross: "0"
-          - deb_arch: i386
-            rust_target: i686-unknown-linux-gnu
-            runner: ubuntu-latest
-            use_cross: "1"
-          - deb_arch: armhf
-            rust_target: armv7-unknown-linux-gnueabihf
-            runner: ubuntu-latest
-            use_cross: "1"
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
         with:
-          targets: ${{ matrix.rust_target }}
-
-      - name: Install native build dependencies
-        if: matrix.use_cross == '0'
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install desktop dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libasound2-dev \
-            libudev-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libegl1-mesa-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libdbus-1-dev
-
-      - name: Install cross
-        if: matrix.use_cross == '1'
-        run: cargo install cross --locked
-
-      - name: Install cross binutils (for cargo-deb strip)
-        if: matrix.use_cross == '1'
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libxcb-render0-dev libxkbcommon-dev libasound2-dev libudev-dev \
+            libwayland-dev libx11-dev libxi-dev libxrandr-dev libegl1-mesa-dev
+      - name: Build Linux bundle
+        working-directory: flutter
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            binutils-arm-linux-gnueabihf \
-            binutils-i686-linux-gnu
-
-      - name: Install cargo-deb
-        run: cargo install cargo-deb --locked
-
+          flutter --no-version-check pub get
+          flutter --no-version-check build linux --release
       - name: Build .deb
-        env:
-          USE_CROSS: ${{ matrix.use_cross }}
-        run: |
-          chmod +x packaging/build-deb.sh
-          if [[ "${{ matrix.use_cross }}" == "1" ]]; then
-            ./packaging/build-deb.sh "${{ matrix.rust_target }}" "${{ matrix.deb_arch }}" --cross
-          else
-            ./packaging/build-deb.sh "${{ matrix.rust_target }}" "${{ matrix.deb_arch }}"
-          fi
-
+        run: ./packaging/build-flutter-deb.sh "${{ matrix.deb_arch }}" "${{ matrix.flutter_arch }}"
       - uses: actions/upload-artifact@v4
         if: inputs.upload_artifacts
         with:

@@ -28,6 +28,6 @@ pub use terminal::{
 };
 pub use transfer::{TransferDone, apply_transfer_done};
 pub use view::{
-    CellPos, PortViewState, RowGalleyCache, TerminalSelection, TerminalTouchState,
-    TerminalViewState, extract_range_text,
+    CellPos, Point2, PortViewState, TerminalSelection, TerminalTouchState, TerminalViewState,
+    extract_range_text,
 };

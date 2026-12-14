@@ -1,0 +1,202 @@
+import 'dart:typed_data';
+
+import '../rust/api/engine.dart';
+import '../rust/api/types.dart';
+
+/// Thin Dart facade over the generated flutter_rust_bridge API.
+///
+/// Keeping every generated name in one file makes it cheap to regenerate
+/// bindings without touching the UI layer.
+class Bridge {
+  Bridge(this.engine);
+
+  final Engine engine;
+
+  Future<BootstrapData> bootstrap() async => engine.bootstrap();
+
+  // ── preferences / catalogue ──
+  Future<OpResult> savePrefs(PrefsData prefs) async =>
+      engine.savePrefs(prefs: prefs);
+  Future<OpResult> saveConnection(ConnectionData data) async =>
+      engine.saveConnection(data: data);
+  Future<OpResult> deleteConnection(String id) async =>
+      engine.deleteConnection(id: id);
+  Future<OpResult> toggleConnectionFavorite(String id) async =>
+      engine.toggleConnectionFavorite(id: id);
+  Future<OpResult> saveProfile(ProfileData data) async =>
+      engine.saveProfile(data: data);
+  Future<OpResult> deleteProfile(String id) async =>
+      engine.deleteProfile(id: id);
+  Future<OpResult> setDefaultProfile(String id) async =>
+      engine.setDefaultProfile(id: id);
+  Future<OpResult> saveUser(UserData data) async => engine.saveUser(data: data);
+  Future<OpResult> deleteUser(String id) async => engine.deleteUser(id: id);
+  Future<OpResult> saveCommand(CommandData data) async =>
+      engine.saveCommand(data: data);
+  Future<OpResult> deleteCommand(String id) async =>
+      engine.deleteCommand(id: id);
+
+  // ── sessions ──
+  Future<OpResult> connect(String connectionId) async =>
+      engine.connect(connectionId: connectionId);
+  Future<OpResult> openLocalTerminal({
+    String? shell,
+    String? workingDir,
+  }) async => engine.openLocalTerminal(shell: shell, workingDir: workingDir);
+  Future<List<SessionInfo>> sessions() async => engine.sessions();
+  Future<void> focusSession(String id) async => engine.focusSession(id: id);
+  Future<OpResult> closeSession(String id) async => engine.closeSession(id: id);
+  Future<OpResult> duplicateSession(String id) async =>
+      engine.duplicateSession(id: id);
+  Future<RuntimeDelta> tick() async => engine.tick();
+
+  // ── terminal ──
+  TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
+  void sendBytes(String id, Uint8List bytes) =>
+      engine.sendBytes(id: id, bytes: bytes);
+  void sendText(String id, String text) => engine.sendText(id: id, text: text);
+  void paste(String id, String text) => engine.paste(id: id, text: text);
+  void resize(String id, int rows, int cols) =>
+      engine.resize(id: id, rows: rows, cols: cols);
+  int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
+  void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
+  String selectionText(
+    String id,
+    int startLine,
+    int startCol,
+    int endLine,
+    int endCol,
+  ) => engine.selectionText(
+    id: id,
+    startLine: startLine,
+    startCol: startCol,
+    endLine: endLine,
+    endCol: endCol,
+  );
+  void sendMouse(
+    String id,
+    int button,
+    int col,
+    int row,
+    bool release,
+    bool motion,
+  ) => engine.sendMouse(
+    id: id,
+    button: button,
+    col: col,
+    row: row,
+    release: release,
+    motion: motion,
+  );
+  void sendWheel(String id, int delta) =>
+      engine.sendWheel(id: id, delta: delta);
+
+  // ── sidebar files ──
+  SessionFilesData? terminalFiles(String id) => engine.terminalFiles(id: id);
+  Future<OpResult> terminalFilesEnter(String id, String name) async =>
+      engine.terminalFilesEnter(id: id, name: name);
+  Future<OpResult> terminalFilesUp(String id) async =>
+      engine.terminalFilesUp(id: id);
+
+  // ── file manager ──
+  Future<OpResult> openFileManager({String? connectionId}) async =>
+      engine.openFileManager(connectionId: connectionId);
+  FileManagerFrame? filesFrame(String id) => engine.filesFrame(id: id);
+  Future<OpResult> filesNavigate(String id, String pane, String path) async =>
+      engine.filesNavigate(id: id, pane: pane, path: path);
+  Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
+  Future<List<String>> filesAutocomplete(
+    String id,
+    String pane,
+    String input,
+  ) async =>
+      engine.filesAutocomplete(id: id, pane: pane, input: input);
+  Future<List<FileEntryData>> filesSearch(
+    String id,
+    String pane, {
+    required String query,
+    required bool regex,
+    required bool caseSensitive,
+    required bool showHidden,
+  }) async =>
+      engine.filesSearch(
+        id: id,
+        pane: pane,
+        query: query,
+        regex: regex,
+        caseSensitive: caseSensitive,
+        showHidden: showHidden,
+      );
+  Future<OpResult> filesSetOptions(
+    String id,
+    String pane, {
+    required String sortKey,
+    required bool sortAsc,
+    required bool showHidden,
+    required String filter,
+  }) async =>
+      engine.filesSetOptions(
+        id: id,
+        pane: pane,
+        sortKey: sortKey,
+        sortAsc: sortAsc,
+        showHidden: showHidden,
+        filter: filter,
+      );
+  Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
+      engine.filesCreateDir(id: id, pane: pane, name: name);
+  Future<OpResult> filesRename(
+    String id,
+    String pane,
+    String oldName,
+    String newName,
+  ) async => engine.filesRename(
+    id: id,
+    pane: pane,
+    oldName: oldName,
+    newName: newName,
+  );
+  Future<OpResult> filesDelete(
+    String id,
+    String pane,
+    List<String> names,
+  ) async => engine.filesDelete(id: id, pane: pane, names: names);
+  Future<OpResult> filesSetClipboard(
+    String id,
+    String pane,
+    List<String> names,
+    bool cut,
+  ) async =>
+      engine.filesSetClipboard(id: id, pane: pane, names: names, cut: cut);
+  Future<OpResult> filesPaste(String id, String pane) async =>
+      engine.filesPaste(id: id, pane: pane);
+  Future<OpResult> filesPasteInto(
+    String id,
+    String sourcePane,
+    List<String> names,
+    String targetPane,
+    String destDir,
+    bool cut,
+  ) async =>
+      engine.filesPasteInto(
+        id: id,
+        sourcePane: sourcePane,
+        names: names,
+        targetPane: targetPane,
+        destDir: destDir,
+        cut: cut,
+      );
+  Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
+      engine.filesInfo(id: id, pane: pane, name: name);
+  Future<OpResult> filesTransferCancel(String id) async =>
+      engine.filesTransferCancel(id: id);
+  Future<OpResult> filesTransferClear(String id) async =>
+      engine.filesTransferClear(id: id);
+  Future<OpResult> filesTransferRetry(String id) async =>
+      engine.filesTransferRetry(id: id);
+
+  // ── monitor / devices ──
+  MonitorData monitor(String id) => engine.monitor(id: id);
+  Future<List<SerialPortData>> serialPorts() async => engine.serialPorts();
+  Future<List<String>> scanBle() async => engine.scanBle();
+}

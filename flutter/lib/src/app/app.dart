@@ -1,0 +1,94 @@
+import 'dart:ui' show AppExitResponse;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+
+import 'app_controller.dart';
+import 'l10n.dart';
+import '../shared/widgets.dart';
+import 'shell.dart';
+import 'theme.dart';
+
+class AppScope extends InheritedNotifier<AppController> {
+  const AppScope({
+    super.key,
+    required AppController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  static AppController of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
+    assert(scope != null, 'AppScope missing');
+    return scope!.notifier!;
+  }
+
+  static L10n l10n(BuildContext context) => of(context).l10n;
+}
+
+class RsTermApp extends StatefulWidget {
+  const RsTermApp({super.key});
+
+  @override
+  State<RsTermApp> createState() => _RsTermAppState();
+}
+
+class _RsTermAppState extends State<RsTermApp> {
+  AppLifecycleListener? _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle?.dispose();
+    super.dispose();
+  }
+
+  Future<AppExitResponse> _onExitRequested() async {
+    final controller = AppScope.of(context);
+    if (controller.sessions.isEmpty) return AppExitResponse.exit;
+    final l10n = controller.l10n;
+    final ok = await confirm(
+      context,
+      title: l10n.t('quit_with_sessions_title'),
+      message: l10n.t(
+        'quit_with_sessions_body',
+        {'count': controller.sessions.length},
+      ),
+      confirmLabel: l10n.t('quit_with_sessions_confirm'),
+      danger: true,
+    );
+    return ok ? AppExitResponse.exit : AppExitResponse.cancel;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    return MaterialApp(
+      title: controller.l10n.t('app_title'),
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(brightness: Brightness.light),
+      darkTheme: buildAppTheme(brightness: Brightness.dark),
+      themeMode: controller.themeMode,
+      locale: controller.l10n.isZh ? const Locale('zh') : const Locale('en'),
+      supportedLocales: const [Locale('en'), Locale('zh')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ],
+      home: const RootShell(),
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: MediaQuery.textScalerOf(context)
+                .clamp(minScaleFactor: 0.8, maxScaleFactor: 2.0),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+    );
+  }
+}

@@ -438,3 +438,11 @@ settings_pane_colors_desc: "左侧会话列表与右侧窗格边框使用相同�
 settings_pane_colors_theme: "使用当前主题配色"
 settings_pane_colors_reset: "恢复默认"
 settings_pane_color: "颜色"
+
+# ---- Flutter shell additions ----
+favorite: "收藏"
+split: "分屏"
+input_placeholder: "在此输入终端命令…"
+connected: "已连接"
+select_all: "全选"
+close_session: "关闭会话"

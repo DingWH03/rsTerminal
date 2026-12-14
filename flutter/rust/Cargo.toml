@@ -1,0 +1,27 @@
+[package]
+name = "rust_lib_rsterm"
+version = "0.7.2"
+edition = "2024"
+publish = false
+
+[lib]
+name = "rust_lib_rsterm"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+# Built by cargokit and part of the root Cargo workspace.
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+log = "0.4"
+uuid = { version = "1", features = ["v4"] }
+rsterm-config = { path = "../../crates/rsterm-config" }
+rsterm-connection = { path = "../../crates/rsterm-connection" }
+rsterm-data = { path = "../../crates/rsterm-data" }
+rsterm-fs = { path = "../../crates/rsterm-fs" }
+rsterm-platform = { path = "../../crates/rsterm-platform", default-features = false }
+rsterm-remote = { path = "../../crates/rsterm-remote" }
+rsterm-session-core = { path = "../../crates/rsterm-session-core" }
+rsterm-terminal = { path = "../../crates/rsterm-terminal" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

@@ -1,9 +1,11 @@
-//! Session-owned terminal view state (scroll, selection, galley cache).
+//! Session-owned terminal view state (scroll, selection, touch).
+//!
+//! No egui types: painting-side caches live in the egui page crate.
 
-mod galley_cache;
 mod selection_state;
 mod state;
 
-pub use galley_cache::RowGalleyCache;
-pub use selection_state::{CellPos, TerminalSelection, TerminalTouchState, extract_range_text};
+pub use selection_state::{
+    CellPos, Point2, TerminalSelection, TerminalTouchState, extract_range_text,
+};
 pub use state::{PortViewState, TerminalViewState};

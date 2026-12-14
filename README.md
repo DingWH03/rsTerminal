@@ -1,49 +1,86 @@
 # rsTerminal
 
-Multi terminal emulator with SSH, local PTY, serial, BLE, and a dual-pane file manager.
+Multi-protocol terminal emulator with **local PTY, SSH, serial, BLE**, and an
+integrated dual-pane file manager.
 
-## Build from source
+The application is now a **Rust core + Flutter front-end**:
+
+- `crates/` — UI-independent runtime: terminal emulation, connections, SFTP,
+  SQLite persistence, remote metrics.
+- `flutter/` — Material 3 Flutter app using `flutter_rust_bridge` 2.x.
+- `docs/architecture-flutter-migration.md` — architecture and long-term goals.
+- `docs/parity-plan.md` — feature matrix, acceptance criteria and release gates.
+
+The legacy egui front-end has been removed.
+
+## Run (Linux desktop)
+
+Using the shared Flutter/Rust container environment:
 
 ```bash
-cargo build --release
+cd /home/dwh/code/rust/rsterm
+./packaging/build-flutter.sh run
 ```
 
-## Debian packages
-
-CI builds `.deb` packages for **amd64**, **arm64**, **i386**, and **armhf** on RC/master validation and on version tags (see [`.github/workflows/rc-ci.yml`](.github/workflows/rc-ci.yml), [`.github/workflows/master-ci.yml`](.github/workflows/master-ci.yml), and [`.github/workflows/release.yml`](.github/workflows/release.yml)).
-
-Local packaging (example, amd64):
+Build and launch manually:
 
 ```bash
-sudo apt-get install build-essential pkg-config \
-  libxcb-render0-dev libxkbcommon-dev libasound2-dev libudev-dev \
-  libwayland-dev libx11-dev libxi-dev libxrandr-dev libegl1-mesa-dev
-cargo install cargo-deb --locked
-./packaging/build-deb.sh x86_64-unknown-linux-gnu amd64
+./packaging/build-flutter.sh linux debug
+./flutter/build/linux/x64/debug/bundle/rsterm
 ```
 
-Cross-build example (arm32):
+Release:
 
 ```bash
-cargo install cross cargo-deb --locked
-./packaging/build-deb.sh armv7-unknown-linux-gnueabihf armhf --cross
+./packaging/build-flutter.sh linux release
+```
+
+## Android
+
+```bash
+./packaging/build-flutter.sh apk release
+```
+
+APKs are written under `flutter/build/app/outputs/flutter-apk/`.
+
+```bash
+adb install -r flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+```
+
+## Debian package
+
+Build the Flutter Linux bundle first, then package it:
+
+```bash
+./packaging/build-flutter.sh linux release
+./packaging/build-flutter-deb.sh amd64 x64
+# or, on an arm64 runner:
+./packaging/build-flutter-deb.sh arm64 arm64
 ```
 
 Output: `dist/rsTerminal_<version>-1_<arch>.deb`
 
-## Android APK
-
-Requires [Android SDK + NDK](https://developer.android.com/ndk), `rustup target add aarch64-linux-android`, and `cargo install cargo-ndk`. 
+## Rust core checks
 
 ```bash
-source packaging/android-env.sh
-./packaging/build-apk.sh          # debug APK
-./packaging/build-apk.sh release  # release APK
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
 ```
 
-Install:
+## Flutter checks
 
 ```bash
-adb install -r dist/rsTerminal-android-arm64-release.apk
+cd flutter
+flutter --no-version-check pub get
+flutter analyze
+flutter test
 ```
 
+Regenerate FRB bindings only after changing `flutter/rust/src/api/*.rs`
+(requires `cargo install cargo-expand`):
+
+```bash
+cd flutter
+flutter_rust_bridge_codegen generate
+```

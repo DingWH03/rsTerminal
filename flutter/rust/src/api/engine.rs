@@ -1,0 +1,2719 @@
+//! The headless runtime exposed to Flutter through flutter_rust_bridge.
+//!
+//! One [`Engine`] owns persisted config, the saved-connection catalogue, and
+//! every live terminal / file-manager session. Flutter polls `tick()` and then
+//! asks for terminal frames or file-manager snapshots.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
+use std::time::Instant;
+
+use rsterm_config::{
+    BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
+};
+#[cfg(not(target_os = "android"))]
+use rsterm_connection::local;
+use rsterm_connection::{
+    ConnectionHandle, ConnectionPortKind, ConnectionState, ble, enumeration, serial, ssh,
+};
+use rsterm_data::Persist;
+use rsterm_data::persist::types::{
+    AuthMethod, AuthUser, ConnectionType, FavoriteCommand, SavedConnection, TerminalProfile,
+    resolve_profile,
+};
+use rsterm_data::prefs::{
+    FileManagerPrefs, InputInteractionMode, PrefsFilePaneLayout, PrefsFileViewMode,
+};
+use rsterm_fs::entry_info;
+use rsterm_fs::local as local_fs;
+use rsterm_fs::sftp::{SftpClient, join_remote};
+use rsterm_remote::status::{MetricsEvent, RemoteStatus, SessionMetrics};
+use rsterm_session_core::{
+    ActiveSession, CellPos, ConnectionViewAction, FileActivePane, FileClipboard, FileClipboardMode,
+    FileManagerMode, FileManagerSession, FilePaneState, PasteTarget, TerminalSessionCore,
+    TerminalViewState, apply_transfer_done, connect_params, drain_connection, extract_range_text,
+    tick_session_files,
+};
+use rsterm_terminal::Terminal;
+use rsterm_terminal::screen::{Cell, Color, Screen};
+
+use super::types::{
+    AppCapabilities, BootstrapData, CommandData, ConnectionData, EntryInfoData, EnvVarData,
+    FileEntryData, FileManagerFrame, FilePaneData, MetricsPoint, MonitorData, OpResult, PortInfo,
+    PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData,
+    SessionInfo, TerminalCellData, TerminalFrame, ThemeColors, TransferData, UserData,
+};
+
+static PLATFORM_INIT: Once = Once::new();
+
+fn ensure_platform() {
+    PLATFORM_INIT.call_once(|| {
+        #[cfg(not(target_os = "android"))]
+        rsterm_platform::init_platform();
+        #[cfg(target_os = "android")]
+        rsterm_platform::init_android_headless_platform();
+    });
+}
+
+enum SessionEntry {
+    Terminal(Box<ActiveSession>),
+    Files(Box<FileManagerSession>),
+}
+
+struct State {
+    persist: Persist,
+    prefs: rsterm_data::prefs::Prefs,
+    profiles: Vec<TerminalProfile>,
+    connections: Vec<SavedConnection>,
+    commands: Vec<FavoriteCommand>,
+    users: Vec<AuthUser>,
+    sessions: Vec<SessionEntry>,
+    focused: Option<String>,
+    frame_seq: u64,
+}
+
+#[flutter_rust_bridge::frb(opaque)]
+pub struct Engine {
+    state: Mutex<State>,
+}
+
+// ───────────────────────────── bootstrap ─────────────────────────────
+
+#[flutter_rust_bridge::frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Android: point persistence at the app's internal data directory before
+/// `create_engine()` opens SQLite. Desktop is a no-op.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_data_dir(path: String) {
+    #[cfg(target_os = "android")]
+    {
+        rsterm_data::init_android_base_dir(std::path::PathBuf::from(path));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn create_engine() -> Engine {
+    ensure_platform();
+    let persist = Persist::open();
+    let prefs = rsterm_data::prefs::load_prefs();
+    let profiles = persist.list_profiles();
+    let connections = persist.list_connections();
+    let commands = persist.list_commands();
+    let users = persist.list_auth_users();
+    Engine {
+        state: Mutex::new(State {
+            persist,
+            prefs,
+            profiles,
+            connections,
+            commands,
+            users,
+            sessions: Vec::new(),
+            focused: None,
+            frame_seq: 0,
+        }),
+    }
+}
+
+impl Engine {
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn bootstrap(&self) -> BootstrapData {
+        let st = self.state.lock().unwrap();
+        let caps = rsterm_platform::get();
+        BootstrapData {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            config_dir: rsterm_data::config_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            home_dir: rsterm_fs::home_dir().display().to_string(),
+            default_shell: caps.default_shell(),
+            capabilities: AppCapabilities {
+                local_terminal: caps.supports_local_terminal(),
+                ssh: true,
+                serial: caps.supports_serial(),
+                ble: caps.supports_ble(),
+                platform: std::env::consts::OS.to_string(),
+            },
+            prefs: prefs_to_data(&st.prefs),
+            profiles: st.profiles.iter().map(profile_to_data).collect(),
+            connections: st.connections.iter().map(connection_to_data).collect(),
+            commands: st.commands.iter().map(command_to_data).collect(),
+            users: st.users.iter().map(user_to_data).collect(),
+        }
+    }
+
+    // ───────────────────────── preferences ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn save_prefs(&self, prefs: PrefsData) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        apply_prefs_data(&mut st.prefs, &prefs);
+        rsterm_data::prefs::save_prefs(&st.prefs);
+        OpResult {
+            ok: true,
+            message: None,
+            id: None,
+        }
+    }
+
+    // ───────────────────────── connections CRUD ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn save_connection(&self, data: ConnectionData) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let mut conn = connection_from_data(&data);
+        if conn.id.trim().is_empty() {
+            conn.id = uuid::Uuid::new_v4().to_string();
+        }
+        if let Some(pos) = st.connections.iter().position(|c| c.id == conn.id) {
+            st.connections[pos] = conn.clone();
+        } else {
+            st.connections.push(conn.clone());
+        }
+        match st.persist.upsert_connection(&conn) {
+            Ok(()) => OpResult {
+                ok: true,
+                message: None,
+                id: Some(conn.id),
+            },
+            Err(e) => OpResult {
+                ok: false,
+                message: Some(e),
+                id: None,
+            },
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_connection(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        st.connections.retain(|c| c.id != id);
+        match st.persist.delete_connection(&id) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn toggle_connection_favorite(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st.connections.iter().position(|c| c.id == id) else {
+            return err_result("connection not found");
+        };
+        st.connections[pos].favorite = !st.connections[pos].favorite;
+        let conn = st.connections[pos].clone();
+        match st.persist.upsert_connection(&conn) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    // ───────────────────────── profiles CRUD ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn save_profile(&self, data: ProfileData) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let mut profile = profile_from_data(&data);
+        if profile.id.trim().is_empty() {
+            profile.id = uuid::Uuid::new_v4().to_string();
+        }
+        if let Some(pos) = st.profiles.iter().position(|p| p.id == profile.id) {
+            st.profiles[pos] = profile.clone();
+        } else {
+            st.profiles.push(profile.clone());
+        }
+        match st.persist.upsert_profile(&profile) {
+            Ok(()) => OpResult {
+                ok: true,
+                message: None,
+                id: Some(profile.id),
+            },
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_profile(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        match st.persist.delete_profile(&id) {
+            Ok(()) => {
+                st.profiles = st.persist.list_profiles();
+                ok_result()
+            }
+            Err(e) => err_result(e.to_string()),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_default_profile(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        match st.persist.set_default_profile(&id) {
+            Ok(()) => {
+                st.profiles = st.persist.list_profiles();
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    // ───────────────────────── users CRUD ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn save_user(&self, data: UserData) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let mut user = user_from_data(&data);
+        if user.id.trim().is_empty() {
+            user.id = uuid::Uuid::new_v4().to_string();
+        }
+        if let Some(pos) = st.users.iter().position(|u| u.id == user.id) {
+            st.users[pos] = user.clone();
+        } else {
+            st.users.push(user.clone());
+        }
+        match st.persist.upsert_auth_user(&user) {
+            Ok(()) => OpResult {
+                ok: true,
+                message: None,
+                id: Some(user.id),
+            },
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_user(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        match st.persist.delete_auth_user(&id) {
+            Ok(()) => {
+                st.users = st.persist.list_auth_users();
+                ok_result()
+            }
+            Err(e) => err_result(e.to_string()),
+        }
+    }
+
+    // ───────────────────────── commands CRUD ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn save_command(&self, data: CommandData) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let mut cmd = command_from_data(&data);
+        if cmd.id.trim().is_empty() {
+            cmd.id = uuid::Uuid::new_v4().to_string();
+        }
+        if cmd.sort_order == 0 {
+            cmd.sort_order = st.commands.iter().map(|c| c.sort_order).max().unwrap_or(0) + 1;
+        }
+        if let Some(pos) = st.commands.iter().position(|c| c.id == cmd.id) {
+            st.commands[pos] = cmd.clone();
+        } else {
+            st.commands.push(cmd.clone());
+        }
+        match st.persist.upsert_command(&cmd) {
+            Ok(()) => OpResult {
+                ok: true,
+                message: None,
+                id: Some(cmd.id),
+            },
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_command(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        st.commands.retain(|c| c.id != id);
+        match st.persist.delete_command(&id) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    // ───────────────────────── sessions ─────────────────────────
+
+    pub fn connect(&self, connection_id: String) -> OpResult {
+        let (config, profile) = {
+            let st = self.state.lock().unwrap();
+            let Some(config) = st
+                .connections
+                .iter()
+                .find(|c| c.id == connection_id)
+                .cloned()
+            else {
+                return err_result("connection not found");
+            };
+            let profile = resolve_profile_or_default(&st.profiles, config.profile_id.as_deref());
+            (config, profile)
+        };
+        let auth_user = {
+            let st = self.state.lock().unwrap();
+            config
+                .auth_user_id
+                .as_ref()
+                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned())
+        };
+        match open_terminal(&config, &profile, auth_user.as_ref()) {
+            Ok((handle, metrics, sftp)) => {
+                let active = build_active_session(handle, &config, &profile, metrics, sftp);
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Open a local terminal with optional ad-hoc shell / working directory.
+    pub fn open_local_terminal(
+        &self,
+        shell: Option<String>,
+        working_dir: Option<String>,
+    ) -> OpResult {
+        let (profile, saved_local) = {
+            let st = self.state.lock().unwrap();
+            let saved = if shell.is_none() && working_dir.is_none() {
+                st.connections
+                    .iter()
+                    .find(|c| c.conn_type == ConnectionType::Local)
+                    .cloned()
+            } else {
+                None
+            };
+            (resolve_profile_or_default(&st.profiles, None), saved)
+        };
+        let mut config = saved_local.unwrap_or_else(|| {
+            let mut config = SavedConnection::new_local("Local Terminal", shell.as_deref());
+            // Ad-hoc configs are not persisted; don't pretend they have a saved id.
+            config.id.clear();
+            config
+        });
+        if let Some(shell) = shell {
+            config.shell = Some(shell);
+        }
+        if let Some(dir) = working_dir {
+            config.working_dir = Some(dir);
+        }
+        match open_terminal(&config, &profile, None) {
+            Ok((handle, metrics, sftp)) => {
+                let mut active = build_active_session(handle, &config, &profile, metrics, sftp);
+                if config.id.is_empty() {
+                    active.core.saved_conn_id = None;
+                }
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        let st = self.state.lock().unwrap();
+        st.sessions.iter().map(session_info).collect()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn focus_session(&self, id: String) {
+        let mut st = self.state.lock().unwrap();
+        if st.sessions.iter().any(|s| session_id(s) == id) {
+            st.focused = Some(id);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn close_session(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
+            if let SessionEntry::Terminal(t) = &st.sessions[pos] {
+                t.core.handle.close();
+            }
+            st.sessions.remove(pos);
+            if st.focused.as_deref() == Some(id.as_str()) {
+                st.focused = st.sessions.first().map(session_id);
+            }
+            ok_result()
+        } else {
+            err_result("session not found")
+        }
+    }
+
+    pub fn duplicate_session(&self, id: String) -> OpResult {
+        let plan = {
+            let st = self.state.lock().unwrap();
+            st.sessions
+                .iter()
+                .find(|s| session_id(s) == id)
+                .map(|s| match s {
+                    SessionEntry::Terminal(t) => {
+                        (t.core.saved_conn_id.clone(), Some(t.core.conn_type), false)
+                    }
+                    SessionEntry::Files(f) => (f.saved_conn_id.clone(), None, true),
+                })
+        };
+        match plan {
+            Some((Some(conn_id), _, _)) => self.connect(conn_id),
+            Some((None, Some(ConnectionType::Local), false)) => {
+                self.open_local_terminal(None, None)
+            }
+            Some((None, _, true)) => self.open_file_manager(None),
+            _ => err_result("session has no saved connection"),
+        }
+    }
+
+    /// Advance every session and report changes. Flutter calls this on a timer.
+    pub fn tick(&self) -> RuntimeDelta {
+        let mut st = self.state.lock().unwrap();
+        let mut changed_ids = Vec::new();
+        let mut closed_ids = Vec::new();
+        let mut has_transfers = false;
+        let connections = st.connections.clone();
+        let users = st.users.clone();
+        let mut any_terminal_changed = false;
+
+        for entry in &mut st.sessions {
+            match entry {
+                SessionEntry::Terminal(term) => {
+                    let mut action = ConnectionViewAction::None;
+                    let mut changed = false;
+                    while drain_connection(term, &mut action) {
+                        changed = true;
+                    }
+                    match action {
+                        ConnectionViewAction::CloseSession => {
+                            closed_ids.push(term.core.id.clone());
+                        }
+                        ConnectionViewAction::Reconnect(conn_id) => {
+                            changed =
+                                reconnect_terminal(term, &conn_id, &connections, &users) || changed;
+                        }
+                        _ => {}
+                    }
+                    tick_session_files(term, &connections, &users);
+                    if changed {
+                        changed_ids.push(term.core.id.clone());
+                        any_terminal_changed = true;
+                    }
+                }
+                SessionEntry::Files(fm) => {
+                    refresh_file_panes(fm);
+                    if fm.transfer.is_busy() {
+                        has_transfers = true;
+                    }
+                    if let Some(done) = fm.transfer.poll() {
+                        apply_transfer_done(fm, done);
+                        refresh_file_panes(fm);
+                    }
+                }
+            }
+        }
+
+        if any_terminal_changed {
+            st.frame_seq = st.frame_seq.wrapping_add(1);
+        }
+
+        if !closed_ids.is_empty() {
+            st.sessions
+                .retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
+            if let Some(focused) = st.focused.clone()
+                && closed_ids.contains(&focused)
+            {
+                st.focused = st.sessions.first().map(session_id);
+            }
+        }
+
+        RuntimeDelta {
+            sessions: st.sessions.iter().map(session_info).collect(),
+            closed_ids,
+            changed_ids,
+            has_transfers,
+        }
+    }
+
+    // ───────────────────────── terminal frames ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
+        let mut st = self.state.lock().unwrap();
+        let profile = {
+            let term = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
+                _ => None,
+            })?;
+            let pid = term.view.profile_id.as_str();
+            resolve_profile_or_default(&st.profiles, Some(pid))
+        };
+        st.frame_seq = st.frame_seq.wrapping_add(1);
+        let frame_seq = st.frame_seq;
+        let term = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Terminal(t) if t.core.id == id => Some(t),
+            _ => None,
+        })?;
+        Some(build_frame(term, &profile, frame_seq))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn send_bytes(&self, id: String, bytes: Vec<u8>) {
+        let st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal(&st.sessions, &id) {
+            term.send_active(bytes);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn send_text(&self, id: String, text: String) {
+        let st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal(&st.sessions, &id) {
+            term.send_active(text.into_bytes());
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn paste(&self, id: String, text: String) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            let _ = term.paste_text(&text);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn resize(&self, id: String, rows: u32, cols: u32) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            let rows = rows.max(1) as usize;
+            let cols = cols.max(1) as usize;
+            term.view.grid_rows = rows;
+            term.view.grid_cols = cols;
+            term.view.layout_font_size = term.view.live_font_size;
+            term.core.terminal.resize(rows, cols);
+            for state in term.core.inactive_port_states.values_mut() {
+                state.terminal.resize(rows, cols);
+            }
+            for state in term.view.inactive_port_states.values_mut() {
+                state.scroll_offset = 0;
+            }
+            term.view.scroll_offset = 0;
+            term.view.last_pty_rows = rows as u16;
+            term.view.last_pty_cols = cols as u16;
+            term.core.handle.resize(rows as u16, cols as u16);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn scroll(&self, id: String, offset: u32) -> u32 {
+        let mut st = self.state.lock().unwrap();
+        let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
+            return 0;
+        };
+        let max = term
+            .core
+            .terminal
+            .screen
+            .max_scroll_offset(term.view.grid_rows);
+        term.view.scroll_offset = (offset as usize).min(max);
+        term.view.scroll_offset as u32
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn switch_port(&self, id: String, port: u32) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            term.switch_to_port(port as u8);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn selection_text(
+        &self,
+        id: String,
+        start_line: u32,
+        start_col: u32,
+        end_line: u32,
+        end_col: u32,
+    ) -> String {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return String::new();
+        };
+        extract_range_text(
+            &term.core.terminal.screen,
+            (
+                CellPos {
+                    line: start_line as usize,
+                    col: start_col as usize,
+                },
+                CellPos {
+                    line: end_line as usize,
+                    col: end_col as usize,
+                },
+            ),
+        )
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn send_mouse(
+        &self,
+        id: String,
+        button: u32,
+        col: u32,
+        row: u32,
+        release: bool,
+        motion: bool,
+    ) {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return;
+        };
+        let screen = &term.core.terminal.screen;
+        let mut b = button;
+        if motion {
+            b = b.saturating_add(32);
+        }
+        let bytes = encode_mouse(screen, b, col as usize, row as usize, release);
+        term.send_active(bytes);
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn send_wheel(&self, id: String, delta: i32) {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return;
+        };
+        let screen = &term.core.terminal.screen;
+        if screen.mouse_tracking_active() {
+            let button = if delta > 0 { 64 } else { 65 };
+            let count = delta.unsigned_abs().min(8);
+            for _ in 0..count {
+                let bytes = encode_mouse(screen, button, 0, 0, false);
+                term.send_active(bytes);
+            }
+        }
+    }
+
+    // ───────────────────────── sidebar files ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files(&self, id: String) -> Option<SessionFilesData> {
+        let st = self.state.lock().unwrap();
+        let term = find_terminal(&st.sessions, &id)?;
+        Some(SessionFilesData {
+            cwd: term.core.files.effective_cwd().map(str::to_string),
+            entries: term
+                .core
+                .files
+                .entries()
+                .iter()
+                .map(file_entry_data)
+                .collect(),
+            error: term.core.files.error().map(str::to_string),
+            loading: term.core.files.is_busy(),
+            waiting_cwd: term.core.files.is_waiting_cwd(),
+        })
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_enter(&self, id: String, name: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
+            return err_result("session not found");
+        };
+        let conn_type = term.core.conn_type;
+        term.core.files.enter_dir(conn_type, &name);
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_up(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
+            return err_result("session not found");
+        };
+        let conn_type = term.core.conn_type;
+        term.core.files.go_up(conn_type);
+        ok_result()
+    }
+
+    // ───────────────────────── file managers ─────────────────────────
+
+    pub fn open_file_manager(&self, connection_id: Option<String>) -> OpResult {
+        let (config, user) = {
+            let st = self.state.lock().unwrap();
+            if let Some(id) = connection_id {
+                let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
+                    return err_result("connection not found");
+                };
+                let user = config
+                    .auth_user_id
+                    .as_ref()
+                    .and_then(|uid| st.users.iter().find(|u| u.id == *uid).cloned());
+                (Some(config), user)
+            } else {
+                (None, None)
+            }
+        };
+
+        let fm = match config {
+            Some(config) if config.conn_type == ConnectionType::Ssh => {
+                let host = config.ssh_host.clone().unwrap_or_default();
+                let port = config.ssh_port.unwrap_or(22);
+                let auth = connect_params::ssh_auth(&config, user.as_ref());
+                match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
+                    Ok(mut fm) => {
+                        if let Some(remote) = fm.remote.as_mut()
+                            && let Ok(home) = remote.client.home_dir()
+                        {
+                            remote.cwd = home.clone();
+                            remote.path_edit = home;
+                            remote.loading = true;
+                        }
+                        fm
+                    }
+                    Err(e) => return err_result(e),
+                }
+            }
+            Some(config) if config.conn_type == ConnectionType::Local => {
+                let mut fm = FileManagerSession::open_local();
+                if let Some(dir) = config
+                    .working_dir
+                    .as_ref()
+                    .filter(|d| Path::new(d).is_dir())
+                {
+                    let p = PathBuf::from(dir);
+                    if let Some(left) = fm.left_local.as_mut() {
+                        left.cwd = p.clone();
+                        left.loading = true;
+                    }
+                    fm.right.cwd = p;
+                    fm.right.loading = true;
+                }
+                fm
+            }
+            Some(_) => return err_result("this connection type has no filesystem"),
+            None => FileManagerSession::open_local(),
+        };
+
+        let id = fm.id.clone();
+        let mut st = self.state.lock().unwrap();
+        st.sessions.push(SessionEntry::Files(Box::new(fm)));
+        st.focused = Some(id.clone());
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(id),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_frame(&self, id: String) -> Option<FileManagerFrame> {
+        let st = self.state.lock().unwrap();
+        let fm = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        })?;
+        Some(build_file_frame(fm))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                let Some(remote) = fm.remote.as_mut() else {
+                    return err_result("no remote pane");
+                };
+                remote.cwd = path;
+                remote.sync_path_edit_from_cwd();
+                remote.loading = true;
+            }
+            Some(FileActivePane::LeftLocal) => {
+                let Some(left) = fm.left_local.as_mut() else {
+                    return err_result("no left pane");
+                };
+                left.cwd = PathBuf::from(path);
+                left.sync_path_edit_from_cwd();
+                left.loading = true;
+            }
+            Some(FileActivePane::Right) => {
+                fm.right.cwd = PathBuf::from(path);
+                fm.right.sync_path_edit_from_cwd();
+                fm.right.loading = true;
+            }
+            None => return err_result("unknown pane"),
+        }
+        refresh_file_panes(fm);
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_refresh(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        if let Some(remote) = fm.remote.as_mut() {
+            remote.loading = true;
+        }
+        if let Some(left) = fm.left_local.as_mut() {
+            left.loading = true;
+        }
+        fm.right.loading = true;
+        refresh_file_panes(fm);
+        ok_result()
+    }
+
+    /// Suggestions for the active path bar. Returns full paths (directories
+    /// get a trailing separator) capped at 20 entries.
+    pub fn files_autocomplete(&self, id: String, pane: String, input: String) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        let (cwd, remote, client) = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => match fm.remote.as_ref() {
+                Some(r) => (r.cwd.clone(), true, Some(r.client.clone())),
+                None => return Vec::new(),
+            },
+            Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
+                Some(p) => (p.cwd.display().to_string(), false, None),
+                None => return Vec::new(),
+            },
+            Some(FileActivePane::Right) => (fm.right.cwd.display().to_string(), false, None),
+            None => return Vec::new(),
+        };
+        let (parent, prefix) = split_path_input(&input, &cwd, remote);
+        let entries = if remote {
+            client
+                .and_then(|c| c.list_dir(&parent).ok())
+                .unwrap_or_default()
+        } else {
+            local_fs::list_dir(Path::new(&parent)).unwrap_or_default()
+        };
+        let mut out: Vec<(bool, String)> = entries
+            .into_iter()
+            .filter(|e| {
+                prefix.is_empty() || e.name.to_lowercase().starts_with(&prefix.to_lowercase())
+            })
+            .map(|e| {
+                let path = if remote {
+                    join_remote(&parent, &e.name)
+                } else {
+                    local_fs::join_path(Path::new(&parent), &e.name)
+                        .display()
+                        .to_string()
+                };
+                let suffix = if e.is_dir {
+                    if remote {
+                        "/"
+                    } else {
+                        std::path::MAIN_SEPARATOR_STR
+                    }
+                } else {
+                    ""
+                };
+                (!e.is_dir, format!("{path}{suffix}"))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        out.into_iter().take(20).map(|(_, p)| p).collect()
+    }
+
+    /// Recursive name search under the pane cwd. Local walks the filesystem;
+    /// remote walks SFTP with a bounded depth/result cap.
+    pub fn files_search(
+        &self,
+        id: String,
+        pane: String,
+        query: String,
+        regex: bool,
+        case_sensitive: bool,
+        show_hidden: bool,
+    ) -> Vec<FileEntryData> {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        let filter = rsterm_session_core::ListingFilter {
+            query: query.clone(),
+            case_sensitive,
+            regex,
+            show_hidden,
+        };
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                if let Some(remote) = fm.remote.as_ref() {
+                    walk_remote_search(&remote.client, &remote.cwd, &filter, &mut out, 0);
+                }
+            }
+            Some(FileActivePane::LeftLocal) => {
+                if let Some(left) = fm.left_local.as_ref() {
+                    walk_local_search(&left.cwd, &left.cwd, &filter, &mut out, 0);
+                }
+            }
+            Some(FileActivePane::Right) => {
+                walk_local_search(&fm.right.cwd, &fm.right.cwd, &filter, &mut out, 0);
+            }
+            None => {}
+        }
+        out.truncate(2000);
+        out
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_set_options(
+        &self,
+        id: String,
+        pane: String,
+        sort_key: String,
+        sort_asc: bool,
+        show_hidden: bool,
+        filter: String,
+    ) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let key = match sort_key.as_str() {
+            "size" => rsterm_session_core::FileSortKey::Size,
+            "modified" => rsterm_session_core::FileSortKey::Modified,
+            _ => rsterm_session_core::FileSortKey::Name,
+        };
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                if let Some(remote) = fm.remote.as_mut() {
+                    remote.sort_key = key;
+                    remote.sort_asc = sort_asc;
+                    remote.show_hidden = show_hidden;
+                    remote.filter = filter;
+                    remote.recompute();
+                }
+            }
+            Some(FileActivePane::LeftLocal) => {
+                if let Some(left) = fm.left_local.as_mut() {
+                    left.sort_key = key;
+                    left.sort_asc = sort_asc;
+                    left.show_hidden = show_hidden;
+                    left.filter = filter;
+                    left.recompute();
+                }
+            }
+            Some(FileActivePane::Right) => {
+                fm.right.sort_key = key;
+                fm.right.sort_asc = sort_asc;
+                fm.right.show_hidden = show_hidden;
+                fm.right.filter = filter;
+                fm.right.recompute();
+            }
+            None => return err_result("unknown pane"),
+        }
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_create_dir(&self, id: String, pane: String, name: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let result = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => fm
+                .remote
+                .as_ref()
+                .ok_or_else(|| "no remote pane".to_string())
+                .and_then(|r| r.client.mkdir(&join_remote(&r.cwd, &name))),
+            Some(FileActivePane::LeftLocal) => fm
+                .left_local
+                .as_ref()
+                .ok_or_else(|| "no left pane".to_string())
+                .and_then(|p| local_fs::mkdir(&local_fs::join_path(&p.cwd, &name))),
+            Some(FileActivePane::Right) => {
+                local_fs::mkdir(&local_fs::join_path(&fm.right.cwd, &name))
+            }
+            None => Err("unknown pane".to_string()),
+        };
+        match result {
+            Ok(()) => {
+                refresh_file_panes(fm);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_rename(
+        &self,
+        id: String,
+        pane: String,
+        old_name: String,
+        new_name: String,
+    ) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let result = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => fm
+                .remote
+                .as_ref()
+                .ok_or_else(|| "no remote pane".to_string())
+                .and_then(|r| {
+                    r.client.rename(
+                        &join_remote(&r.cwd, &old_name),
+                        &join_remote(&r.cwd, &new_name),
+                    )
+                }),
+            Some(FileActivePane::LeftLocal) => fm
+                .left_local
+                .as_ref()
+                .ok_or_else(|| "no left pane".to_string())
+                .and_then(|p| local_fs::rename_entry(&p.cwd, &old_name, &new_name)),
+            Some(FileActivePane::Right) => {
+                local_fs::rename_entry(&fm.right.cwd, &old_name, &new_name)
+            }
+            None => Err("unknown pane".to_string()),
+        };
+        match result {
+            Ok(()) => {
+                refresh_file_panes(fm);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_delete(&self, id: String, pane: String, names: Vec<String>) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let result = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => fm
+                .remote
+                .as_ref()
+                .ok_or_else(|| "no remote pane".to_string())
+                .and_then(|r| {
+                    for name in &names {
+                        let path = join_remote(&r.cwd, name);
+                        let is_dir = r.entries.iter().any(|e| e.name == *name && e.is_dir);
+                        r.client.remove(&path, is_dir)?;
+                    }
+                    Ok(())
+                }),
+            Some(FileActivePane::LeftLocal) => fm
+                .left_local
+                .as_ref()
+                .ok_or_else(|| "no left pane".to_string())
+                .and_then(|p| {
+                    for name in &names {
+                        local_fs::remove_path(&local_fs::join_path(&p.cwd, name))?;
+                    }
+                    Ok(())
+                }),
+            Some(FileActivePane::Right) => {
+                let mut outcome = Ok(());
+                for name in &names {
+                    if let Err(e) = local_fs::remove_path(&local_fs::join_path(&fm.right.cwd, name))
+                    {
+                        outcome = Err(e);
+                        break;
+                    }
+                }
+                outcome
+            }
+            None => Err("unknown pane".to_string()),
+        };
+        match result {
+            Ok(()) => {
+                refresh_file_panes(fm);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_set_clipboard(
+        &self,
+        id: String,
+        pane: String,
+        names: Vec<String>,
+        cut: bool,
+    ) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let (paths, from_remote) = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                let Some(remote) = fm.remote.as_ref() else {
+                    return err_result("no remote pane");
+                };
+                (
+                    names
+                        .iter()
+                        .map(|n| join_remote(&remote.cwd, n))
+                        .collect::<Vec<_>>(),
+                    true,
+                )
+            }
+            Some(FileActivePane::LeftLocal) => {
+                let Some(left) = fm.left_local.as_ref() else {
+                    return err_result("no left pane");
+                };
+                (
+                    names
+                        .iter()
+                        .map(|n| {
+                            local_fs::join_path(&left.cwd, n)
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect(),
+                    false,
+                )
+            }
+            Some(FileActivePane::Right) => (
+                names
+                    .iter()
+                    .map(|n| {
+                        local_fs::join_path(&fm.right.cwd, n)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect(),
+                false,
+            ),
+            None => return err_result("unknown pane"),
+        };
+        fm.clipboard = Some(FileClipboard {
+            mode: if cut {
+                FileClipboardMode::Cut
+            } else {
+                FileClipboardMode::Copy
+            },
+            from_remote,
+            paths,
+        });
+        ok_result()
+    }
+
+    /// Copy/move entries from one pane into an explicit destination directory.
+    /// Used by drag-and-drop onto a folder row.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_paste_into(
+        &self,
+        id: String,
+        source_pane: String,
+        names: Vec<String>,
+        target_pane: String,
+        dest_dir: String,
+        cut: bool,
+    ) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let (paths, from_remote) = match pane_kind(&source_pane) {
+            Some(FileActivePane::Remote) => {
+                let Some(remote) = fm.remote.as_ref() else {
+                    return err_result("no remote pane");
+                };
+                (
+                    names
+                        .iter()
+                        .map(|n| join_remote(&remote.cwd, n))
+                        .collect::<Vec<_>>(),
+                    true,
+                )
+            }
+            Some(FileActivePane::LeftLocal) => {
+                let Some(left) = fm.left_local.as_ref() else {
+                    return err_result("no left pane");
+                };
+                (
+                    names
+                        .iter()
+                        .map(|n| {
+                            local_fs::join_path(&left.cwd, n)
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect(),
+                    false,
+                )
+            }
+            Some(FileActivePane::Right) => (
+                names
+                    .iter()
+                    .map(|n| {
+                        local_fs::join_path(&fm.right.cwd, n)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect(),
+                false,
+            ),
+            None => return err_result("unknown pane"),
+        };
+        let clip = FileClipboard {
+            mode: if cut {
+                FileClipboardMode::Cut
+            } else {
+                FileClipboardMode::Copy
+            },
+            from_remote,
+            paths,
+        };
+        let remote_client = fm.remote.as_ref().map(|r| std::sync::Arc::clone(&r.client));
+        match pane_kind(&target_pane) {
+            Some(FileActivePane::Remote) => {
+                fm.transfer.start_paste(
+                    PasteTarget::Remote,
+                    clip,
+                    None,
+                    Some(dest_dir),
+                    remote_client,
+                );
+            }
+            Some(FileActivePane::LeftLocal) => {
+                fm.transfer.start_paste(
+                    PasteTarget::LocalLeft,
+                    clip,
+                    Some(PathBuf::from(dest_dir)),
+                    None,
+                    remote_client,
+                );
+            }
+            Some(FileActivePane::Right) => {
+                fm.transfer.start_paste(
+                    PasteTarget::LocalRight,
+                    clip,
+                    Some(PathBuf::from(dest_dir)),
+                    None,
+                    remote_client,
+                );
+            }
+            None => return err_result("unknown target pane"),
+        }
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_paste(&self, id: String, pane: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        let Some(clip) = fm.clipboard.clone() else {
+            return err_result("clipboard is empty");
+        };
+        let remote_client = fm.remote.as_ref().map(|r| std::sync::Arc::clone(&r.client));
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                let Some(remote) = fm.remote.as_ref() else {
+                    return err_result("no remote pane");
+                };
+                fm.transfer.start_paste(
+                    PasteTarget::Remote,
+                    clip,
+                    None,
+                    Some(remote.cwd.clone()),
+                    remote_client,
+                );
+            }
+            Some(FileActivePane::LeftLocal) => {
+                let Some(left) = fm.left_local.as_ref() else {
+                    return err_result("no left pane");
+                };
+                fm.transfer.start_paste(
+                    PasteTarget::LocalLeft,
+                    clip,
+                    Some(left.cwd.clone()),
+                    None,
+                    remote_client,
+                );
+            }
+            Some(FileActivePane::Right) => {
+                fm.transfer.start_paste(
+                    PasteTarget::LocalRight,
+                    clip,
+                    Some(fm.right.cwd.clone()),
+                    None,
+                    remote_client,
+                );
+            }
+            None => return err_result("unknown pane"),
+        }
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_info(&self, id: String, pane: String, name: String) -> Option<EntryInfoData> {
+        let st = self.state.lock().unwrap();
+        let fm = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        })?;
+        let info = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => fm
+                .remote
+                .as_ref()
+                .and_then(|r| r.client.entry_info(&join_remote(&r.cwd, &name)).ok()),
+            Some(FileActivePane::LeftLocal) => fm.left_local.as_ref().and_then(|p| {
+                entry_info::local_entry_info(&local_fs::join_path(&p.cwd, &name)).ok()
+            }),
+            Some(FileActivePane::Right) => {
+                entry_info::local_entry_info(&local_fs::join_path(&fm.right.cwd, &name)).ok()
+            }
+            None => None,
+        }?;
+        Some(EntryInfoData {
+            path: info.path,
+            name: info.name,
+            kind: info.kind,
+            size: info.size,
+            permissions: info.permissions,
+            modified: info.modified,
+        })
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_transfer_cancel(&self, id: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return err_result("file session not found");
+        };
+        fm.transfer.request_cancel();
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_transfer_clear(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        fm.transfer.clear_queue();
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_transfer_retry(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        fm.transfer.retry_last_failed();
+        ok_result()
+    }
+
+    // ───────────────────────── monitor ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn monitor(&self, id: String) -> MonitorData {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return MonitorData::default();
+        };
+        let snapshot = term.core.metrics.snapshot();
+        let history: Vec<MetricsPoint> = term
+            .core
+            .metrics
+            .history()
+            .into_iter()
+            .map(|p| MetricsPoint {
+                ts_ms: p.ts_ms,
+                load1: p.load1 as f64,
+                mem_used_ratio: p.mem_used_ratio as f64,
+                disk_used_ratio: p.disk_used_ratio as f64,
+            })
+            .collect();
+        MonitorData {
+            available: snapshot.is_some() || !history.is_empty(),
+            status: snapshot.as_ref().map(status_to_data),
+            history,
+        }
+    }
+
+    /// Drain queued remote-agent debug events (currently logged, kept for parity).
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn drain_metrics_events(&self, id: String) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return Vec::new();
+        };
+        term.core
+            .metrics
+            .drain_events()
+            .into_iter()
+            .map(|e| match e {
+                MetricsEvent::AgentStarted { remote_path } => {
+                    format!("agent started {remote_path}")
+                }
+                MetricsEvent::AgentStartFailed { error } => format!("agent failed: {error}"),
+                MetricsEvent::Hello { agent, ver } => format!("agent {agent} {ver}"),
+                MetricsEvent::Status(_) => "status".to_string(),
+                MetricsEvent::AgentClosed { reason } => format!("agent closed: {reason}"),
+                MetricsEvent::ParseError { error } => format!("parse error: {error}"),
+            })
+            .collect()
+    }
+
+    // ───────────────────────── devices ─────────────────────────
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn serial_ports(&self) -> Vec<SerialPortData> {
+        enumeration::enumerate_serial_ports()
+            .into_iter()
+            .map(|d| SerialPortData {
+                name: d.path,
+                label: d.label,
+            })
+            .collect()
+    }
+
+    pub fn scan_ble(&self) -> Vec<String> {
+        enumeration::scan_ble_devices_blocking().unwrap_or_default()
+    }
+}
+
+// ───────────────────────────── session helpers ─────────────────────────────
+
+fn session_id(entry: &SessionEntry) -> String {
+    match entry {
+        SessionEntry::Terminal(t) => t.core.id.clone(),
+        SessionEntry::Files(f) => f.id.clone(),
+    }
+}
+
+fn find_terminal<'a>(sessions: &'a [SessionEntry], id: &str) -> Option<&'a ActiveSession> {
+    sessions.iter().find_map(|s| match s {
+        SessionEntry::Terminal(t) if t.core.id == id => Some(&**t),
+        _ => None,
+    })
+}
+
+fn find_terminal_mut<'a>(
+    sessions: &'a mut [SessionEntry],
+    id: &str,
+) -> Option<&'a mut ActiveSession> {
+    sessions.iter_mut().find_map(|s| match s {
+        SessionEntry::Terminal(t) if t.core.id == id => Some(&mut **t),
+        _ => None,
+    })
+}
+
+fn find_files_mut<'a>(
+    sessions: &'a mut [SessionEntry],
+    id: &str,
+) -> Option<&'a mut FileManagerSession> {
+    sessions.iter_mut().find_map(|s| match s {
+        SessionEntry::Files(f) if f.id == id => Some(&mut **f),
+        _ => None,
+    })
+}
+
+fn session_info(entry: &SessionEntry) -> SessionInfo {
+    match entry {
+        SessionEntry::Terminal(t) => {
+            let state = match &t.core.handle.state {
+                ConnectionState::Connecting => "connecting",
+                ConnectionState::Connected => "connected",
+                ConnectionState::Closed => "closed",
+                ConnectionState::Lost(_) => "lost",
+                ConnectionState::Error(_) => "error",
+            };
+            SessionInfo {
+                id: t.core.id.clone(),
+                kind: "terminal".into(),
+                label: t.tab_label(),
+                conn_type: t.core.conn_type.as_str().to_string(),
+                saved_connection_id: t.core.saved_conn_id.clone(),
+                profile_id: Some(t.view.profile_id.clone()),
+                state: state.into(),
+                disconnect_message: t.core.disconnect_message.clone(),
+                unread: t.core.port_unread.values().copied().sum::<usize>() as u32,
+                ports: t
+                    .core
+                    .ports
+                    .iter()
+                    .map(|p| PortInfo {
+                        port: p.port as u32,
+                        name: p.name.clone(),
+                        kind: match p.kind {
+                            ConnectionPortKind::Terminal => "terminal",
+                            ConnectionPortKind::Serial => "serial",
+                            ConnectionPortKind::Log => "log",
+                            ConnectionPortKind::Shell => "shell",
+                            ConnectionPortKind::Command => "command",
+                            ConnectionPortKind::Control => "control",
+                            ConnectionPortKind::FileTransfer => "file_transfer",
+                            ConnectionPortKind::Unknown => "unknown",
+                        }
+                        .into(),
+                        read_only: p.read_only,
+                        write_only: p.write_only,
+                        unread: t.core.port_unread.get(&p.port).copied().unwrap_or(0) as u32,
+                    })
+                    .collect(),
+                active_port: t.core.active_port as u32,
+                cwd: t.core.terminal.screen.cwd.clone(),
+                title: t.core.terminal.screen.title.clone(),
+            }
+        }
+        SessionEntry::Files(f) => SessionInfo {
+            id: f.id.clone(),
+            kind: "files".into(),
+            label: f.tab_label(),
+            conn_type: "files".into(),
+            saved_connection_id: f.saved_conn_id.clone(),
+            profile_id: None,
+            state: "connected".into(),
+            disconnect_message: None,
+            unread: 0,
+            ports: Vec::new(),
+            active_port: 0,
+            cwd: f
+                .remote
+                .as_ref()
+                .map(|r| r.cwd.clone())
+                .or_else(|| f.left_local.as_ref().map(|p| p.cwd.display().to_string())),
+            title: f.title.clone(),
+        },
+    }
+}
+
+fn open_terminal(
+    config: &SavedConnection,
+    profile: &TerminalProfile,
+    user: Option<&AuthUser>,
+) -> Result<
+    (
+        ConnectionHandle,
+        SessionMetrics,
+        Option<std::sync::Arc<SftpClient>>,
+    ),
+    String,
+> {
+    let _ = profile;
+    let rows = 24u16;
+    let cols = 80u16;
+    match config.conn_type {
+        ConnectionType::Local => {
+            #[cfg(target_os = "android")]
+            {
+                let _ = (profile, user, rows, cols);
+                Err("Local terminal is not supported on Android".into())
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let handle =
+                    local::connect_local(&connect_params::local_params(config), rows, cols)?;
+                Ok((handle, SessionMetrics::new(), None))
+            }
+        }
+        ConnectionType::Ssh => {
+            let params = connect_params::ssh_params(config)?;
+            let auth = connect_params::ssh_auth(config, user);
+            let outcome = ssh::connect_ssh_session(&params, auth, rows, cols)?;
+            let sftp = std::sync::Arc::new(SftpClient::from_endpoint(outcome.sftp_endpoint));
+            Ok((outcome.handle, outcome.metrics, Some(sftp)))
+        }
+        ConnectionType::Serial => {
+            let handle = serial::connect_serial(&connect_params::serial_params(config)?)?;
+            Ok((handle, SessionMetrics::new(), None))
+        }
+        ConnectionType::Ble => {
+            let handle = ble::connect_ble(&connect_params::ble_params(config)?)?;
+            Ok((handle, SessionMetrics::new(), None))
+        }
+    }
+}
+
+fn build_active_session(
+    handle: ConnectionHandle,
+    config: &SavedConnection,
+    profile: &TerminalProfile,
+    metrics: SessionMetrics,
+    sftp: Option<std::sync::Arc<SftpClient>>,
+) -> ActiveSession {
+    let rows = rsterm_terminal::DEFAULT_GRID_ROWS;
+    let cols = rsterm_terminal::DEFAULT_GRID_COLS;
+    let mut terminal = Terminal::new(rows, cols);
+    terminal.set_scrollback_limit(profile.scrollback_lines);
+    let user_at_host = match config.conn_type {
+        ConnectionType::Local => rsterm_platform::get().local_user_at_host(),
+        ConnectionType::Ssh => rsterm_platform::get().ssh_user_at_host(
+            config.ssh_user.as_deref().unwrap_or("root"),
+            config.ssh_host.as_deref().unwrap_or("host"),
+        ),
+        _ => String::new(),
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    ActiveSession::new(
+        TerminalSessionCore {
+            id,
+            conn_type: config.conn_type,
+            disconnect_message: None,
+            saved_conn_id: Some(config.id.clone()),
+            name: config.name.clone(),
+            user_at_host,
+            handle,
+            terminal,
+            active_port: 0,
+            ports: Vec::new(),
+            inactive_port_states: Default::default(),
+            port_unread: Default::default(),
+            scrollback_lines: profile.scrollback_lines,
+            metrics,
+            session_sftp: sftp,
+            files: Default::default(),
+        },
+        TerminalViewState {
+            profile_id: profile.id.clone(),
+            live_font_size: profile.font_size,
+            inactive_port_states: Default::default(),
+            scroll_offset: 0,
+            selection: None,
+            selection_pointer: None,
+            touch_state: Default::default(),
+            want_terminal_focus: true,
+            terminal_had_focus: false,
+            layout_font_size: profile.font_size,
+            last_pty_rows: rows as u16,
+            last_pty_cols: cols as u16,
+            size_label_dims: (cols, rows),
+            size_label_hide_at: None::<Instant>,
+            size_label_active: false,
+            grid_rows: rows,
+            grid_cols: cols,
+            mouse_motion_last: None,
+            font_generation: 0,
+        },
+    )
+}
+
+fn reconnect_terminal(
+    term: &mut ActiveSession,
+    conn_id: &str,
+    connections: &[SavedConnection],
+    users: &[AuthUser],
+) -> bool {
+    let Some(config) = connections.iter().find(|c| c.id == conn_id) else {
+        return false;
+    };
+    let user = config
+        .auth_user_id
+        .as_ref()
+        .and_then(|uid| users.iter().find(|u| u.id == *uid));
+    let profile = term.view.profile_id.clone();
+    let _ = profile;
+    let result = match config.conn_type {
+        ConnectionType::Ssh => {
+            let params = match connect_params::ssh_params(config) {
+                Ok(p) => p,
+                Err(_) => return false,
+            };
+            match ssh::connect_ssh_session(&params, connect_params::ssh_auth(config, user), 24, 80)
+            {
+                Ok(out) => Some((
+                    out.handle,
+                    Some(out.metrics),
+                    Some(std::sync::Arc::new(SftpClient::from_endpoint(
+                        out.sftp_endpoint,
+                    ))),
+                )),
+                Err(_) => None,
+            }
+        }
+        ConnectionType::Local => {
+            #[cfg(not(target_os = "android"))]
+            {
+                match local::connect_local(&connect_params::local_params(config), 24, 80) {
+                    Ok(handle) => Some((handle, None, None)),
+                    Err(_) => None,
+                }
+            }
+            #[cfg(target_os = "android")]
+            {
+                None
+            }
+        }
+        ConnectionType::Serial => connect_params::serial_params(config)
+            .and_then(|p| serial::connect_serial(&p))
+            .ok()
+            .map(|h| (h, None, None)),
+        ConnectionType::Ble => connect_params::ble_params(config)
+            .and_then(|p| ble::connect_ble(&p))
+            .ok()
+            .map(|h| (h, None, None)),
+    };
+    if let Some((handle, metrics, sftp)) = result {
+        term.core.handle = handle;
+        if let Some(m) = metrics {
+            term.core.metrics = m;
+        }
+        if sftp.is_some() {
+            term.core.session_sftp = sftp;
+            term.core.files.invalidate_pending();
+        }
+        term.core.disconnect_message = None;
+        term.view.want_terminal_focus = true;
+        true
+    } else {
+        false
+    }
+}
+
+// ───────────────────────────── terminal frame ─────────────────────────────
+
+fn build_frame(term: &ActiveSession, profile: &TerminalProfile, revision: u64) -> TerminalFrame {
+    let rows = term.view.grid_rows.max(1);
+    let cols = term.view.grid_cols.max(1);
+    let screen = &term.core.terminal.screen;
+    let offset = term.view.scroll_offset.min(screen.max_scroll_offset(rows));
+    let in_alt = screen.in_alternate_screen();
+    let start = if in_alt {
+        0
+    } else {
+        screen.viewport_virtual_start(rows, offset)
+    };
+    let max_scroll = screen.max_scroll_offset(rows);
+
+    let mut cells = Vec::with_capacity(rows * cols);
+    for row in 0..rows {
+        let line = if in_alt {
+            screen.line_at_virtual(row)
+        } else {
+            screen.line_at_virtual(start + row)
+        };
+        for col in 0..cols {
+            let cell = line.and_then(|l| l.get(col)).copied().unwrap_or_default();
+            let (fg, bg) = resolve_colors(&profile.theme, &cell, profile.bold_is_bright);
+            let mut flags = 0u32;
+            if cell.bold {
+                flags |= 1 << 0;
+            }
+            if cell.italic {
+                flags |= 1 << 1;
+            }
+            if cell.underline {
+                flags |= 1 << 2;
+            }
+            if cell.blink {
+                flags |= 1 << 3;
+            }
+            if cell.reverse {
+                flags |= 1 << 4;
+            }
+            if cell.dim {
+                flags |= 1 << 5;
+            }
+            if cell.strikethrough {
+                flags |= 1 << 6;
+            }
+            if cell.wide_continuation {
+                flags |= 1 << 7;
+            }
+            cells.push(TerminalCellData {
+                code: cell.ch as u32,
+                fg,
+                bg,
+                flags,
+            });
+        }
+    }
+
+    let cursor_row = screen.cursor_viewport_row(rows, offset);
+    TerminalFrame {
+        session_id: term.core.id.clone(),
+        revision,
+        rows: rows as u32,
+        cols: cols as u32,
+        cursor_row: cursor_row.map(|r| r as i32).unwrap_or(-1),
+        cursor_col: if screen.cursor_x < cols {
+            screen.cursor_x as i32
+        } else {
+            -1
+        },
+        cursor_visible: cursor_row.is_some() && screen.cursor_visible,
+        scroll_offset: offset as u32,
+        max_scroll_offset: max_scroll as u32,
+        viewport_start: start as u32,
+        alternate_screen: in_alt,
+        bracketed_paste: screen.bracketed_paste_enabled(),
+        mouse_reporting: screen.mouse_tracking_active(),
+        app_cursor_keys: screen.application_cursor_keys(),
+        title: screen.title.clone(),
+        cwd: screen.cwd.clone(),
+        bell_seq: screen.bell_seq,
+        cells,
+    }
+}
+
+fn resolve_colors(theme: &TerminalTheme, cell: &Cell, bold_is_bright: bool) -> (u32, u32) {
+    let mut fg = resolve_color(theme, cell.fg, true);
+    let mut bg = resolve_color(theme, cell.bg, false);
+    if cell.bold
+        && bold_is_bright
+        && let Color::Indexed(i) = cell.fg
+        && i < 8
+    {
+        fg = rgba_to_argb(theme.ansi_color(i + 8));
+    }
+    if cell.dim {
+        fg = dim(fg);
+    }
+    if cell.reverse {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    (fg, bg)
+}
+
+fn resolve_color(theme: &TerminalTheme, color: Color, is_fg: bool) -> u32 {
+    match color {
+        Color::Default => {
+            if is_fg {
+                rgba_to_argb(theme.fg)
+            } else {
+                rgba_to_argb(theme.bg)
+            }
+        }
+        Color::Indexed(i) => rgba_to_argb(theme.indexed_color(i)),
+        Color::Rgb(r, g, b) => 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
+    }
+}
+
+fn dim(argb: u32) -> u32 {
+    let a = argb & 0xFF00_0000;
+    let r = ((argb >> 16) & 0xFF) * 2 / 3;
+    let g = ((argb >> 8) & 0xFF) * 2 / 3;
+    let b = (argb & 0xFF) * 2 / 3;
+    a | (r << 16) | (g << 8) | b
+}
+
+fn rgba_to_argb(c: Rgba) -> u32 {
+    ((c.a as u32) << 24) | ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32
+}
+
+fn argb_to_rgba(v: u32) -> Rgba {
+    Rgba {
+        a: ((v >> 24) & 0xFF) as u8,
+        r: ((v >> 16) & 0xFF) as u8,
+        g: ((v >> 8) & 0xFF) as u8,
+        b: (v & 0xFF) as u8,
+    }
+}
+
+fn encode_mouse(screen: &Screen, button: u32, col: usize, row: usize, release: bool) -> Vec<u8> {
+    if screen.mouse_sgr_encoding() {
+        let suffix = if release { 'm' } else { 'M' };
+        format!("\x1b[<{};{};{}{}", button, col + 1, row + 1, suffix).into_bytes()
+    } else {
+        let mut b = button;
+        if release {
+            b = b.saturating_add(3);
+        }
+        let cb = (b + 32).min(255) as u8;
+        let cx = (col + 33).min(255) as u8;
+        let cy = (row + 33).min(255) as u8;
+        vec![0x1b, b'M', cb, cx, cy]
+    }
+}
+
+// ───────────────────────────── files ─────────────────────────────
+
+fn refresh_file_panes(fm: &mut FileManagerSession) {
+    if let Some(remote) = fm.remote.as_mut()
+        && remote.loading
+    {
+        if let Some(err) = remote.client.connection_error() {
+            remote.loading = false;
+            remote.error = Some(err);
+        } else if remote.client.is_connected() {
+            remote.loading = false;
+            match remote.client.list_dir(&remote.cwd) {
+                Ok(entries) => {
+                    remote.apply_listing(entries);
+                    remote.error = None;
+                }
+                Err(e) => remote.error = Some(e),
+            }
+        }
+    }
+    if let Some(left) = fm.left_local.as_mut() {
+        refresh_local_pane(left);
+    }
+    refresh_local_pane(&mut fm.right);
+}
+
+fn refresh_local_pane(pane: &mut FilePaneState) {
+    if !pane.loading {
+        return;
+    }
+    pane.loading = false;
+    match local_fs::list_dir(&pane.cwd) {
+        Ok(entries) => {
+            pane.apply_listing(entries);
+            pane.error = None;
+        }
+        Err(e) => pane.error = Some(e),
+    }
+}
+
+fn pane_kind(pane: &str) -> Option<FileActivePane> {
+    match pane {
+        "remote" => Some(FileActivePane::Remote),
+        "left" => Some(FileActivePane::LeftLocal),
+        "right" => Some(FileActivePane::Right),
+        _ => None,
+    }
+}
+
+fn pane_name(pane: FileActivePane) -> &'static str {
+    match pane {
+        FileActivePane::Remote => "remote",
+        FileActivePane::LeftLocal => "left",
+        FileActivePane::Right => "right",
+    }
+}
+
+fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
+    let mut panes = Vec::new();
+    if let Some(remote) = fm.remote.as_ref() {
+        panes.push(file_pane_data(
+            "remote",
+            &remote.cwd,
+            &remote.entries,
+            remote.error.as_deref(),
+            remote.loading,
+            &remote.sort_key,
+            remote.sort_asc,
+            &remote.filter,
+            remote.show_hidden,
+        ));
+    }
+    if let Some(left) = fm.left_local.as_ref() {
+        panes.push(local_pane_data("left", left));
+    }
+    panes.push(local_pane_data("right", &fm.right));
+
+    let transfer_snap = fm.transfer.read_ui();
+    FileManagerFrame {
+        session_id: fm.id.clone(),
+        title: fm.title.clone(),
+        mode: match fm.mode {
+            FileManagerMode::SshSftp => "ssh_sftp",
+            FileManagerMode::LocalDual => "local_dual",
+        }
+        .into(),
+        panes,
+        active_pane: pane_name(fm.active_pane).into(),
+        clipboard_count: fm
+            .clipboard
+            .as_ref()
+            .map(|c| c.paths.len() as u32)
+            .unwrap_or(0),
+        clipboard_cut: fm
+            .clipboard
+            .as_ref()
+            .map(|c| c.mode == FileClipboardMode::Cut)
+            .unwrap_or(false),
+        clipboard_from_remote: fm
+            .clipboard
+            .as_ref()
+            .map(|c| c.from_remote)
+            .unwrap_or(false),
+        status: fm.status.clone(),
+        transfer: TransferData {
+            active: transfer_snap.active,
+            progress: transfer_snap.progress as f64,
+            label: transfer_snap.label,
+            status_message: transfer_snap.status_message,
+            failed: transfer_snap.failed,
+            cancelled: transfer_snap.cancelled,
+            queued: fm.transfer.queue.len() as u32,
+        },
+    }
+}
+
+fn local_pane_data(name: &str, pane: &FilePaneState) -> FilePaneData {
+    file_pane_data(
+        name,
+        &pane.cwd.display().to_string(),
+        &pane.entries,
+        pane.error.as_deref(),
+        pane.loading,
+        &pane.sort_key,
+        pane.sort_asc,
+        &pane.filter,
+        pane.show_hidden,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_pane_data(
+    name: &str,
+    cwd: &str,
+    entries: &[rsterm_fs::FileEntry],
+    error: Option<&str>,
+    loading: bool,
+    sort_key: &rsterm_session_core::FileSortKey,
+    sort_asc: bool,
+    filter: &str,
+    show_hidden: bool,
+) -> FilePaneData {
+    FilePaneData {
+        pane: name.into(),
+        cwd: cwd.to_string(),
+        entries: entries.iter().map(file_entry_data).collect(),
+        error: error.map(str::to_string),
+        loading,
+        sort_key: match sort_key {
+            rsterm_session_core::FileSortKey::Name => "name",
+            rsterm_session_core::FileSortKey::Size => "size",
+            rsterm_session_core::FileSortKey::Modified => "modified",
+        }
+        .into(),
+        sort_asc,
+        filter: filter.to_string(),
+        show_hidden,
+        exists: true,
+    }
+}
+
+fn file_entry_data(e: &rsterm_fs::FileEntry) -> FileEntryData {
+    file_entry_data_named(&e.name, e)
+}
+
+fn file_entry_data_named(name: &str, e: &rsterm_fs::FileEntry) -> FileEntryData {
+    FileEntryData {
+        name: name.to_string(),
+        is_dir: e.is_dir,
+        size: e.size,
+        modified: e.modified.and_then(|t| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as i64)
+        }),
+    }
+}
+
+fn split_path_input(input: &str, cwd: &str, remote: bool) -> (String, String) {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return (cwd.to_string(), String::new());
+    }
+    let ends_sep = raw.ends_with('/') || raw.ends_with('\\');
+    if remote {
+        let full = if raw.starts_with('/') {
+            raw.to_string()
+        } else {
+            join_remote(cwd, raw)
+        };
+        let trimmed = full.trim_end_matches('/');
+        if ends_sep {
+            let parent = if trimmed.is_empty() { "/" } else { trimmed };
+            return (parent.to_string(), String::new());
+        }
+        match trimmed.rsplit_once('/') {
+            Some((parent, name)) => {
+                let parent = if parent.is_empty() { "/" } else { parent };
+                (parent.to_string(), name.to_string())
+            }
+            None => ("/".to_string(), trimmed.to_string()),
+        }
+    } else {
+        let expanded = expand_local_home(raw);
+        let path = Path::new(&expanded);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            Path::new(cwd).join(path)
+        };
+        if ends_sep {
+            return (absolute.display().to_string(), String::new());
+        }
+        match (absolute.parent(), absolute.file_name()) {
+            (Some(parent), Some(name)) => (
+                parent.display().to_string(),
+                name.to_string_lossy().into_owned(),
+            ),
+            _ => (cwd.to_string(), String::new()),
+        }
+    }
+}
+
+fn expand_local_home(raw: &str) -> String {
+    if raw == "~" {
+        return rsterm_fs::home_dir().display().to_string();
+    }
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return rsterm_fs::home_dir().join(rest).display().to_string();
+    }
+    raw.to_string()
+}
+
+fn walk_local_search(
+    root: &Path,
+    dir: &Path,
+    filter: &rsterm_session_core::ListingFilter,
+    out: &mut Vec<FileEntryData>,
+    depth: usize,
+) {
+    if depth > 8 || out.len() >= 2000 {
+        return;
+    }
+    let Ok(entries) = local_fs::list_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        if !filter.show_hidden && entry.name.starts_with('.') {
+            continue;
+        }
+        let path = local_fs::join_path(dir, &entry.name);
+        if rsterm_session_core::name_matches(&entry.name, filter) {
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            out.push(file_entry_data_named(&relative, &entry));
+            if out.len() >= 2000 {
+                return;
+            }
+        }
+        if entry.is_dir {
+            walk_local_search(root, &path, filter, out, depth + 1);
+        }
+    }
+}
+
+fn walk_remote_search(
+    client: &SftpClient,
+    dir: &str,
+    filter: &rsterm_session_core::ListingFilter,
+    out: &mut Vec<FileEntryData>,
+    depth: usize,
+) {
+    if depth > 6 || out.len() >= 1000 {
+        return;
+    }
+    let Ok(entries) = client.list_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        if !filter.show_hidden && entry.name.starts_with('.') {
+            continue;
+        }
+        let path = join_remote(dir, &entry.name);
+        if rsterm_session_core::name_matches(&entry.name, filter) {
+            out.push(file_entry_data_named(&path, &entry));
+            if out.len() >= 1000 {
+                return;
+            }
+        }
+        if entry.is_dir {
+            walk_remote_search(client, &path, filter, out, depth + 1);
+        }
+    }
+}
+
+// ───────────────────────────── DTO mapping ─────────────────────────────
+
+fn ok_result() -> OpResult {
+    OpResult {
+        ok: true,
+        message: None,
+        id: None,
+    }
+}
+
+fn err_result(message: impl Into<String>) -> OpResult {
+    OpResult {
+        ok: false,
+        message: Some(message.into()),
+        id: None,
+    }
+}
+
+fn resolve_profile_or_default(profiles: &[TerminalProfile], id: Option<&str>) -> TerminalProfile {
+    if profiles.is_empty() {
+        return TerminalProfile::default();
+    }
+    resolve_profile(profiles, id).clone()
+}
+
+fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
+    PrefsData {
+        language: match p.general.language {
+            Language::System => "system",
+            Language::ZhCN => "zh_cn",
+            Language::En => "en",
+        }
+        .into(),
+        ui_theme: match p.appearance.ui_theme {
+            UiTheme::System => "system",
+            UiTheme::Light => "light",
+            UiTheme::Dark => "dark",
+        }
+        .into(),
+        input_mode: match p.general.input_mode {
+            InputInteractionMode::Pointer => "pointer",
+            InputInteractionMode::Touch => "touch",
+        }
+        .into(),
+        file_view_mode: match p.file_manager.view_mode {
+            PrefsFileViewMode::List => "list",
+            PrefsFileViewMode::Details => "details",
+            PrefsFileViewMode::IconsSmall => "icons_small",
+            PrefsFileViewMode::IconsLarge => "icons_large",
+        }
+        .into(),
+        file_pane_layout: match p.file_manager.pane_layout {
+            PrefsFilePaneLayout::Single => "single",
+            PrefsFilePaneLayout::Dual => "dual",
+        }
+        .into(),
+        file_show_hidden: p.file_manager.show_hidden,
+        pane_accent_colors: p
+            .appearance
+            .pane_accent_colors
+            .iter()
+            .map(|c| 0xFF00_0000 | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32)
+            .collect(),
+        function_pane_width: p.chrome.function_pane_width.map(|v| v as f64),
+        config_dir: rsterm_data::config_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
+    p.general.language = match d.language.as_str() {
+        "zh_cn" => Language::ZhCN,
+        "en" => Language::En,
+        _ => Language::System,
+    };
+    p.appearance.ui_theme = match d.ui_theme.as_str() {
+        "light" => UiTheme::Light,
+        "dark" => UiTheme::Dark,
+        _ => UiTheme::System,
+    };
+    p.general.input_mode = if d.input_mode == "touch" {
+        InputInteractionMode::Touch
+    } else {
+        InputInteractionMode::Pointer
+    };
+    p.file_manager = FileManagerPrefs {
+        view_mode: match d.file_view_mode.as_str() {
+            "details" => PrefsFileViewMode::Details,
+            "icons_small" => PrefsFileViewMode::IconsSmall,
+            "icons_large" => PrefsFileViewMode::IconsLarge,
+            _ => PrefsFileViewMode::List,
+        },
+        pane_layout: if d.file_pane_layout == "single" {
+            PrefsFilePaneLayout::Single
+        } else {
+            PrefsFilePaneLayout::Dual
+        },
+        show_hidden: d.file_show_hidden,
+    };
+    p.appearance.pane_accent_colors = d
+        .pane_accent_colors
+        .iter()
+        .map(|v| {
+            [
+                ((v >> 16) & 0xFF) as u8,
+                ((v >> 8) & 0xFF) as u8,
+                (v & 0xFF) as u8,
+            ]
+        })
+        .collect();
+    p.chrome.function_pane_width = d.function_pane_width.map(|v| v as f32);
+}
+
+fn connection_to_data(c: &SavedConnection) -> ConnectionData {
+    let mut env_vars: Vec<EnvVarData> = c
+        .env_vars
+        .iter()
+        .map(|(k, v)| EnvVarData {
+            key: k.clone(),
+            value: v.clone(),
+        })
+        .collect();
+    env_vars.sort_by(|a, b| a.key.cmp(&b.key));
+    ConnectionData {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        conn_type: c.conn_type.as_str().to_string(),
+        favorite: c.favorite,
+        last_connected: c.last_connected.clone(),
+        shell: c.shell.clone(),
+        working_dir: c.working_dir.clone(),
+        ssh_host: c.ssh_host.clone(),
+        ssh_port: c.ssh_port.map(|p| p as u32),
+        ssh_user: c.ssh_user.clone(),
+        ssh_password: c.ssh_password.clone(),
+        auth_user_id: c.auth_user_id.clone(),
+        profile_id: c.profile_id.clone(),
+        env_vars,
+        serial_port: c.serial_port.clone(),
+        serial_baud: c.serial_baud,
+        ble_device: c.ble_device.clone(),
+    }
+}
+
+fn connection_from_data(d: &ConnectionData) -> SavedConnection {
+    let conn_type = match d.conn_type.as_str() {
+        "ssh" => ConnectionType::Ssh,
+        "serial" => ConnectionType::Serial,
+        "ble" => ConnectionType::Ble,
+        _ => ConnectionType::Local,
+    };
+    SavedConnection {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        conn_type,
+        favorite: d.favorite,
+        last_connected: d.last_connected.clone(),
+        shell: d.shell.clone(),
+        working_dir: d.working_dir.clone(),
+        ssh_host: d.ssh_host.clone(),
+        ssh_port: d.ssh_port.map(|p| p.min(u16::MAX as u32) as u16),
+        ssh_user: d.ssh_user.clone(),
+        ssh_password: d.ssh_password.clone(),
+        auth_user_id: d.auth_user_id.clone(),
+        profile_id: d.profile_id.clone(),
+        env_vars: d
+            .env_vars
+            .iter()
+            .filter(|e| !e.key.trim().is_empty())
+            .map(|e| (e.key.clone(), e.value.clone()))
+            .collect::<HashMap<_, _>>(),
+        serial_port: d.serial_port.clone(),
+        serial_baud: d.serial_baud,
+        ble_device: d.ble_device.clone(),
+    }
+}
+
+fn theme_to_data(t: &TerminalTheme) -> ThemeColors {
+    ThemeColors {
+        bg: rgba_to_argb(t.bg),
+        fg: rgba_to_argb(t.fg),
+        cursor: rgba_to_argb(t.cursor),
+        selection: rgba_to_argb(t.selection),
+        scrollbar_thumb: rgba_to_argb(t.scrollbar_thumb),
+        scrollbar_thumb_hover: rgba_to_argb(t.scrollbar_thumb_hover),
+        black: rgba_to_argb(t.black),
+        red: rgba_to_argb(t.red),
+        green: rgba_to_argb(t.green),
+        yellow: rgba_to_argb(t.yellow),
+        blue: rgba_to_argb(t.blue),
+        magenta: rgba_to_argb(t.magenta),
+        cyan: rgba_to_argb(t.cyan),
+        white: rgba_to_argb(t.white),
+        bright_black: rgba_to_argb(t.bright_black),
+        bright_red: rgba_to_argb(t.bright_red),
+        bright_green: rgba_to_argb(t.bright_green),
+        bright_yellow: rgba_to_argb(t.bright_yellow),
+        bright_blue: rgba_to_argb(t.bright_blue),
+        bright_magenta: rgba_to_argb(t.bright_magenta),
+        bright_cyan: rgba_to_argb(t.bright_cyan),
+        bright_white: rgba_to_argb(t.bright_white),
+    }
+}
+
+fn theme_from_data(t: &ThemeColors) -> TerminalTheme {
+    TerminalTheme {
+        bg: argb_to_rgba(t.bg),
+        fg: argb_to_rgba(t.fg),
+        cursor: argb_to_rgba(t.cursor),
+        selection: argb_to_rgba(t.selection),
+        scrollbar_thumb: argb_to_rgba(t.scrollbar_thumb),
+        scrollbar_thumb_hover: argb_to_rgba(t.scrollbar_thumb_hover),
+        black: argb_to_rgba(t.black),
+        red: argb_to_rgba(t.red),
+        green: argb_to_rgba(t.green),
+        yellow: argb_to_rgba(t.yellow),
+        blue: argb_to_rgba(t.blue),
+        magenta: argb_to_rgba(t.magenta),
+        cyan: argb_to_rgba(t.cyan),
+        white: argb_to_rgba(t.white),
+        bright_black: argb_to_rgba(t.bright_black),
+        bright_red: argb_to_rgba(t.bright_red),
+        bright_green: argb_to_rgba(t.bright_green),
+        bright_yellow: argb_to_rgba(t.bright_yellow),
+        bright_blue: argb_to_rgba(t.bright_blue),
+        bright_magenta: argb_to_rgba(t.bright_magenta),
+        bright_cyan: argb_to_rgba(t.bright_cyan),
+        bright_white: argb_to_rgba(t.bright_white),
+    }
+}
+
+fn profile_to_data(p: &TerminalProfile) -> ProfileData {
+    ProfileData {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        description: p.description.clone(),
+        terminal_font: p.terminal_font.clone(),
+        font_size: p.font_size as f64,
+        line_spacing: p.line_spacing as f64,
+        cell_width_scale: p.cell_width_scale as f64,
+        theme: theme_to_data(&p.theme),
+        cursor_style: cursor_style_str(p.cursor_style).into(),
+        bold_is_bright: p.bold_is_bright,
+        scrollback_lines: p.scrollback_lines as u32,
+        terminal_type: terminal_type_str(p.terminal_type).into(),
+        bell: bell_str(p.bell).into(),
+        enable_bracketed_paste: p.enable_bracketed_paste,
+        enable_sgr_mouse: p.enable_sgr_mouse,
+        auto_wrap: p.auto_wrap,
+        word_separators: p.word_separators.clone(),
+        keyboard_mode: match p.keyboard_mode {
+            KeyboardMode::Full => "full",
+            KeyboardMode::Special => "special",
+        }
+        .into(),
+        is_default: p.is_default,
+    }
+}
+
+fn profile_from_data(d: &ProfileData) -> TerminalProfile {
+    TerminalProfile {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        description: d.description.clone(),
+        terminal_font: d.terminal_font.clone(),
+        font_size: d.font_size as f32,
+        line_spacing: d.line_spacing as f32,
+        cell_width_scale: d.cell_width_scale as f32,
+        theme: theme_from_data(&d.theme),
+        cursor_style: cursor_style_from_str(&d.cursor_style),
+        bold_is_bright: d.bold_is_bright,
+        scrollback_lines: d.scrollback_lines as usize,
+        terminal_type: terminal_type_from_str(&d.terminal_type),
+        bell: bell_from_str(&d.bell),
+        enable_bracketed_paste: d.enable_bracketed_paste,
+        enable_sgr_mouse: d.enable_sgr_mouse,
+        auto_wrap: d.auto_wrap,
+        word_separators: d.word_separators.clone(),
+        keyboard_mode: if d.keyboard_mode == "special" {
+            KeyboardMode::Special
+        } else {
+            KeyboardMode::Full
+        },
+        is_default: d.is_default,
+    }
+}
+
+fn user_to_data(u: &AuthUser) -> UserData {
+    UserData {
+        id: u.id.clone(),
+        name: u.name.clone(),
+        username: u.username.clone(),
+        auth_method: u.auth_method.as_str().to_string(),
+        password: u.password.clone(),
+        private_key: u.private_key.clone(),
+        key_passphrase: u.key_passphrase.clone(),
+    }
+}
+
+fn user_from_data(d: &UserData) -> AuthUser {
+    let method = match d.auth_method.as_str() {
+        "private_key" => AuthMethod::PrivateKey,
+        _ => AuthMethod::Password,
+    };
+    AuthUser {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        username: d.username.clone(),
+        auth_method: method,
+        password: if method == AuthMethod::Password {
+            d.password.clone()
+        } else {
+            None
+        },
+        private_key: if method == AuthMethod::PrivateKey {
+            d.private_key.clone()
+        } else {
+            None
+        },
+        key_passphrase: if method == AuthMethod::PrivateKey {
+            d.key_passphrase.clone()
+        } else {
+            None
+        },
+    }
+}
+
+fn command_to_data(c: &FavoriteCommand) -> CommandData {
+    CommandData {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        command: c.command.clone(),
+        auto_execute: c.auto_execute,
+        sort_order: c.sort_order,
+    }
+}
+
+fn command_from_data(d: &CommandData) -> FavoriteCommand {
+    FavoriteCommand {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        command: d.command.clone(),
+        auto_execute: d.auto_execute,
+        sort_order: d.sort_order,
+    }
+}
+
+fn cursor_style_str(s: CursorStyle) -> &'static str {
+    match s {
+        CursorStyle::Bar => "bar",
+        CursorStyle::Block => "block",
+        CursorStyle::Underline => "underline",
+        CursorStyle::BarBlink => "bar_blink",
+        CursorStyle::BlockBlink => "block_blink",
+        CursorStyle::UnderlineBlink => "underline_blink",
+    }
+}
+
+fn cursor_style_from_str(s: &str) -> CursorStyle {
+    match s {
+        "block" => CursorStyle::Block,
+        "underline" => CursorStyle::Underline,
+        "bar_blink" => CursorStyle::BarBlink,
+        "block_blink" => CursorStyle::BlockBlink,
+        "underline_blink" => CursorStyle::UnderlineBlink,
+        _ => CursorStyle::Bar,
+    }
+}
+
+fn terminal_type_str(t: TerminalType) -> &'static str {
+    match t {
+        TerminalType::Xterm256 => "xterm256",
+        TerminalType::Xterm => "xterm",
+        TerminalType::Screen256 => "screen256",
+        TerminalType::Screen => "screen",
+        TerminalType::Tmux256 => "tmux256",
+        TerminalType::Tmux => "tmux",
+    }
+}
+
+fn terminal_type_from_str(s: &str) -> TerminalType {
+    match s {
+        "xterm" => TerminalType::Xterm,
+        "screen256" => TerminalType::Screen256,
+        "screen" => TerminalType::Screen,
+        "tmux256" => TerminalType::Tmux256,
+        "tmux" => TerminalType::Tmux,
+        _ => TerminalType::Xterm256,
+    }
+}
+
+fn bell_str(b: BellStyle) -> &'static str {
+    match b {
+        BellStyle::Off => "off",
+        BellStyle::Visual => "visual",
+        BellStyle::Audible => "audible",
+        BellStyle::Both => "both",
+    }
+}
+
+fn bell_from_str(s: &str) -> BellStyle {
+    match s {
+        "off" => BellStyle::Off,
+        "audible" => BellStyle::Audible,
+        "both" => BellStyle::Both,
+        _ => BellStyle::Visual,
+    }
+}
+
+fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
+    let first_disk = s.disk.first();
+    RemoteStatusData {
+        hostname: s.hostname.clone(),
+        cwd: s.cwd.clone(),
+        cpu_load1: s.cpu.as_ref().map(|c| c.load1).unwrap_or(0.0),
+        cpu_load5: s.cpu.as_ref().map(|c| c.load5).unwrap_or(0.0),
+        cpu_load15: s.cpu.as_ref().map(|c| c.load15).unwrap_or(0.0),
+        cpu_usage_percent: s.cpu.as_ref().and_then(|c| c.usage_percent),
+        mem_total: s.mem.as_ref().map(|m| m.total).unwrap_or(0),
+        mem_used: s.mem.as_ref().map(|m| m.used).unwrap_or(0),
+        mem_avail: s.mem.as_ref().map(|m| m.avail).unwrap_or(0),
+        disk_mount: first_disk.map(|d| d.mount.clone()),
+        disk_total: first_disk.map(|d| d.total).unwrap_or(0),
+        disk_avail: first_disk.map(|d| d.avail).unwrap_or(0),
+        uptime_secs: s.uptime_secs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{expand_local_home, split_path_input};
+
+    #[test]
+    fn split_remote_path_at_last_slash() {
+        let (parent, prefix) = split_path_input("/var/lo", "/home/user", true);
+        assert_eq!(parent, "/var");
+        assert_eq!(prefix, "lo");
+    }
+
+    #[test]
+    fn split_remote_relative_path_uses_cwd() {
+        let (parent, prefix) = split_path_input("sub/file", "/home/user", true);
+        assert_eq!(parent, "/home/user/sub");
+        assert_eq!(prefix, "file");
+    }
+
+    #[test]
+    fn split_local_relative_path_uses_cwd() {
+        let (parent, prefix) = split_path_input("sub/file", "/tmp", false);
+        assert_eq!(parent, "/tmp/sub");
+        assert_eq!(prefix, "file");
+    }
+
+    #[test]
+    fn expand_home_prefix() {
+        let expanded = expand_local_home("~/docs");
+        assert!(expanded.ends_with("/docs"));
+        assert!(!expanded.starts_with('~'));
+    }
+}
