@@ -1,0 +1,182 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/app.dart';
+import '../../rust/api/types.dart';
+import '../../shared/widgets.dart';
+
+class SidebarFilesView extends StatefulWidget {
+  const SidebarFilesView({super.key});
+
+  @override
+  State<SidebarFilesView> createState() => _SidebarFilesViewState();
+}
+
+class _SidebarFilesViewState extends State<SidebarFilesView> {
+  Timer? _timer;
+  String? _sessionId;
+  SessionFilesData? _data;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _poll());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _poll() {
+    if (!mounted) return;
+    final controller = AppScope.of(context);
+    final id = controller.activeSessionId;
+    if (id == null) {
+      if (_data != null) setState(() => _data = null);
+      return;
+    }
+    if (_sessionId != id) {
+      _sessionId = id;
+      _data = null;
+    }
+    try {
+      final data = controller.bridge.terminalFiles(id);
+      if (mounted && data != null) setState(() => _data = data);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final session = controller.sessionById(controller.activeSessionId);
+    if (session == null || session.kind != 'terminal') {
+      return EmptyState(
+        icon: Icons.folder_outlined,
+        title: l10n.t('sidebar_files_no_terminal'),
+        hint: l10n.t('sidebar_files_no_terminal_hint'),
+      );
+    }
+    if (session.connType == 'serial' || session.connType == 'ble') {
+      return EmptyState(
+        icon: Icons.folder_off_outlined,
+        title: l10n.t('sidebar_files_unsupported'),
+        hint: l10n.t('sidebar_files_unsupported_hint'),
+      );
+    }
+    final data = _data;
+    if (data == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (data.waitingCwd) {
+      return EmptyState(
+        icon: Icons.folder_outlined,
+        title: l10n.t('sidebar_files_waiting_cwd'),
+        hint: l10n.t('sidebar_files_waiting_cwd_hint'),
+      );
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: l10n.t('parent_folder'),
+                onPressed: () async {
+                  final id = controller.activeSessionId;
+                  if (id != null) {
+                    await controller.bridge.terminalFilesUp(id);
+                    _poll();
+                  }
+                },
+                icon: const Icon(Icons.arrow_upward, size: 18),
+              ),
+              Expanded(
+                child: Text(
+                  data.cwd ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'RsTerminalMono',
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.t('home_file_manager'),
+                onPressed: () => controller.openFileManager(
+                  session.savedConnectionId ??
+                      (session.connType == 'local' ? null : null),
+                ),
+                icon: const Icon(Icons.open_in_new, size: 17),
+              ),
+              IconButton(
+                tooltip: l10n.t('refresh'),
+                onPressed: _poll,
+                icon: const Icon(Icons.refresh, size: 17),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: data.loading && data.entries.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : data.entries.isEmpty
+              ? EmptyState(
+                  icon: Icons.folder_open,
+                  title: data.error ?? l10n.t('empty_folder'),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(6),
+                  itemCount: data.entries.length,
+                  itemBuilder: (context, index) {
+                    final e = data.entries[index];
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        e.isDir
+                            ? Icons.folder_outlined
+                            : Icons.insert_drive_file_outlined,
+                        size: 18,
+                        color: e.isDir
+                            ? const Color(0xFFD99A2B)
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        e.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      subtitle: e.isDir
+                          ? null
+                          : Text(
+                              formatBytes(e.size),
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                      onTap: e.isDir
+                          ? () async {
+                              final id = controller.activeSessionId;
+                              if (id != null) {
+                                await controller.bridge.terminalFilesEnter(
+                                  id,
+                                  e.name,
+                                );
+                                _poll();
+                              }
+                            }
+                          : null,
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}

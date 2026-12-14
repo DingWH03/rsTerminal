@@ -1,97 +1,31 @@
-[package]
-name = "rsTerminal"
+[workspace]
+resolver = "2"
+members = [
+    "crates/rsterm-terminal",
+    "crates/rsterm-platform",
+    "crates/rsterm-remote",
+    "crates/rsterm-connection",
+    "crates/rsterm-fs",
+    "crates/rsterm-config",
+    "crates/rsterm-data",
+    "crates/rsterm-session-core",
+    "flutter/rust",
+]
+
+[workspace.package]
 version = "0.7.2"
 edition = "2024"
-description = "Multi terminal emulator with SSH, serial, BLE, and dual-pane file manager"
 license = "MIT"
-readme = "README.md"
 
-[lib]
-name = "rsTerminal"
-path = "src/lib.rs"
-crate-type = ["rlib", "cdylib"]
-
-[[bin]]
-name = "rsTerminal"
-path = "src/main.rs"
+[workspace.dependencies]
+unicode-width = "0.2"
+rsterm-terminal = { path = "crates/rsterm-terminal" }
+rsterm-platform = { path = "crates/rsterm-platform" }
+rsterm-remote = { path = "crates/rsterm-remote" }
+rsterm-connection = { path = "crates/rsterm-connection" }
+rsterm-fs = { path = "crates/rsterm-fs" }
+rsterm-config = { path = "crates/rsterm-config" }
+rsterm-data = { path = "crates/rsterm-data" }
 
 [profile.release]
 strip = "symbols"
-
-[package.metadata.deb]
-maintainer = "rsTerminal DingVero <dingvero@outlook.com>"
-copyright = "2026, rsTerminal DingVero"
-license-file = ["LICENSE", "4"]
-extended-description = """\
-rsTerminal is a desktop terminal emulator with SSH, local PTY, serial, BLE,\
-and an integrated dual-pane file manager.\
-"""
-section = "utils"
-priority = "optional"
-depends = "libc6 (>= 2.31), libgcc-s1, libxcb1, libxkbcommon0, libvulkan1, libegl1, libgles2, libwayland-client0, libasound2, libfontconfig1, libfreetype6, libdbus-1-3, libx11-6, libxi6, libxrandr2, libudev1 | libudev0"
-assets = [
-    ["target/release/rsTerminal", "usr/bin/rsTerminal", "755"],
-    ["packaging/rsTerminal.desktop", "usr/share/applications/rsTerminal.desktop", "644"],
-]
-
-[dependencies]
-egui = { version = "0.34", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-directories = "6"
-log = "0.4"
-env_logger = "0.11"
-russh = "0.60"
-russh-sftp = "2.1"
-serialport = "4"
-tokio = { version = "1", features = ["full"] }
-btleplug = "0.12"
-futures = "0.3"
-uuid = { version = "1", features = ["v4"] }
-unicode-width = "0.2"
-rust-i18n = "3"
-once_cell = "1"
-sys-locale = "0.3"
-rusqlite = { version = "0.32", features = ["bundled"] }
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-fontdb = "0.23"
-rfd = "0.15"
-
-# Linux/macOS: wgpu (Vulkan / Metal). Windows: glow until windows crate versions unify in upstream.
-[target.'cfg(all(not(target_os = "android"), not(windows)))'.dependencies]
-eframe = { version = "0.34", default-features = false, features = [
-    "default_fonts",
-    "wgpu",
-    "accesskit",
-    "wayland",
-    "x11",
-] }
-portable-pty = "0.9"
-arboard = "3"
-
-[target.'cfg(windows)'.dependencies]
-eframe = { version = "0.34", default-features = false, features = [
-    "default_fonts",
-    "glow",
-    "accesskit",
-] }
-portable-pty = "0.9"
-arboard = "3"
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-arboard = { version = "3", features = ["wayland-data-control"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.34", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
-android_logger = "0.15"
-android_clipboard = "0.1"
-winit = { version = "0.30", features = ["android-native-activity"] }
-jni = "0.22"
-# btleplug (used for BLE) depends on jni 0.19 – the renamed crate lets us
-# call btleplug::platform::init() without type conflicts.
-jni_0_19 = { version = "0.19", package = "jni" }
-

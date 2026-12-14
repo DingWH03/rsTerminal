@@ -1,0 +1,370 @@
+//! FRB-facing DTOs.
+//!
+//! All types here are plain data. They are mirrored to Dart by
+//! `flutter_rust_bridge_codegen`; the runtime never leaks egui / Flutter types.
+
+// ───────────────────────────── Bootstrap ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct AppCapabilities {
+    pub local_terminal: bool,
+    pub ssh: bool,
+    pub serial: bool,
+    pub ble: bool,
+    pub platform: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BootstrapData {
+    pub app_version: String,
+    pub config_dir: String,
+    pub home_dir: String,
+    pub default_shell: String,
+    pub capabilities: AppCapabilities,
+    pub prefs: PrefsData,
+    pub profiles: Vec<ProfileData>,
+    pub connections: Vec<ConnectionData>,
+    pub commands: Vec<CommandData>,
+    pub users: Vec<UserData>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PrefsData {
+    /// `system` | `zh_cn` | `en`
+    pub language: String,
+    /// `system` | `light` | `dark`
+    pub ui_theme: String,
+    /// `pointer` | `touch`
+    pub input_mode: String,
+    /// `list` | `details` | `icons_small` | `icons_large`
+    pub file_view_mode: String,
+    /// `single` | `dual`
+    pub file_pane_layout: String,
+    pub file_show_hidden: bool,
+    pub pane_accent_colors: Vec<u32>,
+    pub function_pane_width: Option<f64>,
+    pub config_dir: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConnectionData {
+    pub id: String,
+    pub name: String,
+    /// `local` | `ssh` | `serial` | `ble`
+    pub conn_type: String,
+    pub favorite: bool,
+    pub last_connected: Option<String>,
+    pub shell: Option<String>,
+    pub working_dir: Option<String>,
+    pub ssh_host: Option<String>,
+    pub ssh_port: Option<u32>,
+    pub ssh_user: Option<String>,
+    pub ssh_password: Option<String>,
+    pub auth_user_id: Option<String>,
+    pub profile_id: Option<String>,
+    pub env_vars: Vec<EnvVarData>,
+    pub serial_port: Option<String>,
+    pub serial_baud: Option<u32>,
+    pub ble_device: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EnvVarData {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ThemeColors {
+    pub bg: u32,
+    pub fg: u32,
+    pub cursor: u32,
+    pub selection: u32,
+    pub scrollbar_thumb: u32,
+    pub scrollbar_thumb_hover: u32,
+    pub black: u32,
+    pub red: u32,
+    pub green: u32,
+    pub yellow: u32,
+    pub blue: u32,
+    pub magenta: u32,
+    pub cyan: u32,
+    pub white: u32,
+    pub bright_black: u32,
+    pub bright_red: u32,
+    pub bright_green: u32,
+    pub bright_yellow: u32,
+    pub bright_blue: u32,
+    pub bright_magenta: u32,
+    pub bright_cyan: u32,
+    pub bright_white: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProfileData {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub terminal_font: String,
+    pub font_size: f64,
+    pub line_spacing: f64,
+    pub cell_width_scale: f64,
+    pub theme: ThemeColors,
+    /// `bar` | `block` | `underline` + optional `_blink`
+    pub cursor_style: String,
+    pub bold_is_bright: bool,
+    pub scrollback_lines: u32,
+    /// `xterm_256color` etc. (see rsterm-config)
+    pub terminal_type: String,
+    /// `off` | `visual` | `audible` | `both`
+    pub bell: String,
+    pub enable_bracketed_paste: bool,
+    pub enable_sgr_mouse: bool,
+    pub auto_wrap: bool,
+    pub word_separators: String,
+    /// `full` | `special`
+    pub keyboard_mode: String,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct UserData {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    /// `password` | `private_key`
+    pub auth_method: String,
+    pub password: Option<String>,
+    pub private_key: Option<String>,
+    pub key_passphrase: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommandData {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub auto_execute: bool,
+    pub sort_order: i64,
+}
+
+// ───────────────────────────── Sessions ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct PortInfo {
+    pub port: u32,
+    pub name: String,
+    pub kind: String,
+    pub read_only: bool,
+    pub write_only: bool,
+    pub unread: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionInfo {
+    pub id: String,
+    /// `terminal` | `files`
+    pub kind: String,
+    pub label: String,
+    /// `local` | `ssh` | `serial` | `ble` | `files`
+    pub conn_type: String,
+    pub saved_connection_id: Option<String>,
+    pub profile_id: Option<String>,
+    /// `connecting` | `connected` | `closed` | `lost` | `error`
+    pub state: String,
+    pub disconnect_message: Option<String>,
+    pub unread: u32,
+    pub ports: Vec<PortInfo>,
+    pub active_port: u32,
+    pub cwd: Option<String>,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommandCompletion {
+    pub session_id: String,
+    pub label: String,
+    pub conn_type: String,
+    pub exit_status: Option<i32>,
+    pub cwd: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RuntimeDelta {
+    pub sessions: Vec<SessionInfo>,
+    pub closed_ids: Vec<String>,
+    /// Terminal sessions whose frame changed since the previous tick.
+    pub changed_ids: Vec<String>,
+    pub has_transfers: bool,
+    /// Commands that finished since the previous tick (OSC 133 `D`).
+    pub command_completions: Vec<CommandCompletion>,
+}
+
+// ───────────────────────────── Terminal ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct TerminalCellData {
+    /// Unicode scalar value (space for blank cells).
+    pub code: u32,
+    /// 0xAARRGGBB resolved foreground.
+    pub fg: u32,
+    /// 0xAARRGGBB resolved background.
+    pub bg: u32,
+    /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
+    /// 5 dim, 6 strikethrough, 7 wide continuation.
+    pub flags: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TerminalFrame {
+    pub session_id: String,
+    pub revision: u64,
+    pub rows: u32,
+    pub cols: u32,
+    pub cursor_row: i32,
+    pub cursor_col: i32,
+    pub cursor_visible: bool,
+    pub scroll_offset: u32,
+    pub max_scroll_offset: u32,
+    /// Virtual line number of the first painted row (scrollback + screen).
+    pub viewport_start: u32,
+    pub alternate_screen: bool,
+    pub bracketed_paste: bool,
+    pub mouse_reporting: bool,
+    pub app_cursor_keys: bool,
+    pub title: String,
+    pub cwd: Option<String>,
+    /// Monotonic BEL counter; the Flutter shell plays a bell when it changes.
+    pub bell_seq: u64,
+    /// Row-major, `rows * cols` cells.
+    pub cells: Vec<TerminalCellData>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SelectionText {
+    pub text: String,
+}
+
+// ───────────────────────────── Files ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct FileEntryData {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Unix epoch seconds when available.
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FilePaneData {
+    /// `remote` | `left` | `right`
+    pub pane: String,
+    pub cwd: String,
+    pub entries: Vec<FileEntryData>,
+    pub error: Option<String>,
+    pub loading: bool,
+    /// `name` | `size` | `modified`
+    pub sort_key: String,
+    pub sort_asc: bool,
+    pub filter: String,
+    pub show_hidden: bool,
+    pub exists: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TransferData {
+    pub active: bool,
+    pub progress: f64,
+    pub label: String,
+    pub status_message: Option<String>,
+    pub failed: bool,
+    pub cancelled: bool,
+    pub queued: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileManagerFrame {
+    pub session_id: String,
+    pub title: String,
+    /// `ssh_sftp` | `local_dual`
+    pub mode: String,
+    pub panes: Vec<FilePaneData>,
+    /// `remote` | `left` | `right`
+    pub active_pane: String,
+    pub clipboard_count: u32,
+    pub clipboard_cut: bool,
+    pub clipboard_from_remote: bool,
+    pub status: Option<String>,
+    pub transfer: TransferData,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionFilesData {
+    pub cwd: Option<String>,
+    pub entries: Vec<FileEntryData>,
+    pub error: Option<String>,
+    pub loading: bool,
+    pub waiting_cwd: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EntryInfoData {
+    pub path: String,
+    pub name: String,
+    pub kind: String,
+    pub size: u64,
+    pub permissions: String,
+    pub modified: String,
+}
+
+// ───────────────────────────── Monitor ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct MetricsPoint {
+    pub ts_ms: u64,
+    pub load1: f64,
+    pub mem_used_ratio: f64,
+    pub disk_used_ratio: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RemoteStatusData {
+    pub hostname: Option<String>,
+    pub cwd: Option<String>,
+    pub cpu_load1: f64,
+    pub cpu_load5: f64,
+    pub cpu_load15: f64,
+    pub cpu_usage_percent: Option<f64>,
+    pub mem_total: u64,
+    pub mem_used: u64,
+    pub mem_avail: u64,
+    pub disk_mount: Option<String>,
+    pub disk_total: u64,
+    pub disk_avail: u64,
+    pub uptime_secs: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MonitorData {
+    pub available: bool,
+    pub status: Option<RemoteStatusData>,
+    pub history: Vec<MetricsPoint>,
+}
+
+// ───────────────────────────── Devices ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct SerialPortData {
+    pub name: String,
+    pub label: String,
+}
+
+// ───────────────────────────── Operations ─────────────────────────────
+
+#[derive(Clone, Debug, Default)]
+pub struct OpResult {
+    pub ok: bool,
+    pub message: Option<String>,
+    pub id: Option<String>,
+}

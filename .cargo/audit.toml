@@ -1,0 +1,7 @@
+# cargo-audit project config (used by local `cargo audit` and Security CI).
+# Prefer upgrading dependencies; only ignore when no safe upgrade/replace exists.
+#
+# Keep this list empty unless a vulnerability truly has no fixed version.
+
+[advisories]
+ignore = []
