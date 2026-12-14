@@ -1,12 +1,27 @@
 //! Android platform implementation.
 //!
-//! Flutter owns the Activity, permissions, IME and BLE Java integration.
-//! This core implementation supports process identity, serial / device nodes
-//! and reports BLE as unavailable until a Flutter plugin initializes btleplug.
+//! Flutter owns the Activity and runtime permissions. BLE uses btleplug's
+//! Android backend; its Java classes are bundled into the APK and the Rust
+//! JNI entry point initializes its global JVM/class cache once on app startup.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::Platform;
 use crate::process;
 use crate::serial::{self, SerialDevice};
+
+static BLE_READY: AtomicBool = AtomicBool::new(false);
+
+/// Called from the JNI entry point in `rust_lib_rsterm` with a JNIEnv that has
+/// the app class loader, which lets btleplug cache the Android Java classes.
+pub fn init_android_ble(env: &jni::JNIEnv) -> Result<(), String> {
+    if BLE_READY.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    btleplug::platform::init(env).map_err(|e| e.to_string())?;
+    BLE_READY.store(true, Ordering::Release);
+    Ok(())
+}
 
 #[derive(Debug)]
 pub struct AndroidPlatform;
@@ -37,7 +52,8 @@ impl Platform for AndroidPlatform {
     }
 
     fn scan_ble_devices(&self) -> Result<Vec<String>, String> {
-        Err("BLE on Android requires the Flutter platform plugin".into())
+        self.ensure_btleplug_ready()?;
+        crate::ble::scan_ble_devices_blocking()
     }
 
     fn supports_ble(&self) -> bool {
@@ -49,10 +65,14 @@ impl Platform for AndroidPlatform {
     }
 
     fn has_bluetooth_access(&self) -> bool {
-        false
+        BLE_READY.load(Ordering::Acquire)
     }
 
     fn ensure_btleplug_ready(&self) -> Result<(), String> {
-        Err("BLE on Android requires the Flutter platform plugin".into())
+        if BLE_READY.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err("Android BLE plugin is not initialized yet; restart the app or check Bluetooth permissions".into())
+        }
     }
 }

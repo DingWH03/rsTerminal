@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/models.dart';
+import '../../app/platform_services.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
 
@@ -142,6 +143,27 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
   Future<void> _scanBle() async {
     setState(() => _busy = true);
     try {
+      if (NativePlatform.instance.isAndroid) {
+        var statuses = await NativePlatform.instance.getPermissionStatuses();
+        if (statuses['bluetooth'] != true) {
+          statuses = await NativePlatform.instance.requestPermission(
+            'bluetooth',
+          );
+        }
+        if (statuses['bluetooth'] != true) {
+          if (mounted) {
+            setState(() => _busy = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  widget.controller.l10n.t('ble_permission_required'),
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
       final devices = await widget.controller.bridge.scanBle();
       if (!mounted) return;
       setState(() {

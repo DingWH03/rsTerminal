@@ -22,14 +22,22 @@ class MainActivity : FlutterActivity() {
 
         @Volatile
         var channel: MethodChannel? = null
+
+        init {
+            System.loadLibrary("rust_lib_rsterm")
+        }
     }
 
+    private external fun initBtleplug(): Boolean
+
+    private var bleInitialized = false
     private var myChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingSettingsResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ensureBlePlugin()
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         myChannel = ch
         channel = ch
@@ -89,6 +97,18 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun ensureBlePlugin() {
+        if (bleInitialized) return
+        try {
+            bleInitialized = initBtleplug()
+            if (!bleInitialized) {
+                android.util.Log.w("rsTerm", "BLE native initialization returned false")
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("rsTerm", "BLE plugin initialization failed", e)
         }
     }
 

@@ -2429,6 +2429,7 @@ name = "rsterm-platform"
 version = "0.7.2"
 dependencies = [
  "btleplug",
+ "jni",
  "libc",
  "log",
  "serialport",
@@ -2608,6 +2609,7 @@ name = "rust_lib_rsterm"
 version = "0.7.2"
 dependencies = [
  "flutter_rust_bridge",
+ "jni",
  "log",
  "rsterm-config",
  "rsterm-connection",
