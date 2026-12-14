@@ -225,119 +225,126 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
           container: true,
           label: 'Terminal',
           child: Listener(
-          onPointerSignal: (event) {
-            if (event is PointerScrollEvent) {
-              _onWheel(event, f);
-            }
-          },
-          child: KeyboardListener(
-            focusNode: _focus,
-            autofocus: true,
-            onKeyEvent: (event) => _onKey(event, f),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (details) =>
-                  _onTapDown(details.localPosition, f, metrics),
-              onTapUp: (details) => _onTapUp(details.localPosition, f, metrics),
-              onDoubleTapDown: (details) {
-                _lastTapCell = _cellAt(details.localPosition, f, metrics);
-              },
-              onDoubleTap: () {
-                final cell = _lastTapCell;
-                if (cell != null) _selectWord(cell, f);
-              },
-              onScaleStart: (details) =>
-                  _onScaleStart(details, f, metrics),
-              onScaleUpdate: (details) =>
-                  _onScaleUpdate(details, f, metrics),
-              onScaleEnd: (_) => _onScaleEnd(f),
-              onSecondaryTapDown: (details) =>
-                  _showContextMenu(details.globalPosition),
-              onLongPressStart: (details) {
-                final cell = _cellAt(details.localPosition, f, metrics);
-                if (cell == null) return;
-                _selectWord(cell, f, touch: true);
-                _showContextMenu(details.globalPosition);
-              },
-              child: MouseRegion(
-                cursor: f.mouseReporting
-                    ? SystemMouseCursors.precise
-                    : SystemMouseCursors.text,
-                child: Stack(
-                  key: _surfaceKey,
-                  children: [
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _TerminalPainter(
-                          frame: f,
-                          profile: profile,
-                          metrics: metrics,
-                          selection: selection,
-                          cursorBlinkOn:
-                              DateTime.now().millisecondsSinceEpoch ~/ 530 % 2 ==
-                                  0,
-                        ),
-                      ),
-                    ),
-                    if (_bellFlash)
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                _onWheel(event, f);
+              }
+            },
+            child: KeyboardListener(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: (event) => _onKey(event, f),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (details) =>
+                    _onTapDown(details.localPosition, f, metrics),
+                onTapUp: (details) =>
+                    _onTapUp(details.localPosition, f, metrics),
+                onDoubleTapDown: (details) {
+                  _lastTapCell = _cellAt(details.localPosition, f, metrics);
+                },
+                onDoubleTap: () {
+                  final cell = _lastTapCell;
+                  if (cell != null) _selectWord(cell, f);
+                },
+                onScaleStart: (details) => _onScaleStart(details, f, metrics),
+                onScaleUpdate: (details) => _onScaleUpdate(details, f, metrics),
+                onScaleEnd: (_) => _onScaleEnd(f),
+                onSecondaryTapDown: (details) =>
+                    _showContextMenu(details.globalPosition),
+                onLongPressStart: (details) {
+                  final cell = _cellAt(details.localPosition, f, metrics);
+                  if (cell == null) return;
+                  _selectWord(cell, f, touch: true);
+                  _showContextMenu(details.globalPosition);
+                },
+                child: MouseRegion(
+                  cursor: f.mouseReporting
+                      ? SystemMouseCursors.precise
+                      : SystemMouseCursors.text,
+                  child: Stack(
+                    key: _surfaceKey,
+                    children: [
                       Positioned.fill(
-                        child: IgnorePointer(
-                          child: ColoredBox(
-                            color: Color(profile.theme.fg).withValues(alpha: .10),
+                        child: CustomPaint(
+                          painter: _TerminalPainter(
+                            frame: f,
+                            profile: profile,
+                            metrics: metrics,
+                            selection: selection,
+                            cursorBlinkOn:
+                                DateTime.now().millisecondsSinceEpoch ~/
+                                    530 %
+                                    2 ==
+                                0,
                           ),
                         ),
                       ),
-                    if (f.maxScrollOffset > 0)
-                      Positioned(
-                        right: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: 12,
-                        child: _Scrollbar(
-                          offset: f.scrollOffset,
-                          maxOffset: f.maxScrollOffset,
-                          rows: f.rows,
-                          theme: profile.theme,
-                          onChanged: (value) {
-                            _controller.bridge.scroll(widget.sessionId, value);
-                            _poll();
-                          },
-                        ),
-                      ),
-                    if (_showHandles && selection != null && !f.mouseReporting)
-                      ..._buildHandles(f, metrics, selection),
-                    if (_sizeLabelUntil != null &&
-                        DateTime.now().isBefore(_sizeLabelUntil!))
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 10,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: _OverlayLabel(text: _sizeLabel),
-                          ),
-                        ),
-                      ),
-                    if (_zoomLabelUntil != null &&
-                        DateTime.now().isBefore(_zoomLabelUntil!))
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 42,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: _OverlayLabel(
-                              text: '${(_zoom * 100).round()}%',
+                      if (_bellFlash)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ColoredBox(
+                              color: Color(profile.theme.fg)
+                                  .withValues(alpha: .10),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                      if (f.maxScrollOffset > 0)
+                        Positioned(
+                          right: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: 12,
+                          child: _Scrollbar(
+                            offset: f.scrollOffset,
+                            maxOffset: f.maxScrollOffset,
+                            rows: f.rows,
+                            theme: profile.theme,
+                            onChanged: (value) {
+                              _controller.bridge.scroll(
+                                widget.sessionId,
+                                value,
+                              );
+                              _poll();
+                            },
+                          ),
+                        ),
+                      if (_showHandles &&
+                          selection != null &&
+                          !f.mouseReporting)
+                        ..._buildHandles(f, metrics, selection),
+                      if (_sizeLabelUntil != null &&
+                          DateTime.now().isBefore(_sizeLabelUntil!))
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 10,
+                          child: IgnorePointer(
+                            child: Center(
+                              child: _OverlayLabel(text: _sizeLabel),
+                            ),
+                          ),
+                        ),
+                      if (_zoomLabelUntil != null &&
+                          DateTime.now().isBefore(_zoomLabelUntil!))
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 42,
+                          child: IgnorePointer(
+                            child: Center(
+                              child: _OverlayLabel(
+                                text: '${(_zoom * 100).round()}%',
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         );
       },
     );
@@ -391,9 +398,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
             color: Theme.of(context).colorScheme.primary,
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: 1.5),
-            boxShadow: const [
-              BoxShadow(color: Colors.black26, blurRadius: 3),
-            ],
+            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)],
           ),
         ),
       ),
@@ -449,16 +454,10 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
           ? [0x1b, 0x5b, 0x42] // down
           : [0x1b, 0x5b, 0x41]; // up
       for (var i = 0; i < 3; i++) {
-        _controller.bridge.sendBytes(
-          widget.sessionId,
-          Uint8List.fromList(seq),
-        );
+        _controller.bridge.sendBytes(widget.sessionId, Uint8List.fromList(seq));
       }
     } else {
-      final next = (f.scrollOffset + direction * 3).clamp(
-        0,
-        f.maxScrollOffset,
-      );
+      final next = (f.scrollOffset + direction * 3).clamp(0, f.maxScrollOffset);
       _controller.bridge.scroll(widget.sessionId, next);
     }
     _poll();
@@ -492,7 +491,9 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
         return;
       }
     }
-    if (ctrl && event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.digit0) {
+    if (ctrl &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.digit0) {
       setState(() {
         _zoom = 1.0;
         _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
@@ -608,9 +609,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       final next = (_zoomBase * details.scale).clamp(_minZoom, _maxZoom);
       if ((next - _zoom).abs() > 0.005) {
         setState(() => _zoom = next);
-        _zoomLabelUntil = DateTime.now().add(
-          const Duration(milliseconds: 900),
-        );
+        _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
       }
       return;
     }
@@ -715,7 +714,8 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
   Future<void> _showContextMenu(Offset globalPosition) async {
     final hasSelection = _selectionRange != null;
     final l10n = _controller.l10n;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
     final local = overlay.globalToLocal(globalPosition);
     final result = await showMenu<String>(
@@ -733,10 +733,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
           child: Text(l10n.t('copy')),
         ),
         PopupMenuItem(value: 'paste', child: Text(l10n.t('paste'))),
-        PopupMenuItem(
-          value: 'select_all',
-          child: Text(l10n.t('select_all')),
-        ),
+        PopupMenuItem(value: 'select_all', child: Text(l10n.t('select_all'))),
         PopupMenuItem(
           value: 'clear',
           enabled: hasSelection,
@@ -855,7 +852,11 @@ class _CellMetrics {
   final double fontSize;
   final String fontFamily;
 
-  static _CellMetrics measure(ProfileData profile, double zoom, String fontFamily) {
+  static _CellMetrics measure(
+    ProfileData profile,
+    double zoom,
+    String fontFamily,
+  ) {
     final fontSize = profile.fontSize * zoom;
     final style = TextStyle(
       fontFamily: fontFamily,
@@ -867,10 +868,7 @@ class _CellMetrics {
       textDirection: TextDirection.ltr,
     )..layout();
     final width = math.max(1.0, tp.width * profile.cellWidthScale);
-    final height = math.max(
-      fontSize,
-      fontSize * profile.lineSpacing * 1.28,
-    );
+    final height = math.max(fontSize, fontSize * profile.lineSpacing * 1.28);
     return _CellMetrics(width, height, fontSize, fontFamily);
   }
 }

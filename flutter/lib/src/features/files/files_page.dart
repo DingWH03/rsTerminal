@@ -260,9 +260,7 @@ class _FilesPageState extends State<FilesPage> {
               const PopupMenuDivider(),
               PopupMenuItem(
                 value: 'toggle',
-                child: Text(
-                  '${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}',
-                ),
+                child: Text('${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}'),
               ),
             ],
           ),
@@ -393,7 +391,10 @@ class _FilesPageState extends State<FilesPage> {
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: l10n.t('fm_search_query'),
-                    prefixIcon: const Icon(Icons.find_in_page_outlined, size: 16),
+                    prefixIcon: const Icon(
+                      Icons.find_in_page_outlined,
+                      size: 16,
+                    ),
                   ),
                   onSubmitted: (_) => _runSearch(),
                 ),
@@ -403,9 +404,9 @@ class _FilesPageState extends State<FilesPage> {
                 tooltip: l10n.t('fm_search_toggle'),
                 onPressed: _searchResults != null
                     ? () => setState(() {
-                          _searchResults = null;
-                          _search.clear();
-                        })
+                        _searchResults = null;
+                        _search.clear();
+                      })
                     : _runSearch,
                 icon: _searching
                     ? const SizedBox(
@@ -823,46 +824,46 @@ class _FilesPageState extends State<FilesPage> {
               pane,
               e,
               Material(
-            color: isSelected
-                ? Theme.of(context).colorScheme.secondaryContainer
-                      .withValues(alpha: .55)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(9),
-              onTap: () => _select(pane, e, selected),
-              onDoubleTap: () => _openEntry(pane, e),
-              onLongPress: () => _contextMenu(pane, e),
-              onSecondaryTap: () => _contextMenu(pane, e),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Column(
-                  children: [
-                    Icon(
-                      e.isDir
-                          ? Icons.folder_rounded
-                          : Icons.insert_drive_file_outlined,
-                      size: mode == 'icons_large' ? 38 : 28,
-                      color: e.isDir
-                          ? const Color(0xFFD99A2B)
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                color: isSelected
+                    ? Theme.of(context).colorScheme.secondaryContainer
+                          .withValues(alpha: .55)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(9),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () => _select(pane, e, selected),
+                  onDoubleTap: () => _openEntry(pane, e),
+                  onLongPress: () => _contextMenu(pane, e),
+                  onSecondaryTap: () => _contextMenu(pane, e),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      children: [
+                        Icon(
+                          e.isDir
+                              ? Icons.folder_rounded
+                              : Icons.insert_drive_file_outlined,
+                          size: mode == 'icons_large' ? 38 : 28,
+                          color: e.isDir
+                              ? const Color(0xFFD99A2B)
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 4),
+                        Expanded(
+                          child: Text(
+                            e.name,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Expanded(
-                      child: Text(
-                        e.name,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-          ),
           );
         },
       );
@@ -881,68 +882,73 @@ class _FilesPageState extends State<FilesPage> {
             pane,
             e,
             Material(
-          color: isSelected
-              ? scheme.secondaryContainer.withValues(alpha: .45)
-              : Colors.transparent,
-          child: InkWell(
-            onTap: () => _select(pane, e, selected),
-            onDoubleTap: () => _openEntry(pane, e),
-            onLongPress: () => _contextMenu(pane, e),
-            onSecondaryTap: () => _contextMenu(pane, e),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-              child: Row(
-                children: [
-                  Icon(
-                    e.isDir
-                        ? Icons.folder_outlined
-                        : Icons.insert_drive_file_outlined,
-                    size: 17,
-                    color: e.isDir
-                        ? const Color(0xFFD99A2B)
-                        : scheme.onSurfaceVariant,
+              color: isSelected
+                  ? scheme.secondaryContainer.withValues(alpha: .45)
+                  : Colors.transparent,
+              child: InkWell(
+                onTap: () => _select(pane, e, selected),
+                onDoubleTap: () => _openEntry(pane, e),
+                onLongPress: () => _contextMenu(pane, e),
+                onSecondaryTap: () => _contextMenu(pane, e),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 4,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 5,
-                    child: Text(
-                      e.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                  if (details) ...[
-                    SizedBox(
-                      width: 86,
-                      child: Text(
-                        e.isDir ? l10n.t('parent_folder') : formatBytes(e.size),
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurfaceVariant,
+                  child: Row(
+                    children: [
+                      Icon(
+                        e.isDir
+                            ? Icons.folder_outlined
+                            : Icons.insert_drive_file_outlined,
+                        size: 17,
+                        color: e.isDir
+                            ? const Color(0xFFD99A2B)
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 5,
+                        child: Text(
+                          e.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    SizedBox(
-                      width: 130,
-                      child: Text(
-                        formatEpoch(e.modified),
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurfaceVariant,
+                      if (details) ...[
+                        SizedBox(
+                          width: 86,
+                          child: Text(
+                            e.isDir
+                                ? l10n.t('parent_folder')
+                                : formatBytes(e.size),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
-                ],
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            formatEpoch(e.modified),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-          ),
-        ),
         );
       },
     );
@@ -1295,8 +1301,9 @@ class _FilesPageState extends State<FilesPage> {
                   if (t.active)
                     OutlinedButton.icon(
                       onPressed: () async {
-                        await _controller.bridge
-                            .filesTransferCancel(widget.sessionId);
+                        await _controller.bridge.filesTransferCancel(
+                          widget.sessionId,
+                        );
                         if (context.mounted) Navigator.pop(context);
                       },
                       icon: const Icon(Icons.stop_circle_outlined, size: 16),
@@ -1305,8 +1312,9 @@ class _FilesPageState extends State<FilesPage> {
                   if (t.failed)
                     FilledButton.icon(
                       onPressed: () async {
-                        await _controller.bridge
-                            .filesTransferRetry(widget.sessionId);
+                        await _controller.bridge.filesTransferRetry(
+                          widget.sessionId,
+                        );
                         if (context.mounted) Navigator.pop(context);
                       },
                       icon: const Icon(Icons.replay, size: 16),
@@ -1315,8 +1323,9 @@ class _FilesPageState extends State<FilesPage> {
                   if (t.queued > 0)
                     TextButton.icon(
                       onPressed: () async {
-                        await _controller.bridge
-                            .filesTransferClear(widget.sessionId);
+                        await _controller.bridge.filesTransferClear(
+                          widget.sessionId,
+                        );
                         if (context.mounted) Navigator.pop(context);
                       },
                       icon: const Icon(Icons.clear_all, size: 16),

@@ -7,12 +7,14 @@ import 'src/app/app.dart';
 import 'src/app/app_controller.dart';
 import 'src/app/bridge.dart';
 import 'src/app/l10n.dart';
+import 'src/app/window_chrome.dart';
 import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
+  await desktopWindow.init();
   if (Platform.isAndroid) {
     try {
       final dir = await getApplicationSupportDirectory();

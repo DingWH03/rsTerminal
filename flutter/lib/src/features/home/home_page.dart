@@ -132,12 +132,11 @@ class HomePage extends StatelessWidget {
               ],
             ),
           ),
-        if (!embedded) const SizedBox(height: 12),
-        SectionCard(
-          title: embedded ? null : l10n.t('new_connection'),
-          child: quick,
-        ),
-        const SizedBox(height: 12),
+        if (!embedded) ...[
+          const SizedBox(height: 12),
+          SectionCard(title: l10n.t('new_connection'), child: quick),
+          const SizedBox(height: 12),
+        ],
         SectionCard(
           title: l10n.t('home_saved_connections'),
           trailing: embedded

@@ -51,11 +51,11 @@ jobs:
 
       - name: Flutter analyze
         working-directory: flutter
-        run: flutter analyze
+        run: flutter --no-version-check analyze
 
       - name: Flutter tests
         working-directory: flutter
-        run: flutter test
+        run: flutter --no-version-check test
 
       - name: Build Linux bundle
         working-directory: flutter

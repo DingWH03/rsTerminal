@@ -109,8 +109,7 @@ class Bridge {
     String id,
     String pane,
     String input,
-  ) async =>
-      engine.filesAutocomplete(id: id, pane: pane, input: input);
+  ) async => engine.filesAutocomplete(id: id, pane: pane, input: input);
   Future<List<FileEntryData>> filesSearch(
     String id,
     String pane, {
@@ -118,15 +117,14 @@ class Bridge {
     required bool regex,
     required bool caseSensitive,
     required bool showHidden,
-  }) async =>
-      engine.filesSearch(
-        id: id,
-        pane: pane,
-        query: query,
-        regex: regex,
-        caseSensitive: caseSensitive,
-        showHidden: showHidden,
-      );
+  }) async => engine.filesSearch(
+    id: id,
+    pane: pane,
+    query: query,
+    regex: regex,
+    caseSensitive: caseSensitive,
+    showHidden: showHidden,
+  );
   Future<OpResult> filesSetOptions(
     String id,
     String pane, {
@@ -134,15 +132,14 @@ class Bridge {
     required bool sortAsc,
     required bool showHidden,
     required String filter,
-  }) async =>
-      engine.filesSetOptions(
-        id: id,
-        pane: pane,
-        sortKey: sortKey,
-        sortAsc: sortAsc,
-        showHidden: showHidden,
-        filter: filter,
-      );
+  }) async => engine.filesSetOptions(
+    id: id,
+    pane: pane,
+    sortKey: sortKey,
+    sortAsc: sortAsc,
+    showHidden: showHidden,
+    filter: filter,
+  );
   Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
       engine.filesCreateDir(id: id, pane: pane, name: name);
   Future<OpResult> filesRename(
@@ -177,15 +174,14 @@ class Bridge {
     String targetPane,
     String destDir,
     bool cut,
-  ) async =>
-      engine.filesPasteInto(
-        id: id,
-        sourcePane: sourcePane,
-        names: names,
-        targetPane: targetPane,
-        destDir: destDir,
-        cut: cut,
-      );
+  ) async => engine.filesPasteInto(
+    id: id,
+    sourcePane: sourcePane,
+    names: names,
+    targetPane: targetPane,
+    destDir: destDir,
+    cut: cut,
+  );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
   Future<OpResult> filesTransferCancel(String id) async =>

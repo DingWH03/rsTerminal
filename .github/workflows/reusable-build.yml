@@ -58,8 +58,8 @@ jobs:
         working-directory: flutter
         run: |
           flutter --no-version-check pub get
-          flutter analyze
-          flutter test
+          flutter --no-version-check analyze
+          flutter --no-version-check test
       - name: Build Linux bundle
         working-directory: flutter
         run: flutter --no-version-check build linux --release

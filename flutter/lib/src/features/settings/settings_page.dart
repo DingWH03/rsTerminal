@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -55,11 +56,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       (SettingsTab.users, Icons.people_outline, l10n.t('settings_tab_users')),
       (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
     ];
+    final screen = MediaQuery.sizeOf(context);
     return Dialog(
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: const EdgeInsets.all(12),
       child: SizedBox(
-        width: 820,
-        height: 620,
+        width: math.min(820, screen.width - 24),
+        height: math.min(620, screen.height - 24),
         child: Row(
           children: [
             NavigationRail(

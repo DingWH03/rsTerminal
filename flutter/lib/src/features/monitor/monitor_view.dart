@@ -37,7 +37,9 @@ class _MonitorViewState extends State<MonitorView> {
     final id = controller.activeSessionId;
     if (id == null) {
       if (_data.available) {
-        setState(() => _data = const MonitorData(available: false, history: []));
+        setState(
+          () => _data = const MonitorData(available: false, history: []),
+        );
       }
       _sessionId = null;
       return;
@@ -45,7 +47,9 @@ class _MonitorViewState extends State<MonitorView> {
     final session = controller.sessionById(id);
     if (session?.kind != 'terminal' || session?.connType != 'ssh') {
       if (_data.available) {
-        setState(() => _data = const MonitorData(available: false, history: []));
+        setState(
+          () => _data = const MonitorData(available: false, history: []),
+        );
       }
       _sessionId = id;
       return;
@@ -107,12 +111,13 @@ class _MonitorViewState extends State<MonitorView> {
                       '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
                   detail: status.memTotal == BigInt.zero
                       ? ''
-                      : formatPercent(status.memUsed.toDouble() /
-                            status.memTotal.toDouble()),
+                      : formatPercent(
+                          status.memUsed.toDouble() /
+                              status.memTotal.toDouble(),
+                        ),
                   ratio: status.memTotal == BigInt.zero
                       ? 0
-                      : status.memUsed.toDouble() /
-                            status.memTotal.toDouble(),
+                      : status.memUsed.toDouble() / status.memTotal.toDouble(),
                 ),
                 const SizedBox(height: 6),
                 _MetricRow(

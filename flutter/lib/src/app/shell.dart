@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/legacy.dart' show DragToResizeArea;
 
 import '../features/commands/commands_view.dart';
 import '../features/connections/connection_editor.dart';
@@ -13,6 +14,8 @@ import '../features/terminal/terminal_page.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';
+import 'l10n.dart';
+import 'window_chrome.dart';
 
 enum SidebarTab { home, active, connections, commands, files, monitor }
 
@@ -25,6 +28,7 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   SidebarTab _tab = SidebarTab.active;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AppController? _controller;
   String? _lastError;
 
@@ -64,24 +68,97 @@ class _RootShellState extends State<RootShell> {
     return confirm(
       context,
       title: l10n.t('quit_with_sessions_title'),
-      message: l10n.t(
-        'quit_with_sessions_body',
-        {'count': controller.sessions.length},
-      ),
+      message: l10n.t('quit_with_sessions_body', {
+        'count': controller.sessions.length,
+      }),
       confirmLabel: l10n.t('quit_with_sessions_confirm'),
       danger: true,
     );
   }
 
+  Future<void> _closeWindow(AppController controller) async {
+    if (await _confirmQuit(controller) && mounted) {
+      await desktopWindow.close();
+    }
+  }
+
+  void _openSidebarTab(SidebarTab tab, {required bool openDrawer}) {
+    setState(() => _tab = tab);
+    if (!openDrawer) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scaffoldKey.currentState?.openDrawer();
+    });
+  }
+
+  void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    final wide = MediaQuery.sizeOf(context).width >= 980;
+    final desktop = desktopWindow.active;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= 980;
     final sidebar = _Sidebar(
       tab: _tab,
-      onTabChanged: (t) => setState(() => _tab = t),
+      onTabChanged: (t) {
+        setState(() => _tab = t);
+        if (!wide) _scaffoldKey.currentState?.closeDrawer();
+      },
       onHome: () => setState(() => _tab = SidebarTab.home),
     );
+    final body = Row(
+      children: [
+        if (wide) ...[
+          SizedBox(width: 260, child: sidebar),
+          const VerticalDivider(width: 1),
+        ],
+        Expanded(
+          child: sessionsEmpty(controller)
+              ? const HomePage()
+              : const WorkspaceView(),
+        ),
+      ],
+    );
+
+    Widget scaffold;
+    if (desktop) {
+      scaffold = DragToResizeArea(
+        resizeEdgeSize: 4,
+        child: Column(
+          children: [
+            _DesktopTitleBar(
+              wide: wide,
+              onHome: () => setState(() => _tab = SidebarTab.home),
+              onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
+              onOpenDrawer: _openDrawer,
+              onClose: () => _closeWindow(controller),
+            ),
+            Expanded(
+              child: Scaffold(
+                key: _scaffoldKey,
+                drawer: wide
+                    ? null
+                    : Drawer(width: 268, child: SafeArea(child: sidebar)),
+                body: body,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      scaffold = Scaffold(
+        key: _scaffoldKey,
+        appBar: _AppBar(
+          wide: wide,
+          onHome: () => setState(() => _tab = SidebarTab.home),
+          onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
+        ),
+        drawer: wide
+            ? null
+            : Drawer(width: 268, child: SafeArea(child: sidebar)),
+        body: body,
+      );
+    }
 
     return PopScope(
       canPop: controller.sessions.isEmpty,
@@ -91,31 +168,186 @@ class _RootShellState extends State<RootShell> {
           SystemNavigator.pop();
         }
       },
-      child: Scaffold(
-      appBar: _AppBar(
-        wide: wide,
-        onHome: () => setState(() => _tab = SidebarTab.home),
-        onOpenSidebar: (tab) => setState(() => _tab = tab),
-      ),
-      drawer: wide ? null : Drawer(width: 300, child: SafeArea(child: sidebar)),
-      body: Row(
-        children: [
-          if (wide) ...[
-            SizedBox(width: 260, child: sidebar),
-            const VerticalDivider(width: 1),
-          ],
-          Expanded(
-            child: sessionsEmpty(controller)
-                ? const HomePage()
-                : const WorkspaceView(),
-          ),
-        ],
-      ),
-      ),
+      child: scaffold,
     );
   }
 
   bool sessionsEmpty(AppController controller) => controller.sessions.isEmpty;
+}
+
+List<PopupMenuEntry<String>> _menuEntry(
+  String value,
+  IconData icon,
+  String label,
+) {
+  return [
+    PopupMenuItem<String>(
+      value: value,
+      height: 34,
+      child: Row(
+        children: [
+          Icon(icon, size: 16),
+          const SizedBox(width: 8),
+          Text(label, style: const TextStyle(fontSize: 12.5)),
+        ],
+      ),
+    ),
+  ];
+}
+
+List<PopupMenuEntry<String>> _allMenuEntries(L10n l10n) => [
+  ..._menuEntry('home', Icons.home_outlined, l10n.t('sidebar_home')),
+  ..._menuEntry('new_connection', Icons.add_link, l10n.t('new_connection')),
+  ..._menuEntry(
+    'local_terminal',
+    Icons.terminal_outlined,
+    l10n.t('home_local_terminal'),
+  ),
+  ..._menuEntry(
+    'file_manager',
+    Icons.folder_open_outlined,
+    l10n.t('home_file_manager'),
+  ),
+  const PopupMenuDivider(height: 6),
+  ..._menuEntry(
+    'open_connections',
+    Icons.cable_outlined,
+    l10n.t('sidebar_connections'),
+  ),
+  ..._menuEntry(
+    'new_command',
+    Icons.bolt_outlined,
+    l10n.t('menu_commands_new'),
+  ),
+  ..._menuEntry(
+    'manage_commands',
+    Icons.playlist_play,
+    l10n.t('menu_commands_manage'),
+  ),
+  const PopupMenuDivider(height: 6),
+  ..._menuEntry('active', Icons.layers_outlined, l10n.t('sidebar_tab_active')),
+  ..._menuEntry('files', Icons.folder_outlined, l10n.t('sidebar_tab_files')),
+  ..._menuEntry(
+    'monitor',
+    Icons.monitor_heart_outlined,
+    l10n.t('sidebar_tab_monitor'),
+  ),
+  const PopupMenuDivider(height: 6),
+  ..._menuEntry('settings', Icons.settings_outlined, l10n.t('menu_settings')),
+  ..._menuEntry(
+    'users',
+    Icons.people_outline,
+    l10n.t('menu_preferences_users'),
+  ),
+  ..._menuEntry('theme', Icons.contrast, l10n.t('settings_appearance_theme')),
+  ..._menuEntry('about', Icons.info_outline, l10n.t('menu_about')),
+];
+
+List<PopupMenuEntry<String>> _moreMenuEntries(L10n l10n) => [
+  ..._menuEntry(
+    'open_connections',
+    Icons.cable_outlined,
+    l10n.t('sidebar_connections'),
+  ),
+  ..._menuEntry(
+    'manage_commands',
+    Icons.playlist_play,
+    l10n.t('menu_commands_manage'),
+  ),
+  ..._menuEntry('active', Icons.layers_outlined, l10n.t('sidebar_tab_active')),
+  ..._menuEntry('files', Icons.folder_outlined, l10n.t('sidebar_tab_files')),
+  ..._menuEntry(
+    'monitor',
+    Icons.monitor_heart_outlined,
+    l10n.t('sidebar_tab_monitor'),
+  ),
+  const PopupMenuDivider(height: 6),
+  ..._menuEntry(
+    'users',
+    Icons.people_outline,
+    l10n.t('menu_preferences_users'),
+  ),
+  ..._menuEntry('theme', Icons.contrast, l10n.t('settings_appearance_theme')),
+  ..._menuEntry('about', Icons.info_outline, l10n.t('menu_about')),
+];
+
+Future<void> _handleAppMenuValue(
+  String value,
+  BuildContext context,
+  AppController controller,
+  VoidCallback onHome,
+  ValueChanged<SidebarTab> onOpenSidebar,
+) async {
+  switch (value) {
+    case 'home':
+      onHome();
+    case 'new_connection':
+      await editConnection(context, null);
+    case 'local_terminal':
+      await controller.openLocalTerminal();
+    case 'file_manager':
+      await controller.openFileManager(null);
+    case 'open_connections':
+      onOpenSidebar(SidebarTab.connections);
+    case 'new_command':
+      await editCommand(context, null);
+    case 'manage_commands':
+      onOpenSidebar(SidebarTab.commands);
+    case 'active':
+      onOpenSidebar(SidebarTab.active);
+    case 'files':
+      onOpenSidebar(SidebarTab.files);
+    case 'monitor':
+      onOpenSidebar(SidebarTab.monitor);
+    case 'settings':
+      await openSettings(context);
+    case 'users':
+      await openSettings(context, tab: SettingsTab.users);
+    case 'theme':
+      await controller.setUiTheme(
+        controller.prefs.uiTheme == 'dark' ? 'light' : 'dark',
+      );
+    case 'about':
+      await showAbout(context);
+  }
+}
+
+class _CompactIconButton extends StatelessWidget {
+  const _CompactIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.iconSize = 18,
+    this.buttonSize = 30,
+    this.color,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double iconSize;
+  final double buttonSize;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: iconSize, color: color),
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(
+        width: buttonSize,
+        height: buttonSize,
+      ),
+      style: IconButton.styleFrom(
+        minimumSize: Size(buttonSize, buttonSize),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      ),
+    );
+  }
 }
 
 class _AppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -130,7 +362,7 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
   final ValueChanged<SidebarTab> onOpenSidebar;
 
   @override
-  Size get preferredSize => const Size.fromHeight(46);
+  Size get preferredSize => const Size.fromHeight(44);
 
   @override
   Widget build(BuildContext context) {
@@ -138,117 +370,288 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     return AppBar(
-      titleSpacing: 8,
+      toolbarHeight: 44,
+      titleSpacing: 4,
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.terminal_rounded, color: scheme.primary, size: 22),
-          const SizedBox(width: 8),
+          _CompactIconButton(
+            icon: Icons.terminal_rounded,
+            tooltip: 'rsTerminal',
+            onPressed: onHome,
+            iconSize: 20,
+            buttonSize: 32,
+            color: scheme.primary,
+          ),
           if (wide) ...[
-            Text(
-              'rsTerminal',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 4),
             _MenuBar(onOpenSidebar: onOpenSidebar, onHome: onHome),
           ],
         ],
       ),
       actions: [
-        IconButton(
-          tooltip: l10n.t('home_saved_connections'),
-          onPressed: onHome,
-          icon: const Icon(Icons.home_outlined),
+        if (wide) ...[
+          _CompactIconButton(
+            icon: Icons.home_outlined,
+            tooltip: l10n.t('sidebar_home'),
+            onPressed: onHome,
+            iconSize: 18,
+            buttonSize: 30,
+          ),
+          _CompactIconButton(
+            icon: Icons.add_link,
+            tooltip: l10n.t('new_connection'),
+            onPressed: () => editConnection(context, null),
+            iconSize: 18,
+            buttonSize: 30,
+          ),
+          _CompactIconButton(
+            icon: Icons.settings_outlined,
+            tooltip: l10n.t('settings'),
+            onPressed: () => openSettings(context),
+            iconSize: 18,
+            buttonSize: 30,
+          ),
+          PopupMenuButton<String>(
+            tooltip: l10n.t('menu_help'),
+            position: PopupMenuPosition.under,
+            icon: const Icon(Icons.more_vert, size: 18),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            onSelected: (value) => _handleAppMenuValue(
+              value,
+              context,
+              controller,
+              onHome,
+              onOpenSidebar,
+            ),
+            itemBuilder: (context) => _moreMenuEntries(l10n),
+          ),
+        ] else
+          PopupMenuButton<String>(
+            tooltip: l10n.t('menu_view'),
+            position: PopupMenuPosition.under,
+            icon: const Icon(Icons.more_vert, size: 18),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            onSelected: (value) => _handleAppMenuValue(
+              value,
+              context,
+              controller,
+              onHome,
+              onOpenSidebar,
+            ),
+            itemBuilder: (context) => _allMenuEntries(l10n),
+          ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+}
+
+class _DesktopTitleBar extends StatelessWidget {
+  const _DesktopTitleBar({
+    required this.wide,
+    required this.onHome,
+    required this.onOpenSidebar,
+    required this.onOpenDrawer,
+    required this.onClose,
+  });
+
+  final bool wide;
+  final VoidCallback onHome;
+  final ValueChanged<SidebarTab> onOpenSidebar;
+  final VoidCallback onOpenDrawer;
+  final Future<void> Function() onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: Container(
+        height: 34,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
         ),
-        IconButton(
-          tooltip: l10n.t('new_connection'),
-          onPressed: () => editConnection(context, null),
-          icon: const Icon(Icons.add_link),
-        ),
-        IconButton(
-          tooltip: l10n.t('settings'),
-          onPressed: () => openSettings(context),
-          icon: const Icon(Icons.settings_outlined),
-        ),
-        PopupMenuButton<String>(
-          tooltip: l10n.t('menu_help'),
-          icon: const Icon(Icons.more_vert),
-          onSelected: (value) async {
-            switch (value) {
-              case 'theme':
-                final next = controller.prefs.uiTheme == 'dark'
-                    ? 'light'
-                    : 'dark';
-                await controller.setUiTheme(next);
-              case 'about':
-                await showAbout(context);
-              case 'connections':
-                onOpenSidebar(SidebarTab.connections);
-              case 'active':
-                onOpenSidebar(SidebarTab.active);
-              case 'commands':
-                onOpenSidebar(SidebarTab.commands);
-              case 'files':
-                onOpenSidebar(SidebarTab.files);
-              case 'monitor':
-                onOpenSidebar(SidebarTab.monitor);
-              case 'quit':
-                break;
-            }
-          },
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: 'theme',
-              child: ListTile(
-                leading: Icon(
-                  controller.themeMode == ThemeMode.dark
-                      ? Icons.light_mode
-                      : Icons.dark_mode,
+        child: Row(
+          children: [
+            const SizedBox(width: 2),
+            if (!wide)
+              _CompactIconButton(
+                icon: Icons.menu,
+                tooltip: l10n.t('menu_view_sidebar'),
+                onPressed: onOpenDrawer,
+                iconSize: 16,
+                buttonSize: 28,
+              ),
+            _CompactIconButton(
+              icon: Icons.terminal_rounded,
+              tooltip: 'rsTerminal',
+              onPressed: onHome,
+              iconSize: 18,
+              buttonSize: 28,
+              color: scheme.primary,
+            ),
+            if (wide) _MenuBar(onOpenSidebar: onOpenSidebar, onHome: onHome),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => desktopWindow.startDragging(),
+                onDoubleTap: () => desktopWindow.toggleMaximize(),
+                child: const SizedBox.expand(),
+              ),
+            ),
+            if (wide) ...[
+              _CompactIconButton(
+                icon: Icons.home_outlined,
+                tooltip: l10n.t('sidebar_home'),
+                onPressed: onHome,
+                iconSize: 16,
+                buttonSize: 28,
+              ),
+              _CompactIconButton(
+                icon: Icons.add_link,
+                tooltip: l10n.t('new_connection'),
+                onPressed: () => editConnection(context, null),
+                iconSize: 16,
+                buttonSize: 28,
+              ),
+              _CompactIconButton(
+                icon: Icons.settings_outlined,
+                tooltip: l10n.t('settings'),
+                onPressed: () => openSettings(context),
+                iconSize: 16,
+                buttonSize: 28,
+              ),
+              PopupMenuButton<String>(
+                tooltip: l10n.t('menu_help'),
+                position: PopupMenuPosition.under,
+                icon: const Icon(Icons.more_vert, size: 16),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onSelected: (value) => _handleAppMenuValue(
+                  value,
+                  context,
+                  controller,
+                  onHome,
+                  onOpenSidebar,
                 ),
-                title: Text(l10n.t('settings_appearance_theme')),
+                itemBuilder: (context) => _moreMenuEntries(l10n),
               ),
-            ),
-            PopupMenuItem(
-              value: 'connections',
-              child: ListTile(
-                leading: const Icon(Icons.cable_outlined),
-                title: Text(l10n.t('sidebar_connections')),
+            ] else
+              PopupMenuButton<String>(
+                tooltip: l10n.t('menu_view'),
+                position: PopupMenuPosition.under,
+                icon: const Icon(Icons.more_vert, size: 16),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                onSelected: (value) => _handleAppMenuValue(
+                  value,
+                  context,
+                  controller,
+                  onHome,
+                  onOpenSidebar,
+                ),
+                itemBuilder: (context) => _allMenuEntries(l10n),
               ),
-            ),
-            PopupMenuItem(
-              value: 'commands',
-              child: ListTile(
-                leading: const Icon(Icons.bolt_outlined),
-                title: Text(l10n.t('sidebar_tab_commands')),
-              ),
-            ),
-            PopupMenuItem(
-              value: 'files',
-              child: ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(l10n.t('sidebar_tab_files')),
-              ),
-            ),
-            PopupMenuItem(
-              value: 'monitor',
-              child: ListTile(
-                leading: const Icon(Icons.monitor_heart_outlined),
-                title: Text(l10n.t('sidebar_tab_monitor')),
-              ),
-            ),
-            const PopupMenuDivider(),
-            PopupMenuItem(
-              value: 'about',
-              child: ListTile(
-                leading: const Icon(Icons.info_outline),
-                title: Text(l10n.t('menu_about')),
-              ),
-            ),
+            const SizedBox(width: 2),
+            _WindowControls(onClose: onClose),
           ],
         ),
-        const SizedBox(width: 6),
-      ],
+      ),
+    );
+  }
+}
+
+class _WindowControls extends StatelessWidget {
+  const _WindowControls({required this.onClose});
+  final Future<void> Function() onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppScope.l10n(context);
+    return AnimatedBuilder(
+      animation: desktopWindow,
+      builder: (context, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _WindowButton(
+            icon: Icons.remove,
+            tooltip: l10n.t('minimize'),
+            onTap: () => desktopWindow.minimize(),
+          ),
+          _WindowButton(
+            icon: desktopWindow.maximized
+                ? Icons.filter_none
+                : Icons.crop_square,
+            tooltip: desktopWindow.maximized
+                ? l10n.t('restore')
+                : l10n.t('maximize'),
+            onTap: () => desktopWindow.toggleMaximize(),
+          ),
+          _WindowButton(
+            icon: Icons.close,
+            tooltip: l10n.t('close'),
+            danger: true,
+            onTap: () => onClose(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WindowButton extends StatefulWidget {
+  const _WindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.danger = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  State<_WindowButton> createState() => _WindowButtonState();
+}
+
+class _WindowButtonState extends State<_WindowButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = _hover
+        ? (widget.danger
+              ? const Color(0xFFE81123)
+              : scheme.surfaceContainerHighest)
+        : Colors.transparent;
+    final fg = _hover && widget.danger ? Colors.white : scheme.onSurfaceVariant;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 80),
+            width: 36,
+            height: 33,
+            color: bg,
+            child: Icon(widget.icon, size: 14, color: fg),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -347,11 +750,15 @@ class _MenuButton extends StatelessWidget {
       onSelected: (i) => items[i].onSelected(),
       itemBuilder: (context) => [
         for (var i = 0; i < items.length; i++)
-          PopupMenuItem(value: i, child: Text(items[i].label)),
+          PopupMenuItem(
+            value: i,
+            height: 34,
+            child: Text(items[i].label, style: const TextStyle(fontSize: 12.5)),
+          ),
       ],
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        child: Text(label),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+        child: Text(label, style: const TextStyle(fontSize: 12.5)),
       ),
     );
   }
@@ -387,10 +794,12 @@ class _Sidebar extends StatelessWidget {
                         ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
-                IconButton(
+                _CompactIconButton(
+                  icon: Icons.add,
                   tooltip: l10n.t('new_connection'),
                   onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add, size: 20),
+                  iconSize: 18,
+                  buttonSize: 28,
                 ),
               ],
             ),
@@ -539,79 +948,82 @@ class ActiveSessionsView extends StatelessWidget {
             ),
           ),
           child: ListTile(
-          selected: active,
-          leading: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Icon(
-                s.kind == 'files'
-                    ? Icons.folder_outlined
-                    : connectionIcon(s.connType),
-              ),
-              Positioned(
-                right: -1,
-                bottom: -1,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.surface,
-                      width: 1.5,
+            selected: active,
+            leading: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  s.kind == 'files'
+                      ? Icons.folder_outlined
+                      : connectionIcon(s.connType),
+                ),
+                Positioned(
+                  right: -1,
+                  bottom: -1,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.surface,
+                        width: 1.5,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
+            title: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              s.state == 'connected'
+                  ? (s.cwd ?? s.connType)
+                  : l10n.t(
+                      s.state == 'connecting'
+                          ? 'connecting'
+                          : s.state == 'lost' || s.state == 'error'
+                          ? 'disconnected'
+                          : 'disconnected',
+                    ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (s.unread > 0) Badge(label: Text('${s.unread}')),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_horiz, size: 18),
+                  onSelected: (v) async {
+                    switch (v) {
+                      case 'duplicate':
+                        await controller.duplicateSession(s.id);
+                      case 'reconnect':
+                        await controller.reconnect(s.id);
+                      case 'close':
+                        await controller.closeSession(s.id);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'duplicate',
+                      child: Text(l10n.t('duplicate')),
+                    ),
+                    PopupMenuItem(
+                      value: 'reconnect',
+                      child: Text(l10n.t('reconnect')),
+                    ),
+                    PopupMenuItem(
+                      value: 'close',
+                      child: Text(l10n.t('delete')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            onTap: () => controller.focusSession(s.id),
           ),
-          title: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            s.state == 'connected'
-                ? (s.cwd ?? s.connType)
-                : l10n.t(
-                    s.state == 'connecting'
-                        ? 'connecting'
-                        : s.state == 'lost' || s.state == 'error'
-                        ? 'disconnected'
-                        : 'disconnected',
-                  ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (s.unread > 0) Badge(label: Text('${s.unread}')),
-              PopupMenuButton<String>(
-                icon: const Icon(Icons.more_horiz, size: 18),
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'duplicate':
-                      await controller.duplicateSession(s.id);
-                    case 'reconnect':
-                      await controller.reconnect(s.id);
-                    case 'close':
-                      await controller.closeSession(s.id);
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: 'duplicate',
-                    child: Text(l10n.t('duplicate')),
-                  ),
-                  PopupMenuItem(
-                    value: 'reconnect',
-                    child: Text(l10n.t('reconnect')),
-                  ),
-                  PopupMenuItem(value: 'close', child: Text(l10n.t('delete'))),
-                ],
-              ),
-            ],
-          ),
-          onTap: () => controller.focusSession(s.id),
-        ),
         );
       },
     );
@@ -652,11 +1064,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       final id = controller.activeSessionId;
       workspace = id == null
           ? _EmptyPane(paneIndex: 0, showHeader: false)
-          : _SessionPane(
-              sessionId: id,
-              paneIndex: 0,
-              showHeader: false,
-            );
+          : _SessionPane(sessionId: id, paneIndex: 0, showHeader: false);
     }
 
     return Column(
@@ -689,8 +1097,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   Widget _buildSplit(BuildContext context, AppController controller) {
     final panes = controller.panes;
     if (panes.length == 2) {
-      final direction =
-          controller.splitDirection ?? SplitDirection.horizontal;
+      final direction = controller.splitDirection ?? SplitDirection.horizontal;
       final children = [
         Expanded(
           flex: (_ratio * 1000).round(),
@@ -717,7 +1124,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             children: [
               for (var i = 0; i < top.length; i++) ...[
                 if (i > 0) const VerticalDivider(width: 1),
-                Expanded(child: _paneSlot(controller, top[i], showHeader: true)),
+                Expanded(
+                  child: _paneSlot(controller, top[i], showHeader: true),
+                ),
               ],
               if (top.length < 2) const Expanded(child: SizedBox.shrink()),
             ],

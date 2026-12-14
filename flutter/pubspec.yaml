@@ -40,6 +40,8 @@ dependencies:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
   path_provider: ^2.1.5
+  window_manager: ^0.7.2
+  screen_retriever: ^0.4.2
 
 dev_dependencies:
   flutter_test:

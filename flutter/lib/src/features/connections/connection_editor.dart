@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
@@ -229,8 +231,8 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
         ],
       ),
       content: SizedBox(
-        width: 560,
-        height: 540,
+        width: math.min(560, MediaQuery.sizeOf(context).width - 88),
+        height: math.min(540, MediaQuery.sizeOf(context).height - 200),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -8,6 +10,7 @@ import 'l10n.dart';
 import '../shared/widgets.dart';
 import 'shell.dart';
 import 'theme.dart';
+import 'window_chrome.dart';
 
 class AppScope extends InheritedNotifier<AppController> {
   const AppScope({
@@ -54,10 +57,9 @@ class _RsTermAppState extends State<RsTermApp> {
     final ok = await confirm(
       context,
       title: l10n.t('quit_with_sessions_title'),
-      message: l10n.t(
-        'quit_with_sessions_body',
-        {'count': controller.sessions.length},
-      ),
+      message: l10n.t('quit_with_sessions_body', {
+        'count': controller.sessions.length,
+      }),
       confirmLabel: l10n.t('quit_with_sessions_confirm'),
       danger: true,
     );
@@ -81,12 +83,49 @@ class _RsTermAppState extends State<RsTermApp> {
       ],
       home: const RootShell(),
       builder: (context, child) {
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: MediaQuery.textScalerOf(context)
-                .clamp(minScaleFactor: 0.8, maxScaleFactor: 2.0),
+        final media = MediaQuery.of(context);
+        final clamped = media.copyWith(
+          textScaler: media.textScaler.clamp(
+            minScaleFactor: 0.8,
+            maxScaleFactor: 2.0,
           ),
-          child: child ?? const SizedBox.shrink(),
+        );
+        final content = child ?? const SizedBox.shrink();
+        if (!desktopWindow.active) {
+          return MediaQuery(data: clamped, child: content);
+        }
+        final actual = media.size;
+        final scale = math.min(
+          1.0,
+          math.min(
+            actual.width / kDesktopMinWidth,
+            actual.height / kDesktopMinHeight,
+          ),
+        );
+        if (scale >= 0.999) {
+          return MediaQuery(data: clamped, child: content);
+        }
+        final logical = Size(actual.width / scale, actual.height / scale);
+        return ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: logical.width,
+            maxWidth: logical.width,
+            minHeight: logical.height,
+            maxHeight: logical.height,
+            child: Transform.scale(
+              scale: scale,
+              alignment: Alignment.topLeft,
+              child: MediaQuery(
+                data: clamped.copyWith(size: logical),
+                child: SizedBox(
+                  width: logical.width,
+                  height: logical.height,
+                  child: content,
+                ),
+              ),
+            ),
+          ),
         );
       },
     );

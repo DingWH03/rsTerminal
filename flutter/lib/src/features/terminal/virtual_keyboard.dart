@@ -117,8 +117,10 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             _row([
               _k('Esc', () => _bytes([0x1b])),
               for (var i = 1; i <= 10; i++)
-                _k(_shift ? _shiftedDigit(i) : '$i',
-                    () => _text(_shift ? _shiftedDigit(i) : '$i')),
+                _k(
+                  _shift ? _shiftedDigit(i) : '$i',
+                  () => _text(_shift ? _shiftedDigit(i) : '$i'),
+                ),
               _k('⌫', () => _bytes([0x7f]), flex: 2),
             ]),
             if (_showFn) ...[
@@ -141,23 +143,19 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => _shift = !_shift),
-                    active: _shift),
+                _k('⇧', () => setState(() => _shift = !_shift), active: _shift),
                 for (final c in 'zxcvbnm'.split(''))
                   _k(_shift ? c.toUpperCase() : c, () => _text(c)),
                 _k('⌫', () => _bytes([0x7f]), flex: 2),
               ]),
             ] else ...[
               _row([
-                for (final c in r'!@#$%^&*()'.split(''))
-                  _k(c, () => _text(c)),
+                for (final c in r'!@#$%^&*()'.split('')) _k(c, () => _text(c)),
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => _shift = !_shift),
-                    active: _shift),
-                for (final c in r'~|{}<>?"+'.split(''))
-                  _k(c, () => _text(c)),
+                _k('⇧', () => setState(() => _shift = !_shift), active: _shift),
+                for (final c in r'~|{}<>?"+'.split('')) _k(c, () => _text(c)),
                 _k('⌫', () => _bytes([0x7f]), flex: 2),
               ]),
             ],
@@ -172,9 +170,10 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                   _shift = false;
                 });
               }, flex: 2),
-              for (final c in _layer == _Layer.alpha
-                  ? ',./-_='.split('')
-                  : ['[', ']', ':', ';', "'", '`', '\\', '"'])
+              for (final c
+                  in _layer == _Layer.alpha
+                      ? ',./-_='.split('')
+                      : ['[', ']', ':', ';', "'", '`', '\\', '"'])
                 _k(c, () => _text(c)),
               _k('Space', () => _text(' '), flex: 4),
               _k('↵', () => _bytes([0x0d]), flex: 2),
@@ -185,47 +184,45 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     );
   }
 
-  String _shiftedDigit(int i) => const ['!', '@', '#', '\$', '%', '^', '&', '*', '(', ')'][i - 1];
+  String _shiftedDigit(int i) =>
+      const ['!', '@', '#', '\$', '%', '^', '&', '*', '(', ')'][i - 1];
 
   Widget _row(List<Widget> keys) => Row(
-        children: [
-          for (var i = 0; i < keys.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
-            Expanded(flex: keys[i] is _Key ? (keys[i] as _Key).flex : 1, child: keys[i]),
-          ],
-        ],
-      );
+    children: [
+      for (var i = 0; i < keys.length; i++) ...[
+        if (i > 0) const SizedBox(width: 3),
+        Expanded(
+          flex: keys[i] is _Key ? (keys[i] as _Key).flex : 1,
+          child: keys[i],
+        ),
+      ],
+    ],
+  );
 
   Widget _k(
     String label,
     VoidCallback onTap, {
     int flex = 1,
     bool active = false,
-  }) =>
-      _Key(
-        label: label,
-        flex: flex,
-        active: active,
-        onTap: onTap,
-      );
+  }) => _Key(label: label, flex: flex, active: active, onTap: onTap);
 
   Widget _tool(String label, bool active, VoidCallback onTap) => InkWell(
+    borderRadius: BorderRadius.circular(6),
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: active
+            ? Theme.of(context).colorScheme.secondaryContainer
+            : Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          decoration: BoxDecoration(
-            color: active
-                ? Theme.of(context).colorScheme.secondaryContainer
-                : Theme.of(context).colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 11, fontFamily: 'RsTerminalMono'),
-          ),
-        ),
-      );
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 11, fontFamily: 'RsTerminalMono'),
+      ),
+    ),
+  );
 }
 
 class _Key extends StatelessWidget {

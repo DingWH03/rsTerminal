@@ -1,4 +1,3 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -240,7 +239,10 @@ class _TerminalPageState extends State<TerminalPage> {
                 TextField(
                   controller: _softInput,
                   focusNode: _softFocus,
-                  style: const TextStyle(fontFamily: 'RsTerminalMono', fontSize: 14),
+                  style: const TextStyle(
+                    fontFamily: 'RsTerminalMono',
+                    fontSize: 14,
+                  ),
                   decoration: InputDecoration(
                     hintText: l10n.t('input_placeholder'),
                     isDense: true,

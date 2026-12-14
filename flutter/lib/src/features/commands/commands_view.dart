@@ -174,7 +174,10 @@ class _CommandEditorState extends State<_CommandEditor> {
                 controller: _command,
                 minLines: 3,
                 maxLines: 6,
-                style: const TextStyle(fontFamily: 'RsTerminalMono', fontSize: 13),
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontSize: 13,
+                ),
               ),
             ),
             SwitchListTile(
