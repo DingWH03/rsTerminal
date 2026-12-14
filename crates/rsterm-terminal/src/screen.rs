@@ -2505,8 +2505,13 @@ impl Screen {
                 self.semantic.last_kind = Some(Osc133Kind::OutputStart);
             }
             "D" => {
+                let had_command = self.semantic.command_running;
                 self.semantic.last_exit_status = parts.next().and_then(|s| s.parse().ok());
                 self.semantic.command_running = false;
+                if had_command {
+                    self.semantic.command_finish_seq =
+                        self.semantic.command_finish_seq.wrapping_add(1);
+                }
                 self.semantic.bump_mark(Osc133Kind::CommandFinished);
             }
             "P" => {
@@ -2543,6 +2548,8 @@ pub struct SemanticShell {
     pub command_running: bool,
     /// Exit status from the last `OSC 133;D;<n>`, if provided.
     pub last_exit_status: Option<i32>,
+    /// Monotonic counter bumped when a command finishes (`OSC 133;D`).
+    pub command_finish_seq: u64,
     pub last_kind: Option<Osc133Kind>,
 }
 
@@ -2656,7 +2663,20 @@ mod osc133_tests {
         assert!(!screen.semantic.command_running);
         assert_eq!(screen.semantic.last_exit_status, Some(0));
         assert_eq!(screen.semantic.mark_seq, 2);
+        assert_eq!(screen.semantic.command_finish_seq, 1);
         assert_eq!(screen.semantic.last_kind, Some(Osc133Kind::CommandFinished));
+    }
+
+    #[test]
+    fn osc133_initial_prompt_does_not_count_as_command_finish() {
+        let mut screen = Screen::new(24, 80);
+        screen.osc_dispatch("133;D;0");
+        assert_eq!(screen.semantic.command_finish_seq, 0);
+        screen.osc_dispatch("133;A");
+        screen.osc_dispatch("133;C");
+        screen.osc_dispatch("133;D;7");
+        assert_eq!(screen.semantic.command_finish_seq, 1);
+        assert_eq!(screen.semantic.last_exit_status, Some(7));
     }
 
     #[test]

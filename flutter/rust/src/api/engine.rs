@@ -39,10 +39,11 @@ use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
 
 use super::types::{
-    AppCapabilities, BootstrapData, CommandData, ConnectionData, EntryInfoData, EnvVarData,
-    FileEntryData, FileManagerFrame, FilePaneData, MetricsPoint, MonitorData, OpResult, PortInfo,
-    PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData,
-    SessionInfo, TerminalCellData, TerminalFrame, ThemeColors, TransferData, UserData,
+    AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, EntryInfoData,
+    EnvVarData, FileEntryData, FileManagerFrame, FilePaneData, MetricsPoint, MonitorData, OpResult,
+    PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
+    SessionFilesData, SessionInfo, TerminalCellData, TerminalFrame, ThemeColors, TransferData,
+    UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -71,6 +72,7 @@ struct State {
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
     frame_seq: u64,
+    command_finish_seen: HashMap<String, u64>,
 }
 
 #[flutter_rust_bridge::frb(opaque)]
@@ -119,6 +121,7 @@ pub fn create_engine() -> Engine {
             sessions: Vec::new(),
             focused: None,
             frame_seq: 0,
+            command_finish_seen: HashMap::new(),
         }),
     }
 }
@@ -484,14 +487,24 @@ impl Engine {
     /// Advance every session and report changes. Flutter calls this on a timer.
     pub fn tick(&self) -> RuntimeDelta {
         let mut st = self.state.lock().unwrap();
+        let State {
+            sessions,
+            focused,
+            frame_seq,
+            command_finish_seen,
+            connections,
+            users,
+            ..
+        } = &mut *st;
         let mut changed_ids = Vec::new();
         let mut closed_ids = Vec::new();
+        let mut command_completions = Vec::new();
         let mut has_transfers = false;
-        let connections = st.connections.clone();
-        let users = st.users.clone();
+        let connections = connections.clone();
+        let users = users.clone();
         let mut any_terminal_changed = false;
 
-        for entry in &mut st.sessions {
+        for entry in sessions.iter_mut() {
             match entry {
                 SessionEntry::Terminal(term) => {
                     let mut action = ConnectionViewAction::None;
@@ -510,6 +523,21 @@ impl Engine {
                         _ => {}
                     }
                     tick_session_files(term, &connections, &users);
+                    let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
+                    let previous = command_finish_seen.get(&term.core.id).copied().unwrap_or(0);
+                    if finish_seq > previous {
+                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
+                        command_completions.push(CommandCompletion {
+                            session_id: term.core.id.clone(),
+                            label: term.tab_label(),
+                            conn_type: term.core.conn_type.as_str().to_string(),
+                            exit_status: term.core.terminal.screen.semantic.last_exit_status,
+                            cwd: term.core.terminal.screen.cwd.clone(),
+                        });
+                    } else if finish_seq < previous {
+                        // A port switch replaces the active Terminal instance.
+                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
+                    }
                     if changed {
                         changed_ids.push(term.core.id.clone());
                         any_terminal_changed = true;
@@ -529,24 +557,27 @@ impl Engine {
         }
 
         if any_terminal_changed {
-            st.frame_seq = st.frame_seq.wrapping_add(1);
+            *frame_seq = frame_seq.wrapping_add(1);
         }
 
         if !closed_ids.is_empty() {
-            st.sessions
-                .retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
-            if let Some(focused) = st.focused.clone()
-                && closed_ids.contains(&focused)
+            sessions.retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
+            if let Some(current) = focused.clone()
+                && closed_ids.contains(&current)
             {
-                st.focused = st.sessions.first().map(session_id);
+                *focused = sessions.first().map(session_id);
+            }
+            for id in &closed_ids {
+                command_finish_seen.remove(id);
             }
         }
 
         RuntimeDelta {
-            sessions: st.sessions.iter().map(session_info).collect(),
+            sessions: sessions.iter().map(session_info).collect(),
             closed_ids,
             changed_ids,
             has_transfers,
+            command_completions,
         }
     }
 

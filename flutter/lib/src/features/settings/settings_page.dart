@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/models.dart';
 import '../../shared/widgets.dart';
+import 'permissions_page.dart';
 import 'profile_editor.dart';
 import 'user_editor.dart';
 
@@ -202,6 +204,27 @@ class _GeneralSettings extends StatelessWidget {
             ],
           ),
         ),
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 10),
+          SectionCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              leading: const Icon(Icons.verified_user_outlined),
+              title: Text(l10n.t('settings_permissions')),
+              subtitle: Text(
+                l10n.t('settings_permissions_desc'),
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PermissionsPage(),
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

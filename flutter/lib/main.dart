@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,12 +8,14 @@ import 'src/app/app.dart';
 import 'src/app/app_controller.dart';
 import 'src/app/bridge.dart';
 import 'src/app/l10n.dart';
+import 'src/app/platform_services.dart';
 import 'src/app/window_chrome.dart';
 import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  NativePlatform.instance.init();
   await RustLib.init();
   await desktopWindow.init();
   if (Platform.isAndroid) {
@@ -34,5 +37,8 @@ Future<void> main() async {
     bootstrap: bootstrap,
     l10n: l10n,
   );
+  NativePlatform.instance.onNotificationExit = () {
+    unawaited(controller.exitFromNotification());
+  };
   runApp(AppScope(controller: controller, child: const RsTermApp()));
 }

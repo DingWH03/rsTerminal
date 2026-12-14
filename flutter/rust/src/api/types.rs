@@ -181,12 +181,23 @@ pub struct SessionInfo {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct CommandCompletion {
+    pub session_id: String,
+    pub label: String,
+    pub conn_type: String,
+    pub exit_status: Option<i32>,
+    pub cwd: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct RuntimeDelta {
     pub sessions: Vec<SessionInfo>,
     pub closed_ids: Vec<String>,
     /// Terminal sessions whose frame changed since the previous tick.
     pub changed_ids: Vec<String>,
     pub has_transfers: bool,
+    /// Commands that finished since the previous tick (OSC 133 `D`).
+    pub command_completions: Vec<CommandCompletion>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────

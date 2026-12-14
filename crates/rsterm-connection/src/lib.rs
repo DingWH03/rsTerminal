@@ -7,6 +7,7 @@ pub mod pty_burst;
 pub mod serial;
 pub mod sftp_endpoint;
 pub mod sftp_mux;
+pub mod shell_integration;
 pub mod ssh;
 pub mod ssh_auth;
 pub mod ssh_keys;

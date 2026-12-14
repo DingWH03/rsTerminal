@@ -35,19 +35,55 @@ class RsTermApp extends StatefulWidget {
   State<RsTermApp> createState() => _RsTermAppState();
 }
 
-class _RsTermAppState extends State<RsTermApp> {
+class _RsTermAppState extends State<RsTermApp> with WidgetsBindingObserver {
   AppLifecycleListener? _lifecycle;
+  bool _didInitialBackgroundSync = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    desktopWindow.addListener(_onDesktopWindowChanged);
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitialBackgroundSync) {
+      _didInitialBackgroundSync = true;
+      _syncAppBackground();
+    }
+  }
+
+  @override
   void dispose() {
+    desktopWindow.removeListener(_onDesktopWindowChanged);
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycle?.dispose();
     super.dispose();
+  }
+
+  void _onDesktopWindowChanged() {
+    if (mounted) _syncAppBackground();
+  }
+
+  void _syncAppBackground() {
+    if (!mounted) return;
+    final state = WidgetsBinding.instance.lifecycleState;
+    final lifecycleBackground =
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    final desktopBackground =
+        desktopWindow.active && desktopWindow.isBackground;
+    AppScope.of(context)
+        .setAppBackground(lifecycleBackground || desktopBackground);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncAppBackground();
   }
 
   Future<AppExitResponse> _onExitRequested() async {

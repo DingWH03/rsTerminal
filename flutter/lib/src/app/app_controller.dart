@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../rust/api/types.dart';
 import 'bridge.dart';
 import 'l10n.dart';
+import 'platform_services.dart';
 
 /// One visual workspace pane. The split layout itself is UI state and lives
 /// only in Flutter; Rust sessions are shared by every pane.
@@ -83,6 +84,8 @@ class AppController extends ChangeNotifier {
   String? lastError;
   bool shuttingDown = false;
   bool _ticking = false;
+  bool _appBackground = false;
+  String _lastBackgroundSyncKey = '';
   Timer? _timer;
   String _sessionSignature = '';
 
@@ -136,6 +139,64 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
+  void setAppBackground(bool value) {
+    if (_appBackground == value) return;
+    _appBackground = value;
+    _syncBackgroundService();
+  }
+
+  void _syncBackgroundService() {
+    final count = sessions.length;
+    final l10n = this.l10n;
+    final title = l10n.t('background_notify_title');
+    final body = l10n.t('background_notify_body', {'count': count});
+    final exitLabel = l10n.t('background_notify_exit');
+    final key =
+        '$_appBackground|$count|${l10n.language}|$title|$body|$exitLabel';
+    if (key == _lastBackgroundSyncKey) return;
+    _lastBackgroundSyncKey = key;
+    unawaited(
+      NativePlatform.instance.syncBackground(
+        background: _appBackground,
+        sessionCount: count,
+        title: title,
+        body: body,
+        exitLabel: exitLabel,
+      ),
+    );
+  }
+
+  Future<void> _notifyCommandComplete(CommandCompletion completion) async {
+    final exit = completion.exitStatus;
+    final label = completion.label.trim().isEmpty
+        ? completion.connType
+        : completion.label;
+    final title = l10n.t('command_notify_title');
+    final body = exit == null
+        ? l10n.t('command_notify_body_unknown', {'label': label})
+        : l10n.t('command_notify_body', {'label': label, 'code': '$exit'});
+    await NativePlatform.instance.showCommandNotification(
+      title: title,
+      body: body,
+    );
+  }
+
+  Future<void> exitFromNotification() async {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    _timer?.cancel();
+    final ids = sessions.map((s) => s.id).toList();
+    for (final id in ids) {
+      try {
+        await bridge.closeSession(id);
+      } catch (_) {}
+    }
+    sessions = const [];
+    _syncBackgroundService();
+    notifyListeners();
+    await NativePlatform.instance.exitApp();
+  }
+
   Future<void> _tick() async {
     if (shuttingDown || _ticking) return;
     _ticking = true;
@@ -143,6 +204,11 @@ class AppController extends ChangeNotifier {
       final delta = await bridge.tick();
       for (final id in delta.changedIds) {
         terminalRevisions[id] = (terminalRevisions[id] ?? 0) + 1;
+      }
+      if (_appBackground && delta.commandCompletions.isNotEmpty) {
+        for (final completion in delta.commandCompletions) {
+          await _notifyCommandComplete(completion);
+        }
       }
       final signature = delta.sessions
           .map(
@@ -179,6 +245,7 @@ class AppController extends ChangeNotifier {
     if (panes[activePane].sessionId == null && _focusedId != null) {
       panes[activePane].sessionId = _focusedId;
     }
+    _syncBackgroundService();
   }
 
   Future<void> refreshSessions() async {
@@ -417,6 +484,7 @@ class AppController extends ChangeNotifier {
     }
     prefs = next;
     l10n = l10n.withLanguage(next.language);
+    _syncBackgroundService();
     notifyListeners();
   }
 

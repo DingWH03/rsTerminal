@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1590284284;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1307957701;
 
 // Section: executor
 
@@ -2867,6 +2867,38 @@ fn wire__crate__api__types__bootstrap_data_default_impl(
         },
     )
 }
+fn wire__crate__api__types__command_completion_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "command_completion_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::CommandCompletion::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__command_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3819,6 +3851,24 @@ impl SseDecode for crate::api::types::BootstrapData {
     }
 }
 
+impl SseDecode for crate::api::types::CommandCompletion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sessionId = <String>::sse_decode(deserializer);
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_connType = <String>::sse_decode(deserializer);
+        let mut var_exitStatus = <Option<i32>>::sse_decode(deserializer);
+        let mut var_cwd = <Option<String>>::sse_decode(deserializer);
+        return crate::api::types::CommandCompletion {
+            session_id: var_sessionId,
+            label: var_label,
+            conn_type: var_connType,
+            exit_status: var_exitStatus,
+            cwd: var_cwd,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::CommandData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4011,6 +4061,20 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::CommandCompletion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::CommandCompletion>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -4281,6 +4345,17 @@ impl SseDecode for Option<crate::api::types::FileManagerFrame> {
     }
 }
 
+impl SseDecode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<i32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4484,11 +4559,14 @@ impl SseDecode for crate::api::types::RuntimeDelta {
         let mut var_closedIds = <Vec<String>>::sse_decode(deserializer);
         let mut var_changedIds = <Vec<String>>::sse_decode(deserializer);
         let mut var_hasTransfers = <bool>::sse_decode(deserializer);
+        let mut var_commandCompletions =
+            <Vec<crate::api::types::CommandCompletion>>::sse_decode(deserializer);
         return crate::api::types::RuntimeDelta {
             sessions: var_sessions,
             closed_ids: var_closedIds,
             changed_ids: var_changedIds,
             has_transfers: var_hasTransfers,
+            command_completions: var_commandCompletions,
         };
     }
 }
@@ -4800,74 +4878,80 @@ fn pde_ffi_dispatcher_primary_impl(
         55 => {
             wire__crate__api__types__bootstrap_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        56 => wire__crate__api__types__command_data_default_impl(port, ptr, rust_vec_len, data_len),
-        57 => {
+        56 => wire__crate__api__types__command_completion_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        57 => wire__crate__api__types__command_data_default_impl(port, ptr, rust_vec_len, data_len),
+        58 => {
             wire__crate__api__types__connection_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        59 => {
+        60 => {
             wire__crate__api__types__entry_info_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        60 => wire__crate__api__types__env_var_data_default_impl(port, ptr, rust_vec_len, data_len),
-        61 => {
+        61 => wire__crate__api__types__env_var_data_default_impl(port, ptr, rust_vec_len, data_len),
+        62 => {
             wire__crate__api__types__file_entry_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        62 => wire__crate__api__types__file_manager_frame_default_impl(
+        63 => wire__crate__api__types__file_manager_frame_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => {
+        64 => {
             wire__crate__api__types__file_pane_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        64 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
-        65 => {
+        65 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
+        66 => {
             wire__crate__api__types__metrics_point_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => wire__crate__api__types__monitor_data_default_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__types__op_result_default_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__types__port_info_default_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__types__prefs_data_default_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__types__profile_data_default_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__types__remote_status_data_default_impl(
+        67 => wire__crate__api__types__monitor_data_default_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__types__op_result_default_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__types__port_info_default_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__types__prefs_data_default_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__types__profile_data_default_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__types__remote_status_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => {
+        73 => {
             wire__crate__api__types__runtime_delta_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        73 => {
+        74 => {
             wire__crate__api__types__selection_text_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__types__serial_port_data_default_impl(
+        75 => wire__crate__api__types__serial_port_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__types__session_files_data_default_impl(
+        76 => wire__crate__api__types__session_files_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__types__session_info_default_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__types__terminal_cell_data_default_impl(
+        77 => wire__crate__api__types__session_info_default_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__types__terminal_cell_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => {
+        80 => {
             wire__crate__api__types__terminal_frame_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        80 => wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len),
-        81 => {
+        81 => wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len),
+        82 => {
             wire__crate__api__types__transfer_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        82 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4943,8 +5027,8 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__engine__create_engine_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__engine__set_data_dir_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__engine__create_engine_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__engine__set_data_dir_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5016,6 +5100,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::BootstrapData>
     for crate::api::types::BootstrapData
 {
     fn into_into_dart(self) -> crate::api::types::BootstrapData {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::CommandCompletion {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.session_id.into_into_dart().into_dart(),
+            self.label.into_into_dart().into_dart(),
+            self.conn_type.into_into_dart().into_dart(),
+            self.exit_status.into_into_dart().into_dart(),
+            self.cwd.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::CommandCompletion
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::CommandCompletion>
+    for crate::api::types::CommandCompletion
+{
+    fn into_into_dart(self) -> crate::api::types::CommandCompletion {
         self
     }
 }
@@ -5392,6 +5500,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RuntimeDelta {
             self.closed_ids.into_into_dart().into_dart(),
             self.changed_ids.into_into_dart().into_dart(),
             self.has_transfers.into_into_dart().into_dart(),
+            self.command_completions.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5709,6 +5818,17 @@ impl SseEncode for crate::api::types::BootstrapData {
     }
 }
 
+impl SseEncode for crate::api::types::CommandCompletion {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.session_id, serializer);
+        <String>::sse_encode(self.label, serializer);
+        <String>::sse_encode(self.conn_type, serializer);
+        <Option<i32>>::sse_encode(self.exit_status, serializer);
+        <Option<String>>::sse_encode(self.cwd, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::CommandData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5832,6 +5952,16 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::CommandCompletion> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::CommandCompletion>::sse_encode(item, serializer);
         }
     }
 }
@@ -6044,6 +6174,16 @@ impl SseEncode for Option<crate::api::types::FileManagerFrame> {
     }
 }
 
+impl SseEncode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <i32>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<i64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6182,6 +6322,10 @@ impl SseEncode for crate::api::types::RuntimeDelta {
         <Vec<String>>::sse_encode(self.closed_ids, serializer);
         <Vec<String>>::sse_encode(self.changed_ids, serializer);
         <bool>::sse_encode(self.has_transfers, serializer);
+        <Vec<crate::api::types::CommandCompletion>>::sse_encode(
+            self.command_completions,
+            serializer,
+        );
     }
 }
 

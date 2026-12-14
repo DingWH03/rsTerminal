@@ -208,6 +208,36 @@ async fn run_ssh_session(
         }
     };
 
+    // Detect bash/zsh on the remote side and prepare an integration script file.
+    let mut integration_remote: Option<String> = None;
+    if let Some(shell) = detect_remote_shell(&handle).await {
+        let (kind, script) = if shell == "zsh" {
+            ("zsh", crate::shell_integration::ZSH_INTEGRATION)
+        } else {
+            ("bash", crate::shell_integration::BASH_INTEGRATION)
+        };
+        let safe_tag: String = session_tag
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(32)
+            .collect();
+        let path = format!("/tmp/rsterm-integration-{safe_tag}.{kind}");
+        let wrote = if let Some(ref sftp) = sftp_session {
+            match sftp_mux::write_remote_bytes(sftp, &path, script.as_bytes()).await {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("shell integration upload failed: {e}");
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if wrote {
+            integration_remote = Some(path);
+        }
+    }
+
     let mut channel = timeout(Duration::from_secs(15), handle.channel_open_session())
         .await
         .map_err(|_| "Opening SSH channel timed out".to_string())?
@@ -241,6 +271,15 @@ async fn run_ssh_session(
         .await
         .map_err(|_| "Shell request timed out".to_string())?
         .map_err(|e| e.to_string())?;
+
+    if let Some(path) = integration_remote.as_deref() {
+        // Leading space keeps the bootstrap line out of history on shells with
+        // HISTCONTROL=ignorespace; the queued line executes once the shell reads stdin.
+        let bootstrap = format!(" . {path}\r");
+        if let Err(e) = channel.data(bootstrap.as_bytes()).await {
+            log::warn!("shell integration bootstrap failed: {e}");
+        }
+    }
 
     // Status agent after the interactive shell is up. Deploy via stdin (`sh -s`) so we
     // do not depend on SFTP flush visibility or the login shell parsing `VAR=val cmd`
@@ -373,6 +412,9 @@ async fn run_ssh_session(
     if let (Some(sftp), Some(path)) = (sftp_session.as_ref(), agent_remote.as_ref()) {
         let _ = sftp.remove_file(path).await;
     }
+    if let (Some(sftp), Some(path)) = (sftp_session.as_ref(), integration_remote.as_ref()) {
+        let _ = sftp.remove_file(path).await;
+    }
 
     let _ = channel.close().await;
     let _ = handle
@@ -429,6 +471,37 @@ fn ingest_agent_bytes(
             }
             AgentToClient::Pong { .. } | AgentToClient::Status { .. } => {}
         }
+    }
+}
+
+async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<String> {
+    let mut ch = timeout(Duration::from_secs(5), handle.channel_open_session())
+        .await
+        .ok()?
+        .ok()?;
+    let cmd = "/bin/sh -c 'printf %s \"$SHELL\"'";
+    timeout(Duration::from_secs(5), ch.exec(true, cmd))
+        .await
+        .ok()?
+        .ok()?;
+    if wait_channel_success(&mut ch, "shell detect").await.is_err() {
+        return None;
+    }
+    let mut out = Vec::new();
+    loop {
+        match timeout(Duration::from_secs(3), ch.wait()).await {
+            Ok(Some(ChannelMsg::Data { data })) => out.extend_from_slice(&data),
+            Ok(Some(ChannelMsg::Eof)) | Ok(Some(ChannelMsg::Close)) | Ok(None) | Err(_) => break,
+            Ok(Some(ChannelMsg::ExitStatus { .. })) | Ok(Some(_)) => {}
+        }
+    }
+    let shell = String::from_utf8_lossy(&out).trim().to_ascii_lowercase();
+    if shell.ends_with("zsh") {
+        Some("zsh".into())
+    } else if shell.ends_with("bash") {
+        Some("bash".into())
+    } else {
+        None
     }
 }
 

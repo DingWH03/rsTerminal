@@ -19,11 +19,14 @@ final DesktopWindowController desktopWindow = DesktopWindowController();
 class DesktopWindowController extends ChangeNotifier {
   bool _active = false;
   bool _maximized = false;
+  bool _focused = true;
+  bool _minimized = false;
   _WindowEvents? _listener;
 
   /// Whether desktop window customization initialized successfully.
   bool get active => _active;
   bool get maximized => _maximized;
+  bool get isBackground => !_focused || _minimized;
 
   bool get platformSupported =>
       !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
@@ -118,6 +121,18 @@ class DesktopWindowController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _setFocused(bool value) {
+    if (_focused == value) return;
+    _focused = value;
+    notifyListeners();
+  }
+
+  void _setMinimized(bool value) {
+    if (_minimized == value) return;
+    _minimized = value;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     if (_listener != null) {
@@ -139,5 +154,17 @@ class _WindowEvents with WindowListener {
   void onWindowUnmaximize() => controller._setMaximized(false);
 
   @override
-  void onWindowRestore() => controller._setMaximized(false);
+  void onWindowRestore() {
+    controller._setMaximized(false);
+    controller._setMinimized(false);
+  }
+
+  @override
+  void onWindowFocus() => controller._setFocused(true);
+
+  @override
+  void onWindowBlur() => controller._setFocused(false);
+
+  @override
+  void onWindowMinimize() => controller._setMinimized(true);
 }

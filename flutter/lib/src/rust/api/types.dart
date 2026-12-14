@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -103,6 +103,44 @@ class BootstrapData {
           connections == other.connections &&
           commands == other.commands &&
           users == other.users;
+}
+
+class CommandCompletion {
+  final String sessionId;
+  final String label;
+  final String connType;
+  final int? exitStatus;
+  final String? cwd;
+
+  const CommandCompletion({
+    required this.sessionId,
+    required this.label,
+    required this.connType,
+    this.exitStatus,
+    this.cwd,
+  });
+
+  static Future<CommandCompletion> default_() =>
+      RustLib.instance.api.crateApiTypesCommandCompletionDefault();
+
+  @override
+  int get hashCode =>
+      sessionId.hashCode ^
+      label.hashCode ^
+      connType.hashCode ^
+      exitStatus.hashCode ^
+      cwd.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommandCompletion &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId &&
+          label == other.label &&
+          connType == other.connType &&
+          exitStatus == other.exitStatus &&
+          cwd == other.cwd;
 }
 
 class CommandData {
@@ -819,11 +857,15 @@ class RuntimeDelta {
   final List<String> changedIds;
   final bool hasTransfers;
 
+  /// Commands that finished since the previous tick (OSC 133 `D`).
+  final List<CommandCompletion> commandCompletions;
+
   const RuntimeDelta({
     required this.sessions,
     required this.closedIds,
     required this.changedIds,
     required this.hasTransfers,
+    required this.commandCompletions,
   });
 
   static Future<RuntimeDelta> default_() =>
@@ -834,7 +876,8 @@ class RuntimeDelta {
       sessions.hashCode ^
       closedIds.hashCode ^
       changedIds.hashCode ^
-      hasTransfers.hashCode;
+      hasTransfers.hashCode ^
+      commandCompletions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -844,7 +887,8 @@ class RuntimeDelta {
           sessions == other.sessions &&
           closedIds == other.closedIds &&
           changedIds == other.changedIds &&
-          hasTransfers == other.hasTransfers;
+          hasTransfers == other.hasTransfers &&
+          commandCompletions == other.commandCompletions;
 }
 
 class SelectionText {

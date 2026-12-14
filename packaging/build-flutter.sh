@@ -81,6 +81,7 @@ docker run --rm --name rsterm-flutter-build \
   -v "$ENV_ROOT/caches/cargo/registry:/home/dev/.cargo/registry" \
   -v "$ENV_ROOT/caches/cargo/git:/home/dev/.cargo/git" \
   -v "$ENV_ROOT/caches/pub:/home/dev/.pub-cache" \
+  -v "$ENV_ROOT/caches/gradle:/home/dev/.gradle" \
   -e PUB_CACHE=/home/dev/.pub-cache \
   "${PROXY_ENV[@]}" \
   "${PROXY_JVM[@]}" \
