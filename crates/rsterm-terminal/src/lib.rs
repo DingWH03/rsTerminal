@@ -353,8 +353,8 @@ mod tests {
 
         term.write(b"\x1b[H\x1b[2J");
         // After clear: all cells should be blank spaces
-        for row in 0..term.screen.rows {
-            let blank = term.screen.cells[row]
+        for (row, cells) in term.screen.cells.iter().take(term.screen.rows).enumerate() {
+            let blank = cells
                 .iter()
                 .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation);
             assert!(blank, "row {row} should be blank after clear");
@@ -405,11 +405,12 @@ mod tests {
     fn el_to_eol_fills_with_current_background() {
         let mut term = Terminal::new(1, 16);
         term.write(b"\x1b[44mHEADER\x1b[0K");
-        for i in 6..12 {
+        for (i, cell) in term.screen.cells[0].iter().take(12).skip(6).enumerate() {
+            let column = i + 6;
             assert_eq!(
-                term.screen.cells[0][i].bg,
+                cell.bg,
                 crate::screen::Color::Indexed(4),
-                "column {i} should keep blue background after EL"
+                "column {column} should keep blue background after EL"
             );
         }
     }
@@ -896,8 +897,8 @@ mod tests {
 
         assert!(term.screen.in_alternate_screen());
 
-        for row in 0..5 {
-            let cells: String = term.screen.cells[row].iter().map(|c| c.ch).collect();
+        for (row, row_cells) in term.screen.cells.iter().take(5).enumerate() {
+            let cells: String = row_cells.iter().map(|c| c.ch).collect();
             eprintln!("ROW{row}: [{:?}]", cells.trim_end());
         }
 
@@ -1274,4 +1275,14 @@ mod tests {
             .to_string();
         assert!(row.contains("cd 111/"), "row={row:?}");
     }
+}
+
+#[test]
+fn bel_increments_monotonic_counter() {
+    let mut term = Terminal::new(2, 20);
+    assert_eq!(term.screen.bell_seq, 0);
+    term.write(b"hello\x07");
+    assert_eq!(term.screen.bell_seq, 1);
+    term.write(b"\x07\x07");
+    assert_eq!(term.screen.bell_seq, 3);
 }

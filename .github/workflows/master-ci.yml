@@ -41,17 +41,17 @@ jobs:
         run: |
           set -euo pipefail
           required=(
-            dist/rsTerminal
-            dist/rsTerminal.exe
-            dist/rsTerminal-android-arm64-release.apk
+            dist/rsterm
+            dist/rsterm.exe
+            dist/app-arm64-v8a-release.apk
           )
           for f in "${required[@]}"; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
           done
           shopt -s nullglob
           debs=(dist/*.deb)
-          if [[ ${#debs[@]} -lt 4 ]]; then
-            echo "expected at least 4 .deb files, found ${#debs[@]}"
+          if [[ ${#debs[@]} -lt 2 ]]; then
+            echo "expected at least 2 .deb files, found ${#debs[@]}"
             ls -la dist || true
             exit 1
           fi

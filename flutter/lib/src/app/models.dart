@@ -1,0 +1,464 @@
+import 'dart:typed_data';
+
+import '../rust/api/types.dart';
+
+extension ConnectionDataX on ConnectionData {
+  ConnectionData copyWith({
+    String? id,
+    String? name,
+    String? connType,
+    bool? favorite,
+    String? lastConnected,
+    String? shell,
+    String? workingDir,
+    String? sshHost,
+    int? sshPort,
+    String? sshUser,
+    String? sshPassword,
+    String? authUserId,
+    String? profileId,
+    List<EnvVarData>? envVars,
+    String? serialPort,
+    int? serialBaud,
+    String? bleDevice,
+  }) {
+    return ConnectionData(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      connType: connType ?? this.connType,
+      favorite: favorite ?? this.favorite,
+      lastConnected: lastConnected ?? this.lastConnected,
+      shell: shell ?? this.shell,
+      workingDir: workingDir ?? this.workingDir,
+      sshHost: sshHost ?? this.sshHost,
+      sshPort: sshPort ?? this.sshPort,
+      sshUser: sshUser ?? this.sshUser,
+      sshPassword: sshPassword ?? this.sshPassword,
+      authUserId: authUserId ?? this.authUserId,
+      profileId: profileId ?? this.profileId,
+      envVars: envVars ?? this.envVars,
+      serialPort: serialPort ?? this.serialPort,
+      serialBaud: serialBaud ?? this.serialBaud,
+      bleDevice: bleDevice ?? this.bleDevice,
+    );
+  }
+}
+
+extension ProfileDataX on ProfileData {
+  ProfileData copyWith({
+    String? id,
+    String? name,
+    String? description,
+    String? terminalFont,
+    double? fontSize,
+    double? lineSpacing,
+    double? cellWidthScale,
+    ThemeColors? theme,
+    String? cursorStyle,
+    bool? boldIsBright,
+    int? scrollbackLines,
+    String? terminalType,
+    String? bell,
+    bool? enableBracketedPaste,
+    bool? enableSgrMouse,
+    bool? autoWrap,
+    String? wordSeparators,
+    String? keyboardMode,
+    bool? isDefault,
+  }) {
+    return ProfileData(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      terminalFont: terminalFont ?? this.terminalFont,
+      fontSize: fontSize ?? this.fontSize,
+      lineSpacing: lineSpacing ?? this.lineSpacing,
+      cellWidthScale: cellWidthScale ?? this.cellWidthScale,
+      theme: theme ?? this.theme,
+      cursorStyle: cursorStyle ?? this.cursorStyle,
+      boldIsBright: boldIsBright ?? this.boldIsBright,
+      scrollbackLines: scrollbackLines ?? this.scrollbackLines,
+      terminalType: terminalType ?? this.terminalType,
+      bell: bell ?? this.bell,
+      enableBracketedPaste: enableBracketedPaste ?? this.enableBracketedPaste,
+      enableSgrMouse: enableSgrMouse ?? this.enableSgrMouse,
+      autoWrap: autoWrap ?? this.autoWrap,
+      wordSeparators: wordSeparators ?? this.wordSeparators,
+      keyboardMode: keyboardMode ?? this.keyboardMode,
+      isDefault: isDefault ?? this.isDefault,
+    );
+  }
+}
+
+extension ThemeColorsX on ThemeColors {
+  ThemeColors copyWith({
+    int? bg,
+    int? fg,
+    int? cursor,
+    int? selection,
+    int? scrollbarThumb,
+    int? scrollbarThumbHover,
+    int? black,
+    int? red,
+    int? green,
+    int? yellow,
+    int? blue,
+    int? magenta,
+    int? cyan,
+    int? white,
+    int? brightBlack,
+    int? brightRed,
+    int? brightGreen,
+    int? brightYellow,
+    int? brightBlue,
+    int? brightMagenta,
+    int? brightCyan,
+    int? brightWhite,
+  }) {
+    return ThemeColors(
+      bg: bg ?? this.bg,
+      fg: fg ?? this.fg,
+      cursor: cursor ?? this.cursor,
+      selection: selection ?? this.selection,
+      scrollbarThumb: scrollbarThumb ?? this.scrollbarThumb,
+      scrollbarThumbHover: scrollbarThumbHover ?? this.scrollbarThumbHover,
+      black: black ?? this.black,
+      red: red ?? this.red,
+      green: green ?? this.green,
+      yellow: yellow ?? this.yellow,
+      blue: blue ?? this.blue,
+      magenta: magenta ?? this.magenta,
+      cyan: cyan ?? this.cyan,
+      white: white ?? this.white,
+      brightBlack: brightBlack ?? this.brightBlack,
+      brightRed: brightRed ?? this.brightRed,
+      brightGreen: brightGreen ?? this.brightGreen,
+      brightYellow: brightYellow ?? this.brightYellow,
+      brightBlue: brightBlue ?? this.brightBlue,
+      brightMagenta: brightMagenta ?? this.brightMagenta,
+      brightCyan: brightCyan ?? this.brightCyan,
+      brightWhite: brightWhite ?? this.brightWhite,
+    );
+  }
+}
+
+extension UserDataX on UserData {
+  UserData copyWith({
+    String? id,
+    String? name,
+    String? username,
+    String? authMethod,
+    String? password,
+    String? privateKey,
+    String? keyPassphrase,
+  }) {
+    return UserData(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      username: username ?? this.username,
+      authMethod: authMethod ?? this.authMethod,
+      password: password ?? this.password,
+      privateKey: privateKey ?? this.privateKey,
+      keyPassphrase: keyPassphrase ?? this.keyPassphrase,
+    );
+  }
+}
+
+extension CommandDataX on CommandData {
+  CommandData copyWith({
+    String? id,
+    String? name,
+    String? command,
+    bool? autoExecute,
+    int? sortOrder,
+  }) {
+    return CommandData(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      command: command ?? this.command,
+      autoExecute: autoExecute ?? this.autoExecute,
+      sortOrder: sortOrder ?? this.sortOrder,
+    );
+  }
+}
+
+extension PrefsDataX on PrefsData {
+  PrefsData copyWith({
+    String? language,
+    String? uiTheme,
+    String? inputMode,
+    String? fileViewMode,
+    String? filePaneLayout,
+    bool? fileShowHidden,
+    Uint32List? paneAccentColors,
+    double? functionPaneWidth,
+    String? configDir,
+  }) {
+    return PrefsData(
+      language: language ?? this.language,
+      uiTheme: uiTheme ?? this.uiTheme,
+      inputMode: inputMode ?? this.inputMode,
+      fileViewMode: fileViewMode ?? this.fileViewMode,
+      filePaneLayout: filePaneLayout ?? this.filePaneLayout,
+      fileShowHidden: fileShowHidden ?? this.fileShowHidden,
+      paneAccentColors: paneAccentColors ?? this.paneAccentColors,
+      functionPaneWidth: functionPaneWidth ?? this.functionPaneWidth,
+      configDir: configDir ?? this.configDir,
+    );
+  }
+}
+
+ConnectionData newConnection(String type) {
+  return ConnectionData(
+    id: '',
+    name: '',
+    connType: type,
+    favorite: false,
+    lastConnected: null,
+    shell: null,
+    workingDir: null,
+    sshHost: null,
+    sshPort: 22,
+    sshUser: null,
+    sshPassword: null,
+    authUserId: null,
+    profileId: null,
+    envVars: const [],
+    serialPort: null,
+    serialBaud: 115200,
+    bleDevice: null,
+  );
+}
+
+UserData newUser() => UserData(
+  id: '',
+  name: '',
+  username: '',
+  authMethod: 'password',
+  password: '',
+  privateKey: null,
+  keyPassphrase: null,
+);
+
+CommandData newCommand() => CommandData(
+  id: '',
+  name: '',
+  command: '',
+  autoExecute: false,
+  sortOrder: 0,
+);
+
+ProfileData newProfile() {
+  return ProfileData(
+    id: '',
+    name: '',
+    description: '',
+    terminalFont: '',
+    fontSize: 14,
+    lineSpacing: 1.0,
+    cellWidthScale: 1.0,
+    theme: presetTheme('Default'),
+    cursorStyle: 'bar',
+    boldIsBright: true,
+    scrollbackLines: 5000,
+    terminalType: 'xterm256',
+    bell: 'visual',
+    enableBracketedPaste: true,
+    enableSgrMouse: true,
+    autoWrap: true,
+    wordSeparators: r''' /\()"'-:,.;<>~!@#$%^&*|+=[]{}~?│''',
+    keyboardMode: 'full',
+    isDefault: false,
+  );
+}
+
+/// Built-in terminal theme presets (mirrors `TerminalTheme::presets()`).
+ThemeColors presetTheme(String name) {
+  switch (name) {
+    case 'Dracula':
+      return const ThemeColors(
+        bg: 0xFF282A36,
+        fg: 0xFFF8F8F2,
+        cursor: 0xFFF8F8F2,
+        selection: 0xA044475A,
+        scrollbarThumb: 0xAF8BE9FD,
+        scrollbarThumbHover: 0xFF8BE9FD,
+        black: 0xFF21222C,
+        red: 0xFFFF5555,
+        green: 0xFF50FA7B,
+        yellow: 0xFFF1FA8C,
+        blue: 0xFF6272FE,
+        magenta: 0xFFFF79C6,
+        cyan: 0xFF8BE9FD,
+        white: 0xFFF8F8F2,
+        brightBlack: 0xFF6272A4,
+        brightRed: 0xFFFF6E6E,
+        brightGreen: 0xFF69FF8C,
+        brightYellow: 0xFFFFFFAA,
+        brightBlue: 0xFF8296FF,
+        brightMagenta: 0xFFFF8CD2,
+        brightCyan: 0xFFA0F5FF,
+        brightWhite: 0xFFFFFFFF,
+      );
+    case 'Solarized Dark':
+      return const ThemeColors(
+        bg: 0xFF002B36,
+        fg: 0xFF839496,
+        cursor: 0xFF839496,
+        selection: 0xA0073642,
+        scrollbarThumb: 0xC8839496,
+        scrollbarThumbHover: 0xFF268BD2,
+        black: 0xFF073642,
+        red: 0xFFDC322F,
+        green: 0xFF859900,
+        yellow: 0xFFB58900,
+        blue: 0xFF268BD2,
+        magenta: 0xFFD33682,
+        cyan: 0xFF2AA198,
+        white: 0xFFEEE8D5,
+        brightBlack: 0xFF002B36,
+        brightRed: 0xFFCB4B16,
+        brightGreen: 0xFF586E75,
+        brightYellow: 0xFF657B83,
+        brightBlue: 0xFF839496,
+        brightMagenta: 0xFF6C71C4,
+        brightCyan: 0xFF93A1A1,
+        brightWhite: 0xFFFDF6E3,
+      );
+    case 'Monokai':
+      return const ThemeColors(
+        bg: 0xFF272822,
+        fg: 0xFFF8F8F2,
+        cursor: 0xFFF8F8F0,
+        selection: 0xA049483E,
+        scrollbarThumb: 0xAFA6E22E,
+        scrollbarThumbHover: 0xFFA6E22E,
+        black: 0xFF272822,
+        red: 0xFFF92672,
+        green: 0xFFA6E22E,
+        yellow: 0xFFE6DB74,
+        blue: 0xFF66D9EF,
+        magenta: 0xFFAE81FF,
+        cyan: 0xFFA1EFE4,
+        white: 0xFFF8F8F2,
+        brightBlack: 0xFF75715E,
+        brightRed: 0xFFF92672,
+        brightGreen: 0xFFA6E22E,
+        brightYellow: 0xFFE6DB74,
+        brightBlue: 0xFF66D9EF,
+        brightMagenta: 0xFFAE81FF,
+        brightCyan: 0xFFA1EFE4,
+        brightWhite: 0xFFF9F8F5,
+      );
+    case 'Nord':
+      return const ThemeColors(
+        bg: 0xFF2E3440,
+        fg: 0xFFD8DEE9,
+        cursor: 0xFFD8DEE9,
+        selection: 0xA0434C5E,
+        scrollbarThumb: 0xB488C0D0,
+        scrollbarThumbHover: 0xFF88C0D0,
+        black: 0xFF3B4252,
+        red: 0xFFBF616A,
+        green: 0xFFA3BE8C,
+        yellow: 0xFFEBCB8B,
+        blue: 0xFF81A1C1,
+        magenta: 0xFFB48EAD,
+        cyan: 0xFF88C0D0,
+        white: 0xFFE5E9F0,
+        brightBlack: 0xFF4C566A,
+        brightRed: 0xFFBF616A,
+        brightGreen: 0xFFA3BE8C,
+        brightYellow: 0xFFEBCB8B,
+        brightBlue: 0xFF81A1C1,
+        brightMagenta: 0xFFB48EAD,
+        brightCyan: 0xFF88C0D0,
+        brightWhite: 0xFFECEFF4,
+      );
+    case 'Tokyo Night':
+      return const ThemeColors(
+        bg: 0xFF1A1B26,
+        fg: 0xFFA9B1D6,
+        cursor: 0xFFA9B1D6,
+        selection: 0xA036394F,
+        scrollbarThumb: 0xB47AA2F7,
+        scrollbarThumbHover: 0xFF7AA2F7,
+        black: 0xFF1A1B26,
+        red: 0xFFF7768E,
+        green: 0xFF9ECE6A,
+        yellow: 0xFFE0AF68,
+        blue: 0xFF7AA2F7,
+        magenta: 0xFFBB9AF7,
+        cyan: 0xFF2AC3DE,
+        white: 0xFFA9B1D6,
+        brightBlack: 0xFF414868,
+        brightRed: 0xFFF7768E,
+        brightGreen: 0xFF9ECE6A,
+        brightYellow: 0xFFE0AF68,
+        brightBlue: 0xFF7AA2F7,
+        brightMagenta: 0xFFBB9AF7,
+        brightCyan: 0xFF2AC3DE,
+        brightWhite: 0xFFC5CAE5,
+      );
+    case 'Gruvbox Dark':
+      return const ThemeColors(
+        bg: 0xFF282828,
+        fg: 0xFFEBDBB2,
+        cursor: 0xFFEBDBB2,
+        selection: 0xA03C3836,
+        scrollbarThumb: 0xB9D79921,
+        scrollbarThumbHover: 0xFFD79921,
+        black: 0xFF282828,
+        red: 0xFFCC241D,
+        green: 0xFF98971A,
+        yellow: 0xFFD79921,
+        blue: 0xFF458588,
+        magenta: 0xFFB16286,
+        cyan: 0xFF689D6A,
+        white: 0xFFA89984,
+        brightBlack: 0xFF928374,
+        brightRed: 0xFFFB4934,
+        brightGreen: 0xFFB8BB26,
+        brightYellow: 0xFFFABD2F,
+        brightBlue: 0xFF83A598,
+        brightMagenta: 0xFFD3869B,
+        brightCyan: 0xFF8EC07C,
+        brightWhite: 0xFFEBDBB2,
+      );
+    default:
+      return const ThemeColors(
+        bg: 0xFF1E1E1E,
+        fg: 0xFFDCDCDC,
+        cursor: 0xFFFFFFFF,
+        selection: 0x806464FF,
+        scrollbarThumb: 0xBEB4B4B4,
+        scrollbarThumbHover: 0xFF3B8EEA,
+        black: 0xFF000000,
+        red: 0xFFCD3131,
+        green: 0xFF0DBC79,
+        yellow: 0xFFE5E510,
+        blue: 0xFF2472C8,
+        magenta: 0xFFBC3FBC,
+        cyan: 0xFF11A8CD,
+        white: 0xFFDCDCDC,
+        brightBlack: 0xFF666666,
+        brightRed: 0xFFF14C4C,
+        brightGreen: 0xFF23D18B,
+        brightYellow: 0xFFF5F543,
+        brightBlue: 0xFF3B8EEA,
+        brightMagenta: 0xFFD670D6,
+        brightCyan: 0xFF29B8DB,
+        brightWhite: 0xFFFFFFFF,
+      );
+  }
+}
+
+const terminalThemePresetNames = [
+  'Default',
+  'Dracula',
+  'Solarized Dark',
+  'Monokai',
+  'Nord',
+  'Tokyo Night',
+  'Gruvbox Dark',
+];

@@ -59,6 +59,63 @@ fn apply_pty_resize(master: &dyn MasterPty, rows: u16, cols: u16, shell_pid: Opt
     }
 }
 
+#[cfg(unix)]
+fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
+
+    let Some(script) = crate::shell_integration::script_for_shell(shell) else {
+        cmd.arg("-l");
+        return;
+    };
+    let base = std::path::Path::new(shell)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(shell)
+        .to_ascii_lowercase();
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let home = std::env::var("HOME").unwrap_or_else(|_| "~".to_string());
+    if base == "bash" || base.ends_with("-bash") {
+        let path =
+            std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
+        let content = format!(
+            "[ -f /etc/profile ] && . /etc/profile\n             if [ -f \"$HOME/.bash_profile\" ]; then . \"$HOME/.bash_profile\"; \
+             elif [ -f \"$HOME/.bash_login\" ]; then . \"$HOME/.bash_login\"; \
+             elif [ -f \"$HOME/.profile\" ]; then . \"$HOME/.profile\"; fi\n             [ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n{script}"
+        );
+        if std::fs::write(&path, content).is_ok() {
+            cmd.arg("--rcfile");
+            cmd.arg(path.to_string_lossy().as_ref());
+            cmd.arg("-i");
+            return;
+        }
+        cmd.arg("-l");
+        return;
+    }
+    // zsh: point ZDOTDIR at a temporary directory that sources the user's
+    // normal startup files and then installs precmd/preexec hooks.
+    let dir = std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(
+            dir.join(".zshenv"),
+            format!("[ -f \"{home}/.zshenv\" ] && . \"{home}/.zshenv\"\n"),
+        );
+        let _ = std::fs::write(
+            dir.join(".zprofile"),
+            format!("[ -f \"{home}/.zprofile\" ] && . \"{home}/.zprofile\"\n"),
+        );
+        let _ = std::fs::write(
+            dir.join(".zshrc"),
+            format!("[ -f \"{home}/.zshrc\" ] && . \"{home}/.zshrc\"\n{script}"),
+        );
+        cmd.env("ZDOTDIR", dir.to_string_lossy().as_ref());
+        cmd.arg("-l");
+        return;
+    }
+    cmd.arg("-l");
+}
+
 pub fn connect_local(
     params: &LocalConnectParams,
     rows: u16,
@@ -85,7 +142,7 @@ pub fn connect_local(
     let mut cmd = CommandBuilder::new(&shell);
     // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
     #[cfg(unix)]
-    cmd.arg("-l");
+    prepare_shell_integration(&mut cmd, &shell);
 
     // Inherit system environment variables
     for (key, value) in std::env::vars() {

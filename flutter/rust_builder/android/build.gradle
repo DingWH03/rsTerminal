@@ -1,0 +1,35 @@
+// The Android Gradle Plugin builds the native code with the Android NDK.
+
+plugins {
+    id 'com.android.library'
+}
+
+group 'com.flutter_rust_bridge.rust_lib_rsterm'
+version '1.0'
+
+android {
+    if (project.android.hasProperty("namespace")) {
+        namespace 'com.flutter_rust_bridge.rust_lib_rsterm'
+    }
+
+    // Match the host Flutter project; bump both together.
+    compileSdk 36
+
+    // Use the NDK version declared in /android/app/build.gradle.
+    ndkVersion android.ndkVersion
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk 19
+    }
+}
+
+apply from: "../cargokit/gradle/plugin.gradle"
+cargokit {
+    manifestDir = "../../rust"
+    libname = "rust_lib_rsterm"
+}

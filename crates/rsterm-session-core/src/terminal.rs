@@ -140,7 +140,6 @@ impl ActiveSession {
             selection: self.view.selection.take(),
             selection_pointer: self.view.selection_pointer.take(),
             touch_state: std::mem::take(&mut self.view.touch_state),
-            row_galley_cache: std::mem::take(&mut self.view.row_galley_cache),
             mouse_motion_last: self.view.mouse_motion_last.take(),
         }
     }
@@ -152,7 +151,6 @@ impl ActiveSession {
         self.view.selection = view.selection;
         self.view.selection_pointer = view.selection_pointer;
         self.view.touch_state = view.touch_state;
-        self.view.row_galley_cache = view.row_galley_cache;
         self.view.mouse_motion_last = view.mouse_motion_last;
         self.core.port_unread.remove(&self.core.active_port);
     }
@@ -249,13 +247,6 @@ impl ActiveSession {
         let mut action = crate::ConnectionViewAction::None;
         let _ = crate::drain_connection(self, &mut action);
         action
-    }
-
-    pub fn clear_all_galley_caches(&mut self) {
-        self.view.row_galley_cache.clear();
-        for state in self.view.inactive_port_states.values_mut() {
-            state.row_galley_cache.clear();
-        }
     }
 
     pub fn tab_label(&self) -> String {

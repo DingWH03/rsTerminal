@@ -1,33 +1,32 @@
 //! Android platform implementation.
-//! Supports BLE, serial, and Android-specific UI insets / permissions.
-//! Does NOT support local terminal (portable-pty has no Android backend).
+//!
+//! Flutter owns the Activity and runtime permissions. BLE uses btleplug's
+//! Android backend; its Java classes are bundled into the APK and the Rust
+//! JNI entry point initializes its global JVM/class cache once on app startup.
 
-use std::sync::OnceLock;
-
-use egui::Context;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::Platform;
 use crate::process;
 use crate::serial::{self, SerialDevice};
 
-pub(super) static PLATFORM: OnceLock<AndroidPlatform> = OnceLock::new();
+static BLE_READY: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn init(app: &winit::platform::android::activity::AndroidApp) {
-    // Run Android-specific init before storing the platform.
-    crate::android_ime::init(app.clone());
-    crate::android_storage::ensure_storage_access(app);
-    crate::android_storage::ensure_bluetooth_access(app);
-    crate::android_btleplug::cache_class_loader_from_activity(app);
-    crate::android_btleplug::init_from_android_app(app.vm_as_ptr());
-
-    let _ = PLATFORM.set(AndroidPlatform);
+/// Called from the JNI entry point in `rust_lib_rsterm` with a JNIEnv that has
+/// the app class loader, which lets btleplug cache the Android Java classes.
+pub fn init_android_ble(env: &jni::JNIEnv) -> Result<(), String> {
+    if BLE_READY.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    btleplug::platform::init(env).map_err(|e| e.to_string())?;
+    BLE_READY.store(true, Ordering::Release);
+    Ok(())
 }
 
 #[derive(Debug)]
 pub struct AndroidPlatform;
 
 impl Platform for AndroidPlatform {
-    // ── Identity ────────────────────────────────────────────────────────
     fn local_user_at_host(&self) -> String {
         process::local_user_at_host()
     }
@@ -44,21 +43,16 @@ impl Platform for AndroidPlatform {
         process::truncate_label(s, max_chars)
     }
 
-    // ── Local terminal — NOT supported on Android ───────────────────────
     fn supports_local_terminal(&self) -> bool {
         false
     }
 
-    // ── Device enumeration ──────────────────────────────────────────────
     fn enumerate_serial_ports(&self) -> Vec<SerialDevice> {
         serial::enumerate_serial_ports()
     }
 
     fn scan_ble_devices(&self) -> Result<Vec<String>, String> {
-        // BLE scan on Android needs btleplug initialised first.
-        if let Err(e) = crate::android_btleplug::ensure_initialized() {
-            return Err(e);
-        }
+        self.ensure_btleplug_ready()?;
         crate::ble::scan_ble_devices_blocking()
     }
 
@@ -70,26 +64,15 @@ impl Platform for AndroidPlatform {
         true
     }
 
-    // ── Android UI insets ───────────────────────────────────────────────
-    fn top_inset_points(&self, ctx: &Context) -> f32 {
-        crate::android_ime::top_inset_points(ctx)
-    }
-
-    fn bottom_inset_points(&self, ctx: &Context) -> f32 {
-        crate::android_ime::bottom_inset_points(ctx)
-    }
-
-    // ── Android BLE permissions ─────────────────────────────────────────
     fn has_bluetooth_access(&self) -> bool {
-        crate::android_storage::has_bluetooth_access()
-    }
-
-    fn request_bluetooth_access(&self) {
-        // This is best-effort; the actual dialog is triggered by the JNI call.
-        crate::android_storage::request_bluetooth_access();
+        BLE_READY.load(Ordering::Acquire)
     }
 
     fn ensure_btleplug_ready(&self) -> Result<(), String> {
-        crate::android_btleplug::ensure_initialized()
+        if BLE_READY.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err("Android BLE plugin is not initialized yet; restart the app or check Bluetooth permissions".into())
+        }
     }
 }

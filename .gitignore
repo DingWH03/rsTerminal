@@ -1,7 +1,12 @@
 /target
-/android/.gradle
-/android/app/build
-/android/build
-/android/local.properties
-/android/app/src/main/jniLibs
-/dist/*.apk
+
+# Flutter app
+/flutter/.dart_tool
+/flutter/build
+/flutter/rust/target
+/flutter/**/.dart_tool
+/flutter/**/ephemeral
+/flutter/.flutter-plugins-dependencies
+
+# Packaging
+/dist

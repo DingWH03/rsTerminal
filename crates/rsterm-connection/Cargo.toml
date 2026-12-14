@@ -6,12 +6,12 @@ description = "SSH, serial, BLE, and local PTY connections for rsTerminal"
 license.workspace = true
 
 [dependencies]
-rsterm-platform = { workspace = true }
+rsterm-platform = { workspace = true, default-features = false }
 rsterm-remote = { workspace = true }
 log = "0.4"
 directories = "6"
-russh = "0.60"
-russh-sftp = "2.1"
+russh = "0.66"
+russh-sftp = "4.0"
 serialport = "4"
 tokio = { version = "1", features = ["full"] }
 btleplug = "0.12"
