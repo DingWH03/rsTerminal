@@ -54,8 +54,6 @@ Build the Flutter Linux bundle first, then package it:
 ```bash
 ./packaging/build-flutter.sh linux release
 ./packaging/build-flutter-deb.sh amd64 x64
-# or, on an arm64 runner:
-./packaging/build-flutter-deb.sh arm64 arm64
 ```
 
 Output: `dist/rsTerminal_<version>-1_<arch>.deb`

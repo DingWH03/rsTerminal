@@ -53,7 +53,7 @@ feature/* ──PR──► develop ──PR──► RC ──PR──► maste
 
 1. 确认 `develop` 上目标功能已稳定，Develop CI 为绿。
 2. 从 `develop` 向 `RC` 开 PR（禁止直推 `RC`）。
-3. 等待 **RC CI** 通过：在 Develop 基础上增加 Debian amd64 / arm64 / i386 / armhf 等完整构建。
+3. 等待 **RC CI** 通过：在 Develop 基础上增加 Debian amd64 构建。
 4. 通过后合并；可下载 CI artifact 做人工冒烟（安装 deb、跑 APK 等）。
 
 ### 2.3 合入 master

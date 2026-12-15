@@ -28,7 +28,7 @@ jobs:
     needs: [build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           pattern: rsTerminal-*
@@ -50,8 +50,8 @@ jobs:
           done
           shopt -s nullglob
           debs=(dist/*.deb)
-          if [[ ${#debs[@]} -lt 2 ]]; then
-            echo "expected at least 2 .deb files, found ${#debs[@]}"
+          if [[ ${#debs[@]} -lt 1 ]]; then
+            echo "expected an amd64 .deb file, found ${#debs[@]}"
             ls -la dist || true
             exit 1
           fi
