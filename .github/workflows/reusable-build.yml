@@ -112,6 +112,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Install Android native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
       - name: Install Android SDK / NDK
         run: |
           set -euo pipefail
@@ -125,13 +129,18 @@ jobs:
             echo "sdkmanager not found under $sdk_root/cmdline-tools" >&2
             exit 1
           fi
+          ndk_dir="$sdk_root/ndk/28.2.13676358"
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk_dir" >> "$GITHUB_ENV"
           echo "$(dirname "$sdkmanager")" >> "$GITHUB_PATH"
+          echo "$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
           yes | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null || true
           "$sdkmanager" --sdk_root="$sdk_root" \
             "platforms;android-36" "platforms;android-35" \
-            "build-tools;36.1.0" "ndk;28.2.13676358"
+            "build-tools;36.0.0" "build-tools;36.1.0" \
+            "cmake;3.22.1" "ndk;28.2.13676358"
       - name: Build APK
         working-directory: flutter
         run: |
