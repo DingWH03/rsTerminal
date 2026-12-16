@@ -19,4 +19,3 @@ jobs:
       build_android: true
       build_deb: true
       upload_artifacts: true
-      run_tests: true

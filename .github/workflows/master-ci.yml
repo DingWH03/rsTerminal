@@ -21,7 +21,6 @@ jobs:
       build_android: true
       build_deb: true
       upload_artifacts: true
-      run_tests: true
 
   verify-packages:
     name: Verify packages
@@ -73,7 +72,7 @@ jobs:
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
           done
           unzip -l "${windows_zips[0]}" | grep -q 'rsterm.exe'
-          unzip -l "${windows_zips[0]}" | grep -q 'data/flutter_assets'
+          unzip -l "${windows_zips[0]}" | grep -Eq 'data[/\\]flutter_assets'
           debs=(dist/*.deb)
           if [[ ${#debs[@]} -lt 1 ]]; then
             echo "expected an amd64 .deb file, found ${#debs[@]}"

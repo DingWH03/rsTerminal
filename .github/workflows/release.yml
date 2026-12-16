@@ -15,20 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Tag must match Cargo.toml version
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          expected="${tag#v}"
-          actual="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          echo "tag=$tag expected=$expected cargo=$actual"
-          if [[ "$expected" != "$actual" ]]; then
-            echo "Tag version '$expected' does not match Cargo.toml version '$actual'"
-            exit 1
-          fi
+      - name: Tag and project versions must match
+        run: ./scripts/check-version.sh "${GITHUB_REF_NAME}"
+
+  quality:
+    uses: ./.github/workflows/reusable-quality.yml
 
   build:
-    needs: [version-check]
+    needs: [version-check, quality]
     uses: ./.github/workflows/reusable-build.yml
     with:
       build_linux: true
@@ -36,7 +30,6 @@ jobs:
       build_android: true
       build_deb: true
       upload_artifacts: true
-      run_tests: true
 
   publish:
     name: Checksums, sign, GitHub Release
