@@ -57,9 +57,9 @@ jobs:
           for f in "${linux_tarballs[@]}" "${appimages[@]}" "${archpkgs[@]}"; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
           done
-          tar -tzf "${linux_tarballs[0]}" | grep -q '^rsTerminal/rsterm$'
-          tar --zstd -tf "${archpkgs[0]}" | grep -q '^\.PKGINFO$'
-          tar --zstd -tf "${archpkgs[0]}" | grep -q '^usr/lib/rsTerminal/rsterm$'
+          tar -tzf "${linux_tarballs[0]}" | grep -x '^rsTerminal/rsterm$' >/dev/null
+          tar --zstd -tf "${archpkgs[0]}" | grep -x '^\.PKGINFO$' >/dev/null
+          tar --zstd -tf "${archpkgs[0]}" | grep -x '^usr/lib/rsTerminal/rsterm$' >/dev/null
           windows_zips=(dist/*windows-x64-portable.zip)
           windows_setups=(dist/*windows-x64-setup.exe)
           windows_portables=(dist/*windows-x64-portable.exe)
@@ -71,8 +71,8 @@ jobs:
           for f in "${windows_zips[@]}" "${windows_setups[@]}" "${windows_portables[@]}"; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
           done
-          unzip -l "${windows_zips[0]}" | grep -q 'rsterm.exe'
-          unzip -l "${windows_zips[0]}" | grep -Eq 'data[/\\]flutter_assets'
+          unzip -l "${windows_zips[0]}" | grep 'rsterm.exe' >/dev/null
+          unzip -l "${windows_zips[0]}" | grep -E 'data[/\\]flutter_assets' >/dev/null
           debs=(dist/*.deb)
           if [[ ${#debs[@]} -lt 1 ]]; then
             echo "expected an amd64 .deb file, found ${#debs[@]}"

@@ -139,6 +139,10 @@ jobs:
             "platforms;android-36" "platforms;android-35" \
             "build-tools;36.0.0" "build-tools;36.1.0" \
             "cmake;3.22.1" "ndk;28.2.13676358"
+      - name: Configure Gradle repositories
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp packaging/android/gradle-init.gradle "$HOME/.gradle/init.d/rsTerminal-repositories.gradle"
       - name: Flutter pub get
         working-directory: flutter
         run: flutter --no-version-check pub get
