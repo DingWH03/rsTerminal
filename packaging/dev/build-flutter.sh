@@ -69,6 +69,14 @@ if [[ "$TARGET" == "run" && -t 0 ]]; then
   TTY_ARGS=(-it)
 fi
 
+# Make Android Gradle builds use the Maven Central mirror even with a fresh
+# Gradle cache (the Flutter SDK included build only has the plugin portal).
+if [[ "$TARGET" == "apk" ]]; then
+  mkdir -p "$ENV_ROOT/caches/gradle/init.d"
+  cp "$ROOT/packaging/android/gradle-init.gradle" \
+    "$ENV_ROOT/caches/gradle/init.d/rsTerminal-repositories.gradle"
+fi
+
 # Recover from a previous interrupted run (Ctrl+C can leave the named container).
 docker rm -f rsterm-flutter-build >/dev/null 2>&1 || true
 
