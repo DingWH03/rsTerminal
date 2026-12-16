@@ -187,137 +187,185 @@ class _FilesPageState extends State<FilesPage> {
 
   Widget _toolbar(BuildContext context, FileManagerFrame frame, dynamic l10n) {
     final scheme = Theme.of(context).colorScheme;
+    final filterField = TextField(
+      controller: _filter,
+      style: const TextStyle(fontSize: 11.5),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: l10n.t('fm_filter'),
+        prefixIcon: const Icon(Icons.search, size: 15),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 30,
+          minHeight: 30,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      ),
+      onChanged: (_) => _applyOptions(),
+    );
+    final sortMenu = SizedBox(
+      width: 34,
+      height: 34,
+      child: PopupMenuButton<String>(
+        tooltip: l10n.t('fm_sort_by'),
+        padding: EdgeInsets.zero,
+        position: PopupMenuPosition.under,
+        child: const Center(child: Icon(Icons.sort, size: 18)),
+        onSelected: (value) {
+          setState(() {
+            if (value == 'toggle') {
+              _sortAsc = !_sortAsc;
+            } else {
+              _sortKey = value;
+              _sortAsc = true;
+            }
+          });
+          _applyOptions();
+        },
+        itemBuilder: (context) => [
+          CheckedPopupMenuItem(
+            value: 'name',
+            checked: _sortKey == 'name',
+            child: Text(l10n.t('fm_col_name')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'size',
+            checked: _sortKey == 'size',
+            child: Text(l10n.t('fm_col_size')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'modified',
+            checked: _sortKey == 'modified',
+            child: Text(l10n.t('fm_col_modified')),
+          ),
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'toggle',
+            child: Text('${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}'),
+          ),
+        ],
+      ),
+    );
+    final hiddenButton = _FileToolbarButton(
+      icon: Icon(
+        _showHidden ? Icons.visibility : Icons.visibility_off_outlined,
+        size: 18,
+        color: _showHidden ? scheme.primary : null,
+      ),
+      tooltip: l10n.t('fm_show_hidden'),
+      onPressed: () {
+        setState(() => _showHidden = !_showHidden);
+        _applyOptions();
+      },
+    );
+    final upButton = _FileToolbarButton(
+      icon: const Icon(Icons.arrow_upward, size: 18),
+      tooltip: l10n.t('parent_folder'),
+      onPressed: () => _navigateUp(),
+    );
+    final refreshButton = _FileToolbarButton(
+      icon: const Icon(Icons.refresh, size: 18),
+      tooltip: l10n.t('refresh'),
+      onPressed: () async {
+        await _controller.bridge.filesRefresh(widget.sessionId);
+        _poll();
+      },
+    );
+    final createButton = _FileToolbarButton(
+      icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+      tooltip: l10n.t('create'),
+      onPressed: () => _createFolder(),
+    );
+    final pasteButton = _FileToolbarButton(
+      icon: Badge(
+        isLabelVisible: frame.clipboardCount > 0,
+        label: Text('${frame.clipboardCount}'),
+        child: const Icon(Icons.content_paste_outlined, size: 18),
+      ),
+      tooltip: l10n.t('paste'),
+      onPressed: frame.clipboardCount > 0 ? () => _paste() : null,
+    );
+    final searchButton = _FileToolbarButton(
+      icon: Icon(
+        _searchOpen ? Icons.search_off : Icons.search,
+        size: 18,
+        color: _searchOpen ? scheme.primary : null,
+      ),
+      tooltip: l10n.t('fm_search_toggle'),
+      onPressed: () => setState(() => _searchOpen = !_searchOpen),
+    );
+    final transferButton = _FileToolbarButton(
+      icon: const Icon(Icons.swap_vert, size: 18),
+      tooltip: l10n.t('fm_transfer_queue'),
+      onPressed: () => _showTransferQueue(frame),
+    );
+    final title = Row(
+      children: [
+        Icon(Icons.folder_open_outlined, size: 17, color: scheme.primary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            frame.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+
     return Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       ),
-      child: Row(
-        children: [
-          Icon(Icons.folder_open_outlined, size: 17, color: scheme.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              frame.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 720;
+          if (!narrow) {
+            return Row(
+              children: [
+                Expanded(child: title),
+                const SizedBox(width: 4),
+                SizedBox(width: 168, child: filterField),
+                const SizedBox(width: 4),
+                sortMenu,
+                hiddenButton,
+                upButton,
+                refreshButton,
+                createButton,
+                pasteButton,
+                searchButton,
+                transferButton,
+              ],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: title),
+                  upButton,
+                  refreshButton,
+                  searchButton,
+                  transferButton,
+                ],
               ),
-            ),
-          ),
-          SizedBox(
-            width: 168,
-            child: TextField(
-              controller: _filter,
-              style: const TextStyle(fontSize: 11.5),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: l10n.t('fm_filter'),
-                prefixIcon: const Icon(Icons.search, size: 15),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 8,
-                ),
-              ),
-              onChanged: (_) => _applyOptions(),
-            ),
-          ),
-          const SizedBox(width: 6),
-          PopupMenuButton<String>(
-            tooltip: l10n.t('fm_sort_by'),
-            icon: const Icon(Icons.sort, size: 18),
-            onSelected: (value) {
-              setState(() {
-                if (value == 'toggle') {
-                  _sortAsc = !_sortAsc;
-                } else {
-                  _sortKey = value;
-                  _sortAsc = true;
-                }
-              });
-              _applyOptions();
-            },
-            itemBuilder: (context) => [
-              CheckedPopupMenuItem(
-                value: 'name',
-                checked: _sortKey == 'name',
-                child: Text(l10n.t('fm_col_name')),
-              ),
-              CheckedPopupMenuItem(
-                value: 'size',
-                checked: _sortKey == 'size',
-                child: Text(l10n.t('fm_col_size')),
-              ),
-              CheckedPopupMenuItem(
-                value: 'modified',
-                checked: _sortKey == 'modified',
-                child: Text(l10n.t('fm_col_modified')),
-              ),
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'toggle',
-                child: Text('${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}'),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Expanded(child: filterField),
+                  const SizedBox(width: 4),
+                  sortMenu,
+                  hiddenButton,
+                  createButton,
+                  pasteButton,
+                ],
               ),
             ],
-          ),
-          IconButton(
-            tooltip: l10n.t('fm_show_hidden'),
-            onPressed: () {
-              setState(() => _showHidden = !_showHidden);
-              _applyOptions();
-            },
-            icon: Icon(
-              _showHidden ? Icons.visibility : Icons.visibility_off_outlined,
-              size: 18,
-              color: _showHidden ? scheme.primary : null,
-            ),
-          ),
-          IconButton(
-            tooltip: l10n.t('parent_folder'),
-            onPressed: () => _navigateUp(),
-            icon: const Icon(Icons.arrow_upward, size: 18),
-          ),
-          IconButton(
-            tooltip: l10n.t('refresh'),
-            onPressed: () async {
-              await _controller.bridge.filesRefresh(widget.sessionId);
-              _poll();
-            },
-            icon: const Icon(Icons.refresh, size: 18),
-          ),
-          IconButton(
-            tooltip: l10n.t('create'),
-            onPressed: () => _createFolder(),
-            icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-          ),
-          IconButton(
-            tooltip: l10n.t('paste'),
-            onPressed: frame.clipboardCount > 0 ? () => _paste() : null,
-            icon: Badge(
-              isLabelVisible: frame.clipboardCount > 0,
-              label: Text('${frame.clipboardCount}'),
-              child: const Icon(Icons.content_paste_outlined, size: 18),
-            ),
-          ),
-          IconButton(
-            tooltip: l10n.t('fm_search_toggle'),
-            onPressed: () => setState(() => _searchOpen = !_searchOpen),
-            icon: Icon(
-              _searchOpen ? Icons.search_off : Icons.search,
-              size: 18,
-              color: _searchOpen ? scheme.primary : null,
-            ),
-          ),
-          IconButton(
-            tooltip: l10n.t('fm_transfer_queue'),
-            onPressed: () => _showTransferQueue(frame),
-            icon: const Icon(Icons.swap_vert, size: 18),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -831,8 +879,8 @@ class _FilesPageState extends State<FilesPage> {
                 borderRadius: BorderRadius.circular(9),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(9),
-                  onTap: () => _select(pane, e, selected),
-                  onDoubleTap: () => _openEntry(pane, e),
+                  onTap: () => _tapEntry(pane, e, selected),
+                  onDoubleTap: _touchInput ? null : () => _openEntry(pane, e),
                   onLongPress: () => _contextMenu(pane, e),
                   onSecondaryTap: () => _contextMenu(pane, e),
                   child: Padding(
@@ -886,8 +934,8 @@ class _FilesPageState extends State<FilesPage> {
                   ? scheme.secondaryContainer.withValues(alpha: .45)
                   : Colors.transparent,
               child: InkWell(
-                onTap: () => _select(pane, e, selected),
-                onDoubleTap: () => _openEntry(pane, e),
+                onTap: () => _tapEntry(pane, e, selected),
+                onDoubleTap: _touchInput ? null : () => _openEntry(pane, e),
                 onLongPress: () => _contextMenu(pane, e),
                 onSecondaryTap: () => _contextMenu(pane, e),
                 child: Padding(
@@ -952,6 +1000,16 @@ class _FilesPageState extends State<FilesPage> {
         );
       },
     );
+  }
+
+  bool get _touchInput => _controller.prefs.inputMode == 'touch';
+
+  void _tapEntry(FilePaneData pane, FileEntryData entry, Set<String> selected) {
+    if (_touchInput && entry.isDir) {
+      _openEntry(pane, entry);
+      return;
+    }
+    _select(pane, entry, selected);
   }
 
   void _select(FilePaneData pane, FileEntryData entry, Set<String> selected) {
@@ -1344,5 +1402,34 @@ class _FilesPageState extends State<FilesPage> {
     if (message == null) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+class _FileToolbarButton extends StatelessWidget {
+  const _FileToolbarButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final Widget icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: icon,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(34, 34),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+      ),
+    );
   }
 }

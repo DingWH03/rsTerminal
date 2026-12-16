@@ -11,7 +11,7 @@ env:
 jobs:
   quality:
     name: Format, Clippy, Check, Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
@@ -19,12 +19,19 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install core build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake clang \
-            libdbus-1-dev libudev-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - uses: ./.github/actions/install-linux-deps
+        with:
+          desktop: 'true'
+
+      - name: Version consistency
+        run: ./scripts/check-version.sh
+
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
@@ -36,3 +43,15 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace
+
+      - name: Flutter pub get
+        working-directory: flutter
+        run: flutter --no-version-check pub get
+
+      - name: Flutter analyze
+        working-directory: flutter
+        run: flutter --no-version-check analyze
+
+      - name: Flutter test
+        working-directory: flutter
+        run: flutter --no-version-check test

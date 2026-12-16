@@ -15,6 +15,20 @@ class _ConnectionsViewState extends State<ConnectionsView> {
   String _query = '';
   String? _filter;
 
+  Future<void> _connectAndClose(BuildContext context, String id) async {
+    final sessionId = await AppScope.of(context).connect(id);
+    if (sessionId != null && context.mounted) {
+      Scaffold.maybeOf(context)?.closeDrawer();
+    }
+  }
+
+  Future<void> _openFilesAndClose(BuildContext context, String id) async {
+    final sessionId = await AppScope.of(context).openFileManager(id);
+    if (sessionId != null && context.mounted) {
+      Scaffold.maybeOf(context)?.closeDrawer();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -161,9 +175,9 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                           onSelected: (v) async {
                             switch (v) {
                               case 'connect':
-                                await controller.connect(c.id);
+                                await _connectAndClose(context, c.id);
                               case 'files':
-                                await controller.openFileManager(c.id);
+                                await _openFilesAndClose(context, c.id);
                               case 'edit':
                                 await editConnection(context, c);
                               case 'favorite':
@@ -203,7 +217,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                             ),
                           ],
                         ),
-                        onTap: () => controller.connect(c.id),
+                        onTap: () => _connectAndClose(context, c.id),
                       ),
                     );
                   },

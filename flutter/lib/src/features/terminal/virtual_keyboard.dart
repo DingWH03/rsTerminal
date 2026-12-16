@@ -10,11 +10,13 @@ class VirtualKeyboardPanel extends StatefulWidget {
     required this.onBytes,
     required this.onText,
     this.onHide,
+    this.keyboardMode = 'full',
   });
 
   final ValueChanged<List<int>> onBytes;
   final ValueChanged<String> onText;
   final VoidCallback? onHide;
+  final String keyboardMode;
 
   @override
   State<VirtualKeyboardPanel> createState() => _VirtualKeyboardPanelState();
@@ -25,11 +27,22 @@ enum _Mode { special, full }
 enum _Layer { alpha, symbols }
 
 class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
-  _Mode _mode = _Mode.special;
+  late _Mode _mode = _modeFor(widget.keyboardMode);
   _Layer _layer = _Layer.alpha;
   bool _shift = false;
   bool _ctrl = false;
   bool _showFn = false;
+
+  static _Mode _modeFor(String mode) =>
+      mode == 'special' ? _Mode.special : _Mode.full;
+
+  @override
+  void didUpdateWidget(covariant VirtualKeyboardPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.keyboardMode != widget.keyboardMode) {
+      _mode = _modeFor(widget.keyboardMode);
+    }
+  }
 
   void _bytes(List<int> bytes) => widget.onBytes(bytes);
 

@@ -21,12 +21,11 @@ jobs:
       build_android: true
       build_deb: true
       upload_artifacts: true
-      run_tests: true
 
   verify-packages:
     name: Verify packages
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v5
         with:
@@ -41,14 +40,39 @@ jobs:
         run: |
           set -euo pipefail
           required=(
-            dist/rsterm
-            dist/rsterm.exe
             dist/app-arm64-v8a-release.apk
           )
           for f in "${required[@]}"; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }
           done
           shopt -s nullglob
+          linux_tarballs=(dist/*_linux-x64.tar.gz)
+          appimages=(dist/*_linux-x86_64.AppImage)
+          archpkgs=(dist/rsterm-*-x86_64.pkg.tar.zst)
+          if [[ ${#linux_tarballs[@]} -lt 1 || ${#appimages[@]} -lt 1 || ${#archpkgs[@]} -lt 1 ]]; then
+            echo "missing Linux packaging outputs"
+            ls -la dist || true
+            exit 1
+          fi
+          for f in "${linux_tarballs[@]}" "${appimages[@]}" "${archpkgs[@]}"; do
+            test -s "$f" || { echo "missing or empty: $f"; exit 1; }
+          done
+          tar -tzf "${linux_tarballs[0]}" | grep -q '^rsTerminal/rsterm$'
+          tar --zstd -tf "${archpkgs[0]}" | grep -q '^\.PKGINFO$'
+          tar --zstd -tf "${archpkgs[0]}" | grep -q '^usr/lib/rsTerminal/rsterm$'
+          windows_zips=(dist/*windows-x64-portable.zip)
+          windows_setups=(dist/*windows-x64-setup.exe)
+          windows_portables=(dist/*windows-x64-portable.exe)
+          if [[ ${#windows_zips[@]} -lt 1 || ${#windows_setups[@]} -lt 1 || ${#windows_portables[@]} -lt 1 ]]; then
+            echo "missing Windows packaging outputs"
+            ls -la dist || true
+            exit 1
+          fi
+          for f in "${windows_zips[@]}" "${windows_setups[@]}" "${windows_portables[@]}"; do
+            test -s "$f" || { echo "missing or empty: $f"; exit 1; }
+          done
+          unzip -l "${windows_zips[0]}" | grep -q 'rsterm.exe'
+          unzip -l "${windows_zips[0]}" | grep -Eq 'data[/\\]flutter_assets'
           debs=(dist/*.deb)
           if [[ ${#debs[@]} -lt 1 ]]; then
             echo "expected an amd64 .deb file, found ${#debs[@]}"
@@ -69,6 +93,6 @@ jobs:
   gate:
     name: gate
     needs: [quality, build, verify-packages]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - run: echo "Master CI gate passed"

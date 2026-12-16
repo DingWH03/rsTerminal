@@ -19,26 +19,26 @@ Using the shared Flutter/Rust container environment:
 
 ```bash
 cd /home/dwh/code/rust/rsterm
-./packaging/build-flutter.sh run
+./packaging/dev/build-flutter.sh run
 ```
 
 Build and launch manually:
 
 ```bash
-./packaging/build-flutter.sh linux debug
+./packaging/dev/build-flutter.sh linux debug
 ./flutter/build/linux/x64/debug/bundle/rsterm
 ```
 
 Release:
 
 ```bash
-./packaging/build-flutter.sh linux release
+./packaging/dev/build-flutter.sh linux release
 ```
 
 ## Android
 
 ```bash
-./packaging/build-flutter.sh apk release
+./packaging/dev/build-flutter.sh apk release
 ```
 
 APKs are written under `flutter/build/app/outputs/flutter-apk/`.
@@ -47,16 +47,71 @@ APKs are written under `flutter/build/app/outputs/flutter-apk/`.
 adb install -r flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
+## Windows
+
+Build the Flutter Windows bundle and package it as an installer and portable
+builds:
+
+```powershell
+cd flutter
+flutter --no-version-check pub get
+flutter --no-version-check build windows --release
+cd ..
+pwsh ./packaging/windows/build-windows.ps1
+```
+
+Outputs under `dist/`:
+
+- `rsTerminal_<version>_windows-x64-setup.exe` — Inno Setup installer
+- `rsTerminal_<version>_windows-x64-portable.exe` — single-file portable launcher
+- `rsTerminal_<version>_windows-x64-portable.zip` — portable folder archive with `data/` preserved
+
+## AppImage and Arch Linux package
+
+Build the Flutter Linux release bundle first, then package it:
+
+```bash
+./packaging/dev/build-flutter.sh linux release
+./packaging/linux/build-tarball.sh x64
+./packaging/linux/build-appimage.sh x64
+./packaging/linux/build-arch.sh x64 x86_64
+```
+
+Outputs under `dist/`:
+
+- `rsTerminal_<version>_linux-x64.tar.gz` — portable folder archive
+- `rsTerminal_<version>_linux-x86_64.AppImage` — AppImage
+- `rsterm-<version>-1-x86_64.pkg.tar.zst` — Arch Linux package
+
+Arch package install:
+
+```bash
+sudo pacman -U dist/rsterm-<version>-1-x86_64.pkg.tar.zst
+```
+
 ## Debian package
 
 Build the Flutter Linux bundle first, then package it:
 
 ```bash
-./packaging/build-flutter.sh linux release
-./packaging/build-flutter-deb.sh amd64 x64
+./packaging/dev/build-flutter.sh linux release
+./packaging/linux/build-deb.sh amd64 x64
 ```
 
 Output: `dist/rsTerminal_<version>-1_<arch>.deb`
+
+## Version management
+
+The single version source is the root `VERSION` file:
+
+```bash
+./scripts/set-version.sh 1.0.1     # sync Cargo.toml and Flutter pubspecs
+./scripts/check-version.sh         # verify all version files agree
+./scripts/check-version.sh v1.0.1  # also verify a release tag
+```
+
+`flutter/rust/Cargo.toml` inherits `version.workspace = true`; packaging scripts
+read `VERSION` directly.
 
 ## Rust core checks
 
