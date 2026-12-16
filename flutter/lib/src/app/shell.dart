@@ -106,11 +106,7 @@ class _RootShellState extends State<RootShell> {
     final wide = width >= 980;
     final sidebar = _Sidebar(
       tab: _tab,
-      onTabChanged: (t) {
-        setState(() => _tab = t);
-        if (!wide) _scaffoldKey.currentState?.closeDrawer();
-      },
-      onHome: () => setState(() => _tab = SidebarTab.home),
+      onTabChanged: (t) => setState(() => _tab = t),
     );
     final body = Row(
       children: [
@@ -134,7 +130,7 @@ class _RootShellState extends State<RootShell> {
           children: [
             _DesktopTitleBar(
               wide: wide,
-              onHome: () => setState(() => _tab = SidebarTab.home),
+              onHome: () => _openSidebarTab(SidebarTab.home, openDrawer: !wide),
               onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
               onOpenDrawer: _openDrawer,
               onClose: () => _closeWindow(controller),
@@ -145,7 +141,7 @@ class _RootShellState extends State<RootShell> {
                 drawer: wide
                     ? null
                     : Drawer(width: 268, child: SafeArea(child: sidebar)),
-                body: body,
+                body: SafeArea(top: false, child: body),
               ),
             ),
           ],
@@ -156,13 +152,13 @@ class _RootShellState extends State<RootShell> {
         key: _scaffoldKey,
         appBar: _AppBar(
           wide: wide,
-          onHome: () => setState(() => _tab = SidebarTab.home),
+          onHome: () => _openSidebarTab(SidebarTab.home, openDrawer: !wide),
           onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
         ),
         drawer: wide
             ? null
             : Drawer(width: 268, child: SafeArea(child: sidebar)),
-        body: body,
+        body: SafeArea(top: false, child: body),
       );
     }
 

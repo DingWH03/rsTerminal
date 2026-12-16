@@ -1,6 +1,5 @@
 pub mod ble;
 pub mod enumeration;
-#[cfg(not(target_os = "android"))]
 pub mod local;
 pub mod params;
 pub mod pty_burst;
@@ -210,7 +209,6 @@ pub struct ConnectionHandle {
     blocking_resize: Option<std::sync::mpsc::SyncSender<(u16, u16)>>,
     _reader_thread: Option<std::thread::JoinHandle<()>>,
     _writer_thread: Option<std::thread::JoinHandle<()>>,
-    #[cfg(not(target_os = "android"))]
     _pty_child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
 }
 
@@ -231,12 +229,10 @@ impl ConnectionHandle {
             blocking_resize: None,
             _reader_thread: Some(reader_thread),
             _writer_thread: Some(writer_thread),
-            #[cfg(not(target_os = "android"))]
             _pty_child: None,
         }
     }
 
-    #[cfg(not(target_os = "android"))]
     pub fn with_pty_child(mut self, child: Box<dyn portable_pty::Child + Send + Sync>) -> Self {
         self.shell_pid = child.process_id();
         self._pty_child = Some(child);

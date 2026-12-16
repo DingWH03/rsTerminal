@@ -1,15 +1,10 @@
 part of '../shell.dart';
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({
-    required this.tab,
-    required this.onTabChanged,
-    required this.onHome,
-  });
+  const _Sidebar({required this.tab, required this.onTabChanged});
 
   final SidebarTab tab;
   final ValueChanged<SidebarTab> onTabChanged;
-  final VoidCallback onHome;
 
   @override
   Widget build(BuildContext context) {

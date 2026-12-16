@@ -116,7 +116,10 @@ class ActiveSessionsView extends StatelessWidget {
                 ),
               ],
             ),
-            onTap: () => controller.focusSession(s.id),
+            onTap: () {
+              controller.focusSession(s.id);
+              Scaffold.maybeOf(context)?.closeDrawer();
+            },
           ),
         );
       },

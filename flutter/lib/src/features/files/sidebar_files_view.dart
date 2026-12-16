@@ -109,10 +109,14 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
               ),
               IconButton(
                 tooltip: l10n.t('home_file_manager'),
-                onPressed: () => controller.openFileManager(
-                  session.savedConnectionId ??
-                      (session.connType == 'local' ? null : null),
-                ),
+                onPressed: () async {
+                  final sessionId = await controller.openFileManager(
+                    session.savedConnectionId,
+                  );
+                  if (sessionId != null && context.mounted) {
+                    Scaffold.maybeOf(context)?.closeDrawer();
+                  }
+                },
                 icon: const Icon(Icons.open_in_new, size: 17),
               ),
               IconButton(

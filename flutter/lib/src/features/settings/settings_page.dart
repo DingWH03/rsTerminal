@@ -65,6 +65,67 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
     ];
     final screen = MediaQuery.sizeOf(context);
+    final selectedIndex = items.indexWhere((e) => e.$1 == _tab);
+    final header = Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              items[selectedIndex].$3,
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+    );
+    final content = Padding(
+      padding: const EdgeInsets.all(12),
+      child: _body(context, controller, _tab),
+    );
+
+    if (screen.width < 640) {
+      return Dialog(
+        insetPadding: const EdgeInsets.all(8),
+        child: SizedBox(
+          width: screen.width - 16,
+          height: math.min(720, screen.height - 16),
+          child: Column(
+            children: [
+              header,
+              const Divider(height: 1),
+              Expanded(child: content),
+              const Divider(height: 1),
+              NavigationBar(
+                height: 62,
+                selectedIndex: selectedIndex,
+                labelBehavior:
+                    NavigationDestinationLabelBehavior.onlyShowSelected,
+                onDestinationSelected: (i) =>
+                    setState(() => _tab = items[i].$1),
+                destinations: [
+                  for (final item in items)
+                    NavigationDestination(
+                      icon: Icon(item.$2),
+                      selectedIcon: Icon(
+                        item.$2,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      label: item.$3,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
       child: SizedBox(
@@ -73,7 +134,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         child: Row(
           children: [
             NavigationRail(
-              selectedIndex: items.indexWhere((e) => e.$1 == _tab),
+              selectedIndex: selectedIndex,
               labelType: NavigationRailLabelType.all,
               onDestinationSelected: (i) => setState(() => _tab = items[i].$1),
               destinations: [
@@ -92,31 +153,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
             Expanded(
               child: Column(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            items.firstWhere((e) => e.$1 == _tab).$3,
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                  ),
+                  header,
                   const Divider(height: 1),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: _body(context, controller, _tab),
-                    ),
-                  ),
+                  Expanded(child: content),
                 ],
               ),
             ),

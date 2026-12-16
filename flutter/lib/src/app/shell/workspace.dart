@@ -488,7 +488,10 @@ class _SessionPane extends StatelessWidget {
             Expanded(
               child: session.kind == 'files'
                   ? FilesPage(sessionId: sessionId)
-                  : TerminalPage(sessionId: sessionId, compactHeader: true),
+                  : TerminalPage(
+                      sessionId: sessionId,
+                      compactHeader: showHeader,
+                    ),
             ),
           ],
         ),

@@ -108,7 +108,12 @@ class CommandsView extends StatelessWidget {
                             ),
                           ],
                         ),
-                        onTap: () => controller.runCommand(cmd),
+                        onTap: () async {
+                          await controller.runCommand(cmd);
+                          if (context.mounted) {
+                            Scaffold.maybeOf(context)?.closeDrawer();
+                          }
+                        },
                       ),
                     );
                   },

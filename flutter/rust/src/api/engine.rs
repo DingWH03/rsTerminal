@@ -12,10 +12,10 @@ use std::time::Instant;
 use rsterm_config::{
     BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
 };
-#[cfg(not(target_os = "android"))]
 use rsterm_connection::local;
 use rsterm_connection::{
-    ConnectionHandle, ConnectionPortKind, ConnectionState, ble, enumeration, serial, ssh,
+    ConnectionHandle, ConnectionPortKind, ConnectionState, LocalConnectParams, ble, enumeration,
+    serial, ssh,
 };
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
@@ -1651,6 +1651,41 @@ fn session_info(entry: &SessionEntry) -> SessionInfo {
     }
 }
 
+fn local_connect_params(config: &SavedConnection) -> LocalConnectParams {
+    #[cfg(not(target_os = "android"))]
+    {
+        connect_params::local_params(config)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let mut params = connect_params::local_params(config);
+        // Use the app's private data directory as writable default cwd/HOME.
+        let app_home = rsterm_data::config_dir()
+            .and_then(|dir| dir.parent().map(Path::to_path_buf))
+            .filter(|dir| dir.is_dir());
+        if params
+            .working_dir
+            .as_deref()
+            .is_none_or(|dir| !Path::new(dir).is_dir() || std::fs::read_dir(dir).is_err())
+        {
+            if let Some(home) = &app_home {
+                params.working_dir = Some(home.display().to_string());
+            }
+        }
+        let home_ok = std::env::var("HOME")
+            .ok()
+            .is_some_and(|home| Path::new(&home).is_dir() && std::fs::read_dir(&home).is_ok());
+        if !home_ok {
+            if let Some(home) = &app_home {
+                params
+                    .env_vars
+                    .insert("HOME".to_string(), home.display().to_string());
+            }
+        }
+        params
+    }
+}
+
 fn open_terminal(
     config: &SavedConnection,
     profile: &TerminalProfile,
@@ -1668,17 +1703,8 @@ fn open_terminal(
     let cols = 80u16;
     match config.conn_type {
         ConnectionType::Local => {
-            #[cfg(target_os = "android")]
-            {
-                let _ = (profile, user, rows, cols);
-                Err("Local terminal is not supported on Android".into())
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                let handle =
-                    local::connect_local(&connect_params::local_params(config), rows, cols)?;
-                Ok((handle, SessionMetrics::new(), None))
-            }
+            let handle = local::connect_local(&local_connect_params(config), rows, cols)?;
+            Ok((handle, SessionMetrics::new(), None))
         }
         ConnectionType::Ssh => {
             let params = connect_params::ssh_params(config)?;
@@ -1795,16 +1821,9 @@ fn reconnect_terminal(
             }
         }
         ConnectionType::Local => {
-            #[cfg(not(target_os = "android"))]
-            {
-                match local::connect_local(&connect_params::local_params(config), 24, 80) {
-                    Ok(handle) => Some((handle, None, None)),
-                    Err(_) => None,
-                }
-            }
-            #[cfg(target_os = "android")]
-            {
-                None
+            match local::connect_local(&local_connect_params(config), 24, 80) {
+                Ok(handle) => Some((handle, None, None)),
+                Err(_) => None,
             }
         }
         ConnectionType::Serial => connect_params::serial_params(config)

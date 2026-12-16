@@ -87,7 +87,9 @@ class _AppearanceSettings extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
                       children: [
                         OutlinedButton(
                           onPressed: () => controller.savePrefs(
@@ -99,7 +101,6 @@ class _AppearanceSettings extends StatelessWidget {
                           ),
                           child: Text(l10n.t('settings_pane_colors_theme')),
                         ),
-                        const SizedBox(width: 8),
                         TextButton(
                           onPressed: () => controller.savePrefs(
                             controller.prefs.copyWith(

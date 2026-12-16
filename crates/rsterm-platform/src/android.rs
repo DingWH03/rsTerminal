@@ -55,8 +55,12 @@ impl Platform for AndroidPlatform {
         process::truncate_label(s, max_chars)
     }
 
+    fn default_shell(&self) -> String {
+        crate::shell::default_shell()
+    }
+
     fn supports_local_terminal(&self) -> bool {
-        false
+        true
     }
 
     fn enumerate_serial_ports(&self) -> Vec<SerialDevice> {
