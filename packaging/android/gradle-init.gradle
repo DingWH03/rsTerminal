@@ -1,0 +1,30 @@
+// Gradle init script that routes plugin/dependency resolution through a
+// Maven Central mirror first. Some CI runners share egress IPs that get HTTP
+// 429 from repo.maven.apache.org, and Flutter's bundled Gradle plugin build
+// otherwise resolves Kotlin artifacts only through plugins.gradle.org.
+settingsEvaluated { settings ->
+    def pluginRepos = settings.pluginManagement.repositories
+    pluginRepos.clear()
+    pluginRepos.maven {
+        name = 'MavenCentralMirror'
+        url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+    }
+    pluginRepos.google()
+    pluginRepos.mavenCentral()
+    pluginRepos.gradlePluginPortal()
+
+    try {
+        def drmRepos = settings.dependencyResolutionManagement.repositories
+        if (!drmRepos.isEmpty()) {
+            drmRepos.clear()
+            drmRepos.maven {
+                name = 'MavenCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+            }
+            drmRepos.google()
+            drmRepos.mavenCentral()
+        }
+    } catch (Throwable ignored) {
+        // Some builds do not enable dependencyResolutionManagement.
+    }
+}
