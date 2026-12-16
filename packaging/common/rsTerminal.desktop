@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=rsTerminal
+GenericName=Terminal Emulator
+Comment=Multi-protocol terminal emulator with SSH, serial, BLE, and file manager
+Exec=rsTerminal
+Icon=rsTerminal
+Terminal=false
+Type=Application
+Categories=System;TerminalEmulator;
+StartupNotify=true
+StartupWMClass=rsterm

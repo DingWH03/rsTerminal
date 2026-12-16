@@ -66,6 +66,9 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
     static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
 
     let Some(script) = crate::shell_integration::script_for_shell(shell) else {
+        // Android's /system/bin/sh (mksh) is interactive as soon as it has a
+        // controlling TTY; avoid passing the GNU login flag there.
+        #[cfg(not(target_os = "android"))]
         cmd.arg("-l");
         return;
     };
@@ -153,10 +156,42 @@ pub fn connect_local(
         cmd.env(key, value);
     }
 
-    if let Some(dir) = params.working_dir.as_deref() {
+    let working_dir = params.working_dir.as_deref().and_then(|dir| {
         let path = std::path::Path::new(dir);
-        if path.is_dir() {
-            cmd.cwd(path);
+        (path.is_dir() && std::fs::read_dir(path).is_ok()).then_some(path)
+    });
+    if let Some(dir) = working_dir {
+        cmd.cwd(dir);
+    } else {
+        #[cfg(target_os = "android")]
+        {
+            let fallback = std::env::var("HOME")
+                .ok()
+                .filter(|home| {
+                    let path = std::path::Path::new(home);
+                    path.is_dir() && std::fs::read_dir(path).is_ok()
+                })
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            if fallback.is_dir() && std::fs::read_dir(&fallback).is_ok() {
+                cmd.cwd(&fallback);
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let home_ok = std::env::var("HOME").ok().is_some_and(|home| {
+            let path = std::path::Path::new(&home);
+            path.is_dir() && std::fs::read_dir(path).is_ok()
+        });
+        if !home_ok {
+            let fallback = working_dir.map(std::path::Path::to_path_buf).or_else(|| {
+                let tmp = std::env::temp_dir();
+                (tmp.is_dir() && std::fs::read_dir(&tmp).is_ok()).then_some(tmp)
+            });
+            if let Some(home) = fallback {
+                cmd.env("HOME", home.to_string_lossy().as_ref());
+            }
         }
     }
 

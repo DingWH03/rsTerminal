@@ -213,6 +213,20 @@ class _ConnectionCard extends StatelessWidget {
 
   final dynamic connection;
 
+  Future<void> _connectAndClose(BuildContext context) async {
+    final sessionId = await AppScope.of(context).connect(connection.id);
+    if (sessionId != null && context.mounted) {
+      Scaffold.maybeOf(context)?.closeDrawer();
+    }
+  }
+
+  Future<void> _openFilesAndClose(BuildContext context) async {
+    final sessionId = await AppScope.of(context).openFileManager(connection.id);
+    if (sessionId != null && context.mounted) {
+      Scaffold.maybeOf(context)?.closeDrawer();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -225,7 +239,7 @@ class _ConnectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => controller.connect(connection.id),
+          onTap: () => _connectAndClose(context),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
             child: Row(
@@ -286,7 +300,7 @@ class _ConnectionCard extends StatelessWidget {
                 ),
                 IconButton(
                   tooltip: l10n.t('connect'),
-                  onPressed: () => controller.connect(connection.id),
+                  onPressed: () => _connectAndClose(context),
                   icon: Icon(Icons.play_arrow_rounded, color: color),
                 ),
                 PopupMenuButton<String>(
@@ -294,9 +308,9 @@ class _ConnectionCard extends StatelessWidget {
                   onSelected: (v) async {
                     switch (v) {
                       case 'connect':
-                        await controller.connect(connection.id);
+                        await _connectAndClose(context);
                       case 'files':
-                        await controller.openFileManager(connection.id);
+                        await _openFilesAndClose(context);
                       case 'edit':
                         await editConnection(context, connection);
                       case 'favorite':

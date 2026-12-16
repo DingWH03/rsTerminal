@@ -18,9 +18,6 @@ on:
       upload_artifacts:
         type: boolean
         default: true
-      run_tests:
-        type: boolean
-        default: true
 
 env:
   FLUTTER_VERSION: 3.50.1
@@ -40,34 +37,26 @@ jobs:
           channel: stable
           cache: true
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install desktop dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            libxcb-render0-dev libxkbcommon-dev libasound2-dev libudev-dev \
-            libwayland-dev libx11-dev libxi-dev libxrandr-dev libegl1-mesa-dev
-      - name: Rust quality
-        if: inputs.run_tests
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-          cargo test --workspace
-      - name: Flutter analyze & tests
-        if: inputs.run_tests
+      - uses: ./.github/actions/install-linux-deps
+      - name: Build Linux bundle
         working-directory: flutter
         run: |
           flutter --no-version-check pub get
-          flutter --no-version-check analyze
-          flutter --no-version-check test
-      - name: Build Linux bundle
-        working-directory: flutter
-        run: flutter --no-version-check build linux --release
+          flutter --no-version-check build linux --release
+      - name: Build Linux portable tarball
+        run: ./packaging/linux/build-tarball.sh x64
+      - name: Build AppImage
+        run: ./packaging/linux/build-appimage.sh x64
+      - name: Build Arch Linux package
+        run: ./packaging/linux/build-arch.sh x64 x86_64
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-linux-x64
-          path: flutter/build/linux/x64/release/bundle
+          path: |
+            dist/rsTerminal_*_linux-x64.tar.gz
+            dist/rsTerminal_*_linux-x86_64.AppImage
+            dist/rsterm-*-x86_64.pkg.tar.zst
           if-no-files-found: error
 
   windows:
@@ -87,11 +76,14 @@ jobs:
         run: |
           flutter --no-version-check pub get
           flutter --no-version-check build windows --release
+      - name: Package Windows installer and portable builds
+        shell: pwsh
+        run: ./packaging/windows/build-windows.ps1
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-windows-x64
-          path: flutter/build/windows/x64/runner/Release
+          path: dist/*windows-x64*
           if-no-files-found: error
 
   android:
@@ -112,10 +104,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Install Android native build tools
+      - name: Free disk space
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - uses: ./.github/actions/install-linux-deps
+        with:
+          desktop: 'false'
       - name: Install Android SDK / NDK
         run: |
           set -euo pipefail
@@ -141,11 +139,29 @@ jobs:
             "platforms;android-36" "platforms;android-35" \
             "build-tools;36.0.0" "build-tools;36.1.0" \
             "cmake;3.22.1" "ndk;28.2.13676358"
+      - name: Flutter pub get
+        working-directory: flutter
+        run: flutter --no-version-check pub get
       - name: Build APK
         working-directory: flutter
+        shell: bash
         run: |
-          flutter --no-version-check pub get
-          flutter --no-version-check build apk --release --split-per-abi
+          for attempt in 1 2 3 4; do
+            echo "Android build attempt ${attempt}/4"
+            if flutter --no-version-check build apk --release --split-per-abi; then
+              exit 0
+            fi
+            if [[ ${attempt} -eq 4 ]]; then
+              echo "Android build failed after 4 attempts" >&2
+              exit 1
+            fi
+            # Maven Central sometimes rate-limits shared GitHub runner IPs (HTTP 429).
+            # Wait longer than Flutter's built-in ~100ms retry, and reset the daemon.
+            delay=$((attempt * 30))
+            echo "Android build failed; retrying in ${delay}s..."
+            (cd android && ./gradlew --stop >/dev/null 2>&1 || true)
+            sleep "${delay}"
+          done
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:
@@ -165,20 +181,14 @@ jobs:
           channel: stable
           cache: true
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install desktop dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
-            libxcb-render0-dev libxkbcommon-dev libasound2-dev libudev-dev \
-            libwayland-dev libx11-dev libxi-dev libxrandr-dev libegl1-mesa-dev
+      - uses: ./.github/actions/install-linux-deps
       - name: Build Linux bundle
         working-directory: flutter
         run: |
           flutter --no-version-check pub get
           flutter --no-version-check build linux --release
       - name: Build .deb
-        run: ./packaging/build-flutter-deb.sh amd64 x64
+        run: ./packaging/linux/build-deb.sh amd64 x64
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:

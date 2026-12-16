@@ -6,9 +6,8 @@ import 'package:flutter/services.dart';
 
 /// Minimal loader for the existing rust-i18n YAML resources.
 ///
-/// The Rust project already ships complete `en.yml` / `zh-CN.yml` files.
-/// Reusing them keeps Flutter and the legacy egui UI text-identical without a
-/// second translation catalogue.
+/// Locale catalogues live in `flutter/assets/locales` as the single source.
+/// The loader keeps a minimal parser so no extra codegen step is required.
 class L10n {
   L10n({
     required Map<String, String> en,

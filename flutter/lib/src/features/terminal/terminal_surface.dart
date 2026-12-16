@@ -7,10 +7,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../app/platform_services.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import 'key_encoder.dart';
 import 'terminal_fonts.dart';
+
+part 'terminal_surface_widgets.dart';
 
 class CellPos {
   const CellPos(this.line, this.col);
@@ -31,8 +34,42 @@ class CellPos {
 class TerminalSurfaceController extends ChangeNotifier {
   String _selectionText = '';
   bool _hasSelection = false;
+  VoidCallback? _requestFocusCallback;
+  VoidCallback? _showInputCallback;
+  VoidCallback? _hideInputCallback;
 
   bool get hasSelection => _hasSelection;
+
+  /// Keeps the terminal's hardware focus without changing the soft keyboard.
+  void requestFocus() => _requestFocusCallback?.call();
+
+  /// Shows the platform text input method (software keyboard on Android).
+  void showInput() => _showInputCallback?.call();
+
+  /// Hides the platform text input method.
+  void hideInput() => _hideInputCallback?.call();
+
+  Object? _surfaceOwner;
+
+  void _bindSurface(
+    Object owner, {
+    required VoidCallback requestFocus,
+    required VoidCallback showInput,
+    required VoidCallback hideInput,
+  }) {
+    _surfaceOwner = owner;
+    _requestFocusCallback = requestFocus;
+    _showInputCallback = showInput;
+    _hideInputCallback = hideInput;
+  }
+
+  void _unbindSurface(Object owner) {
+    if (!identical(_surfaceOwner, owner)) return;
+    _surfaceOwner = null;
+    _requestFocusCallback = null;
+    _showInputCallback = null;
+    _hideInputCallback = null;
+  }
 
   Future<void> copyToClipboard() async {
     if (_selectionText.isNotEmpty) {
@@ -67,7 +104,8 @@ class TerminalSurface extends StatefulWidget {
   State<TerminalSurface> createState() => _TerminalSurfaceState();
 }
 
-class _TerminalSurfaceState extends State<TerminalSurface> {
+class _TerminalSurfaceState extends State<TerminalSurface>
+    with TextInputClient {
   static const _encoder = TerminalKeyEncoder();
   static const _minZoom = 0.6;
   static const _maxZoom = 2.5;
@@ -95,12 +133,27 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
   int _lastBlinkPhase = -1;
   String _fontFamily = TerminalFonts.fallback;
   String _fontPath = '';
+  TextInputConnection? _imeConnection;
+  TextEditingValue _imeValue = TextEditingValue.empty;
+  String _syncedImeText = '';
+  OverlayEntry? _selectionToolbarEntry;
 
   AppController get _controller => AppScope.of(context);
+
+  bool get _touchUi =>
+      NativePlatform.instance.isAndroid ||
+      _controller.prefs.inputMode == 'touch';
 
   @override
   void initState() {
     super.initState();
+    _focus.addListener(_handleFocusChange);
+    widget.surfaceController._bindSurface(
+      this,
+      requestFocus: _focus.requestFocus,
+      showInput: _showIme,
+      hideInput: _hideIme,
+    );
     _timer = Timer.periodic(const Duration(milliseconds: 60), (_) => _poll());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _focus.requestFocus();
@@ -110,11 +163,238 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
 
   @override
   void dispose() {
+    _removeSelectionToolbar();
+    widget.surfaceController._unbindSurface(this);
     _timer?.cancel();
     _bellTimer?.cancel();
+    _focus.removeListener(_handleFocusChange);
+    final ime = _imeConnection;
+    _imeConnection = null;
+    ime?.close();
     _focus.dispose();
     super.dispose();
   }
+
+  void _handleFocusChange() {
+    if (!_focus.hasFocus) _hideIme();
+  }
+
+  void _removeSelectionToolbar() {
+    final entry = _selectionToolbarEntry;
+    _selectionToolbarEntry = null;
+    if (entry != null && entry.mounted) {
+      entry.remove();
+    }
+  }
+
+  void _syncSelectionToolbar() {
+    if (!_touchUi || !_showHandles || _selectionRange == null) {
+      _removeSelectionToolbar();
+      return;
+    }
+    final entry = _selectionToolbarEntry;
+    if (entry != null) {
+      if (entry.mounted) entry.markNeedsBuild();
+      return;
+    }
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final next = OverlayEntry(builder: _buildSelectionToolbar);
+    _selectionToolbarEntry = next;
+    overlay.insert(next);
+  }
+
+  TextSelectionToolbarAnchors? _selectionToolbarAnchors(
+    TerminalFrame frame,
+    ProfileData profile,
+    (CellPos, CellPos) range,
+  ) {
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final startRow = range.$1.line - frame.viewportStart;
+    final endRow = range.$2.line - frame.viewportStart;
+    final firstRow = startRow.clamp(0, frame.rows - 1);
+    final lastRow = endRow.clamp(0, frame.rows - 1);
+    final startVisible = startRow >= 0 && startRow < frame.rows;
+    final endVisible = endRow >= 0 && endRow < frame.rows;
+    final startCol = startVisible ? range.$1.col : 0;
+    final endCol = endVisible ? range.$2.col : frame.cols - 1;
+    final left = (startCol * metrics.width).clamp(0.0, box.size.width);
+    final right = ((endCol + 1) * metrics.width).clamp(0.0, box.size.width);
+    final top = (firstRow * metrics.height).clamp(0.0, box.size.height);
+    final bottom = ((lastRow + 1) * metrics.height).clamp(0.0, box.size.height);
+    if (left >= right || top >= bottom) return null;
+    final centerX = (left + right) / 2;
+    return TextSelectionToolbarAnchors(
+      primaryAnchor: box.localToGlobal(Offset(centerX, top)),
+      secondaryAnchor: box.localToGlobal(Offset(centerX, bottom)),
+    );
+  }
+
+  Widget _buildSelectionToolbar(BuildContext overlayContext) {
+    if (!mounted || !_showHandles) return const SizedBox.shrink();
+    final frame = _frame;
+    final range = _selectionRange;
+    if (frame == null || range == null) return const SizedBox.shrink();
+    final controller = AppScope.of(overlayContext);
+    final session = controller.sessionById(widget.sessionId);
+    final profile = controller.profileById(session?.profileId);
+    if (profile == null) return const SizedBox.shrink();
+    final anchors = _selectionToolbarAnchors(frame, profile, range);
+    if (anchors == null) return const SizedBox.shrink();
+    final l10n = controller.l10n;
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: anchors,
+      buttonItems: [
+        ContextMenuButtonItem(
+          label: l10n.t('copy'),
+          onPressed: () {
+            widget.onCopy?.call();
+            _clearSelection();
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('paste'),
+          onPressed: () {
+            _removeSelectionToolbar();
+            widget.onPaste?.call();
+            _clearSelection();
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('select_all'),
+          onPressed: () {
+            _selectAll(frame, touch: true);
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('clear_selection'),
+          onPressed: _clearSelection,
+        ),
+      ],
+    );
+  }
+
+  TextInputConnection _ensureImeConnection() {
+    final existing = _imeConnection;
+    if (existing != null && existing.attached) return existing;
+    final connection = TextInput.attach(
+      this,
+      const TextInputConfiguration(
+        inputType: TextInputType.multiline,
+        inputAction: TextInputAction.newline,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableInteractiveSelection: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+      ),
+    );
+    connection.setEditingState(TextEditingValue.empty);
+    _imeConnection = connection;
+    _imeValue = TextEditingValue.empty;
+    _syncedImeText = '';
+    return connection;
+  }
+
+  void _showIme() {
+    if (!NativePlatform.instance.isAndroid) return;
+    _focus.requestFocus();
+    _ensureImeConnection().show();
+  }
+
+  void _hideIme() {
+    final connection = _imeConnection;
+    _imeConnection = null;
+    connection?.close();
+    _imeValue = TextEditingValue.empty;
+    _syncedImeText = '';
+  }
+
+  void _resetImeState() {
+    _imeValue = TextEditingValue.empty;
+    _syncedImeText = '';
+    final connection = _imeConnection;
+    if (connection != null && connection.attached) {
+      connection.setEditingState(TextEditingValue.empty);
+    }
+  }
+
+  @override
+  TextEditingValue? get currentTextEditingValue => _imeValue;
+
+  @override
+  AutofillScope? get currentAutofillScope => null;
+
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    _imeValue = value;
+    // Do not forward pinyin/CJK candidate composition until the IME commits it.
+    if (value.composing.isValid && !value.composing.isCollapsed) return;
+    final next = value.text;
+    final old = _syncedImeText;
+    if (next == old) return;
+
+    var prefix = 0;
+    while (prefix < old.length &&
+        prefix < next.length &&
+        old.codeUnitAt(prefix) == next.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < old.length - prefix &&
+        suffix < next.length - prefix &&
+        old.codeUnitAt(old.length - 1 - suffix) ==
+            next.codeUnitAt(next.length - 1 - suffix)) {
+      suffix++;
+    }
+    final removed = old.substring(prefix, old.length - suffix);
+    final inserted = next.substring(prefix, next.length - suffix);
+    if (removed.isNotEmpty) {
+      final count = removed.runes.length;
+      _controller.bridge.sendBytes(
+        widget.sessionId,
+        Uint8List.fromList(List<int>.filled(count, 0x7f)),
+      );
+    }
+    if (inserted.isNotEmpty) {
+      final normalized = inserted
+          .replaceAll('\r\n', '\r')
+          .replaceAll('\n', '\r');
+      _controller.bridge.sendText(widget.sessionId, normalized);
+    }
+    _syncedImeText = next;
+    if (next.contains('\n') || next.contains('\r')) {
+      _resetImeState();
+    }
+  }
+
+  @override
+  void performAction(TextInputAction action) {
+    if (action == TextInputAction.none) return;
+    _controller.bridge.sendBytes(
+      widget.sessionId,
+      Uint8List.fromList(const [0x0d]),
+    );
+    _resetImeState();
+  }
+
+  @override
+  void connectionClosed() {
+    _imeConnection = null;
+    _imeValue = TextEditingValue.empty;
+    _syncedImeText = '';
+  }
+
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
+
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
 
   TerminalFrame? _fetch() {
     try {
@@ -152,6 +432,9 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
           _lastCols = _frame!.cols;
         }
       });
+      if (_selectionToolbarEntry != null) {
+        _selectionToolbarEntry!.markNeedsBuild();
+      }
     }
   }
 
@@ -245,7 +528,9 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
                 },
                 onDoubleTap: () {
                   final cell = _lastTapCell;
-                  if (cell != null) _selectWord(cell, f);
+                  if (cell == null) return;
+                  if (_touchUi) _hideIme();
+                  _selectWord(cell, f, touch: _touchUi);
                 },
                 onScaleStart: (details) => _onScaleStart(details, f, metrics),
                 onScaleUpdate: (details) => _onScaleUpdate(details, f, metrics),
@@ -253,10 +538,14 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
                 onSecondaryTapDown: (details) =>
                     _showContextMenu(details.globalPosition),
                 onLongPressStart: (details) {
-                  final cell = _cellAt(details.localPosition, f, metrics);
-                  if (cell == null) return;
-                  _selectWord(cell, f, touch: true);
-                  _showContextMenu(details.globalPosition);
+                  _hideIme();
+                  if (_touchUi) {
+                    final cell = _cellAt(details.localPosition, f, metrics);
+                    if (cell == null) return;
+                    _selectWord(cell, f, touch: true);
+                  } else {
+                    _showContextMenu(details.globalPosition);
+                  }
                 },
                 child: MouseRegion(
                   cursor: f.mouseReporting
@@ -309,9 +598,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
                             },
                           ),
                         ),
-                      if (_showHandles &&
-                          selection != null &&
-                          !f.mouseReporting)
+                      if (_showHandles && selection != null)
                         ..._buildHandles(f, metrics, selection),
                       if (_sizeLabelUntil != null &&
                           DateTime.now().isBefore(_sizeLabelUntil!))
@@ -358,11 +645,20 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
     final widgets = <Widget>[];
     final startRow = selection.$1.line - f.viewportStart;
     final endRow = selection.$2.line - f.viewportStart;
+    const handleSize = 30.0;
+    final maxLeft = math.max(0.0, f.cols * metrics.width - handleSize);
+    final maxTop = math.max(0.0, f.rows * metrics.height - handleSize);
     if (startRow >= 0 && startRow < f.rows) {
       widgets.add(
         _handle(
-          left: selection.$1.col * metrics.width - 10,
-          top: (startRow + 1) * metrics.height - 10,
+          left: (selection.$1.col * metrics.width - handleSize / 2).clamp(
+            0.0,
+            maxLeft,
+          ),
+          top: ((startRow + 1) * metrics.height - handleSize / 2).clamp(
+            0.0,
+            maxTop,
+          ),
           onDrag: (global) => _dragHandle(global, f, metrics, isStart: true),
         ),
       );
@@ -370,8 +666,14 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
     if (endRow >= 0 && endRow < f.rows) {
       widgets.add(
         _handle(
-          left: (selection.$2.col + 1) * metrics.width - 10,
-          top: (endRow + 1) * metrics.height - 10,
+          left: ((selection.$2.col + 1) * metrics.width - handleSize / 2).clamp(
+            0.0,
+            maxLeft,
+          ),
+          top: ((endRow + 1) * metrics.height - handleSize / 2).clamp(
+            0.0,
+            maxTop,
+          ),
           onDrag: (global) => _dragHandle(global, f, metrics, isStart: false),
         ),
       );
@@ -387,18 +689,25 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
     return Positioned(
       left: left,
       top: top,
-      width: 20,
-      height: 20,
+      width: 30,
+      height: 30,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onPanStart: (_) => _hideIme(),
         onPanUpdate: (details) => onDrag(details.globalPosition),
         onPanEnd: (_) => _updateSelectionText(),
-        child: Container(
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 1.5),
-            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)],
+        child: Center(
+          child: Container(
+            width: 15,
+            height: 15,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1.5),
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 3),
+              ],
+            ),
           ),
         ),
       ),
@@ -424,6 +733,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       }
     });
     _updateSelectionText();
+    _syncSelectionToolbar();
   }
 
   (CellPos, CellPos)? get _selectionRange {
@@ -517,6 +827,15 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
 
   void _onTapDown(Offset pos, TerminalFrame f, _CellMetrics metrics) {
     _focus.requestFocus();
+    _removeSelectionToolbar();
+    if (_touchUi) {
+      setState(() {
+        _anchor = null;
+        _cursor = null;
+        _showHandles = false;
+      });
+      widget.surfaceController._set('');
+    }
     final cell = _cellAt(pos, f, metrics);
     if (cell == null) return;
     _lastTapCell = cell;
@@ -533,6 +852,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       );
       return;
     }
+    if (_touchUi) return;
     setState(() {
       if (keyboard.isShiftPressed && _anchor != null) {
         _cursor = cell;
@@ -546,6 +866,7 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
   }
 
   void _onTapUp(Offset pos, TerminalFrame f, _CellMetrics metrics) {
+    _showIme();
     if (!f.mouseReporting || !_mouseDown) return;
     _mouseDown = false;
     final cell = _cellAt(pos, f, metrics);
@@ -635,13 +956,21 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       _mouseDown = false;
       _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
     }
+    if (_touchUi && !_showHandles && _selectionRange != null) {
+      final range = _selectionRange!;
+      if (range.$1 != range.$2) {
+        setState(() => _showHandles = true);
+      }
+    }
     _updateSelectionText();
+    _syncSelectionToolbar();
   }
 
   void _updateSelectionText() {
     final range = _selectionRange;
     if (range == null) {
       widget.surfaceController._set('');
+      _removeSelectionToolbar();
       return;
     }
     final text = _controller.bridge.selectionText(
@@ -652,6 +981,9 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       range.$2.col,
     );
     widget.surfaceController._set(text);
+    if (_selectionToolbarEntry != null) {
+      _selectionToolbarEntry?.markNeedsBuild();
+    }
   }
 
   bool _isWordChar(int code) {
@@ -690,19 +1022,22 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       _showHandles = touch;
     });
     _updateSelectionText();
+    _syncSelectionToolbar();
   }
 
-  void _selectAll(TerminalFrame f) {
+  void _selectAll(TerminalFrame f, {bool touch = false}) {
     if (f.rows <= 0) return;
     setState(() {
       _anchor = CellPos(f.viewportStart, 0);
       _cursor = CellPos(f.viewportStart + f.rows - 1, f.cols - 1);
-      _showHandles = false;
+      _showHandles = touch;
     });
     _updateSelectionText();
+    _syncSelectionToolbar();
   }
 
   void _clearSelection() {
+    _removeSelectionToolbar();
     setState(() {
       _anchor = null;
       _cursor = null;
@@ -753,327 +1088,5 @@ class _TerminalSurfaceState extends State<TerminalSurface> {
       case 'clear':
         _clearSelection();
     }
-  }
-}
-
-class _OverlayLabel extends StatelessWidget {
-  const _OverlayLabel({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: .62),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        child: Text(
-          text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontFamily: 'RsTerminalMono',
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Scrollbar extends StatelessWidget {
-  const _Scrollbar({
-    required this.offset,
-    required this.maxOffset,
-    required this.rows,
-    required this.theme,
-    required this.onChanged,
-  });
-
-  final int offset;
-  final int maxOffset;
-  final int rows;
-  final ThemeColors theme;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final h = constraints.maxHeight;
-        final total = maxOffset + rows;
-        final thumbH = math.max(24.0, h * rows / math.max(1, total));
-        final top = (h - thumbH) * (1 - offset / math.max(1, maxOffset));
-        void move(double y) {
-          final value = ((1 - y / math.max(1, h)) * maxOffset).round();
-          onChanged(value.clamp(0, maxOffset));
-        }
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => move(d.localPosition.dy),
-          onVerticalDragUpdate: (d) => move(d.localPosition.dy),
-          child: Stack(
-            children: [
-              Positioned(
-                right: 3,
-                top: 0,
-                bottom: 0,
-                width: 3,
-                child: ColoredBox(
-                  color: Color(theme.scrollbarThumb).withValues(alpha: .16),
-                ),
-              ),
-              Positioned(
-                right: 2,
-                top: top,
-                width: 5,
-                height: thumbH,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(theme.scrollbarThumb),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _CellMetrics {
-  const _CellMetrics(this.width, this.height, this.fontSize, this.fontFamily);
-  final double width;
-  final double height;
-  final double fontSize;
-  final String fontFamily;
-
-  static _CellMetrics measure(
-    ProfileData profile,
-    double zoom,
-    String fontFamily,
-  ) {
-    final fontSize = profile.fontSize * zoom;
-    final style = TextStyle(
-      fontFamily: fontFamily,
-      fontSize: fontSize,
-      height: 1,
-    );
-    final tp = TextPainter(
-      text: TextSpan(text: 'M', style: style),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final width = math.max(1.0, tp.width * profile.cellWidthScale);
-    final height = math.max(fontSize, fontSize * profile.lineSpacing * 1.28);
-    return _CellMetrics(width, height, fontSize, fontFamily);
-  }
-}
-
-class _TerminalPainter extends CustomPainter {
-  _TerminalPainter({
-    required this.frame,
-    required this.profile,
-    required this.metrics,
-    required this.selection,
-    required this.cursorBlinkOn,
-  });
-
-  final TerminalFrame frame;
-  final ProfileData profile;
-  final _CellMetrics metrics;
-  final (CellPos, CellPos)? selection;
-  final bool cursorBlinkOn;
-
-  int _cellIndex(int row, int col) => row * frame.cols + col;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final theme = profile.theme;
-    final bgPaint = Paint()..color = argb(theme.bg);
-    canvas.drawRect(Offset.zero & size, bgPaint);
-
-    _paintSelection(canvas);
-
-    final regular = <String, TextPainter>{};
-    for (var row = 0; row < frame.rows; row++) {
-      final y = row * metrics.height;
-      var col = 0;
-      while (col < frame.cols) {
-        final cell = _cellAt(row, col);
-        if (cell == null) break;
-        final cellBg = cell.bg;
-        final runStart = col;
-        col++;
-        while (col < frame.cols) {
-          final next = _cellAt(row, col);
-          if (next == null || next.bg != cellBg) break;
-          col++;
-        }
-        if (cellBg != theme.bg && cellBg != 0) {
-          canvas.drawRect(
-            Rect.fromLTWH(
-              runStart * metrics.width,
-              y,
-              (col - runStart) * metrics.width,
-              metrics.height,
-            ),
-            Paint()..color = Color(cellBg),
-          );
-        }
-      }
-
-      col = 0;
-      while (col < frame.cols) {
-        var cell = _cellAt(row, col);
-        if (cell == null) break;
-        if (cell.flags & 0x80 != 0) {
-          col++;
-          continue;
-        }
-        final fg = cell.fg;
-        final flags = cell.flags & 0x7F;
-        final start = col;
-        final buffer = StringBuffer();
-        while (col < frame.cols) {
-          cell = _cellAt(row, col);
-          if (cell == null) break;
-          if (cell.flags & 0x80 != 0) {
-            col++;
-            continue;
-          }
-          if (cell.fg != fg || (cell.flags & 0x7F) != flags) break;
-          final code = cell.code == 0 ? 32 : cell.code;
-          buffer.writeCharCode(code);
-          col++;
-        }
-        if (buffer.isEmpty) continue;
-        final style = TextStyle(
-          fontFamily: metrics.fontFamily,
-          fontSize: metrics.fontSize,
-          height: 1,
-          color: Color(fg),
-          fontWeight: flags & 1 != 0 ? FontWeight.w700 : FontWeight.w400,
-          fontStyle: flags & 2 != 0 ? FontStyle.italic : FontStyle.normal,
-          decoration: flags & 4 != 0
-              ? TextDecoration.underline
-              : (flags & 0x40 != 0 ? TextDecoration.lineThrough : null),
-          decorationColor: Color(fg),
-        );
-        final key = '$fg|$flags|${metrics.fontSize}';
-        final tp = regular.putIfAbsent(key, () {
-          return TextPainter(
-            text: TextSpan(text: '', style: style),
-            textDirection: TextDirection.ltr,
-          );
-        });
-        tp.text = TextSpan(text: buffer.toString(), style: style);
-        tp.layout();
-        final dx = start * metrics.width;
-        final dy = y + (metrics.height - tp.height) / 2;
-        tp.paint(canvas, Offset(dx, dy));
-        if (flags & 4 != 0) {
-          canvas.drawLine(
-            Offset(dx, y + metrics.height * .84),
-            Offset(dx + tp.width, y + metrics.height * .84),
-            Paint()
-              ..color = Color(fg)
-              ..strokeWidth = 1,
-          );
-        }
-        if (flags & 0x40 != 0) {
-          canvas.drawLine(
-            Offset(dx, y + metrics.height * .55),
-            Offset(dx + tp.width, y + metrics.height * .55),
-            Paint()
-              ..color = Color(fg)
-              ..strokeWidth = 1,
-          );
-        }
-      }
-    }
-
-    _paintCursor(canvas, size);
-  }
-
-  TerminalCellData? _cellAt(int row, int col) {
-    final index = _cellIndex(row, col);
-    if (index < 0 || index >= frame.cells.length) return null;
-    return frame.cells[index];
-  }
-
-  void _paintSelection(Canvas canvas) {
-    final sel = selection;
-    if (sel == null) return;
-    final (start, end) = sel;
-    final color = Color(profile.theme.selection);
-    for (var row = 0; row < frame.rows; row++) {
-      final line = frame.viewportStart + row;
-      if (line < start.line || line > end.line) continue;
-      final from = line == start.line ? start.col : 0;
-      final to = line == end.line ? end.col : frame.cols - 1;
-      if (to < from) continue;
-      canvas.drawRect(
-        Rect.fromLTWH(
-          from * metrics.width,
-          row * metrics.height,
-          (to - from + 1) * metrics.width,
-          metrics.height,
-        ),
-        Paint()..color = color,
-      );
-    }
-  }
-
-  void _paintCursor(Canvas canvas, Size size) {
-    if (!frame.cursorVisible) return;
-    final style = profile.cursorStyle;
-    final blink = style.contains('blink');
-    if (blink && !cursorBlinkOn) return;
-    final row = frame.cursorRow;
-    final col = frame.cursorCol;
-    if (row < 0 || col < 0) return;
-    final rect = Rect.fromLTWH(
-      col * metrics.width,
-      row * metrics.height,
-      metrics.width,
-      metrics.height,
-    );
-    final color = Color(profile.theme.cursor);
-    if (style.startsWith('block')) {
-      canvas.drawRect(rect, Paint()..color = color.withValues(alpha: .75));
-    } else if (style.startsWith('underline')) {
-      canvas.drawRect(
-        Rect.fromLTWH(
-          rect.left,
-          rect.bottom - math.max(2, metrics.height * .08),
-          rect.width,
-          math.max(2, metrics.height * .08),
-        ),
-        Paint()..color = color,
-      );
-    } else {
-      canvas.drawRect(
-        Rect.fromLTWH(
-          rect.left,
-          rect.top,
-          math.max(2, metrics.width * .12),
-          rect.height,
-        ),
-        Paint()..color = color,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TerminalPainter old) {
-    return old.frame.revision != frame.revision ||
-        old.selection != selection ||
-        old.cursorBlinkOn != cursorBlinkOn ||
-        old.metrics.width != metrics.width ||
-        old.profile.cursorStyle != profile.cursorStyle;
   }
 }

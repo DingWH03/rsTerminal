@@ -1,0 +1,91 @@
+part of '../settings_page.dart';
+
+class _GeneralSettings extends StatelessWidget {
+  const _GeneralSettings({required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = controller.l10n;
+    return ListView(
+      children: [
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LabeledField(
+                label: l10n.t('language'),
+                child: DropdownButtonFormField<String>(
+                  initialValue: controller.prefs.language,
+                  items: [
+                    DropdownMenuItem(
+                      value: 'system',
+                      child: Text(l10n.t('language_system')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'zh_cn',
+                      child: Text(l10n.t('language_zh')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'en',
+                      child: Text(l10n.t('language_en')),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) controller.setLanguage(v);
+                  },
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                l10n.t('settings_language_desc'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 18),
+              LabeledField(
+                label: l10n.t('settings_input_mode'),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'pointer',
+                      icon: const Icon(Icons.mouse_outlined, size: 16),
+                      label: Text(l10n.t('settings_input_pointer')),
+                    ),
+                    ButtonSegment(
+                      value: 'touch',
+                      icon: const Icon(Icons.touch_app_outlined, size: 16),
+                      label: Text(l10n.t('settings_input_touch')),
+                    ),
+                  ],
+                  selected: {controller.prefs.inputMode},
+                  onSelectionChanged: (v) => controller.setInputMode(v.first),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 10),
+          SectionCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              leading: const Icon(Icons.verified_user_outlined),
+              title: Text(l10n.t('settings_permissions')),
+              subtitle: Text(
+                l10n.t('settings_permissions_desc'),
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const PermissionsPage(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
