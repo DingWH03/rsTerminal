@@ -18,6 +18,18 @@ pub fn init_android_ble(env: &jni::JNIEnv) -> Result<(), String> {
     if BLE_READY.load(Ordering::Acquire) {
         return Ok(());
     }
+    // btleplug's Android backend resolves its Java classes by JNI name. Guard
+    // against a missing/obfuscated class before calling into btleplug so a bad
+    // build degrades to "BLE unavailable" instead of aborting app startup.
+    if env
+        .find_class("com/nonpolynomial/btleplug/android/impl/Adapter")
+        .is_err()
+    {
+        let _ = env.exception_clear();
+        return Err(
+            "BLE Android classes are missing from this build (check proguard rules)".into(),
+        );
+    }
     btleplug::platform::init(env).map_err(|e| e.to_string())?;
     BLE_READY.store(true, Ordering::Release);
     Ok(())
