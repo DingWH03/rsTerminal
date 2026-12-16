@@ -47,6 +47,48 @@ APKs are written under `flutter/build/app/outputs/flutter-apk/`.
 adb install -r flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
+## Windows
+
+Build the Flutter Windows bundle and package it as an installer and portable
+builds:
+
+```powershell
+cd flutter
+flutter --no-version-check pub get
+flutter --no-version-check build windows --release
+cd ..
+pwsh ./packaging/build-windows.ps1
+```
+
+Outputs under `dist/`:
+
+- `rsTerminal_<version>_windows-x64_setup.exe` — Inno Setup installer
+- `rsTerminal_<version>_windows-x64-portable.exe` — single-file portable launcher
+- `rsTerminal_<version>_windows-x64-portable.zip` — portable folder archive with `data/` preserved
+
+## AppImage and Arch Linux package
+
+Build the Flutter Linux release bundle first, then package it:
+
+```bash
+./packaging/build-flutter.sh linux release
+./packaging/build-flutter-linux-tarball.sh x64
+./packaging/build-flutter-appimage.sh x64
+./packaging/build-flutter-arch.sh x64 x86_64
+```
+
+Outputs under `dist/`:
+
+- `rsTerminal_<version>_linux-x64.tar.gz` — portable folder archive
+- `rsTerminal_<version>_linux-x86_64.AppImage` — AppImage
+- `rsterm-<version>-1-x86_64.pkg.tar.zst` — Arch Linux package
+
+Arch package install:
+
+```bash
+sudo pacman -U dist/rsterm-<version>-1-x86_64.pkg.tar.zst
+```
+
 ## Debian package
 
 Build the Flutter Linux bundle first, then package it:

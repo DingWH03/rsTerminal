@@ -20,7 +20,8 @@ if [[ ! -x "$BUNDLE/rsterm" ]]; then
 fi
 
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/lib/rsTerminal" \
-  "$STAGE/usr/share/applications"
+  "$STAGE/usr/share/applications" \
+  "$STAGE/usr/share/icons/hicolor/256x256/apps"
 cp -a "$BUNDLE/." "$STAGE/usr/lib/rsTerminal/"
 cat >"$STAGE/usr/bin/rsTerminal" <<'LAUNCH'
 #!/bin/sh
@@ -28,6 +29,8 @@ exec /usr/lib/rsTerminal/rsterm "$@"
 LAUNCH
 chmod 0755 "$STAGE/usr/bin/rsTerminal"
 cp "$ROOT/packaging/rsTerminal.desktop" "$STAGE/usr/share/applications/"
+install -m 0644 "$ROOT/packaging/rsTerminal.png" \
+  "$STAGE/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
 
 cat >"$STAGE/DEBIAN/control" <<CONTROL
 Package: rsterm
