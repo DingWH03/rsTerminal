@@ -139,11 +139,29 @@ jobs:
             "platforms;android-36" "platforms;android-35" \
             "build-tools;36.0.0" "build-tools;36.1.0" \
             "cmake;3.22.1" "ndk;28.2.13676358"
+      - name: Flutter pub get
+        working-directory: flutter
+        run: flutter --no-version-check pub get
       - name: Build APK
         working-directory: flutter
+        shell: bash
         run: |
-          flutter --no-version-check pub get
-          flutter --no-version-check build apk --release --split-per-abi
+          for attempt in 1 2 3 4; do
+            echo "Android build attempt ${attempt}/4"
+            if flutter --no-version-check build apk --release --split-per-abi; then
+              exit 0
+            fi
+            if [[ ${attempt} -eq 4 ]]; then
+              echo "Android build failed after 4 attempts" >&2
+              exit 1
+            fi
+            # Maven Central sometimes rate-limits shared GitHub runner IPs (HTTP 429).
+            # Wait longer than Flutter's built-in ~100ms retry, and reset the daemon.
+            delay=$((attempt * 30))
+            echo "Android build failed; retrying in ${delay}s..."
+            (cd android && ./gradlew --stop >/dev/null 2>&1 || true)
+            sleep "${delay}"
+          done
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:

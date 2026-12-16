@@ -11,7 +11,7 @@ permissions:
 jobs:
   version-check:
     name: Version check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
@@ -34,7 +34,7 @@ jobs:
   publish:
     name: Checksums, sign, GitHub Release
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v5
         with:
