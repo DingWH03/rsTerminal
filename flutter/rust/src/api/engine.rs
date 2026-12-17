@@ -160,6 +160,7 @@ impl Engine {
         let mut st = self.state.lock().unwrap();
         apply_prefs_data(&mut st.prefs, &prefs);
         rsterm_data::prefs::save_prefs(&st.prefs);
+        st.frame_seq = st.frame_seq.wrapping_add(1);
         OpResult {
             ok: true,
             message: None,
@@ -234,11 +235,14 @@ impl Engine {
             st.profiles.push(profile.clone());
         }
         match st.persist.upsert_profile(&profile) {
-            Ok(()) => OpResult {
-                ok: true,
-                message: None,
-                id: Some(profile.id),
-            },
+            Ok(()) => {
+                st.frame_seq = st.frame_seq.wrapping_add(1);
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(profile.id),
+                }
+            }
             Err(e) => err_result(e),
         }
     }
@@ -249,6 +253,7 @@ impl Engine {
         match st.persist.delete_profile(&id) {
             Ok(()) => {
                 st.profiles = st.persist.list_profiles();
+                st.frame_seq = st.frame_seq.wrapping_add(1);
                 ok_result()
             }
             Err(e) => err_result(e.to_string()),
@@ -261,6 +266,7 @@ impl Engine {
         match st.persist.set_default_profile(&id) {
             Ok(()) => {
                 st.profiles = st.persist.list_profiles();
+                st.frame_seq = st.frame_seq.wrapping_add(1);
                 ok_result()
             }
             Err(e) => err_result(e),
@@ -500,8 +506,8 @@ impl Engine {
         let mut closed_ids = Vec::new();
         let mut command_completions = Vec::new();
         let mut has_transfers = false;
-        let connections = connections.clone();
-        let users = users.clone();
+        let connections: &[SavedConnection] = connections;
+        let users: &[AuthUser] = users;
         let mut any_terminal_changed = false;
 
         for entry in sessions.iter_mut() {
@@ -518,11 +524,11 @@ impl Engine {
                         }
                         ConnectionViewAction::Reconnect(conn_id) => {
                             changed =
-                                reconnect_terminal(term, &conn_id, &connections, &users) || changed;
+                                reconnect_terminal(term, &conn_id, connections, users) || changed;
                         }
                         _ => {}
                     }
-                    tick_session_files(term, &connections, &users);
+                    tick_session_files(term, connections, users);
                     let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
                     let previous = command_finish_seen.get(&term.core.id).copied().unwrap_or(0);
                     if finish_seq > previous {
@@ -585,7 +591,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
-        let mut st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap();
         let profile = {
             let term = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Terminal(t) if t.core.id == id => Some(t),
@@ -594,13 +600,11 @@ impl Engine {
             let pid = term.view.profile_id.as_str();
             resolve_profile_or_default(&st.profiles, Some(pid))
         };
-        st.frame_seq = st.frame_seq.wrapping_add(1);
-        let frame_seq = st.frame_seq;
         let term = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Terminal(t) if t.core.id == id => Some(t),
             _ => None,
         })?;
-        Some(build_frame(term, &profile, frame_seq))
+        Some(build_frame(term, &profile, st.frame_seq))
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -630,23 +634,33 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let mut st = self.state.lock().unwrap();
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+        let resized = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             let rows = rows.max(1) as usize;
             let cols = cols.max(1) as usize;
-            term.view.grid_rows = rows;
-            term.view.grid_cols = cols;
-            term.view.layout_font_size = term.view.live_font_size;
-            term.core.terminal.resize(rows, cols);
-            for state in term.core.inactive_port_states.values_mut() {
-                state.terminal.resize(rows, cols);
+            if term.view.grid_rows != rows || term.view.grid_cols != cols {
+                term.view.grid_rows = rows;
+                term.view.grid_cols = cols;
+                term.view.layout_font_size = term.view.live_font_size;
+                term.core.terminal.resize(rows, cols);
+                for state in term.core.inactive_port_states.values_mut() {
+                    state.terminal.resize(rows, cols);
+                }
+                for state in term.view.inactive_port_states.values_mut() {
+                    state.scroll_offset = 0;
+                }
+                term.view.scroll_offset = 0;
+                term.view.last_pty_rows = rows as u16;
+                term.view.last_pty_cols = cols as u16;
+                term.core.handle.resize(rows as u16, cols as u16);
+                true
+            } else {
+                false
             }
-            for state in term.view.inactive_port_states.values_mut() {
-                state.scroll_offset = 0;
-            }
-            term.view.scroll_offset = 0;
-            term.view.last_pty_rows = rows as u16;
-            term.view.last_pty_cols = cols as u16;
-            term.core.handle.resize(rows as u16, cols as u16);
+        } else {
+            false
+        };
+        if resized {
+            st.frame_seq = st.frame_seq.wrapping_add(1);
         }
     }
 
@@ -661,15 +675,29 @@ impl Engine {
             .terminal
             .screen
             .max_scroll_offset(term.view.grid_rows);
-        term.view.scroll_offset = (offset as usize).min(max);
-        term.view.scroll_offset as u32
+        let next = (offset as usize).min(max);
+        if next != term.view.scroll_offset {
+            term.view.scroll_offset = next;
+            st.frame_seq = st.frame_seq.wrapping_add(1);
+        }
+        next as u32
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn switch_port(&self, id: String, port: u32) {
         let mut st = self.state.lock().unwrap();
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
-            term.switch_to_port(port as u8);
+        let switched = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            if term.core.active_port != port as u8 {
+                term.switch_to_port(port as u8);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if switched {
+            st.frame_seq = st.frame_seq.wrapping_add(1);
         }
     }
 

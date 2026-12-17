@@ -45,7 +45,10 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     }
     try {
       final data = controller.bridge.terminalFiles(id);
-      if (mounted && data != null) setState(() => _data = data);
+      if (!mounted || data == null) return;
+      final current = _data;
+      if (current != null && _sameSessionFilesData(current, data)) return;
+      setState(() => _data = data);
     } catch (_) {}
   }
 
@@ -183,4 +186,18 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       ],
     );
   }
+}
+
+bool _sameSessionFilesData(SessionFilesData a, SessionFilesData b) {
+  if (a.cwd != b.cwd ||
+      a.error != b.error ||
+      a.loading != b.loading ||
+      a.waitingCwd != b.waitingCwd ||
+      a.entries.length != b.entries.length) {
+    return false;
+  }
+  for (var i = 0; i < a.entries.length; i++) {
+    if (a.entries[i] != b.entries[i]) return false;
+  }
+  return true;
 }

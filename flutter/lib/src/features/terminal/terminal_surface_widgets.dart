@@ -123,14 +123,12 @@ class _TerminalPainter extends CustomPainter {
     required this.profile,
     required this.metrics,
     required this.selection,
-    required this.cursorBlinkOn,
   });
 
   final TerminalFrame frame;
   final ProfileData profile;
   final _CellMetrics metrics;
   final (CellPos, CellPos)? selection;
-  final bool cursorBlinkOn;
 
   int _cellIndex(int row, int col) => row * frame.cols + col;
 
@@ -182,6 +180,7 @@ class _TerminalPainter extends CustomPainter {
         final flags = cell.flags & 0x7F;
         final start = col;
         final buffer = StringBuffer();
+        var hasVisible = false;
         while (col < frame.cols) {
           cell = _cellAt(row, col);
           if (cell == null) break;
@@ -191,10 +190,11 @@ class _TerminalPainter extends CustomPainter {
           }
           if (cell.fg != fg || (cell.flags & 0x7F) != flags) break;
           final code = cell.code == 0 ? 32 : cell.code;
+          if (code != 32) hasVisible = true;
           buffer.writeCharCode(code);
           col++;
         }
-        if (buffer.isEmpty) continue;
+        if (buffer.isEmpty || !hasVisible) continue;
         final style = TextStyle(
           fontFamily: metrics.fontFamily,
           fontSize: metrics.fontSize,
@@ -239,8 +239,6 @@ class _TerminalPainter extends CustomPainter {
         }
       }
     }
-
-    _paintCursor(canvas, size);
   }
 
   TerminalCellData? _cellAt(int row, int col) {
@@ -272,7 +270,31 @@ class _TerminalPainter extends CustomPainter {
     }
   }
 
-  void _paintCursor(Canvas canvas, Size size) {
+  @override
+  bool shouldRepaint(covariant _TerminalPainter old) {
+    return old.frame.revision != frame.revision ||
+        old.selection != selection ||
+        old.metrics.width != metrics.width ||
+        old.metrics.height != metrics.height ||
+        old.profile.theme != profile.theme;
+  }
+}
+
+class _TerminalCursorPainter extends CustomPainter {
+  _TerminalCursorPainter({
+    required this.frame,
+    required this.profile,
+    required this.metrics,
+    required this.cursorBlinkOn,
+  });
+
+  final TerminalFrame frame;
+  final ProfileData profile;
+  final _CellMetrics metrics;
+  final bool cursorBlinkOn;
+
+  @override
+  void paint(Canvas canvas, Size size) {
     if (!frame.cursorVisible) return;
     final style = profile.cursorStyle;
     final blink = style.contains('blink');
@@ -313,11 +335,14 @@ class _TerminalPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _TerminalPainter old) {
-    return old.frame.revision != frame.revision ||
-        old.selection != selection ||
+  bool shouldRepaint(covariant _TerminalCursorPainter old) {
+    return old.frame.cursorVisible != frame.cursorVisible ||
+        old.frame.cursorRow != frame.cursorRow ||
+        old.frame.cursorCol != frame.cursorCol ||
         old.cursorBlinkOn != cursorBlinkOn ||
         old.metrics.width != metrics.width ||
-        old.profile.cursorStyle != profile.cursorStyle;
+        old.metrics.height != metrics.height ||
+        old.profile.cursorStyle != profile.cursorStyle ||
+        old.profile.theme.cursor != profile.theme.cursor;
   }
 }
