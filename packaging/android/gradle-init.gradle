@@ -11,6 +11,10 @@ settingsEvaluated { settings ->
     }
     pluginRepos.google()
     pluginRepos.mavenCentral()
+    pluginRepos.maven {
+        name = 'GradlePluginPortalMirror'
+        url = uri('https://maven.aliyun.com/repository/gradle-plugin')
+    }
     pluginRepos.gradlePluginPortal()
 
     try {

@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use rsterm_data::persist::types::{AuthUser, ConnectionType, SavedConnection};
 use rsterm_fs::FileEntry;
@@ -35,6 +36,8 @@ pub struct SessionFilesCache {
     error: Option<String>,
     loading: bool,
     pending: Option<PendingOp>,
+    /// Last time `/proc/<pid>/cwd` was probed (avoids a syscall every tick).
+    last_proc_cwd_check: Option<Instant>,
     /// Bumped when listing contents change — UI can detect updates.
     pub generation: u64,
 }
@@ -215,18 +218,29 @@ pub fn tick_session_files(
 }
 
 fn tick_local(session: &mut ActiveSession) {
-    let cache = &mut session.core.files;
     let osc = session.core.terminal.screen.cwd.clone();
     let mark_seq = session.core.terminal.screen.semantic.mark_seq;
-    let proc_cwd = local_shell_cwd(session.core.handle.shell_pid);
+    let shell_pid = session.core.handle.shell_pid;
+    let cache = &mut session.core.files;
+
+    let now = Instant::now();
+    let probe_proc = cache.browse_cwd.is_none()
+        && cache
+            .last_proc_cwd_check
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(150));
+    let proc_cwd = if probe_proc {
+        cache.last_proc_cwd_check = Some(now);
+        local_shell_cwd(shell_pid)
+    } else {
+        None
+    };
 
     let cwd = osc
         .as_deref()
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or(proc_cwd.clone());
+        .or(proc_cwd.as_deref());
 
-    if let Some(ref cwd) = cwd {
+    if let Some(cwd) = cwd {
         cache.set_shell_cwd(cwd);
     } else if cache.tracked_cwd.is_none() {
         let home = rsterm_fs::home_dir().to_string_lossy().into_owned();
@@ -235,9 +249,9 @@ fn tick_local(session: &mut ActiveSession) {
 
     // Prefer live /proc while following the shell (no manual browse).
     if cache.browse_cwd.is_none()
-        && let Some(cwd) = local_shell_cwd(session.core.handle.shell_pid)
+        && let Some(cwd) = proc_cwd.as_deref()
     {
-        cache.set_shell_cwd(&cwd);
+        cache.set_shell_cwd(cwd);
     }
 
     cache.note_semantic_mark(mark_seq);

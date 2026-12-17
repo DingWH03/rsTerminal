@@ -13,70 +13,85 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    final panes = controller.panes;
-    final maximized = controller.maximizedPane;
-    final count = panes.length;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final panes = controller.panes;
+        final maximized = controller.maximizedPane;
+        final count = panes.length;
 
-    Widget workspace;
-    if (maximized != null && maximized < count) {
-      final id = panes[maximized].sessionId;
-      workspace = id == null
-          ? _EmptyPane(paneIndex: maximized, showHeader: true)
-          : _SessionPane(
-              sessionId: id,
-              paneIndex: maximized,
-              showHeader: true,
-              maximized: true,
+        Widget workspace;
+        if (maximized != null && maximized < count) {
+          final id = panes[maximized].sessionId;
+          workspace = id == null
+              ? _EmptyPane(paneIndex: maximized)
+              : _SessionPane(
+                  sessionId: id,
+                  paneIndex: maximized,
+                  maximized: true,
+                );
+        } else if (count > 1) {
+          workspace = _buildSplit(context, controller, constraints);
+        } else {
+          final id = controller.activeSessionId;
+          workspace = id == null
+              ? const _EmptyPane(paneIndex: 0)
+              : _SessionPane(sessionId: id, paneIndex: 0);
+        }
+
+        final adaptiveDirection = constraints.maxWidth >= constraints.maxHeight
+            ? SplitDirection.horizontal
+            : SplitDirection.vertical;
+        return DragTarget<String>(
+          onAcceptWithDetails: (details) {
+            controller.addSessionPane(
+              details.data,
+              direction: adaptiveDirection,
             );
-    } else if (count > 1) {
-      workspace = _buildSplit(context, controller);
-    } else {
-      final id = controller.activeSessionId;
-      workspace = id == null
-          ? _EmptyPane(paneIndex: 0, showHeader: false)
-          : _SessionPane(sessionId: id, paneIndex: 0, showHeader: false);
-    }
-
-    return Column(
-      children: [
-        _SessionTabs(controller: controller),
-        Expanded(
-          child: DragTarget<String>(
-            onAcceptWithDetails: (details) {
-              controller.addSessionPane(details.data);
-            },
-            builder: (context, candidates, rejected) {
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  border: candidates.isNotEmpty
-                      ? Border.all(
-                          color: Theme.of(context).colorScheme.primary,
-                          width: 2,
-                        )
-                      : null,
-                ),
-                child: workspace,
-              );
-            },
-          ),
-        ),
-      ],
+          },
+          builder: (context, candidates, rejected) {
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                border: candidates.isNotEmpty
+                    ? Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 2,
+                      )
+                    : null,
+              ),
+              child: workspace,
+            );
+          },
+        );
+      },
     );
   }
 
-  Widget _buildSplit(BuildContext context, AppController controller) {
+  double _clampedRatio(BoxConstraints constraints, SplitDirection direction) {
+    final total = direction == SplitDirection.horizontal
+        ? constraints.maxWidth
+        : constraints.maxHeight;
+    final available = math.max(1.0, total - 6.0);
+    // Keep both panes usable so the responsive pages can switch layout cleanly
+    // instead of being squeezed to zero width.
+    final minRatio = math.min(0.45, 180.0 / available);
+    return _ratio.clamp(minRatio, 1.0 - minRatio);
+  }
+
+  Widget _buildSplit(
+    BuildContext context,
+    AppController controller,
+    BoxConstraints constraints,
+  ) {
     final panes = controller.panes;
     if (panes.length == 2) {
       final direction = controller.splitDirection ?? SplitDirection.horizontal;
+      final ratio = _clampedRatio(constraints, direction);
       final children = [
+        Expanded(flex: (ratio * 1000).round(), child: _paneSlot(controller, 0)),
+        _divider(context, direction, constraints),
         Expanded(
-          flex: (_ratio * 1000).round(),
-          child: _paneSlot(controller, 0, showHeader: true),
-        ),
-        _divider(context, direction),
-        Expanded(
-          flex: ((1 - _ratio) * 1000).round(),
-          child: _paneSlot(controller, 1, showHeader: true),
+          flex: ((1 - ratio) * 1000).round(),
+          child: _paneSlot(controller, 1),
         ),
       ];
       return direction == SplitDirection.horizontal
@@ -94,9 +109,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             children: [
               for (var i = 0; i < top.length; i++) ...[
                 if (i > 0) const VerticalDivider(width: 1),
-                Expanded(
-                  child: _paneSlot(controller, top[i], showHeader: true),
-                ),
+                Expanded(child: _paneSlot(controller, top[i])),
               ],
               if (top.length < 2) const Expanded(child: SizedBox.shrink()),
             ],
@@ -108,9 +121,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
             children: [
               for (var i = 0; i < bottom.length; i++) ...[
                 if (i > 0) const VerticalDivider(width: 1),
-                Expanded(
-                  child: _paneSlot(controller, bottom[i], showHeader: true),
-                ),
+                Expanded(child: _paneSlot(controller, bottom[i])),
               ],
               if (bottom.length < 2) const Expanded(child: SizedBox.shrink()),
             ],
@@ -120,23 +131,19 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     );
   }
 
-  Widget _paneSlot(
-    AppController controller,
-    int index, {
-    required bool showHeader,
-  }) {
+  Widget _paneSlot(AppController controller, int index) {
     final id = controller.panes[index].sessionId;
     if (id == null) {
-      return _EmptyPane(paneIndex: index, showHeader: showHeader);
+      return _EmptyPane(paneIndex: index);
     }
-    return _SessionPane(
-      sessionId: id,
-      paneIndex: index,
-      showHeader: showHeader,
-    );
+    return _SessionPane(sessionId: id, paneIndex: index);
   }
 
-  Widget _divider(BuildContext context, SplitDirection direction) {
+  Widget _divider(
+    BuildContext context,
+    SplitDirection direction,
+    BoxConstraints constraints,
+  ) {
     final horizontal = direction == SplitDirection.horizontal;
     return MouseRegion(
       cursor: horizontal
@@ -145,12 +152,20 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanUpdate: (details) {
-          final size = MediaQuery.sizeOf(context);
+          final size = horizontal
+              ? constraints.maxWidth
+              : constraints.maxHeight;
+          if (size <= 0) return;
           setState(() {
             final delta = horizontal
-                ? details.delta.dx / size.width
-                : details.delta.dy / size.height;
-            _ratio = (_ratio + delta).clamp(.2, .8);
+                ? details.delta.dx / size
+                : details.delta.dy / size;
+            final total = horizontal
+                ? constraints.maxWidth
+                : constraints.maxHeight;
+            final available = math.max(1.0, total - 6.0);
+            final minRatio = math.min(0.45, 180.0 / available);
+            _ratio = (_ratio + delta).clamp(minRatio, 1.0 - minRatio);
           });
         },
         child: Container(
@@ -164,10 +179,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 }
 
 class _EmptyPane extends StatelessWidget {
-  const _EmptyPane({required this.paneIndex, required this.showHeader});
+  const _EmptyPane({required this.paneIndex});
 
   final int paneIndex;
-  final bool showHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -181,262 +195,15 @@ class _EmptyPane extends StatelessWidget {
             color: controller.paneColor(paneIndex).withValues(alpha: .4),
           ),
         ),
-        child: Column(
-          children: [
-            if (showHeader)
-              _PaneHeader(
-                paneIndex: paneIndex,
-                title: l10n.t('empty_pane'),
-                color: controller.paneColor(paneIndex),
-                empty: true,
-              ),
-            Expanded(
-              child: EmptyState(
-                icon: Icons.layers_outlined,
-                title: l10n.t('empty_pane'),
-                hint: l10n.t('open_terminal_hint'),
-                action: FilledButton.icon(
-                  onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add),
-                  label: Text(l10n.t('new_connection')),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PaneHeader extends StatelessWidget {
-  const _PaneHeader({
-    required this.paneIndex,
-    required this.title,
-    required this.color,
-    this.icon = Icons.terminal,
-    this.empty = false,
-    this.maximized = false,
-    this.onClose,
-  });
-
-  final int paneIndex;
-  final String title;
-  final Color color;
-  final IconData icon;
-  final bool empty;
-  final bool maximized;
-  final VoidCallback? onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = AppScope.of(context);
-    final l10n = controller.l10n;
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        border: Border(
-          bottom: BorderSide(
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 15, color: color),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          if (!empty)
-            IconButton(
-              tooltip: maximized
-                  ? l10n.t('exit_fullscreen')
-                  : l10n.t('fullscreen'),
-              onPressed: () => controller.toggleMaximizePane(paneIndex),
-              icon: Icon(
-                maximized ? Icons.fullscreen_exit : Icons.fullscreen,
-                size: 16,
-              ),
-            ),
-          IconButton(
-            tooltip: l10n.t('minimize_pane'),
-            onPressed: () {
-              controller.selectPane(paneIndex);
-              controller.closeActivePane();
-            },
-            icon: const Icon(Icons.remove, size: 16),
-          ),
-          if (onClose != null)
-            IconButton(
-              tooltip: l10n.t('close_session'),
-              onPressed: onClose,
-              icon: Icon(
-                Icons.close,
-                size: 16,
-                color: Theme.of(context).colorScheme.error,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SessionTabs extends StatelessWidget {
-  const _SessionTabs({required this.controller});
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      height: 38,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-              child: Row(
-                children: [
-                  for (final session in controller.sessions) ...[
-                    Draggable<String>(
-                      data: session.id,
-                      feedback: Material(
-                        elevation: 6,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          child: Text(session.label),
-                        ),
-                      ),
-                      childWhenDragging: Opacity(
-                        opacity: .35,
-                        child: _SessionTab(
-                          session: session,
-                          selected: session.id == controller.activeSessionId,
-                          onTap: () {},
-                          onClose: () {},
-                        ),
-                      ),
-                      child: _SessionTab(
-                        session: session,
-                        selected: session.id == controller.activeSessionId,
-                        onTap: () => controller.focusSession(session.id),
-                        onClose: () => controller.closeSession(session.id),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: l10n.t('split'),
-            onPressed: () =>
-                controller.splitActivePane(SplitDirection.horizontal),
-            icon: const Icon(Icons.vertical_split, size: 18),
-          ),
-          IconButton(
-            tooltip: l10n.t('split'),
-            onPressed: () =>
-                controller.splitActivePane(SplitDirection.vertical),
-            icon: const Icon(Icons.horizontal_split, size: 18),
-          ),
-          IconButton(
-            tooltip: l10n.t('new_connection'),
+        child: EmptyState(
+          icon: Icons.layers_outlined,
+          title: l10n.t('empty_pane'),
+          hint: l10n.t('open_terminal_hint'),
+          action: FilledButton.icon(
             onPressed: () => editConnection(context, null),
-            icon: const Icon(Icons.add, size: 20),
+            icon: const Icon(Icons.add),
+            label: Text(l10n.t('new_connection')),
           ),
-          const SizedBox(width: 4),
-        ],
-      ),
-    );
-  }
-}
-
-class _SessionTab extends StatelessWidget {
-  const _SessionTab({
-    required this.session,
-    required this.selected,
-    required this.onTap,
-    required this.onClose,
-  });
-
-  final dynamic session;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = connectionColor(context, session.connType);
-    return InkWell(
-      borderRadius: BorderRadius.circular(9),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? scheme.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(
-            color: selected ? color.withValues(alpha: .55) : Colors.transparent,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              session.kind == 'files'
-                  ? Icons.folder_outlined
-                  : connectionIcon(session.connType),
-              size: 15,
-              color: color,
-            ),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Text(
-                session.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            InkWell(
-              onTap: onClose,
-              child: Icon(
-                Icons.close,
-                size: 14,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -447,13 +214,11 @@ class _SessionPane extends StatelessWidget {
   const _SessionPane({
     required this.sessionId,
     required this.paneIndex,
-    required this.showHeader,
     this.maximized = false,
   });
 
   final String sessionId;
   final int paneIndex;
-  final bool showHeader;
   final bool maximized;
 
   @override
@@ -463,6 +228,8 @@ class _SessionPane extends StatelessWidget {
     if (session == null) return const SizedBox.shrink();
     final isActive = controller.activePane == paneIndex;
     final accent = controller.paneColor(paneIndex);
+    void close() => controller.closeSession(sessionId);
+    void toggleMaximize() => controller.toggleMaximizePane(paneIndex);
     return GestureDetector(
       onTap: () => controller.selectPane(paneIndex),
       child: Container(
@@ -472,28 +239,20 @@ class _SessionPane extends StatelessWidget {
             width: isActive ? 1.5 : 1,
           ),
         ),
-        child: Column(
-          children: [
-            if (showHeader)
-              _PaneHeader(
-                paneIndex: paneIndex,
-                title: session.label,
-                color: accent,
-                icon: session.kind == 'files'
-                    ? Icons.folder_outlined
-                    : connectionIcon(session.connType),
-                maximized: maximized,
-                onClose: () => controller.closeSession(sessionId),
-              ),
-            Expanded(
-              child: session.kind == 'files'
-                  ? FilesPage(sessionId: sessionId)
-                  : TerminalPage(
-                      sessionId: sessionId,
-                      compactHeader: showHeader,
-                    ),
-            ),
-          ],
+        child: SizedBox.expand(
+          child: session.kind == 'files'
+              ? FilesPage(
+                  sessionId: sessionId,
+                  maximized: maximized,
+                  onClose: close,
+                  onToggleMaximize: toggleMaximize,
+                )
+              : TerminalPage(
+                  sessionId: sessionId,
+                  maximized: maximized,
+                  onClose: close,
+                  onToggleMaximize: toggleMaximize,
+                ),
         ),
       ),
     );
