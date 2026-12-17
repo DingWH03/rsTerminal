@@ -15,10 +15,16 @@ class TerminalPage extends StatefulWidget {
     super.key,
     required this.sessionId,
     this.compactHeader = false,
+    this.maximized = false,
+    this.onClose,
+    this.onToggleMaximize,
   });
 
   final String sessionId;
   final bool compactHeader;
+  final bool maximized;
+  final VoidCallback? onClose;
+  final VoidCallback? onToggleMaximize;
 
   @override
   State<TerminalPage> createState() => _TerminalPageState();
@@ -167,6 +173,7 @@ class _TerminalPageState extends State<TerminalPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < 560;
+        final ultraNarrow = constraints.maxWidth < 360;
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -252,11 +259,12 @@ class _TerminalPageState extends State<TerminalPage> {
                   onChanged: (v) {
                     if (v != null) {
                       controller.bridge.switchPort(widget.sessionId, v);
+                      _surface.refresh();
                     }
                   },
                 ),
               ],
-              if (showTouchActions) ...[
+              if (showTouchActions && !ultraNarrow) ...[
                 ExcludeFocus(
                   child: _TerminalIconButton(
                     icon: Icons.copy_all_outlined,
@@ -308,6 +316,25 @@ class _TerminalPageState extends State<TerminalPage> {
                   PopupMenuItem(value: 'close', child: Text(l10n.t('close'))),
                 ],
               ),
+              if (widget.onToggleMaximize != null)
+                ExcludeFocus(
+                  child: _TerminalIconButton(
+                    icon: widget.maximized
+                        ? Icons.close_fullscreen
+                        : Icons.open_in_full,
+                    tooltip: l10n.t(widget.maximized ? 'restore' : 'maximize'),
+                    onPressed: widget.onToggleMaximize,
+                  ),
+                ),
+              if (widget.onClose != null)
+                ExcludeFocus(
+                  child: _TerminalIconButton(
+                    icon: Icons.close,
+                    tooltip: l10n.t('close_session'),
+                    onPressed: widget.onClose,
+                    color: scheme.error,
+                  ),
+                ),
             ],
           ),
         );
@@ -321,18 +348,20 @@ class _TerminalIconButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
+    this.color,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: 18),
+      icon: Icon(icon, size: 18, color: color),
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 32, height: 32),
       style: IconButton.styleFrom(

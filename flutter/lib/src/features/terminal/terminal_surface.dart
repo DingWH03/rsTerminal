@@ -37,6 +37,7 @@ class TerminalSurfaceController extends ChangeNotifier {
   VoidCallback? _requestFocusCallback;
   VoidCallback? _showInputCallback;
   VoidCallback? _hideInputCallback;
+  VoidCallback? _refreshCallback;
 
   bool get hasSelection => _hasSelection;
 
@@ -49,6 +50,9 @@ class TerminalSurfaceController extends ChangeNotifier {
   /// Hides the platform text input method.
   void hideInput() => _hideInputCallback?.call();
 
+  /// Requests an immediate frame refresh from the Rust core.
+  void refresh() => _refreshCallback?.call();
+
   Object? _surfaceOwner;
 
   void _bindSurface(
@@ -56,11 +60,13 @@ class TerminalSurfaceController extends ChangeNotifier {
     required VoidCallback requestFocus,
     required VoidCallback showInput,
     required VoidCallback hideInput,
+    required VoidCallback refresh,
   }) {
     _surfaceOwner = owner;
     _requestFocusCallback = requestFocus;
     _showInputCallback = showInput;
     _hideInputCallback = hideInput;
+    _refreshCallback = refresh;
   }
 
   void _unbindSurface(Object owner) {
@@ -69,6 +75,7 @@ class TerminalSurfaceController extends ChangeNotifier {
     _requestFocusCallback = null;
     _showInputCallback = null;
     _hideInputCallback = null;
+    _refreshCallback = null;
   }
 
   Future<void> copyToClipboard() async {
@@ -120,7 +127,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   CellPos? _anchor;
   CellPos? _cursor;
   CellPos? _lastTapCell;
-  Timer? _timer;
+  Timer? _blinkTimer;
+  Timer? _retryTimer;
+  Timer? _labelTimer;
   Timer? _bellTimer;
   bool _mouseDown = false;
   bool _showHandles = false;
@@ -130,15 +139,20 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   DateTime? _sizeLabelUntil;
   String _sizeLabel = '';
   DateTime? _zoomLabelUntil;
-  int _lastBlinkPhase = -1;
   String _fontFamily = TerminalFonts.fallback;
   String _fontPath = '';
   TextInputConnection? _imeConnection;
   TextEditingValue _imeValue = TextEditingValue.empty;
   String _syncedImeText = '';
   OverlayEntry? _selectionToolbarEntry;
+  bool _touchGesture = false;
+  bool _touchScrolling = false;
+  double _touchScrollAccumulator = 0;
+  int _lastControllerRevision = -1;
+  AppController? _appController;
+  ProfileData? _profileSnapshot;
 
-  AppController get _controller => AppScope.of(context);
+  AppController get _controller => _appController ?? AppScope.of(context);
 
   bool get _touchUi =>
       NativePlatform.instance.isAndroid ||
@@ -153,8 +167,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       requestFocus: _focus.requestFocus,
       showInput: _showIme,
       hideInput: _hideIme,
+      refresh: () {
+        if (mounted) _poll(force: true);
+      },
     );
-    _timer = Timer.periodic(const Duration(milliseconds: 60), (_) => _poll());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _focus.requestFocus();
       _poll();
@@ -162,10 +178,24 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = AppScope.of(context);
+    if (!identical(_appController, controller)) {
+      _appController?.terminalPulse.removeListener(_handleTerminalPulse);
+      _appController = controller;
+      controller.terminalPulse.addListener(_handleTerminalPulse);
+    }
+  }
+
+  @override
   void dispose() {
     _removeSelectionToolbar();
     widget.surfaceController._unbindSurface(this);
-    _timer?.cancel();
+    _appController?.terminalPulse.removeListener(_handleTerminalPulse);
+    _blinkTimer?.cancel();
+    _retryTimer?.cancel();
+    _labelTimer?.cancel();
     _bellTimer?.cancel();
     _focus.removeListener(_handleFocusChange);
     final ime = _imeConnection;
@@ -177,6 +207,62 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   void _handleFocusChange() {
     if (!_focus.hasFocus) _hideIme();
+  }
+
+  void _handleTerminalPulse() {
+    if (mounted) _poll();
+  }
+
+  void _syncBlinkTimer(ProfileData profile) {
+    if (!profile.cursorStyle.contains('blink')) {
+      _blinkTimer?.cancel();
+      _blinkTimer = null;
+      return;
+    }
+    if (_blinkTimer != null) return;
+    _scheduleBlink();
+  }
+
+  void _scheduleBlink() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final wait = 530 - (now % 530);
+    _blinkTimer = Timer(Duration(milliseconds: wait + 8), () {
+      _blinkTimer = null;
+      if (!mounted) return;
+      if (_profileSnapshot?.cursorStyle.contains('blink') != true) return;
+      setState(() {});
+      if (_selectionToolbarEntry != null) {
+        _selectionToolbarEntry!.markNeedsBuild();
+      }
+      _scheduleBlink();
+    });
+  }
+
+  void _scheduleRetry() {
+    if (!mounted || _retryTimer != null) return;
+    _retryTimer = Timer(const Duration(milliseconds: 60), () {
+      _retryTimer = null;
+      if (mounted) _poll();
+    });
+  }
+
+  void _scheduleLabelClear() {
+    _labelTimer?.cancel();
+    _labelTimer = null;
+    final now = DateTime.now();
+    DateTime? earliest;
+    for (final until in [_sizeLabelUntil, _zoomLabelUntil]) {
+      if (until == null || !until.isAfter(now)) continue;
+      if (earliest == null || until.isBefore(earliest)) earliest = until;
+    }
+    if (earliest == null) return;
+    final wait = earliest.difference(now) + const Duration(milliseconds: 20);
+    _labelTimer = Timer(wait, () {
+      _labelTimer = null;
+      if (!mounted) return;
+      setState(() {});
+      _scheduleLabelClear();
+    });
   }
 
   void _removeSelectionToolbar() {
@@ -409,10 +495,19 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     return _controller.profileById(session?.profileId);
   }
 
-  void _poll() {
+  void _poll({bool force = false}) {
     if (!mounted) return;
+    final controllerRevision =
+        _controller.terminalRevisions[widget.sessionId] ?? 0;
+    final revisionChanged = controllerRevision != _lastControllerRevision;
+    if (!force && _frame != null && !revisionChanged) return;
     final frame = _fetch();
-    if (frame == null) return;
+    if (frame == null) {
+      _scheduleRetry();
+      return;
+    }
+    _retryTimer?.cancel();
+    _retryTimer = null;
     final profile = _profile();
     if (profile != null &&
         _lastBellSeq != null &&
@@ -420,16 +515,18 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _ringBell(profile);
     }
     _lastBellSeq = frame.bellSeq;
+    _lastControllerRevision = controllerRevision;
 
-    final blinkPhase = DateTime.now().millisecondsSinceEpoch ~/ 530;
-    if (frame.revision != _lastRevision || blinkPhase != _lastBlinkPhase) {
+    final frameChanged = frame.revision != _lastRevision;
+    if (frameChanged || force) {
       setState(() {
-        _lastRevision = frame.revision;
-        _lastBlinkPhase = blinkPhase;
-        _frame = frame;
-        if (_frame!.rows != _lastRows || _frame!.cols != _lastCols) {
-          _lastRows = _frame!.rows;
-          _lastCols = _frame!.cols;
+        if (frameChanged) {
+          _lastRevision = frame.revision;
+          _frame = frame;
+          if (_frame!.rows != _lastRows || _frame!.cols != _lastCols) {
+            _lastRows = _frame!.rows;
+            _lastCols = _frame!.cols;
+          }
         }
       });
       if (_selectionToolbarEntry != null) {
@@ -462,7 +559,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final now = DateTime.now();
     _sizeLabel = '$cols×$rows';
     _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
-    _poll();
+    _scheduleLabelClear();
+    _poll(force: true);
   }
 
   @override
@@ -472,6 +570,16 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final profile = controller.profileById(session?.profileId);
     if (profile == null) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (!identical(profile, _profileSnapshot)) {
+      final hadProfile = _profileSnapshot != null;
+      _profileSnapshot = profile;
+      _syncBlinkTimer(profile);
+      if (hadProfile) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _poll(force: true);
+        });
+      }
     }
     if (profile.terminalFont != _fontPath) {
       _fontPath = profile.terminalFont;
@@ -523,6 +631,19 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                     _onTapDown(details.localPosition, f, metrics),
                 onTapUp: (details) =>
                     _onTapUp(details.localPosition, f, metrics),
+                onTapCancel: () {
+                  if (f.mouseReporting && _mouseDown) {
+                    _mouseDown = false;
+                    _controller.bridge.sendMouse(
+                      widget.sessionId,
+                      0,
+                      0,
+                      0,
+                      true,
+                      false,
+                    );
+                  }
+                },
                 onDoubleTapDown: (details) {
                   _lastTapCell = _cellAt(details.localPosition, f, metrics);
                 },
@@ -555,20 +676,36 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                     key: _surfaceKey,
                     children: [
                       Positioned.fill(
-                        child: CustomPaint(
-                          painter: _TerminalPainter(
-                            frame: f,
-                            profile: profile,
-                            metrics: metrics,
-                            selection: selection,
-                            cursorBlinkOn:
-                                DateTime.now().millisecondsSinceEpoch ~/
-                                    530 %
-                                    2 ==
-                                0,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _TerminalPainter(
+                              frame: f,
+                              profile: profile,
+                              metrics: metrics,
+                              selection: selection,
+                            ),
                           ),
                         ),
                       ),
+                      if (f.cursorVisible)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _TerminalCursorPainter(
+                                  frame: f,
+                                  profile: profile,
+                                  metrics: metrics,
+                                  cursorBlinkOn:
+                                      DateTime.now().millisecondsSinceEpoch ~/
+                                          530 %
+                                          2 ==
+                                      0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_bellFlash)
                         Positioned.fill(
                           child: IgnorePointer(
@@ -594,7 +731,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                                 widget.sessionId,
                                 value,
                               );
-                              _poll();
+                              _poll(force: true);
                             },
                           ),
                         ),
@@ -753,24 +890,45 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     return CellPos(f.viewportStart + row, col);
   }
 
-  void _onWheel(PointerScrollEvent event, TerminalFrame f) {
-    final delta = event.scrollDelta.dy;
-    if (delta == 0) return;
-    final direction = delta > 0 ? -1 : 1;
+  void _scrollTerminal(TerminalFrame f, int direction, {int steps = 1}) {
+    if (steps <= 0 || direction == 0) return;
     if (f.mouseReporting) {
-      _controller.bridge.sendWheel(widget.sessionId, direction * 3);
+      for (var i = 0; i < steps; i++) {
+        _controller.bridge.sendWheel(widget.sessionId, direction);
+      }
     } else if (f.alternateScreen) {
       final seq = direction > 0
           ? [0x1b, 0x5b, 0x42] // down
           : [0x1b, 0x5b, 0x41]; // up
-      for (var i = 0; i < 3; i++) {
-        _controller.bridge.sendBytes(widget.sessionId, Uint8List.fromList(seq));
+      final bytes = Uint8List.fromList(seq);
+      for (var i = 0; i < steps; i++) {
+        _controller.bridge.sendBytes(widget.sessionId, bytes);
       }
     } else {
-      final next = (f.scrollOffset + direction * 3).clamp(0, f.maxScrollOffset);
+      final current = _frame ?? f;
+      final next = (current.scrollOffset + direction * steps).clamp(
+        0,
+        current.maxScrollOffset,
+      );
       _controller.bridge.scroll(widget.sessionId, next);
     }
-    _poll();
+    _poll(force: true);
+  }
+
+  void _onWheel(PointerScrollEvent event, TerminalFrame f) {
+    final delta = event.scrollDelta.dy;
+    if (delta == 0) return;
+    _scrollTerminal(f, delta > 0 ? -1 : 1, steps: 3);
+  }
+
+  void _handleTouchScroll(double dy, TerminalFrame f, _CellMetrics metrics) {
+    if (!_touchScrolling || dy == 0 || metrics.height <= 0) return;
+    _touchScrollAccumulator += dy / metrics.height;
+    final steps = _touchScrollAccumulator.truncate();
+    if (steps == 0) return;
+    _touchScrollAccumulator -= steps;
+    // Finger drag down reveals earlier scrollback (logical wheel-up).
+    _scrollTerminal(f, steps > 0 ? 1 : -1, steps: steps.abs());
   }
 
   int _mouseButton(int base) {
@@ -808,6 +966,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
         _zoom = 1.0;
         _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
       });
+      _scheduleLabelClear();
       return;
     }
     final bytes = _encoder.encode(
@@ -887,8 +1046,18 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     _CellMetrics metrics,
   ) {
     _focus.requestFocus();
+    _touchScrollAccumulator = 0;
+    _touchGesture =
+        details.kind == PointerDeviceKind.touch ||
+        details.kind == PointerDeviceKind.stylus;
+    _touchScrolling = false;
     if (details.pointerCount >= 2) {
       _zoomBase = _zoom;
+      return;
+    }
+    if (_touchGesture) {
+      // Single-finger touch drag scrolls the terminal instead of selecting.
+      _touchScrolling = true;
       return;
     }
     final cell = _cellAt(details.localFocalPoint, f, metrics);
@@ -931,7 +1100,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       if ((next - _zoom).abs() > 0.005) {
         setState(() => _zoom = next);
         _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
+        _scheduleLabelClear();
       }
+      return;
+    }
+    if (_touchScrolling) {
+      _handleTouchScroll(details.focalPointDelta.dy, f, metrics);
       return;
     }
     final cell = _cellAt(details.localFocalPoint, f, metrics);
@@ -952,6 +1126,17 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   void _onScaleEnd(TerminalFrame f) {
+    final wasTouchGesture = _touchGesture;
+    _touchGesture = false;
+    _touchScrolling = false;
+    _touchScrollAccumulator = 0;
+    if (wasTouchGesture) {
+      if (f.mouseReporting && _mouseDown) {
+        _mouseDown = false;
+        _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
+      }
+      return;
+    }
     if (f.mouseReporting && _mouseDown) {
       _mouseDown = false;
       _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);

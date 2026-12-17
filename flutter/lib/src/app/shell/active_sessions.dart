@@ -33,6 +33,8 @@ class ActiveSessionsView extends StatelessWidget {
             : const Color(0xFFD99A2B);
         return Draggable<String>(
           data: s.id,
+          affinity: Axis.horizontal,
+          rootOverlay: true,
           feedback: Material(
             elevation: 6,
             borderRadius: BorderRadius.circular(8),

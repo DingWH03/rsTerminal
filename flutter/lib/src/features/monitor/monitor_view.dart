@@ -57,7 +57,8 @@ class _MonitorViewState extends State<MonitorView> {
     if (_sessionId != id) _sessionId = id;
     try {
       final data = controller.bridge.monitor(id);
-      if (mounted) setState(() => _data = data);
+      if (!mounted || _sameMonitorData(_data, data)) return;
+      setState(() => _data = data);
     } catch (_) {}
   }
 
@@ -326,4 +327,13 @@ class _SparkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SparkPainter old) =>
       old.values != values || old.color != color;
+}
+
+bool _sameMonitorData(MonitorData a, MonitorData b) {
+  if (a.available != b.available || a.status != b.status) return false;
+  if (a.history.length != b.history.length) return false;
+  for (var i = 0; i < a.history.length; i++) {
+    if (a.history[i] != b.history[i]) return false;
+  }
+  return true;
 }

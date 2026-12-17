@@ -34,7 +34,7 @@ class AppController extends ChangeNotifier {
     defaultShell = bootstrap.defaultShell;
     appVersion = bootstrap.appVersion;
     panes = [WorkspacePane()];
-    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick());
+    _scheduleTick();
   }
 
   final Bridge bridge;
@@ -85,9 +85,16 @@ class AppController extends ChangeNotifier {
   bool shuttingDown = false;
   bool _ticking = false;
   bool _appBackground = false;
+  bool _disposed = false;
   String _lastBackgroundSyncKey = '';
-  Timer? _timer;
+  Timer? _tickTimer;
   String _sessionSignature = '';
+
+  /// Notifies terminal surfaces that at least one terminal frame changed.
+  ///
+  /// Kept separate from [notifyListeners] so terminal output does not rebuild
+  /// the whole shell on every backend tick.
+  final ValueNotifier<int> terminalPulse = ValueNotifier<int>(0);
 
   String? get focusedId => _focusedId;
   String? get activeSessionId => _paneSession(activePane) ?? _focusedId;
@@ -143,6 +150,7 @@ class AppController extends ChangeNotifier {
     if (_appBackground == value) return;
     _appBackground = value;
     _syncBackgroundService();
+    if (!_ticking) _scheduleTick();
   }
 
   void _syncBackgroundService() {
@@ -184,7 +192,7 @@ class AppController extends ChangeNotifier {
   Future<void> exitFromNotification() async {
     if (shuttingDown) return;
     shuttingDown = true;
-    _timer?.cancel();
+    _tickTimer?.cancel();
     final ids = sessions.map((s) => s.id).toList();
     for (final id in ids) {
       try {
@@ -197,45 +205,84 @@ class AppController extends ChangeNotifier {
     await NativePlatform.instance.exitApp();
   }
 
+  Duration _nextTickDelay() {
+    if (sessions.isEmpty) return const Duration(milliseconds: 400);
+    if (_appBackground) return const Duration(milliseconds: 250);
+    var hasTerminal = false;
+    for (final s in sessions) {
+      if (s.kind == 'terminal') {
+        hasTerminal = true;
+        break;
+      }
+    }
+    if (hasTerminal) return const Duration(milliseconds: 33);
+    return const Duration(milliseconds: 100);
+  }
+
+  void _scheduleTick([Duration? delay]) {
+    if (_disposed || shuttingDown) return;
+    _tickTimer?.cancel();
+    _tickTimer = Timer(delay ?? _nextTickDelay(), _tick);
+  }
+
+  void _kickTick() {
+    if (_disposed || shuttingDown || _ticking) return;
+    _tickTimer?.cancel();
+    _tickTimer = Timer(Duration.zero, _tick);
+  }
+
+  String _sessionsSignature(List<SessionInfo> list) => list
+      .map(
+        (s) =>
+            '${s.id}:${s.label}:${s.state}:${s.unread}:${s.activePort}:'
+            '${s.cwd ?? ''}:${s.title}:${s.disconnectMessage ?? ''}:'
+            '${s.profileId ?? ''}:${s.ports.length}',
+      )
+      .join('|');
+
   Future<void> _tick() async {
-    if (shuttingDown || _ticking) return;
+    if (_disposed || shuttingDown || _ticking) return;
     _ticking = true;
     try {
       final delta = await bridge.tick();
+      if (_disposed) return;
       for (final id in delta.changedIds) {
         terminalRevisions[id] = (terminalRevisions[id] ?? 0) + 1;
+      }
+      if (delta.changedIds.isNotEmpty) {
+        terminalPulse.value++;
       }
       if (_appBackground && delta.commandCompletions.isNotEmpty) {
         for (final completion in delta.commandCompletions) {
           await _notifyCommandComplete(completion);
         }
       }
-      final signature = delta.sessions
-          .map(
-            (s) => '${s.id}:${s.label}:${s.state}:${s.unread}:${s.activePort}',
-          )
-          .join('|');
+      final signature = _sessionsSignature(delta.sessions);
       if (signature != _sessionSignature) {
         _sessionSignature = signature;
         _applySessions(delta.sessions);
-        notifyListeners();
-      } else if (delta.changedIds.isNotEmpty) {
         notifyListeners();
       }
     } catch (e) {
       _fail('$e');
     } finally {
       _ticking = false;
+      if (!_disposed && !shuttingDown) _scheduleTick();
     }
   }
 
   void _applySessions(List<SessionInfo> next) {
     sessions = next;
     final ids = next.map((s) => s.id).toSet();
-    for (final pane in panes) {
-      if (pane.sessionId != null && !ids.contains(pane.sessionId)) {
-        pane.sessionId = null;
-      }
+    terminalRevisions.removeWhere((id, _) => !ids.contains(id));
+    final before = panes.length;
+    panes.removeWhere(
+      (pane) => pane.sessionId != null && !ids.contains(pane.sessionId),
+    );
+    if (panes.length != before) {
+      maximizedPane = null;
+      if (panes.length == 1) splitDirection = null;
+      activePane = activePane.clamp(0, panes.length - 1);
     }
     if (_focusedId == null || !ids.contains(_focusedId)) {
       _focusedId = next.isNotEmpty ? next.first.id : null;
@@ -252,12 +299,9 @@ class AppController extends ChangeNotifier {
     try {
       final list = await bridge.sessions();
       _applySessions(list);
-      _sessionSignature = list
-          .map(
-            (s) => '${s.id}:${s.label}:${s.state}:${s.unread}:${s.activePort}',
-          )
-          .join('|');
+      _sessionSignature = _sessionsSignature(list);
       notifyListeners();
+      _kickTick();
     } catch (e) {
       _fail('$e');
     }
@@ -328,6 +372,9 @@ class AppController extends ChangeNotifier {
     final pane = _paneForSession(id);
     if (pane != null) {
       activePane = pane;
+      if (maximizedPane != null && maximizedPane != pane) {
+        maximizedPane = null;
+      }
     } else {
       panes[activePane].sessionId = id;
     }
@@ -382,36 +429,14 @@ class AppController extends ChangeNotifier {
 
   // ───────────────────────── workspace ─────────────────────────
 
-  void splitActivePane(SplitDirection direction) {
-    if (panes.length >= maxWorkspacePanes) {
-      _fail(l10n.t('open_terminal_hint'));
-      return;
-    }
-    final used = panes.map((p) => p.sessionId).toSet();
-    SessionInfo? other;
-    for (final s in sessions) {
-      if (!used.contains(s.id)) {
-        other = s;
-        break;
-      }
-    }
-    if (other == null) {
-      _fail(l10n.t('open_terminal_hint'));
-      return;
-    }
-    panes.add(WorkspacePane(sessionId: other.id));
-    activePane = panes.length - 1;
-    splitDirection ??= direction;
-    _focusedId = other.id;
-    bridge.focusSession(other.id);
-    notifyListeners();
-  }
-
   /// Add (or focus) a session in the workspace. Used by sidebar/tab drag-drop.
-  void addSessionPane(String id) {
+  void addSessionPane(String id, {SplitDirection? direction}) {
     final existing = _paneForSession(id);
     if (existing != null) {
       activePane = existing;
+      if (maximizedPane != null && maximizedPane != existing) {
+        maximizedPane = null;
+      }
       _focusedId = id;
       bridge.focusSession(id);
       notifyListeners();
@@ -428,7 +453,8 @@ class AppController extends ChangeNotifier {
     } else {
       panes.add(WorkspacePane(sessionId: id));
       activePane = panes.length - 1;
-      splitDirection ??= SplitDirection.horizontal;
+      maximizedPane = null;
+      splitDirection = direction ?? splitDirection ?? SplitDirection.horizontal;
     }
     _focusedId = id;
     bridge.focusSession(id);
@@ -446,23 +472,6 @@ class AppController extends ChangeNotifier {
         _focusedId = id;
         bridge.focusSession(id);
       }
-    }
-    notifyListeners();
-  }
-
-  void closeActivePane() {
-    if (panes.length <= 1) return;
-    if (maximizedPane == activePane) maximizedPane = null;
-    panes.removeAt(activePane);
-    activePane = activePane.clamp(0, panes.length - 1);
-    if (panes.length == 1) splitDirection = null;
-    if (maximizedPane != null && maximizedPane! >= panes.length) {
-      maximizedPane = null;
-    }
-    final id = panes[activePane].sessionId;
-    if (id != null) {
-      _focusedId = id;
-      bridge.focusSession(id);
     }
     notifyListeners();
   }
@@ -596,12 +605,14 @@ class AppController extends ChangeNotifier {
 
   Future<void> shutdown() async {
     shuttingDown = true;
-    _timer?.cancel();
+    _tickTimer?.cancel();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _disposed = true;
+    _tickTimer?.cancel();
+    terminalPulse.dispose();
     super.dispose();
   }
 }
