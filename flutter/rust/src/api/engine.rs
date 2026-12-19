@@ -72,6 +72,7 @@ struct State {
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
     frame_seq: u64,
+    sessions_dirty: bool,
     command_finish_seen: HashMap<String, u64>,
 }
 
@@ -121,6 +122,7 @@ pub fn create_engine() -> Engine {
             sessions: Vec::new(),
             focused: None,
             frame_seq: 0,
+            sessions_dirty: false,
             command_finish_seen: HashMap::new(),
         }),
     }
@@ -376,6 +378,7 @@ impl Engine {
                 let mut st = self.state.lock().unwrap();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
+                st.sessions_dirty = true;
                 OpResult {
                     ok: true,
                     message: None,
@@ -426,6 +429,7 @@ impl Engine {
                 let mut st = self.state.lock().unwrap();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
+                st.sessions_dirty = true;
                 OpResult {
                     ok: true,
                     message: None,
@@ -458,6 +462,7 @@ impl Engine {
                 t.core.handle.close();
             }
             st.sessions.remove(pos);
+            st.sessions_dirty = true;
             if st.focused.as_deref() == Some(id.as_str()) {
                 st.focused = st.sessions.first().map(session_id);
             }
@@ -497,6 +502,7 @@ impl Engine {
             sessions,
             focused,
             frame_seq,
+            sessions_dirty,
             command_finish_seen,
             connections,
             users,
@@ -550,13 +556,18 @@ impl Engine {
                     }
                 }
                 SessionEntry::Files(fm) => {
-                    refresh_file_panes(fm);
+                    let mut changed = refresh_file_panes(fm);
                     if fm.transfer.is_busy() {
                         has_transfers = true;
+                        changed = true;
                     }
                     if let Some(done) = fm.transfer.poll() {
                         apply_transfer_done(fm, done);
                         refresh_file_panes(fm);
+                        changed = true;
+                    }
+                    if changed {
+                        fm.revision = fm.revision.wrapping_add(1);
                     }
                 }
             }
@@ -564,10 +575,12 @@ impl Engine {
 
         if any_terminal_changed {
             *frame_seq = frame_seq.wrapping_add(1);
+            *sessions_dirty = true;
         }
 
         if !closed_ids.is_empty() {
             sessions.retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
+            *sessions_dirty = true;
             if let Some(current) = focused.clone()
                 && closed_ids.contains(&current)
             {
@@ -578,8 +591,17 @@ impl Engine {
             }
         }
 
+        let sessions_changed = *sessions_dirty;
+        let sessions_data = if sessions_changed {
+            *sessions_dirty = false;
+            sessions.iter().map(session_info).collect()
+        } else {
+            Vec::new()
+        };
+
         RuntimeDelta {
-            sessions: sessions.iter().map(session_info).collect(),
+            sessions: sessions_data,
+            sessions_changed,
             closed_ids,
             changed_ids,
             has_transfers,
@@ -605,6 +627,18 @@ impl Engine {
             _ => None,
         })?;
         Some(build_frame(term, &profile, st.frame_seq))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_revision(&self, id: String) -> u64 {
+        let st = self.state.lock().unwrap();
+        st.sessions
+            .iter()
+            .find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(t.core.files.generation),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -698,6 +732,7 @@ impl Engine {
         };
         if switched {
             st.frame_seq = st.frame_seq.wrapping_add(1);
+            st.sessions_dirty = true;
         }
     }
 
@@ -875,6 +910,7 @@ impl Engine {
         let mut st = self.state.lock().unwrap();
         st.sessions.push(SessionEntry::Files(Box::new(fm)));
         st.focused = Some(id.clone());
+        st.sessions_dirty = true;
         OpResult {
             ok: true,
             message: None,
@@ -893,11 +929,24 @@ impl Engine {
     }
 
     #[flutter_rust_bridge::frb(sync)]
+    pub fn files_revision(&self, id: String) -> u64 {
+        let st = self.state.lock().unwrap();
+        st.sessions
+            .iter()
+            .find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f.revision),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
     pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         match pane_kind(&pane) {
             Some(FileActivePane::Remote) => {
                 let Some(remote) = fm.remote.as_mut() else {
@@ -923,6 +972,7 @@ impl Engine {
             None => return err_result("unknown pane"),
         }
         refresh_file_panes(fm);
+        st.sessions_dirty = true;
         ok_result()
     }
 
@@ -932,6 +982,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         if let Some(remote) = fm.remote.as_mut() {
             remote.loading = true;
         }
@@ -1064,6 +1115,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let key = match sort_key.as_str() {
             "size" => rsterm_session_core::FileSortKey::Size,
             "modified" => rsterm_session_core::FileSortKey::Modified,
@@ -1106,6 +1158,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let result = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => fm
                 .remote
@@ -1143,6 +1196,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let result = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => fm
                 .remote
@@ -1179,6 +1233,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let result = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => fm
                 .remote
@@ -1236,6 +1291,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let (paths, from_remote) = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => {
                 let Some(remote) = fm.remote.as_ref() else {
@@ -1306,6 +1362,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let (paths, from_remote) = match pane_kind(&source_pane) {
             Some(FileActivePane::Remote) => {
                 let Some(remote) = fm.remote.as_ref() else {
@@ -1397,6 +1454,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         let Some(clip) = fm.clipboard.clone() else {
             return err_result("clipboard is empty");
         };
@@ -1472,13 +1530,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_cancel(&self, id: String) -> OpResult {
-        let st = self.state.lock().unwrap();
-        let Some(fm) = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        }) else {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         fm.transfer.request_cancel();
         ok_result()
     }
@@ -1489,6 +1545,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         fm.transfer.clear_queue();
         ok_result()
     }
@@ -1499,6 +1556,7 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
+        fm.revision = fm.revision.wrapping_add(1);
         fm.transfer.retry_last_failed();
         ok_result()
     }
@@ -1529,6 +1587,14 @@ impl Engine {
             status: snapshot.as_ref().map(status_to_data),
             history,
         }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn monitor_revision(&self, id: String) -> u64 {
+        let st = self.state.lock().unwrap();
+        find_terminal(&st.sessions, &id)
+            .map(|term| term.core.metrics.revision())
+            .unwrap_or(0)
     }
 
     /// Drain queued remote-agent debug events (currently logged, kept for parity).
@@ -2038,13 +2104,15 @@ fn encode_mouse(screen: &Screen, button: u32, col: usize, row: usize, release: b
 
 // ───────────────────────────── files ─────────────────────────────
 
-fn refresh_file_panes(fm: &mut FileManagerSession) {
+fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
+    let mut changed = false;
     if let Some(remote) = fm.remote.as_mut()
         && remote.loading
     {
         if let Some(err) = remote.client.connection_error() {
             remote.loading = false;
             remote.error = Some(err);
+            changed = true;
         } else if remote.client.is_connected() {
             remote.loading = false;
             match remote.client.list_dir(&remote.cwd) {
@@ -2054,17 +2122,19 @@ fn refresh_file_panes(fm: &mut FileManagerSession) {
                 }
                 Err(e) => remote.error = Some(e),
             }
+            changed = true;
         }
     }
     if let Some(left) = fm.left_local.as_mut() {
-        refresh_local_pane(left);
+        changed = refresh_local_pane(left) || changed;
     }
-    refresh_local_pane(&mut fm.right);
+    changed = refresh_local_pane(&mut fm.right) || changed;
+    changed
 }
 
-fn refresh_local_pane(pane: &mut FilePaneState) {
+fn refresh_local_pane(pane: &mut FilePaneState) -> bool {
     if !pane.loading {
-        return;
+        return false;
     }
     pane.loading = false;
     match local_fs::list_dir(&pane.cwd) {
@@ -2074,6 +2144,7 @@ fn refresh_local_pane(pane: &mut FilePaneState) {
         }
         Err(e) => pane.error = Some(e),
     }
+    true
 }
 
 fn pane_kind(pane: &str) -> Option<FileActivePane> {

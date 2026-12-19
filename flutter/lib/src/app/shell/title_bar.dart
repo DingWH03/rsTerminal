@@ -43,11 +43,15 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.wide,
     required this.onHome,
     required this.onOpenSidebar,
+    required this.taskSwitcherOpen,
+    required this.onToggleTaskSwitcher,
   });
 
   final bool wide;
   final VoidCallback onHome;
   final ValueChanged<SidebarTab> onOpenSidebar;
+  final bool taskSwitcherOpen;
+  final VoidCallback onToggleTaskSwitcher;
 
   @override
   Size get preferredSize => const Size.fromHeight(44);
@@ -55,84 +59,150 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    final l10n = controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
     return AppBar(
       toolbarHeight: 44,
       titleSpacing: 4,
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _CompactIconButton(
-            icon: Icons.terminal_rounded,
-            tooltip: 'rsTerminal',
-            onPressed: onHome,
-            iconSize: 20,
-            buttonSize: 32,
-            color: scheme.primary,
-          ),
-          if (wide) ...[
-            const SizedBox(width: 4),
-            _MenuBar(onOpenSidebar: onOpenSidebar, onHome: onHome),
-          ],
-        ],
+      centerTitle: true,
+      title: _ActiveWindowTitle(
+        active: taskSwitcherOpen,
+        onTap: onToggleTaskSwitcher,
       ),
       actions: [
-        if (wide) ...[
-          _CompactIconButton(
-            icon: Icons.home_outlined,
-            tooltip: l10n.t('sidebar_home'),
-            onPressed: onHome,
-            iconSize: 18,
-            buttonSize: 30,
-          ),
-          _CompactIconButton(
-            icon: Icons.add_link,
-            tooltip: l10n.t('new_connection'),
-            onPressed: () => editConnection(context, null),
-            iconSize: 18,
-            buttonSize: 30,
-          ),
-          _CompactIconButton(
-            icon: Icons.settings_outlined,
-            tooltip: l10n.t('settings'),
-            onPressed: () => openSettings(context),
-            iconSize: 18,
-            buttonSize: 30,
-          ),
-          PopupMenuButton<String>(
-            tooltip: l10n.t('menu_help'),
-            position: PopupMenuPosition.under,
-            icon: const Icon(Icons.more_vert, size: 18),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-            onSelected: (value) => _handleAppMenuValue(
-              value,
-              context,
-              controller,
-              onHome,
-              onOpenSidebar,
-            ),
-            itemBuilder: (context) => _moreMenuEntries(l10n),
-          ),
-        ] else
-          PopupMenuButton<String>(
-            tooltip: l10n.t('menu_view'),
-            position: PopupMenuPosition.under,
-            icon: const Icon(Icons.more_vert, size: 18),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-            onSelected: (value) => _handleAppMenuValue(
-              value,
-              context,
-              controller,
-              onHome,
-              onOpenSidebar,
-            ),
-            itemBuilder: (context) => _allMenuEntries(l10n),
-          ),
+        _rightMenuButton(
+          context: context,
+          controller: controller,
+          onHome: onHome,
+          onOpenSidebar: onOpenSidebar,
+          iconSize: 18,
+          buttonSize: 30,
+        ),
         const SizedBox(width: 4),
       ],
+    );
+  }
+}
+
+class _ActiveWindowTitle extends StatelessWidget {
+  const _ActiveWindowTitle({
+    required this.active,
+    required this.onTap,
+    this.onDragStart,
+  });
+
+  final bool active;
+  final VoidCallback onTap;
+  final VoidCallback? onDragStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final session = controller.focusedSession;
+    final canSwitch = controller.sessions.isNotEmpty;
+    Widget content;
+    if (session == null) {
+      content = Text(
+        l10n.t('app_title'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurfaceVariant,
+        ),
+      );
+    } else {
+      final stateColor = session.state == 'connected'
+          ? const Color(0xFF3FB27F)
+          : session.state == 'connecting'
+          ? const Color(0xFFD99A2B)
+          : scheme.error;
+      final iconColor = session.kind == 'files'
+          ? scheme.primary
+          : connectionColor(context, session.connType);
+      final cwd = session.cwd;
+      content = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            session.kind == 'files'
+                ? Icons.folder_open_outlined
+                : connectionIcon(session.connType),
+            size: 14,
+            color: iconColor,
+          ),
+          const SizedBox(width: 6),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: stateColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              session.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (session.kind == 'terminal' && cwd != null && cwd.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Text(
+              '—',
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                cwd,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: scheme.onSurfaceVariant,
+                  fontFamily: 'RsTerminalMono',
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanStart: onDragStart == null ? null : (_) => onDragStart!(),
+      child: Tooltip(
+        message: l10n.t('task_switcher_title'),
+        waitDuration: const Duration(milliseconds: 450),
+        child: MouseRegion(
+          cursor: canSwitch
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          child: Material(
+            color: active
+                ? scheme.secondaryContainer.withValues(alpha: .75)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: canSwitch ? onTap : null,
+              borderRadius: BorderRadius.circular(8),
+              hoverColor: scheme.onSurface.withValues(alpha: .06),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: content,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -144,6 +214,10 @@ class _DesktopTitleBar extends StatelessWidget {
     required this.onOpenSidebar,
     required this.onOpenDrawer,
     required this.onClose,
+    required this.sidebarVisible,
+    required this.onToggleSidebar,
+    required this.taskSwitcherOpen,
+    required this.onToggleTaskSwitcher,
   });
 
   final bool wide;
@@ -151,6 +225,10 @@ class _DesktopTitleBar extends StatelessWidget {
   final ValueChanged<SidebarTab> onOpenSidebar;
   final VoidCallback onOpenDrawer;
   final Future<void> Function() onClose;
+  final bool sidebarVisible;
+  final VoidCallback onToggleSidebar;
+  final bool taskSwitcherOpen;
+  final VoidCallback onToggleTaskSwitcher;
 
   @override
   Widget build(BuildContext context) {
@@ -183,68 +261,44 @@ class _DesktopTitleBar extends StatelessWidget {
               buttonSize: 28,
               color: scheme.primary,
             ),
-            if (wide) _MenuBar(onOpenSidebar: onOpenSidebar, onHome: onHome),
+            if (wide)
+              _MenuBar(
+                onOpenSidebar: onOpenSidebar,
+                onHome: onHome,
+                sidebarVisible: sidebarVisible,
+                onToggleSidebar: onToggleSidebar,
+              ),
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (_) => desktopWindow.startDragging(),
-                onDoubleTap: () => desktopWindow.toggleMaximize(),
-                child: const SizedBox.expand(),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => desktopWindow.startDragging(),
+                      onDoubleTap: () => desktopWindow.toggleMaximize(),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: _ActiveWindowTitle(
+                      active: taskSwitcherOpen,
+                      onTap: onToggleTaskSwitcher,
+                      onDragStart: () => desktopWindow.startDragging(),
+                    ),
+                  ),
+                ],
               ),
             ),
-            if (wide) ...[
-              _CompactIconButton(
-                icon: Icons.home_outlined,
-                tooltip: l10n.t('sidebar_home'),
-                onPressed: onHome,
-                iconSize: 16,
-                buttonSize: 28,
-              ),
-              _CompactIconButton(
-                icon: Icons.add_link,
-                tooltip: l10n.t('new_connection'),
-                onPressed: () => editConnection(context, null),
-                iconSize: 16,
-                buttonSize: 28,
-              ),
-              _CompactIconButton(
-                icon: Icons.settings_outlined,
-                tooltip: l10n.t('settings'),
-                onPressed: () => openSettings(context),
-                iconSize: 16,
-                buttonSize: 28,
-              ),
-              PopupMenuButton<String>(
-                tooltip: l10n.t('menu_help'),
-                position: PopupMenuPosition.under,
-                icon: const Icon(Icons.more_vert, size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                onSelected: (value) => _handleAppMenuValue(
-                  value,
-                  context,
-                  controller,
-                  onHome,
-                  onOpenSidebar,
-                ),
-                itemBuilder: (context) => _moreMenuEntries(l10n),
-              ),
-            ] else
-              PopupMenuButton<String>(
-                tooltip: l10n.t('menu_view'),
-                position: PopupMenuPosition.under,
-                icon: const Icon(Icons.more_vert, size: 16),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                onSelected: (value) => _handleAppMenuValue(
-                  value,
-                  context,
-                  controller,
-                  onHome,
-                  onOpenSidebar,
-                ),
-                itemBuilder: (context) => _allMenuEntries(l10n),
-              ),
+            _rightMenuButton(
+              context: context,
+              controller: controller,
+              onHome: onHome,
+              onOpenSidebar: onOpenSidebar,
+              iconSize: 16,
+              buttonSize: 28,
+            ),
             const SizedBox(width: 2),
             _WindowControls(onClose: onClose),
           ],

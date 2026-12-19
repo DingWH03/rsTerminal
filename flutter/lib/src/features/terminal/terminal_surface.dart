@@ -186,6 +186,21 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _appController = controller;
       controller.terminalPulse.addListener(_handleTerminalPulse);
     }
+    if (_frame == null) _loadInitialFrame(controller);
+  }
+
+  void _loadInitialFrame(AppController controller) {
+    try {
+      final frame = controller.bridge.terminalFrame(widget.sessionId);
+      if (frame == null) return;
+      _frame = frame;
+      _lastRevision = frame.revision;
+      _lastRows = frame.rows;
+      _lastCols = frame.cols;
+      _lastBellSeq = frame.bellSeq;
+      _lastControllerRevision =
+          controller.terminalRevisions[widget.sessionId] ?? 0;
+    } catch (_) {}
   }
 
   @override
@@ -230,7 +245,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _blinkTimer = null;
       if (!mounted) return;
       if (_profileSnapshot?.cursorStyle.contains('blink') != true) return;
-      setState(() {});
+      if (!_controller.taskSwitcherOpen) setState(() {});
       if (_selectionToolbarEntry != null) {
         _selectionToolbarEntry!.markNeedsBuild();
       }
@@ -497,6 +512,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   void _poll({bool force = false}) {
     if (!mounted) return;
+    if (_controller.taskSwitcherOpen && !force) return;
     final controllerRevision =
         _controller.terminalRevisions[widget.sessionId] ?? 0;
     final revisionChanged = controllerRevision != _lastControllerRevision;
@@ -621,10 +637,13 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                 _onWheel(event, f);
               }
             },
-            child: KeyboardListener(
+            child: Focus(
               focusNode: _focus,
               autofocus: true,
-              onKeyEvent: (event) => _onKey(event, f),
+              onKeyEvent: (node, event) {
+                _onKey(event, f);
+                return KeyEventResult.handled;
+              },
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (details) =>
@@ -940,35 +959,46 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     return b;
   }
 
-  void _onKey(KeyEvent event, TerminalFrame f) {
+  /// Workspace-scoped shortcuts. Keep all terminal key handling in this focus
+  /// scope so global shortcuts/focus traversal never steal keys from a session.
+  bool _handleWorkspaceShortcut(KeyEvent event, TerminalFrame f) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final keyboard = HardwareKeyboard.instance;
     final ctrl = keyboard.isControlPressed;
-    final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
-    if (ctrl && shift && event is KeyDownEvent) {
+    if (event is KeyDownEvent && ctrl && shift) {
       if (event.logicalKey == LogicalKeyboardKey.keyC) {
         widget.onCopy?.call();
-        return;
+        return true;
       }
       if (event.logicalKey == LogicalKeyboardKey.keyV) {
         widget.onPaste?.call();
-        return;
+        return true;
       }
       if (event.logicalKey == LogicalKeyboardKey.keyA) {
         _selectAll(f);
-        return;
+        return true;
       }
     }
-    if (ctrl &&
-        event is KeyDownEvent &&
+    if (event is KeyDownEvent &&
+        ctrl &&
         event.logicalKey == LogicalKeyboardKey.digit0) {
       setState(() {
         _zoom = 1.0;
         _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
       });
       _scheduleLabelClear();
-      return;
+      return true;
     }
+    return false;
+  }
+
+  void _onKey(KeyEvent event, TerminalFrame f) {
+    if (_handleWorkspaceShortcut(event, f)) return;
+    final keyboard = HardwareKeyboard.instance;
+    final ctrl = keyboard.isControlPressed;
+    final alt = keyboard.isAltPressed;
+    final shift = keyboard.isShiftPressed;
     final bytes = _encoder.encode(
       event,
       appCursorKeys: f.appCursorKeys,
@@ -1012,16 +1042,25 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       return;
     }
     if (_touchUi) return;
+    final extend = keyboard.isShiftPressed && _anchor != null;
     setState(() {
-      if (keyboard.isShiftPressed && _anchor != null) {
+      if (extend) {
         _cursor = cell;
+        _showHandles = false;
       } else {
-        _anchor = cell;
-        _cursor = cell;
+        // A plain click must not create a single-cell selection; dragging,
+        // shift-clicking or double-clicking are the explicit selection gestures.
+        _anchor = null;
+        _cursor = null;
         _showHandles = false;
       }
     });
-    _updateSelectionText();
+    if (extend) {
+      _updateSelectionText();
+    } else {
+      widget.surfaceController._set('');
+      _removeSelectionToolbar();
+    }
   }
 
   void _onTapUp(Offset pos, TerminalFrame f, _CellMetrics metrics) {

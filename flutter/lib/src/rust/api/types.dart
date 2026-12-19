@@ -850,7 +850,9 @@ class RemoteStatusData {
 }
 
 class RuntimeDelta {
+  /// Present only when `sessions_changed` is true.
   final List<SessionInfo> sessions;
+  final bool sessionsChanged;
   final List<String> closedIds;
 
   /// Terminal sessions whose frame changed since the previous tick.
@@ -862,6 +864,7 @@ class RuntimeDelta {
 
   const RuntimeDelta({
     required this.sessions,
+    required this.sessionsChanged,
     required this.closedIds,
     required this.changedIds,
     required this.hasTransfers,
@@ -874,6 +877,7 @@ class RuntimeDelta {
   @override
   int get hashCode =>
       sessions.hashCode ^
+      sessionsChanged.hashCode ^
       closedIds.hashCode ^
       changedIds.hashCode ^
       hasTransfers.hashCode ^
@@ -885,6 +889,7 @@ class RuntimeDelta {
       other is RuntimeDelta &&
           runtimeType == other.runtimeType &&
           sessions == other.sessions &&
+          sessionsChanged == other.sessionsChanged &&
           closedIds == other.closedIds &&
           changedIds == other.changedIds &&
           hasTransfers == other.hasTransfers &&

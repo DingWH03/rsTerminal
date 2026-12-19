@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +16,7 @@ import '../features/terminal/terminal_page.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';
-import 'l10n.dart';
+import '../rust/api/types.dart';
 import 'window_chrome.dart';
 
 part 'shell/menus.dart';
@@ -24,6 +24,7 @@ part 'shell/title_bar.dart';
 part 'shell/sidebar.dart';
 part 'shell/active_sessions.dart';
 part 'shell/workspace.dart';
+part 'shell/task_switcher.dart';
 
 enum SidebarTab { home, active, connections, commands, files, monitor }
 
@@ -36,6 +37,10 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> {
   SidebarTab _tab = SidebarTab.active;
+  bool _sidebarVisible = true;
+  bool _taskSwitcherOpen = false;
+  final GlobalKey<TaskSwitcherStageState> _switcherKey =
+      GlobalKey<TaskSwitcherStageState>();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AppController? _controller;
   String? _lastError;
@@ -91,7 +96,10 @@ class _RootShellState extends State<RootShell> {
   }
 
   void _openSidebarTab(SidebarTab tab, {required bool openDrawer}) {
-    setState(() => _tab = tab);
+    setState(() {
+      _tab = tab;
+      if (!openDrawer) _sidebarVisible = true;
+    });
     if (!openDrawer) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scaffoldKey.currentState?.openDrawer();
@@ -99,6 +107,16 @@ class _RootShellState extends State<RootShell> {
   }
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
+
+  void _handleTitleTap() {
+    if (_taskSwitcherOpen) {
+      _switcherKey.currentState?.dismiss();
+      return;
+    }
+    final controller = _controller;
+    if (controller == null || controller.sessions.isEmpty) return;
+    setState(() => _taskSwitcherOpen = true);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,18 +127,28 @@ class _RootShellState extends State<RootShell> {
     final sidebar = _Sidebar(
       tab: _tab,
       onTabChanged: (t) => setState(() => _tab = t),
+      onSessionSelected: () {
+        if (_taskSwitcherOpen) _switcherKey.currentState?.dismiss();
+      },
+    );
+    final workspace = TaskSwitcherStage(
+      key: _switcherKey,
+      controller: controller,
+      open: _taskSwitcherOpen,
+      onClosed: () {
+        if (mounted) setState(() => _taskSwitcherOpen = false);
+      },
+      child: sessionsEmpty(controller)
+          ? const HomePage()
+          : const WorkspaceView(),
     );
     final body = Row(
       children: [
-        if (wide) ...[
+        if (wide && _sidebarVisible) ...[
           SizedBox(width: 260, child: sidebar),
           const VerticalDivider(width: 1),
         ],
-        Expanded(
-          child: sessionsEmpty(controller)
-              ? const HomePage()
-              : const WorkspaceView(),
-        ),
+        Expanded(child: workspace),
       ],
     );
 
@@ -136,6 +164,11 @@ class _RootShellState extends State<RootShell> {
               onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
               onOpenDrawer: _openDrawer,
               onClose: () => _closeWindow(controller),
+              sidebarVisible: _sidebarVisible,
+              onToggleSidebar: () =>
+                  setState(() => _sidebarVisible = !_sidebarVisible),
+              taskSwitcherOpen: _taskSwitcherOpen,
+              onToggleTaskSwitcher: _handleTitleTap,
             ),
             Expanded(
               child: Scaffold(
@@ -156,6 +189,8 @@ class _RootShellState extends State<RootShell> {
           wide: wide,
           onHome: () => _openSidebarTab(SidebarTab.home, openDrawer: !wide),
           onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
+          taskSwitcherOpen: _taskSwitcherOpen,
+          onToggleTaskSwitcher: _handleTitleTap,
         ),
         drawer: wide
             ? null
@@ -168,6 +203,10 @@ class _RootShellState extends State<RootShell> {
       canPop: controller.sessions.isEmpty,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (_taskSwitcherOpen) {
+          _switcherKey.currentState?.dismiss();
+          return;
+        }
         if (await _confirmQuit(controller) && mounted) {
           SystemNavigator.pop();
         }

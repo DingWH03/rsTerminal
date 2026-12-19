@@ -170,6 +170,8 @@ struct SessionMetricsInner {
     last_status_brief: Option<String>,
     /// Last ~60 agent samples for the sidebar monitor charts.
     history: VecDeque<MetricsSample>,
+    /// Bumped whenever snapshot/history content changes.
+    revision: u64,
 }
 
 impl SessionMetrics {
@@ -268,6 +270,11 @@ impl SessionMetrics {
         }
 
         g.status = Some(status);
+        g.revision = g.revision.wrapping_add(1);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.inner.lock().unwrap().revision
     }
 
     /// Record OSC 7 cwd. `None` does **not** clear a previously known OSC cwd.
@@ -278,14 +285,30 @@ impl SessionMetrics {
             return;
         };
         let mut g = self.inner.lock().unwrap();
-        g.osc_cwd = Some(c.to_string());
+        let mut changed = false;
+        if g.osc_cwd.as_deref() != Some(c) {
+            g.osc_cwd = Some(c.to_string());
+            changed = true;
+        }
         if g.agent_cwd.is_some() {
-            g.source = MetricsSource::Merged;
+            if g.source != MetricsSource::Merged {
+                g.source = MetricsSource::Merged;
+                changed = true;
+            }
+            if changed {
+                g.revision = g.revision.wrapping_add(1);
+            }
             return;
         }
         if let Some(ref mut st) = g.status {
-            st.cwd = Some(c.to_string());
-            g.source = MetricsSource::Osc;
+            if st.cwd.as_deref() != Some(c) {
+                st.cwd = Some(c.to_string());
+                changed = true;
+            }
+            if g.source != MetricsSource::Osc {
+                g.source = MetricsSource::Osc;
+                changed = true;
+            }
         } else {
             g.status = Some(RemoteStatus {
                 schema: 1,
@@ -299,6 +322,10 @@ impl SessionMetrics {
                 ext: serde_json::Value::Null,
             });
             g.source = MetricsSource::Osc;
+            changed = true;
+        }
+        if changed {
+            g.revision = g.revision.wrapping_add(1);
         }
     }
 

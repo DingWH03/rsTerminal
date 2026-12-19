@@ -9,18 +9,9 @@ import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
 
 class FilesPage extends StatefulWidget {
-  const FilesPage({
-    super.key,
-    required this.sessionId,
-    this.maximized = false,
-    this.onClose,
-    this.onToggleMaximize,
-  });
+  const FilesPage({super.key, required this.sessionId});
 
   final String sessionId;
-  final bool maximized;
-  final VoidCallback? onClose;
-  final VoidCallback? onToggleMaximize;
 
   @override
   State<FilesPage> createState() => _FilesPageState();
@@ -29,6 +20,7 @@ class FilesPage extends StatefulWidget {
 class _FilesPageState extends State<FilesPage> {
   Timer? _timer;
   FileManagerFrame? _frame;
+  int _remoteRevision = -1;
   String _activePane = 'right';
   final Map<String, Set<String>> _selected = {};
   final Map<String, TextEditingController> _path = {};
@@ -82,40 +74,64 @@ class _FilesPageState extends State<FilesPage> {
   FocusNode _pathFocusNode(String pane) =>
       _pathFocus.putIfAbsent(pane, () => FocusNode());
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_frame != null) return;
+    try {
+      final revision = _controller.bridge.filesRevision(widget.sessionId);
+      final frame = _controller.bridge.filesFrame(widget.sessionId);
+      if (frame != null) {
+        _remoteRevision = revision;
+        _applyFrame(frame);
+      }
+    } catch (_) {}
+  }
+
   void _poll() {
     if (!mounted) return;
     try {
+      final revision = _controller.bridge.filesRevision(widget.sessionId);
+      if (_frame != null && revision == _remoteRevision) return;
       final frame = _controller.bridge.filesFrame(widget.sessionId);
       if (frame == null) return;
-      if (_frame != null && _sameFileManagerFrame(_frame!, frame)) return;
-      if (!_panes(frame).any((p) => p.pane == _activePane)) {
-        _activePane = frame.activePane;
-      }
-      if (!_optionsLoaded || _optionsPane != _activePane) {
-        final pane = _panes(frame).firstWhere(
-          (p) => p.pane == _activePane,
-          orElse: () => _panes(frame).first,
-        );
-        _sortKey = pane.sortKey;
-        _sortAsc = pane.sortAsc;
-        _showHidden = pane.showHidden;
-        _filter.text = pane.filter;
-        _optionsLoaded = true;
-        if (_optionsPane != _activePane) {
-          _searchResults = null;
-        }
-        _optionsPane = _activePane;
-      }
-      for (final pane in frame.panes) {
-        final focus = _pathFocusNode(pane.pane);
-        if (!focus.hasFocus) {
-          _pathController(pane.pane).text = pane.cwd;
-        }
-        final sel = _selected.putIfAbsent(pane.pane, () => <String>{});
-        sel.removeWhere((name) => !pane.entries.any((e) => e.name == name));
-      }
-      setState(() => _frame = frame);
+      _remoteRevision = revision;
+      _applyFrame(frame);
     } catch (_) {}
+  }
+
+  void _applyFrame(FileManagerFrame frame) {
+    if (!_panes(frame).any((p) => p.pane == _activePane)) {
+      _activePane = frame.activePane;
+    }
+    if (!_optionsLoaded || _optionsPane != _activePane) {
+      final pane = _panes(frame).firstWhere(
+        (p) => p.pane == _activePane,
+        orElse: () => _panes(frame).first,
+      );
+      _sortKey = pane.sortKey;
+      _sortAsc = pane.sortAsc;
+      _showHidden = pane.showHidden;
+      _filter.text = pane.filter;
+      _optionsLoaded = true;
+      if (_optionsPane != _activePane) {
+        _searchResults = null;
+      }
+      _optionsPane = _activePane;
+    }
+    for (final pane in frame.panes) {
+      final focus = _pathFocusNode(pane.pane);
+      if (!focus.hasFocus) {
+        _pathController(pane.pane).text = pane.cwd;
+      }
+      final sel = _selected.putIfAbsent(pane.pane, () => <String>{});
+      sel.removeWhere((name) => !pane.entries.any((e) => e.name == name));
+    }
+    if (mounted) {
+      setState(() => _frame = frame);
+    } else {
+      _frame = frame;
+    }
   }
 
   @override
@@ -310,23 +326,6 @@ class _FilesPageState extends State<FilesPage> {
       tooltip: l10n.t('fm_transfer_queue'),
       onPressed: () => _showTransferQueue(frame),
     );
-    final maximizeButton = widget.onToggleMaximize == null
-        ? null
-        : _FileToolbarButton(
-            icon: Icon(
-              widget.maximized ? Icons.close_fullscreen : Icons.open_in_full,
-              size: 18,
-            ),
-            tooltip: l10n.t(widget.maximized ? 'restore' : 'maximize'),
-            onPressed: widget.onToggleMaximize,
-          );
-    final closeButton = widget.onClose == null
-        ? null
-        : _FileToolbarButton(
-            icon: Icon(Icons.close, size: 18, color: scheme.error),
-            tooltip: l10n.t('close_session'),
-            onPressed: widget.onClose,
-          );
     final overflowMenu = SizedBox(
       width: 34,
       height: 34,
@@ -411,8 +410,6 @@ class _FilesPageState extends State<FilesPage> {
               children: [
                 Expanded(child: title),
                 overflowMenu,
-                ?maximizeButton,
-                ?closeButton,
               ],
             );
           }
@@ -431,8 +428,6 @@ class _FilesPageState extends State<FilesPage> {
                 pasteButton,
                 searchButton,
                 transferButton,
-                ?maximizeButton,
-                ?closeButton,
               ],
             );
           }
@@ -446,8 +441,6 @@ class _FilesPageState extends State<FilesPage> {
                   refreshButton,
                   searchButton,
                   transferButton,
-                  ?maximizeButton,
-                  ?closeButton,
                 ],
               ),
               const SizedBox(height: 2),
@@ -1582,42 +1575,4 @@ class _FileToolbarButton extends StatelessWidget {
       ),
     );
   }
-}
-
-bool _sameFileManagerFrame(FileManagerFrame a, FileManagerFrame b) {
-  if (a.sessionId != b.sessionId ||
-      a.title != b.title ||
-      a.mode != b.mode ||
-      a.activePane != b.activePane ||
-      a.clipboardCount != b.clipboardCount ||
-      a.clipboardCut != b.clipboardCut ||
-      a.clipboardFromRemote != b.clipboardFromRemote ||
-      a.status != b.status ||
-      a.transfer != b.transfer ||
-      a.panes.length != b.panes.length) {
-    return false;
-  }
-  for (var i = 0; i < a.panes.length; i++) {
-    if (!_sameFilePane(a.panes[i], b.panes[i])) return false;
-  }
-  return true;
-}
-
-bool _sameFilePane(FilePaneData a, FilePaneData b) {
-  if (a.pane != b.pane ||
-      a.cwd != b.cwd ||
-      a.error != b.error ||
-      a.loading != b.loading ||
-      a.sortKey != b.sortKey ||
-      a.sortAsc != b.sortAsc ||
-      a.filter != b.filter ||
-      a.showHidden != b.showHidden ||
-      a.exists != b.exists ||
-      a.entries.length != b.entries.length) {
-    return false;
-  }
-  for (var i = 0; i < a.entries.length; i++) {
-    if (a.entries[i] != b.entries[i]) return false;
-  }
-  return true;
 }

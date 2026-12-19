@@ -1,12 +1,10 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
-import '../../app/models.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';

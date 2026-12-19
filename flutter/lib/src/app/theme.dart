@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/motion.dart';
+
 /// Material 3 theme for rsTerminal.
 ///
 /// The palette leans on a cool blue/teal accent, matching the old egui chrome
@@ -109,10 +111,10 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
     ),
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
-        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        TargetPlatform.linux: QuickZoomPageTransitionsBuilder(),
+        TargetPlatform.windows: QuickZoomPageTransitionsBuilder(),
+        TargetPlatform.macOS: QuickZoomPageTransitionsBuilder(),
+        TargetPlatform.android: QuickZoomPageTransitionsBuilder(),
       },
     ),
   );
