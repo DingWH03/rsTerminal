@@ -105,9 +105,9 @@ Output: `dist/rsTerminal_<version>-1_<arch>.deb`
 The single version source is the root `VERSION` file:
 
 ```bash
-./scripts/set-version.sh 1.0.1     # sync Cargo.toml and Flutter pubspecs
+./scripts/set-version.sh 1.1.0     # sync Cargo.toml and Flutter pubspecs
 ./scripts/check-version.sh         # verify all version files agree
-./scripts/check-version.sh v1.0.1  # also verify a release tag
+./scripts/check-version.sh v1.1.0  # also verify a release tag
 ```
 
 `flutter/rust/Cargo.toml` inherits `version.workspace = true`; packaging scripts

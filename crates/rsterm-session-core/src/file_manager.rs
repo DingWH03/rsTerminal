@@ -367,6 +367,8 @@ impl RecursiveSearchState {
 pub struct FileManagerSession {
     pub id: String,
     pub title: String,
+    /// Bumped whenever the UI-visible frame data may have changed.
+    pub revision: u64,
     /// Saved SSH profile id (for sidebar「新窗口」).
     pub saved_conn_id: Option<String>,
     pub mode: FileManagerMode,
@@ -420,6 +422,7 @@ impl FileManagerSession {
         let title = format!("Remote: {host}");
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
+            revision: 0,
             title,
             saved_conn_id: Some(saved_conn_id),
             mode: FileManagerMode::SshSftp,
@@ -462,6 +465,7 @@ impl FileManagerSession {
         let home = home_dir();
         Self {
             id: uuid::Uuid::new_v4().to_string(),
+            revision: 0,
             title: "File Manager".to_string(),
             saved_conn_id: None,
             mode: FileManagerMode::LocalDual,

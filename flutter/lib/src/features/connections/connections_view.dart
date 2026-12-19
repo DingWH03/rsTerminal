@@ -33,6 +33,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
     final types = <String?>[null, 'local', 'ssh', 'serial', 'ble'];
     final filtered =
         controller.connections.where((c) {
@@ -54,176 +55,290 @@ class _ConnectionsViewState extends State<ConnectionsView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
           child: Row(
             children: [
               Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: l10n.t('search'),
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
+                child: SizedBox(
+                  height: 32,
+                  child: TextField(
+                    style: const TextStyle(fontSize: 12.5),
+                    decoration: InputDecoration(
+                      hintText: l10n.t('search'),
+                      hintStyle: const TextStyle(fontSize: 12),
+                      prefixIcon: const Icon(Icons.search, size: 15),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 6,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: scheme.primary,
+                          width: 1.2,
+                        ),
+                      ),
                     ),
+                    onChanged: (v) => setState(() => _query = v),
                   ),
-                  onChanged: (v) => setState(() => _query = v),
                 ),
               ),
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: l10n.t('new_connection'),
-                onPressed: () => editConnection(context, null),
-                icon: const Icon(Icons.add),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 30,
+                height: 30,
+                child: IconButton(
+                  tooltip: l10n.t('new_connection'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 30,
+                    height: 30,
+                  ),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(30, 30),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: scheme.surfaceContainerHighest.withValues(
+                      alpha: .45,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => editConnection(context, null),
+                  icon: const Icon(Icons.add, size: 17),
+                ),
               ),
             ],
           ),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            children: [
-              for (final type in types)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: FilterChip(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final type in types)
+                  _FilterPill(
+                    label: type == null
+                        ? l10n.t('filter_all')
+                        : switch (type) {
+                            'local' => l10n.t('filter_local'),
+                            'ssh' => l10n.t('filter_ssh'),
+                            'serial' => l10n.t('filter_serial'),
+                            _ => l10n.t('filter_ble'),
+                          },
                     selected: _filter == type,
-                    label: Text(
-                      type == null
-                          ? l10n.t('filter_all')
-                          : switch (type) {
-                              'local' => l10n.t('filter_local'),
-                              'ssh' => l10n.t('filter_ssh'),
-                              'serial' => l10n.t('filter_serial'),
-                              _ => l10n.t('filter_ble'),
-                            },
-                    ),
-                    onSelected: (_) => setState(() => _filter = type),
+                    onTap: () => setState(() => _filter = type),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 6),
-        const Divider(height: 1),
         Expanded(
           child: filtered.isEmpty
               ? EmptyState(
+                  dense: true,
                   icon: Icons.cable_outlined,
                   title: l10n.t('home_no_connections'),
-                  action: FilledButton.icon(
-                    onPressed: () => editConnection(context, null),
-                    icon: const Icon(Icons.add),
-                    label: Text(l10n.t('new_connection')),
-                  ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(8),
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
                   itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 2),
                   itemBuilder: (context, index) {
                     final c = filtered[index];
                     final color = connectionColor(context, c.connType);
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      child: ListTile(
-                        leading: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: .14),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Icon(
-                            connectionIcon(c.connType),
-                            color: color,
-                            size: 18,
-                          ),
-                        ),
-                        title: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                c.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            if (c.favorite)
-                              const Padding(
-                                padding: EdgeInsets.only(left: 4),
-                                child: Icon(
-                                  Icons.star,
-                                  size: 13,
-                                  color: Color(0xFFD99A2B),
-                                ),
-                              ),
-                          ],
-                        ),
-                        subtitle: Text(
-                          connectionSubtitle(c),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        trailing: PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert, size: 18),
-                          onSelected: (v) async {
-                            switch (v) {
-                              case 'connect':
-                                await _connectAndClose(context, c.id);
-                              case 'files':
-                                await _openFilesAndClose(context, c.id);
-                              case 'edit':
-                                await editConnection(context, c);
-                              case 'favorite':
-                                await controller.toggleFavorite(c.id);
-                              case 'delete':
-                                final ok = await confirm(
-                                  context,
-                                  title: l10n.t('delete'),
-                                  message: c.name,
-                                  danger: true,
-                                  confirmLabel: l10n.t('delete'),
-                                );
-                                if (ok) await controller.deleteConnection(c.id);
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'connect',
-                              child: Text(l10n.t('connect')),
-                            ),
-                            if (c.connType == 'local' || c.connType == 'ssh')
-                              PopupMenuItem(
-                                value: 'files',
-                                child: Text(l10n.t('home_file_manager')),
-                              ),
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: Text(l10n.t('edit')),
-                            ),
-                            PopupMenuItem(
-                              value: 'favorite',
-                              child: Text(l10n.t('favorite')),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text(l10n.t('delete')),
-                            ),
-                          ],
-                        ),
+                    return Material(
+                      color: scheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(8),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
                         onTap: () => _connectAndClose(context, c.id),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: .14),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Icon(
+                                  connectionIcon(c.connType),
+                                  color: color,
+                                  size: 15,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            c.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
+                                        ),
+                                        if (c.favorite)
+                                          const Padding(
+                                            padding: EdgeInsets.only(left: 3),
+                                            child: Icon(
+                                              Icons.star,
+                                              size: 11,
+                                              color: Color(0xFFD99A2B),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    Text(
+                                      connectionSubtitle(c),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: PopupMenuButton<String>(
+                                  padding: EdgeInsets.zero,
+                                  icon: const Icon(Icons.more_vert, size: 16),
+                                  onSelected: (v) async {
+                                    switch (v) {
+                                      case 'connect':
+                                        await _connectAndClose(context, c.id);
+                                      case 'files':
+                                        await _openFilesAndClose(context, c.id);
+                                      case 'edit':
+                                        await editConnection(context, c);
+                                      case 'favorite':
+                                        await controller.toggleFavorite(c.id);
+                                      case 'delete':
+                                        final ok = await confirm(
+                                          context,
+                                          title: l10n.t('delete'),
+                                          message: c.name,
+                                          danger: true,
+                                          confirmLabel: l10n.t('delete'),
+                                        );
+                                        if (ok) {
+                                          await controller.deleteConnection(
+                                            c.id,
+                                          );
+                                        }
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    PopupMenuItem(
+                                      value: 'connect',
+                                      child: Text(l10n.t('connect')),
+                                    ),
+                                    if (c.connType == 'local' ||
+                                        c.connType == 'ssh')
+                                      PopupMenuItem(
+                                        value: 'files',
+                                        child: Text(
+                                          l10n.t('home_file_manager'),
+                                        ),
+                                      ),
+                                    PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text(l10n.t('edit')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'favorite',
+                                      child: Text(l10n.t('favorite')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(l10n.t('delete')),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: selected
+          ? scheme.secondaryContainer
+          : scheme.surfaceContainerHigh.withValues(alpha: .7),
+      borderRadius: BorderRadius.circular(6),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected
+                  ? scheme.onSecondaryContainer
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

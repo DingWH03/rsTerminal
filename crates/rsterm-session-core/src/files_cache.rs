@@ -63,17 +63,23 @@ impl SessionFilesCache {
         self.effective_cwd().is_none()
     }
 
+    fn touch(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     /// Drop in-flight work (e.g. after reconnect replaces the SFTP client).
     pub fn invalidate_pending(&mut self) {
         self.pending = None;
         self.loading = true;
         self.error = None;
+        self.touch();
     }
 
     fn request_reload(&mut self) {
         self.loading = true;
         self.pending = None;
         self.error = None;
+        self.touch();
         // Keep stale `entries` until the new list arrives so focus switches stay instant.
     }
 
@@ -311,7 +317,10 @@ fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_u
                 cache.pending = Some(PendingOp::Home(rx));
                 cache.loading = true;
             }
-            Err(e) => cache.error = Some(e),
+            Err(e) => {
+                cache.error = Some(e);
+                cache.touch();
+            }
         }
     } else if cache.loading
         && cache.pending.is_none()
@@ -324,6 +333,7 @@ fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_u
             Err(e) => {
                 cache.error = Some(e);
                 cache.loading = false;
+                cache.touch();
             }
         }
     }
@@ -352,6 +362,7 @@ fn ensure_session_sftp(
     let Some(host) = conn.ssh_host.clone() else {
         session.core.files.error = Some("SSH host not configured".into());
         session.core.files.loading = false;
+        session.core.files.generation = session.core.files.generation.wrapping_add(1);
         return;
     };
     let port = conn.ssh_port.unwrap_or(22);
@@ -364,6 +375,7 @@ fn ensure_session_sftp(
         Err(e) => {
             session.core.files.error = Some(e);
             session.core.files.loading = false;
+            session.core.files.generation = session.core.files.generation.wrapping_add(1);
         }
     }
 }
@@ -395,6 +407,7 @@ fn poll_pending(cache: &mut SessionFilesCache) {
             Err(mpsc::TryRecvError::Disconnected) => {
                 cache.error = Some("SFTP home request disconnected".into());
                 cache.loading = false;
+                cache.touch();
             }
         },
         PendingOp::List { path, rx } => match rx.try_recv() {
@@ -418,6 +431,7 @@ fn poll_pending(cache: &mut SessionFilesCache) {
             Err(mpsc::TryRecvError::Disconnected) => {
                 cache.error = Some("SFTP list request disconnected".into());
                 cache.loading = false;
+                cache.touch();
             }
         },
     }

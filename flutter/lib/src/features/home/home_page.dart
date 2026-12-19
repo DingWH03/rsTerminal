@@ -61,6 +61,67 @@ class HomePage extends StatelessWidget {
         return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
 
+    if (embedded) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 10),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 2, 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.t('home_saved_connections'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: IconButton(
+                    tooltip: l10n.t('new_connection'),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 26,
+                    ),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(26, 26),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    onPressed: () => editConnection(context, null),
+                    icon: const Icon(Icons.add, size: 16),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (connections.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Text(
+                l10n.t('home_no_connections'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else
+            for (final c in connections.take(8))
+              _ConnectionCard(connection: c, compact: true),
+        ],
+      );
+    }
+
     final list = connections.isEmpty
         ? EmptyState(
             icon: Icons.cable_outlined,
@@ -74,84 +135,73 @@ class HomePage extends StatelessWidget {
           )
         : Column(
             children: [
-              for (final c in connections.take(embedded ? 8 : 40))
+              for (final c in connections.take(40))
                 _ConnectionCard(connection: c),
             ],
           );
 
     final body = ListView(
-      padding: EdgeInsets.fromLTRB(
-        embedded ? 8 : 16,
-        embedded ? 6 : 10,
-        embedded ? 8 : 16,
-        16,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       children: [
-        if (!embedded)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              gradient: LinearGradient(
-                colors: [
-                  scheme.primaryContainer.withValues(alpha: .7),
-                  scheme.tertiaryContainer.withValues(alpha: .45),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.terminal_rounded,
-                  size: 44,
-                  color: scheme.onPrimaryContainer,
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'rsTerminal',
-                        style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onPrimaryContainer,
-                            ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        l10n.t('about_placeholder'),
-                        style: TextStyle(color: scheme.onPrimaryContainer),
-                      ),
-                    ],
-                  ),
-                ),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              colors: [
+                scheme.primaryContainer.withValues(alpha: .7),
+                scheme.tertiaryContainer.withValues(alpha: .45),
               ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
           ),
-        if (!embedded) ...[
-          const SizedBox(height: 12),
-          SectionCard(title: l10n.t('new_connection'), child: quick),
-          const SizedBox(height: 12),
-        ],
+          child: Row(
+            children: [
+              Icon(
+                Icons.terminal_rounded,
+                size: 44,
+                color: scheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'rsTerminal',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onPrimaryContainer,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.t('about_placeholder'),
+                      style: TextStyle(color: scheme.onPrimaryContainer),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SectionCard(title: l10n.t('new_connection'), child: quick),
+        const SizedBox(height: 12),
         SectionCard(
           title: l10n.t('home_saved_connections'),
-          trailing: embedded
-              ? null
-              : TextButton.icon(
-                  onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add, size: 16),
-                  label: Text(l10n.t('new_connection')),
-                ),
+          trailing: TextButton.icon(
+            onPressed: () => editConnection(context, null),
+            icon: const Icon(Icons.add, size: 16),
+            label: Text(l10n.t('new_connection')),
+          ),
           child: list,
         ),
       ],
     );
 
-    if (embedded) return body;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1000),
@@ -209,9 +259,10 @@ class _QuickAction extends StatelessWidget {
 }
 
 class _ConnectionCard extends StatelessWidget {
-  const _ConnectionCard({required this.connection});
+  const _ConnectionCard({required this.connection, this.compact = false});
 
   final dynamic connection;
+  final bool compact;
 
   Future<void> _connectAndClose(BuildContext context) async {
     final sessionId = await AppScope.of(context).connect(connection.id);
@@ -231,36 +282,42 @@ class _ConnectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
     final color = connectionColor(context, connection.connType);
+    final radius = BorderRadius.circular(compact ? 8 : 12);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 5),
+      padding: EdgeInsets.only(bottom: compact ? 2 : 5),
       child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        color: scheme.surfaceContainerHigh,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
           onTap: () => _connectAndClose(context),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 6 : 9,
+              vertical: compact ? 5 : 6,
+            ),
             child: Row(
               children: [
                 Container(
-                  width: 30,
-                  height: 30,
+                  width: compact ? 26 : 30,
+                  height: compact ? 26 : 30,
                   decoration: BoxDecoration(
                     color: color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(compact ? 7 : 9),
                   ),
                   child: Icon(
                     connectionIcon(connection.connType),
                     color: color,
-                    size: 18,
+                    size: compact ? 15 : 18,
                   ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: compact ? 6 : 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
                         children: [
@@ -269,19 +326,19 @@ class _ConnectionCard extends StatelessWidget {
                               connection.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 13,
+                                fontSize: compact ? 12.5 : 13,
                               ),
                             ),
                           ),
                           if (connection.favorite)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 3),
                               child: Icon(
                                 Icons.star,
-                                size: 13,
-                                color: Color(0xFFD99A2B),
+                                size: compact ? 11 : 13,
+                                color: const Color(0xFFD99A2B),
                               ),
                             ),
                         ],
@@ -291,66 +348,71 @@ class _ConnectionCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.5,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontSize: compact ? 10.5 : 11.5,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: l10n.t('connect'),
-                  onPressed: () => _connectAndClose(context),
-                  icon: Icon(Icons.play_arrow_rounded, color: color),
-                ),
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, size: 18),
-                  onSelected: (v) async {
-                    switch (v) {
-                      case 'connect':
-                        await _connectAndClose(context);
-                      case 'files':
-                        await _openFilesAndClose(context);
-                      case 'edit':
-                        await editConnection(context, connection);
-                      case 'favorite':
-                        await controller.toggleFavorite(connection.id);
-                      case 'delete':
-                        final ok = await confirm(
-                          context,
-                          title: l10n.t('delete'),
-                          message: connection.name,
-                          danger: true,
-                          confirmLabel: l10n.t('delete'),
-                        );
-                        if (ok) {
-                          await controller.deleteConnection(connection.id);
-                        }
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'connect',
-                      child: Text(l10n.t('connect')),
-                    ),
-                    if (connection.connType == 'local' ||
-                        connection.connType == 'ssh')
+                if (!compact)
+                  IconButton(
+                    tooltip: l10n.t('connect'),
+                    onPressed: () => _connectAndClose(context),
+                    icon: Icon(Icons.play_arrow_rounded, color: color),
+                  ),
+                SizedBox(
+                  width: compact ? 26 : 40,
+                  height: compact ? 26 : 40,
+                  child: PopupMenuButton<String>(
+                    tooltip: l10n.t('edit'),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(Icons.more_vert, size: compact ? 16 : 18),
+                    onSelected: (v) async {
+                      switch (v) {
+                        case 'connect':
+                          await _connectAndClose(context);
+                        case 'files':
+                          await _openFilesAndClose(context);
+                        case 'edit':
+                          await editConnection(context, connection);
+                        case 'favorite':
+                          await controller.toggleFavorite(connection.id);
+                        case 'delete':
+                          final ok = await confirm(
+                            context,
+                            title: l10n.t('delete'),
+                            message: connection.name,
+                            danger: true,
+                            confirmLabel: l10n.t('delete'),
+                          );
+                          if (ok) {
+                            await controller.deleteConnection(connection.id);
+                          }
+                      }
+                    },
+                    itemBuilder: (context) => [
                       PopupMenuItem(
-                        value: 'files',
-                        child: Text(l10n.t('home_file_manager')),
+                        value: 'connect',
+                        child: Text(l10n.t('connect')),
                       ),
-                    PopupMenuItem(value: 'edit', child: Text(l10n.t('edit'))),
-                    PopupMenuItem(
-                      value: 'favorite',
-                      child: Text(
-                        connection.favorite ? l10n.t('delete') : l10n.t('add'),
+                      if (connection.connType == 'local' ||
+                          connection.connType == 'ssh')
+                        PopupMenuItem(
+                          value: 'files',
+                          child: Text(l10n.t('home_file_manager')),
+                        ),
+                      PopupMenuItem(value: 'edit', child: Text(l10n.t('edit'))),
+                      PopupMenuItem(
+                        value: 'favorite',
+                        child: Text(l10n.t('favorite')),
                       ),
-                    ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Text(l10n.t('delete')),
-                    ),
-                  ],
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(l10n.t('delete')),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

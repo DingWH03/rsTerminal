@@ -57,22 +57,25 @@ pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionView
                 session.receive_inactive_port_data(port, &data);
                 updated = true;
             }
-            ConnIn::StateChanged(s) => match s {
-                ConnectionState::Error(e) => {
-                    session.core.disconnect_message = Some(e);
+            ConnIn::StateChanged(s) => {
+                updated = true;
+                match s {
+                    ConnectionState::Error(e) => {
+                        session.core.disconnect_message = Some(e);
+                    }
+                    ConnectionState::Lost(m) => {
+                        session.core.disconnect_message = Some(m);
+                    }
+                    ConnectionState::Closed => {
+                        session.core.disconnect_message = None;
+                        *action = ConnectionViewAction::CloseSession;
+                    }
+                    ConnectionState::Connected => {
+                        session.core.disconnect_message = None;
+                    }
+                    ConnectionState::Connecting => {}
                 }
-                ConnectionState::Lost(m) => {
-                    session.core.disconnect_message = Some(m);
-                }
-                ConnectionState::Closed => {
-                    session.core.disconnect_message = None;
-                    *action = ConnectionViewAction::CloseSession;
-                }
-                ConnectionState::Connected => {
-                    session.core.disconnect_message = None;
-                }
-                ConnectionState::Connecting => {}
-            },
+            }
             ConnIn::Data(_) => unreachable!("terminal data was collected above"),
         }
     }

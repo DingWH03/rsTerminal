@@ -52,6 +52,8 @@ class Bridge {
 
   // ── terminal ──
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
+  int terminalFilesRevision(String id) =>
+      engine.terminalFilesRevision(id: id).toInt();
   void sendBytes(String id, Uint8List bytes) =>
       engine.sendBytes(id: id, bytes: bytes);
   void sendText(String id, String text) => engine.sendText(id: id, text: text);
@@ -102,6 +104,7 @@ class Bridge {
   Future<OpResult> openFileManager({String? connectionId}) async =>
       engine.openFileManager(connectionId: connectionId);
   FileManagerFrame? filesFrame(String id) => engine.filesFrame(id: id);
+  int filesRevision(String id) => engine.filesRevision(id: id).toInt();
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       engine.filesNavigate(id: id, pane: pane, path: path);
   Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
@@ -193,6 +196,7 @@ class Bridge {
 
   // ── monitor / devices ──
   MonitorData monitor(String id) => engine.monitor(id: id);
+  int monitorRevision(String id) => engine.monitorRevision(id: id).toInt();
   Future<List<SerialPortData>> serialPorts() async => engine.serialPorts();
   Future<List<String>> scanBle() async => engine.scanBle();
 }

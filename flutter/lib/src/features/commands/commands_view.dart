@@ -24,96 +24,171 @@ class CommandsView extends StatelessWidget {
     final l10n = controller.l10n;
     final commands = [...controller.commands]
       ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          padding: const EdgeInsets.fromLTRB(6, 4, 4, 2),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   l10n.t('sidebar_tab_commands'),
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-              IconButton(
-                tooltip: l10n.t('cmd_manage_new'),
-                onPressed: () => editCommand(context, null),
-                icon: const Icon(Icons.add),
+              SizedBox(
+                width: 26,
+                height: 26,
+                child: IconButton(
+                  tooltip: l10n.t('cmd_manage_new'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 26,
+                    height: 26,
+                  ),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(26, 26),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  onPressed: () => editCommand(context, null),
+                  icon: const Icon(Icons.add, size: 16),
+                ),
               ),
             ],
           ),
         ),
-        const Divider(height: 1),
         Expanded(
           child: commands.isEmpty
               ? EmptyState(
+                  dense: true,
                   icon: Icons.bolt_outlined,
                   title: l10n.t('cmd_empty'),
                   action: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: () => editCommand(context, null),
-                    icon: const Icon(Icons.add),
-                    label: Text(l10n.t('cmd_manage_new')),
+                    icon: const Icon(Icons.add, size: 15),
+                    label: Text(
+                      l10n.t('cmd_manage_new'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
                   itemCount: commands.length,
                   itemBuilder: (context, index) {
                     final cmd = commands[index];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      child: ListTile(
-                        leading: const Icon(
-                          Icons.bolt,
-                          color: Color(0xFFD99A2B),
-                        ),
-                        title: Text(
-                          cmd.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          cmd.autoExecute ? '↵ ${cmd.command}' : cmd.command,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        trailing: PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert, size: 18),
-                          onSelected: (v) async {
-                            if (v == 'edit') {
-                              await editCommand(context, cmd);
-                            } else if (v == 'delete') {
-                              final ok = await confirm(
-                                context,
-                                title: l10n.t('delete'),
-                                message: cmd.name,
-                                danger: true,
-                                confirmLabel: l10n.t('delete'),
-                              );
-                              if (ok) await controller.deleteCommand(cmd.id);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Material(
+                        color: scheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(8),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () async {
+                            await controller.runCommand(cmd);
+                            if (context.mounted) {
+                              Scaffold.maybeOf(context)?.closeDrawer();
                             }
                           },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: Text(l10n.t('edit')),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
                             ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text(l10n.t('delete')),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.bolt,
+                                  color: Color(0xFFD99A2B),
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        cmd.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      Text(
+                                        cmd.autoExecute
+                                            ? '↵ ${cmd.command}'
+                                            : cmd.command,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: PopupMenuButton<String>(
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(Icons.more_vert, size: 16),
+                                    onSelected: (v) async {
+                                      if (v == 'edit') {
+                                        await editCommand(context, cmd);
+                                      } else if (v == 'delete') {
+                                        final ok = await confirm(
+                                          context,
+                                          title: l10n.t('delete'),
+                                          message: cmd.name,
+                                          danger: true,
+                                          confirmLabel: l10n.t('delete'),
+                                        );
+                                        if (ok) {
+                                          await controller.deleteCommand(
+                                            cmd.id,
+                                          );
+                                        }
+                                      }
+                                    },
+                                    itemBuilder: (context) => [
+                                      PopupMenuItem(
+                                        value: 'edit',
+                                        child: Text(l10n.t('edit')),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text(l10n.t('delete')),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                        onTap: () async {
-                          await controller.runCommand(cmd);
-                          if (context.mounted) {
-                            Scaffold.maybeOf(context)?.closeDrawer();
-                          }
-                        },
                       ),
                     );
                   },
