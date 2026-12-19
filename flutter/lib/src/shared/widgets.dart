@@ -124,48 +124,59 @@ class EmptyState extends StatelessWidget {
     required this.title,
     this.hint,
     this.action,
+    this.dense = false,
   });
 
   final IconData icon;
   final String title;
   final String? hint;
   final Widget? action;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final box = dense ? 34.0 : 48.0;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.all(dense ? 12 : 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 48,
-              height: 48,
+              width: box,
+              height: box,
               decoration: BoxDecoration(
                 color: theme.colorScheme.surfaceContainerHighest,
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 24, color: theme.colorScheme.primary),
+              child: Icon(
+                icon,
+                size: dense ? 18 : 24,
+                color: theme.colorScheme.primary,
+              ),
             ),
-            const SizedBox(height: 10),
+            SizedBox(height: dense ? 6 : 10),
             Text(
               title,
               textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium,
+              style: dense
+                  ? theme.textTheme.titleSmall
+                  : theme.textTheme.titleMedium,
             ),
             if (hint != null) ...[
-              const SizedBox(height: 4),
+              SizedBox(height: dense ? 2 : 4),
               Text(
                 hint!,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style:
+                    (dense
+                            ? theme.textTheme.labelSmall
+                            : theme.textTheme.bodySmall)
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
             ],
-            if (action != null) ...[const SizedBox(height: 18), action!],
+            if (action != null) ...[SizedBox(height: dense ? 10 : 18), action!],
           ],
         ),
       ),

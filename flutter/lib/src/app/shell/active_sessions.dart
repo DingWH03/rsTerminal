@@ -11,15 +11,16 @@ class ActiveSessionsView extends StatelessWidget {
     final l10n = controller.l10n;
     if (controller.sessions.isEmpty) {
       return EmptyState(
+        dense: true,
         icon: Icons.layers_outlined,
         title: l10n.t('sidebar_no_sessions'),
         hint: l10n.t('open_terminal_hint'),
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
       itemCount: controller.sessions.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 4),
+      separatorBuilder: (_, _) => const SizedBox(height: 2),
       itemBuilder: (context, index) {
         final s = controller.sessions[index];
         final active = s.id == controller.activeSessionId;

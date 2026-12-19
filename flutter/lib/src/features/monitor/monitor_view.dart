@@ -85,6 +85,7 @@ class _MonitorViewState extends State<MonitorView> {
     final isSsh = session?.kind == 'terminal' && session?.connType == 'ssh';
     if (!isSsh) {
       return EmptyState(
+        dense: true,
         icon: Icons.monitor_heart_outlined,
         title: l10n.t('sidebar_monitor_no_terminal'),
         hint: l10n.t('sidebar_monitor_ssh_only_hint'),
@@ -92,6 +93,7 @@ class _MonitorViewState extends State<MonitorView> {
     }
     if (!_data.available) {
       return EmptyState(
+        dense: true,
         icon: Icons.monitor_heart_outlined,
         title: l10n.t('sidebar_monitor_waiting'),
         hint: l10n.t('sidebar_monitor_waiting_hint'),
@@ -100,9 +102,10 @@ class _MonitorViewState extends State<MonitorView> {
     final status = _data.status;
     final history = _data.history;
     return ListView(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(4),
       children: [
         SectionCard(
+          padding: const EdgeInsets.all(8),
           title: l10n.t('sidebar_tab_monitor'),
           subtitle: status?.hostname ?? (session?.label ?? ''),
           child: Column(
@@ -166,22 +169,24 @@ class _MonitorViewState extends State<MonitorView> {
             ],
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         SectionCard(
+          padding: const EdgeInsets.all(8),
           title: l10n.t('sidebar_monitor_cpu'),
           child: SizedBox(
-            height: 68,
+            height: 56,
             child: _Sparkline(
               values: history.map((p) => p.load1).toList(),
               color: const Color(0xFF3B8EEA),
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         SectionCard(
+          padding: const EdgeInsets.all(8),
           title: l10n.t('sidebar_monitor_mem'),
           child: SizedBox(
-            height: 68,
+            height: 56,
             child: _Sparkline(
               values: history.map((p) => p.memUsedRatio).toList(),
               color: const Color(0xFF3FB27F),
@@ -189,11 +194,12 @@ class _MonitorViewState extends State<MonitorView> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         SectionCard(
+          padding: const EdgeInsets.all(8),
           title: l10n.t('sidebar_monitor_disk'),
           child: SizedBox(
-            height: 68,
+            height: 56,
             child: _Sparkline(
               values: history.map((p) => p.diskUsedRatio).toList(),
               color: const Color(0xFFD99A2B),
