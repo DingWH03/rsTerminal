@@ -8,15 +8,6 @@ import 'bridge.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
 
-/// One visual workspace pane. The split layout itself is UI state and lives
-/// only in Flutter; Rust sessions are shared by every pane.
-class WorkspacePane {
-  WorkspacePane({this.sessionId});
-  String? sessionId;
-}
-
-enum SplitDirection { horizontal, vertical }
-
 class AppController extends ChangeNotifier {
   AppController({
     required this.bridge,
@@ -33,7 +24,6 @@ class AppController extends ChangeNotifier {
     configDir = bootstrap.configDir;
     defaultShell = bootstrap.defaultShell;
     appVersion = bootstrap.appVersion;
-    panes = [WorkspacePane()];
     _scheduleTick();
   }
 
@@ -53,29 +43,9 @@ class AppController extends ChangeNotifier {
   late String appVersion;
 
   List<SessionInfo> sessions = const [];
-  List<WorkspacePane> panes = [];
-  int activePane = 0;
-  SplitDirection? splitDirection;
-  int? maximizedPane;
 
-  static const maxWorkspacePanes = 4;
-
-  /// Accent color for a workspace pane (matches the Rust pane color concept).
-  Color paneColor(int index) {
-    final colors = prefs.paneAccentColors;
-    if (colors.isNotEmpty) {
-      return Color(colors[index % colors.length]);
-    }
-    const fallback = [
-      Color(0xFF3B8EEA),
-      Color(0xFFFF9540),
-      Color(0xFF58D68D),
-      Color(0xFFFF6B81),
-      Color(0xFFA78BFA),
-      Color(0xFFFFD666),
-    ];
-    return fallback[index % fallback.length];
-  }
+  /// Whether the touch/on-screen keyboard panel is visible for terminals.
+  bool virtualKeyboardVisible = false;
 
   /// Incremented whenever the runtime reports new terminal output.
   final Map<String, int> terminalRevisions = {};
@@ -97,13 +67,23 @@ class AppController extends ChangeNotifier {
   final ValueNotifier<int> terminalPulse = ValueNotifier<int>(0);
 
   String? get focusedId => _focusedId;
-  String? get activeSessionId => _paneSession(activePane) ?? _focusedId;
-
-  String? _paneSession(int index) {
-    if (index < 0 || index >= panes.length) return null;
-    final id = panes[index].sessionId;
+  String? get activeSessionId {
+    final id = _focusedId;
     if (id != null && sessions.any((s) => s.id == id)) return id;
-    return null;
+    return sessions.isEmpty ? null : sessions.first.id;
+  }
+
+  bool get canCloseSession => sessions.length > 1;
+
+  void toggleVirtualKeyboard() {
+    virtualKeyboardVisible = !virtualKeyboardVisible;
+    notifyListeners();
+  }
+
+  void hideVirtualKeyboard() {
+    if (!virtualKeyboardVisible) return;
+    virtualKeyboardVisible = false;
+    notifyListeners();
   }
 
   SessionInfo? sessionById(String? id) {
@@ -275,22 +255,11 @@ class AppController extends ChangeNotifier {
     sessions = next;
     final ids = next.map((s) => s.id).toSet();
     terminalRevisions.removeWhere((id, _) => !ids.contains(id));
-    final before = panes.length;
-    panes.removeWhere(
-      (pane) => pane.sessionId != null && !ids.contains(pane.sessionId),
-    );
-    if (panes.length != before) {
-      maximizedPane = null;
-      if (panes.length == 1) splitDirection = null;
-      activePane = activePane.clamp(0, panes.length - 1);
-    }
     if (_focusedId == null || !ids.contains(_focusedId)) {
       _focusedId = next.isNotEmpty ? next.first.id : null;
     }
-    if (panes.isEmpty) panes = [WorkspacePane()];
-    if (activePane >= panes.length) activePane = panes.length - 1;
-    if (panes[activePane].sessionId == null && _focusedId != null) {
-      panes[activePane].sessionId = _focusedId;
+    if (next.isEmpty || next.every((s) => s.kind != 'terminal')) {
+      virtualKeyboardVisible = false;
     }
     _syncBackgroundService();
   }
@@ -367,39 +336,20 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> focusSession(String id) async {
+    if (_focusedId != id) {
+      virtualKeyboardVisible = false;
+    }
     _focusedId = id;
     await bridge.focusSession(id);
-    final pane = _paneForSession(id);
-    if (pane != null) {
-      activePane = pane;
-      if (maximizedPane != null && maximizedPane != pane) {
-        maximizedPane = null;
-      }
-    } else {
-      panes[activePane].sessionId = id;
-    }
-    notifyListeners();
-  }
-
-  int? _paneForSession(String id) {
-    for (var i = 0; i < panes.length; i++) {
-      if (panes[i].sessionId == id) return i;
-    }
-    return null;
-  }
-
-  void selectPane(int index) {
-    if (index < 0 || index >= panes.length) return;
-    activePane = index;
-    final id = panes[index].sessionId;
-    if (id != null) {
-      _focusedId = id;
-      bridge.focusSession(id);
-    }
     notifyListeners();
   }
 
   Future<void> closeSession(String id) async {
+    if (!canCloseSession) return;
+    await _closeSessionInternal(id);
+  }
+
+  Future<void> _closeSessionInternal(String id) async {
     final res = await bridge.closeSession(id);
     if (!res.ok && res.message != null) _fail(res.message!);
     await refreshSessions();
@@ -423,64 +373,8 @@ class AppController extends ChangeNotifier {
       _fail('${l10n.t('reconnect')}: ${l10n.t('sidebar_files_no_saved_conn')}');
       return;
     }
-    await closeSession(id);
+    await _closeSessionInternal(id);
     await connect(connId);
-  }
-
-  // ───────────────────────── workspace ─────────────────────────
-
-  /// Add (or focus) a session in the workspace. Used by sidebar/tab drag-drop.
-  void addSessionPane(String id, {SplitDirection? direction}) {
-    final existing = _paneForSession(id);
-    if (existing != null) {
-      activePane = existing;
-      if (maximizedPane != null && maximizedPane != existing) {
-        maximizedPane = null;
-      }
-      _focusedId = id;
-      bridge.focusSession(id);
-      notifyListeners();
-      return;
-    }
-    if (panes.length >= maxWorkspacePanes) {
-      _fail(l10n.t('open_terminal_hint'));
-      return;
-    }
-    final empty = panes.indexWhere((p) => p.sessionId == null);
-    if (empty >= 0) {
-      panes[empty].sessionId = id;
-      activePane = empty;
-    } else {
-      panes.add(WorkspacePane(sessionId: id));
-      activePane = panes.length - 1;
-      maximizedPane = null;
-      splitDirection = direction ?? splitDirection ?? SplitDirection.horizontal;
-    }
-    _focusedId = id;
-    bridge.focusSession(id);
-    notifyListeners();
-  }
-
-  void toggleMaximizePane(int index) {
-    if (maximizedPane == index) {
-      maximizedPane = null;
-    } else {
-      maximizedPane = index;
-      activePane = index;
-      final id = panes[index].sessionId;
-      if (id != null) {
-        _focusedId = id;
-        bridge.focusSession(id);
-      }
-    }
-    notifyListeners();
-  }
-
-  void assignSessionToActivePane(String id) {
-    panes[activePane].sessionId = id;
-    _focusedId = id;
-    bridge.focusSession(id);
-    notifyListeners();
   }
 
   // ───────────────────────── prefs / catalog ─────────────────────────

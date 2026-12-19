@@ -1,40 +1,23 @@
 part of '../shell.dart';
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.tab, required this.onTabChanged});
+  const _Sidebar({
+    required this.tab,
+    required this.onTabChanged,
+    this.onSessionSelected,
+  });
 
   final SidebarTab tab;
   final ValueChanged<SidebarTab> onTabChanged;
+  final VoidCallback? onSessionSelected;
 
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    final l10n = controller.l10n;
     return Container(
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    l10n.t('sidebar_title'),
-                    style: Theme.of(context).textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                _CompactIconButton(
-                  icon: Icons.add,
-                  tooltip: l10n.t('new_connection'),
-                  onPressed: () => editConnection(context, null),
-                  iconSize: 18,
-                  buttonSize: 28,
-                ),
-              ],
-            ),
-          ),
           _SidebarTabs(tab: tab, onChanged: onTabChanged),
           const Divider(height: 1),
           Expanded(child: _sidebarBody(context, controller, tab, onTabChanged)),
@@ -53,7 +36,7 @@ class _Sidebar extends StatelessWidget {
       case SidebarTab.home:
         return HomePage(embedded: true);
       case SidebarTab.active:
-        return const ActiveSessionsView();
+        return ActiveSessionsView(onSessionSelected: onSessionSelected);
       case SidebarTab.connections:
         return const ConnectionsView();
       case SidebarTab.commands:
