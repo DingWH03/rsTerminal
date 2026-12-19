@@ -245,7 +245,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _blinkTimer = null;
       if (!mounted) return;
       if (_profileSnapshot?.cursorStyle.contains('blink') != true) return;
-      setState(() {});
+      if (!_controller.taskSwitcherOpen) setState(() {});
       if (_selectionToolbarEntry != null) {
         _selectionToolbarEntry!.markNeedsBuild();
       }
@@ -512,6 +512,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   void _poll({bool force = false}) {
     if (!mounted) return;
+    if (_controller.taskSwitcherOpen && !force) return;
     final controllerRevision =
         _controller.terminalRevisions[widget.sessionId] ?? 0;
     final revisionChanged = controllerRevision != _lastControllerRevision;

@@ -16,6 +16,7 @@ class SidebarFilesView extends StatefulWidget {
 class _SidebarFilesViewState extends State<SidebarFilesView> {
   Timer? _timer;
   String? _sessionId;
+  int _revision = -1;
   SessionFilesData? _data;
 
   @override
@@ -36,16 +37,21 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
     if (id == null) {
+      _revision = -1;
       if (_data != null) setState(() => _data = null);
       return;
     }
     if (_sessionId != id) {
       _sessionId = id;
       _data = null;
+      _revision = -1;
     }
     try {
+      final revision = controller.bridge.terminalFilesRevision(id);
+      if (_data != null && revision == _revision) return;
       final data = controller.bridge.terminalFiles(id);
       if (!mounted || data == null) return;
+      _revision = revision;
       final current = _data;
       if (current != null && _sameSessionFilesData(current, data)) return;
       setState(() => _data = data);

@@ -164,6 +164,9 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 
   @override
   void dispose() {
+    if (widget.controller.taskSwitcherOpen) {
+      widget.controller.taskSwitcherOpen = false;
+    }
     HardwareKeyboard.instance.removeHandler(_handleKey);
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
@@ -176,6 +179,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _active = true;
     _phase = _SwitcherPhase.entering;
     _animCardRect = null;
+    widget.controller.setTaskSwitcherOpen(true);
     _syncPreviews();
     _refreshTimer ??= Timer.periodic(
       const Duration(milliseconds: 800),
@@ -192,12 +196,14 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   void _resetNow() {
+    final wasOpen = _active;
     _stopRefreshTimer();
     _anim.stop();
     _anim.value = 0;
     _active = false;
     _phase = _SwitcherPhase.idle;
     _animCardRect = null;
+    if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
   }
 
   void _handleAnimStatus(AnimationStatus status) {
@@ -209,6 +215,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         (_phase == _SwitcherPhase.dismissing ||
             _phase == _SwitcherPhase.expanding)) {
       _stopRefreshTimer();
+      widget.controller.setTaskSwitcherOpen(false);
       setState(() {
         _active = false;
         _phase = _SwitcherPhase.idle;

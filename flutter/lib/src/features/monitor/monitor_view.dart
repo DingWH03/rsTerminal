@@ -17,6 +17,8 @@ class _MonitorViewState extends State<MonitorView> {
   Timer? _timer;
   MonitorData _data = const MonitorData(available: false, history: []);
   String? _sessionId;
+  int _revision = -1;
+  bool _loaded = false;
 
   @override
   void initState() {
@@ -42,6 +44,8 @@ class _MonitorViewState extends State<MonitorView> {
         );
       }
       _sessionId = null;
+      _revision = -1;
+      _loaded = false;
       return;
     }
     final session = controller.sessionById(id);
@@ -52,12 +56,23 @@ class _MonitorViewState extends State<MonitorView> {
         );
       }
       _sessionId = id;
+      _revision = -1;
+      _loaded = false;
       return;
     }
-    if (_sessionId != id) _sessionId = id;
+    if (_sessionId != id) {
+      _sessionId = id;
+      _revision = -1;
+      _loaded = false;
+    }
     try {
+      final revision = controller.bridge.monitorRevision(id);
+      if (_loaded && revision == _revision) return;
       final data = controller.bridge.monitor(id);
-      if (!mounted || _sameMonitorData(_data, data)) return;
+      if (!mounted) return;
+      _revision = revision;
+      _loaded = true;
+      if (_sameMonitorData(_data, data)) return;
       setState(() => _data = data);
     } catch (_) {}
   }

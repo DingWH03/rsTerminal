@@ -191,7 +191,9 @@ pub struct CommandCompletion {
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeDelta {
+    /// Present only when `sessions_changed` is true.
     pub sessions: Vec<SessionInfo>,
+    pub sessions_changed: bool,
     pub closed_ids: Vec<String>,
     /// Terminal sessions whose frame changed since the previous tick.
     pub changed_ids: Vec<String>,

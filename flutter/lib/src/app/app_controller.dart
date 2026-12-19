@@ -47,6 +47,10 @@ class AppController extends ChangeNotifier {
   /// Whether the touch/on-screen keyboard panel is visible for terminals.
   bool virtualKeyboardVisible = false;
 
+  /// True while the task switcher is covering the workspace; hidden terminal
+  /// surfaces skip frame updates until it closes.
+  bool taskSwitcherOpen = false;
+
   /// Incremented whenever the runtime reports new terminal output.
   final Map<String, int> terminalRevisions = {};
 
@@ -58,7 +62,6 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   String _lastBackgroundSyncKey = '';
   Timer? _tickTimer;
-  String _sessionSignature = '';
 
   /// Notifies terminal surfaces that at least one terminal frame changed.
   ///
@@ -84,6 +87,12 @@ class AppController extends ChangeNotifier {
     if (!virtualKeyboardVisible) return;
     virtualKeyboardVisible = false;
     notifyListeners();
+  }
+
+  void setTaskSwitcherOpen(bool open) {
+    if (taskSwitcherOpen == open) return;
+    taskSwitcherOpen = open;
+    if (!open) terminalPulse.value++;
   }
 
   SessionInfo? sessionById(String? id) {
@@ -211,15 +220,6 @@ class AppController extends ChangeNotifier {
     _tickTimer = Timer(Duration.zero, _tick);
   }
 
-  String _sessionsSignature(List<SessionInfo> list) => list
-      .map(
-        (s) =>
-            '${s.id}:${s.label}:${s.state}:${s.unread}:${s.activePort}:'
-            '${s.cwd ?? ''}:${s.title}:${s.disconnectMessage ?? ''}:'
-            '${s.profileId ?? ''}:${s.ports.length}',
-      )
-      .join('|');
-
   Future<void> _tick() async {
     if (_disposed || shuttingDown || _ticking) return;
     _ticking = true;
@@ -237,9 +237,7 @@ class AppController extends ChangeNotifier {
           await _notifyCommandComplete(completion);
         }
       }
-      final signature = _sessionsSignature(delta.sessions);
-      if (signature != _sessionSignature) {
-        _sessionSignature = signature;
+      if (delta.sessionsChanged) {
         _applySessions(delta.sessions);
         notifyListeners();
       }
@@ -268,7 +266,6 @@ class AppController extends ChangeNotifier {
     try {
       final list = await bridge.sessions();
       _applySessions(list);
-      _sessionSignature = _sessionsSignature(list);
       notifyListeners();
       _kickTick();
     } catch (e) {

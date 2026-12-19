@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_pane_data`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `reconnect_terminal`, `refresh_file_panes`, `refresh_local_pane`, `resolve_color`, `resolve_colors`, `resolve_profile_or_default`, `rgba_to_argb`, `session_id`, `session_info`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_pane_data`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `reconnect_terminal`, `refresh_file_panes`, `refresh_local_pane`, `resolve_color`, `resolve_colors`, `resolve_profile_or_default`, `rgba_to_argb`, `session_id`, `session_info`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionEntry`, `State`
 
 /// Android: point persistence at the app's internal data directory before
@@ -96,6 +96,8 @@ abstract class Engine implements RustOpaqueInterface {
     required String newName,
   });
 
+  BigInt filesRevision({required String id});
+
   /// Recursive name search under the pane cwd. Local walks the filesystem;
   /// remote walks SFTP with a bounded depth/result cap.
   Future<List<FileEntryData>> filesSearch({
@@ -132,6 +134,8 @@ abstract class Engine implements RustOpaqueInterface {
   void focusSession({required String id});
 
   MonitorData monitor({required String id});
+
+  BigInt monitorRevision({required String id});
 
   Future<OpResult> openFileManager({String? connectionId});
 
@@ -190,6 +194,8 @@ abstract class Engine implements RustOpaqueInterface {
   SessionFilesData? terminalFiles({required String id});
 
   OpResult terminalFilesEnter({required String id, required String name});
+
+  BigInt terminalFilesRevision({required String id});
 
   OpResult terminalFilesUp({required String id});
 

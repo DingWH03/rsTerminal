@@ -20,6 +20,7 @@ class FilesPage extends StatefulWidget {
 class _FilesPageState extends State<FilesPage> {
   Timer? _timer;
   FileManagerFrame? _frame;
+  int _remoteRevision = -1;
   String _activePane = 'right';
   final Map<String, Set<String>> _selected = {};
   final Map<String, TextEditingController> _path = {};
@@ -78,17 +79,23 @@ class _FilesPageState extends State<FilesPage> {
     super.didChangeDependencies();
     if (_frame != null) return;
     try {
+      final revision = _controller.bridge.filesRevision(widget.sessionId);
       final frame = _controller.bridge.filesFrame(widget.sessionId);
-      if (frame != null) _applyFrame(frame);
+      if (frame != null) {
+        _remoteRevision = revision;
+        _applyFrame(frame);
+      }
     } catch (_) {}
   }
 
   void _poll() {
     if (!mounted) return;
     try {
+      final revision = _controller.bridge.filesRevision(widget.sessionId);
+      if (_frame != null && revision == _remoteRevision) return;
       final frame = _controller.bridge.filesFrame(widget.sessionId);
       if (frame == null) return;
-      if (_frame != null && _sameFileManagerFrame(_frame!, frame)) return;
+      _remoteRevision = revision;
       _applyFrame(frame);
     } catch (_) {}
   }
@@ -1568,42 +1575,4 @@ class _FileToolbarButton extends StatelessWidget {
       ),
     );
   }
-}
-
-bool _sameFileManagerFrame(FileManagerFrame a, FileManagerFrame b) {
-  if (a.sessionId != b.sessionId ||
-      a.title != b.title ||
-      a.mode != b.mode ||
-      a.activePane != b.activePane ||
-      a.clipboardCount != b.clipboardCount ||
-      a.clipboardCut != b.clipboardCut ||
-      a.clipboardFromRemote != b.clipboardFromRemote ||
-      a.status != b.status ||
-      a.transfer != b.transfer ||
-      a.panes.length != b.panes.length) {
-    return false;
-  }
-  for (var i = 0; i < a.panes.length; i++) {
-    if (!_sameFilePane(a.panes[i], b.panes[i])) return false;
-  }
-  return true;
-}
-
-bool _sameFilePane(FilePaneData a, FilePaneData b) {
-  if (a.pane != b.pane ||
-      a.cwd != b.cwd ||
-      a.error != b.error ||
-      a.loading != b.loading ||
-      a.sortKey != b.sortKey ||
-      a.sortAsc != b.sortAsc ||
-      a.filter != b.filter ||
-      a.showHidden != b.showHidden ||
-      a.exists != b.exists ||
-      a.entries.length != b.entries.length) {
-    return false;
-  }
-  for (var i = 0; i < a.entries.length; i++) {
-    if (a.entries[i] != b.entries[i]) return false;
-  }
-  return true;
 }
