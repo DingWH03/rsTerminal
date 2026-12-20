@@ -58,6 +58,10 @@ pub struct TerminalSessionCore {
     pub port_unread: BTreeMap<u8, usize>,
     pub scrollback_lines: usize,
     pub metrics: rsterm_remote::SessionMetrics,
+    /// SSH authentication result shared with the SSH worker thread.
+    pub ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
+    /// Public key of the configured SSH key, used to build the install command.
+    pub install_key_public_key: Option<String>,
     pub session_sftp: Option<std::sync::Arc<rsterm_fs::sftp::SftpClient>>,
     pub files: SessionFilesCache,
     pub external_opens: Vec<ExternalOpenState>,
@@ -77,6 +81,14 @@ impl ActiveSession {
 
     pub fn core(&self) -> &TerminalSessionCore {
         &self.core
+    }
+
+    /// True when a key was configured, key auth failed, and password login succeeded.
+    pub fn password_fallback(&self) -> bool {
+        self.core
+            .ssh_auth
+            .as_ref()
+            .is_some_and(|state| state.password_fallback())
     }
 
     pub fn core_mut(&mut self) -> &mut TerminalSessionCore {

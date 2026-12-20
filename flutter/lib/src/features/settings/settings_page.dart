@@ -6,12 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../rust/api/types.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
+import 'ssh_key_manager.dart';
 import 'user_editor.dart';
 
 part 'tabs/general.dart';

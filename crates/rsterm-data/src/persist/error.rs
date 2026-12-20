@@ -6,6 +6,7 @@ use std::fmt;
 pub enum PersistError {
     ProfileInUse { count: i64 },
     AuthUserInUse { count: i64 },
+    SshKeyInUse { count: i64 },
     Other(String),
 }
 
@@ -20,6 +21,7 @@ impl fmt::Display for PersistError {
         match self {
             Self::ProfileInUse { count } => write!(f, "profile in use by {count} connection(s)"),
             Self::AuthUserInUse { count } => write!(f, "auth user in use by {count} connection(s)"),
+            Self::SshKeyInUse { count } => write!(f, "SSH key in use by {count} user(s)"),
             Self::Other(msg) => write!(f, "{msg}"),
         }
     }

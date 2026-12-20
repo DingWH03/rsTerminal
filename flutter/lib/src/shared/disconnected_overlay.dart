@@ -10,8 +10,8 @@ bool isSessionDisconnected(SessionInfo session) =>
         session.state == 'error' ||
         session.state == 'closed');
 
-/// Semi-transparent reconnect/close overlay shared by the active-session
-/// sidebar row, terminal workspace, and task-switcher card.
+/// Semi-transparent reconnect/close overlay for disconnected terminal
+/// sessions in the terminal workspace.
 class DisconnectedSessionOverlay extends StatelessWidget {
   const DisconnectedSessionOverlay({
     super.key,

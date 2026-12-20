@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `split_text_pages`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `SessionEntry`, `State`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `migrate_legacy_auth_users`, `now_secs`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `split_text_pages`, `ssh_key_to_data`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `OpenedTerminal`, `SessionEntry`, `State`
 
 /// Android: point persistence at the app's internal data directory before
 /// `create_engine()` opens SQLite. Desktop is a no-op.
@@ -33,12 +33,29 @@ abstract class Engine implements RustOpaqueInterface {
 
   OpResult deleteProfile({required String id});
 
+  /// Delete a stored key. Keys referenced by any user cannot be deleted.
+  OpResult deleteSshKey({required String id});
+
   OpResult deleteUser({required String id});
 
   /// Drain queued remote-agent debug events (currently logged, kept for parity).
   List<String> drainMetricsEvents({required String id});
 
   Future<OpResult> duplicateSession({required String id});
+
+  /// Export a key pair to `<path>` and `<path>.pub`.
+  Future<OpResult> exportSshKey({
+    required String id,
+    required String path,
+    required bool overwrite,
+  });
+
+  /// Export a key pair into the local `~/.ssh/<filename>` directory.
+  Future<OpResult> exportSshKeyToSystem({
+    required String id,
+    required String filename,
+    required bool overwrite,
+  });
 
   /// Suggestions for the active path bar. Returns full paths (directories
   /// get a trailing separator) capped at 20 entries.
@@ -275,6 +292,24 @@ abstract class Engine implements RustOpaqueInterface {
 
   void focusSession({required String id});
 
+  /// Generate and store a new OpenSSH key pair (Ed25519 or RSA 4096).
+  Future<OpResult> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+  });
+
+  /// Import a key pair from a private key file. A sibling `.pub` file is
+  /// validated when present; otherwise the public key is derived.
+  Future<OpResult> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+  });
+
+  /// Discover key pairs under the local `~/.ssh` directory.
+  Future<List<SystemSshKeyData>> listSystemSshKeys();
+
   MonitorData monitor({required String id});
 
   BigInt monitorRevision({required String id});
@@ -285,6 +320,8 @@ abstract class Engine implements RustOpaqueInterface {
   Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
 
   void paste({required String id, required String text});
+
+  OpResult renameSshKey({required String id, required String name});
 
   void resize({required String id, required int rows, required int cols});
 

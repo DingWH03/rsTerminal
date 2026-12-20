@@ -15,11 +15,11 @@ use rsterm_config::{
 use rsterm_connection::local;
 use rsterm_connection::{
     ConnectionHandle, ConnectionPortKind, ConnectionState, LocalConnectParams, ble, enumeration,
-    serial, ssh,
+    serial, ssh, ssh_keys,
 };
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
-    AuthMethod, AuthUser, ConnectionType, FavoriteCommand, SavedConnection, TerminalProfile,
+    AuthUser, ConnectionType, FavoriteCommand, SavedConnection, SshKey, TerminalProfile,
     resolve_profile,
 };
 use rsterm_data::prefs::{
@@ -45,9 +45,9 @@ use super::types::{
     EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame,
     FileOpenData, FilePaneData, FileSaveResultData, FileSearchResultData, MetricsPoint,
     MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
-    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, TerminalCellData, TerminalFrame,
-    TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData,
-    TransferTaskData, UserData,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData,
+    TerminalCellData, TerminalFrame, TextPageData, TextSearchMatchData, TextSearchResultData,
+    ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -73,6 +73,7 @@ struct State {
     connections: Vec<SavedConnection>,
     commands: Vec<FavoriteCommand>,
     users: Vec<AuthUser>,
+    ssh_keys: Vec<SshKey>,
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
     frame_seq: u64,
@@ -114,7 +115,9 @@ pub fn create_engine() -> Engine {
     let profiles = persist.list_profiles();
     let connections = persist.list_connections();
     let commands = persist.list_commands();
+    migrate_legacy_auth_users(&persist);
     let users = persist.list_auth_users();
+    let ssh_keys = persist.list_ssh_keys();
     Engine {
         state: Mutex::new(State {
             persist,
@@ -123,6 +126,7 @@ pub fn create_engine() -> Engine {
             connections,
             commands,
             users,
+            ssh_keys,
             sessions: Vec::new(),
             focused: None,
             frame_seq: 0,
@@ -156,6 +160,7 @@ impl Engine {
             connections: st.connections.iter().map(connection_to_data).collect(),
             commands: st.commands.iter().map(command_to_data).collect(),
             users: st.users.iter().map(user_to_data).collect(),
+            ssh_keys: st.ssh_keys.iter().map(ssh_key_to_data).collect(),
         }
     }
 
@@ -279,26 +284,220 @@ impl Engine {
         }
     }
 
+    // ───────────────────────── SSH keys ─────────────────────────
+
+    /// Generate and store a new OpenSSH key pair (Ed25519 or RSA 4096).
+    pub fn generate_ssh_key(
+        &self,
+        name: String,
+        algorithm: String,
+        passphrase: Option<String>,
+    ) -> OpResult {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return err_result("Key name is required");
+        }
+        let pass = passphrase.as_deref().filter(|p| !p.is_empty());
+        let material = match ssh_keys::generate_key_pair(&algorithm, &name, pass) {
+            Ok(material) => material,
+            Err(e) => return err_result(e),
+        };
+        let key = SshKey::new(
+            &name,
+            &material.algorithm,
+            &material.public_key,
+            &material.private_key,
+            material.passphrase.as_deref(),
+            &material.fingerprint,
+        );
+        let id = key.id.clone();
+        let mut st = self.state.lock().unwrap();
+        if let Err(e) = st.persist.upsert_ssh_key(&key) {
+            return err_result(e);
+        }
+        st.ssh_keys = st.persist.list_ssh_keys();
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(id),
+        }
+    }
+
+    /// Import a key pair from a private key file. A sibling `.pub` file is
+    /// validated when present; otherwise the public key is derived.
+    pub fn import_ssh_key(
+        &self,
+        name: String,
+        path: String,
+        passphrase: Option<String>,
+    ) -> OpResult {
+        let path_text = path.trim();
+        if path_text.is_empty() {
+            return err_result("Private key file path is required");
+        }
+        let expanded = expand_local_home(path_text);
+        let path = PathBuf::from(&expanded);
+        let fallback_name = if name.trim().is_empty() {
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Imported key".to_string())
+        } else {
+            name.trim().to_string()
+        };
+        if fallback_name.is_empty() {
+            return err_result("Key name is required");
+        }
+        let material =
+            match ssh_keys::import_key_from_file(&path, passphrase.as_deref(), &fallback_name) {
+                Ok(material) => material,
+                Err(e) => return err_result(e),
+            };
+        let key = SshKey::new(
+            &fallback_name,
+            &material.algorithm,
+            &material.public_key,
+            &material.private_key,
+            material.passphrase.as_deref(),
+            &material.fingerprint,
+        );
+        let id = key.id.clone();
+        let mut st = self.state.lock().unwrap();
+        if let Err(e) = st.persist.upsert_ssh_key(&key) {
+            return err_result(e);
+        }
+        st.ssh_keys = st.persist.list_ssh_keys();
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(id),
+        }
+    }
+
+    /// Discover key pairs under the local `~/.ssh` directory.
+    pub fn list_system_ssh_keys(&self) -> Vec<SystemSshKeyData> {
+        ssh_keys::list_system_key_candidates()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|candidate| SystemSshKeyData {
+                path: candidate.path,
+                name: candidate.name,
+                public_key: candidate.public_key,
+                fingerprint: candidate.fingerprint,
+                has_public_key: candidate.has_public_key,
+            })
+            .collect()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn rename_ssh_key(&self, id: String, name: String) -> OpResult {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return err_result("Key name is required");
+        }
+        let mut st = self.state.lock().unwrap();
+        let Some(mut key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
+            return err_result("SSH key not found");
+        };
+        key.name = name;
+        key.updated_at = now_secs();
+        match st.persist.upsert_ssh_key(&key) {
+            Ok(()) => {
+                st.ssh_keys = st.persist.list_ssh_keys();
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Delete a stored key. Keys referenced by any user cannot be deleted.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_ssh_key(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        match st.persist.delete_ssh_key(&id) {
+            Ok(()) => {
+                st.ssh_keys = st.persist.list_ssh_keys();
+                ok_result()
+            }
+            Err(e) => err_result(e.to_string()),
+        }
+    }
+
+    /// Export a key pair to `<path>` and `<path>.pub`.
+    pub fn export_ssh_key(&self, id: String, path: String, overwrite: bool) -> OpResult {
+        let key = {
+            let st = self.state.lock().unwrap();
+            st.ssh_keys.iter().find(|key| key.id == id).cloned()
+        };
+        let Some(key) = key else {
+            return err_result("SSH key not found");
+        };
+        let path_text = path.trim();
+        if path_text.is_empty() {
+            return err_result("Export path is required");
+        }
+        let dest = PathBuf::from(expand_local_home(path_text));
+        match ssh_keys::export_key_pair_to_path(&key.private_key, &key.public_key, &dest, overwrite)
+        {
+            Ok(_) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Export a key pair into the local `~/.ssh/<filename>` directory.
+    pub fn export_ssh_key_to_system(
+        &self,
+        id: String,
+        filename: String,
+        overwrite: bool,
+    ) -> OpResult {
+        let key = {
+            let st = self.state.lock().unwrap();
+            st.ssh_keys.iter().find(|key| key.id == id).cloned()
+        };
+        let Some(key) = key else {
+            return err_result("SSH key not found");
+        };
+        match ssh_keys::export_key_to_system(
+            &key.private_key,
+            &key.public_key,
+            filename.trim(),
+            overwrite,
+        ) {
+            Ok(_) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
     // ───────────────────────── users CRUD ─────────────────────────
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn save_user(&self, data: UserData) -> OpResult {
         let mut st = self.state.lock().unwrap();
         let mut user = user_from_data(&data);
+        if user.name.trim().is_empty() || user.username.trim().is_empty() {
+            return err_result("User name and username are required");
+        }
+        if user.password.is_none() && user.ssh_key_id.is_none() {
+            return err_result("User needs a password or an SSH key");
+        }
+        if let Some(key_id) = user.ssh_key_id.as_deref() {
+            if !st.ssh_keys.iter().any(|key| key.id == key_id) {
+                return err_result("Selected SSH key not found");
+            }
+        }
         if user.id.trim().is_empty() {
             user.id = uuid::Uuid::new_v4().to_string();
         }
-        if let Some(pos) = st.users.iter().position(|u| u.id == user.id) {
-            st.users[pos] = user.clone();
-        } else {
-            st.users.push(user.clone());
-        }
+        let id = user.id.clone();
         match st.persist.upsert_auth_user(&user) {
-            Ok(()) => OpResult {
-                ok: true,
-                message: None,
-                id: Some(user.id),
-            },
+            Ok(()) => {
+                st.users = st.persist.list_auth_users();
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
             Err(e) => err_result(e),
         }
     }
@@ -355,7 +554,7 @@ impl Engine {
     // ───────────────────────── sessions ─────────────────────────
 
     pub fn connect(&self, connection_id: String) -> OpResult {
-        let (config, profile) = {
+        let (config, profile, auth_user, ssh_key) = {
             let st = self.state.lock().unwrap();
             let Some(config) = st
                 .connections
@@ -366,18 +565,19 @@ impl Engine {
                 return err_result("connection not found");
             };
             let profile = resolve_profile_or_default(&st.profiles, config.profile_id.as_deref());
-            (config, profile)
-        };
-        let auth_user = {
-            let st = self.state.lock().unwrap();
-            config
+            let auth_user = config
                 .auth_user_id
                 .as_ref()
-                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned())
+                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned());
+            let ssh_key = auth_user
+                .as_ref()
+                .and_then(|user| user.ssh_key_id.as_ref())
+                .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
+            (config, profile, auth_user, ssh_key)
         };
-        match open_terminal(&config, &profile, auth_user.as_ref()) {
-            Ok((handle, metrics, sftp)) => {
-                let active = build_active_session(handle, &config, &profile, metrics, sftp);
+        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+            Ok(opened) => {
+                let active = build_active_session(opened, &config, &profile);
                 let id = active.core.id.clone();
                 let mut st = self.state.lock().unwrap();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
@@ -423,9 +623,9 @@ impl Engine {
         if let Some(dir) = working_dir {
             config.working_dir = Some(dir);
         }
-        match open_terminal(&config, &profile, None) {
-            Ok((handle, metrics, sftp)) => {
-                let mut active = build_active_session(handle, &config, &profile, metrics, sftp);
+        match open_terminal(&config, &profile, None, None) {
+            Ok(opened) => {
+                let mut active = build_active_session(opened, &config, &profile);
                 if config.id.is_empty() {
                     active.core.saved_conn_id = None;
                 }
@@ -522,6 +722,7 @@ impl Engine {
             command_finish_seen,
             connections,
             users,
+            ssh_keys,
             ..
         } = &mut *st;
         let mut changed_ids = Vec::new();
@@ -530,6 +731,7 @@ impl Engine {
         let mut has_transfers = false;
         let connections: &[SavedConnection] = connections;
         let users: &[AuthUser] = users;
+        let ssh_keys: &[SshKey] = ssh_keys;
         let mut any_terminal_changed = false;
         let has_local_terminal = sessions.iter().any(|s| {
             matches!(
@@ -562,11 +764,12 @@ impl Engine {
                         }
                         ConnectionViewAction::Reconnect(conn_id) => {
                             changed =
-                                reconnect_terminal(term, &conn_id, connections, users) || changed;
+                                reconnect_terminal(term, &conn_id, connections, users, ssh_keys)
+                                    || changed;
                         }
                         _ => {}
                     }
-                    tick_session_files(term, connections, users);
+                    tick_session_files(term, connections, users, ssh_keys);
                     let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
                     let previous = command_finish_seen.get(&term.core.id).copied().unwrap_or(0);
                     if finish_seq > previous {
@@ -1238,7 +1441,7 @@ impl Engine {
     // ───────────────────────── file managers ─────────────────────────
 
     pub fn open_file_manager(&self, connection_id: Option<String>) -> OpResult {
-        let (config, user) = {
+        let (config, user, ssh_key) = {
             let st = self.state.lock().unwrap();
             if let Some(id) = connection_id {
                 let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
@@ -1248,9 +1451,13 @@ impl Engine {
                     .auth_user_id
                     .as_ref()
                     .and_then(|uid| st.users.iter().find(|u| u.id == *uid).cloned());
-                (Some(config), user)
+                let ssh_key = user
+                    .as_ref()
+                    .and_then(|u| u.ssh_key_id.as_ref())
+                    .and_then(|key_id| st.ssh_keys.iter().find(|k| k.id == *key_id).cloned());
+                (Some(config), user, ssh_key)
             } else {
-                (None, None)
+                (None, None, None)
             }
         };
 
@@ -1258,7 +1465,7 @@ impl Engine {
             Some(config) if config.conn_type == ConnectionType::Ssh => {
                 let host = config.ssh_host.clone().unwrap_or_default();
                 let port = config.ssh_port.unwrap_or(22);
-                let auth = connect_params::ssh_auth(&config, user.as_ref());
+                let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
                 match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
                     Ok(mut fm) => {
                         if let Some(remote) = fm.remote.as_mut()
@@ -3336,6 +3543,15 @@ fn session_info(entry: &SessionEntry) -> SessionInfo {
                 ConnectionState::Lost(_) => "lost",
                 ConnectionState::Error(_) => "error",
             };
+            let connections = matches!(&t.core.handle.state, ConnectionState::Connected);
+            let key_install_command = if connections && t.password_fallback() {
+                t.core
+                    .install_key_public_key
+                    .as_deref()
+                    .map(ssh_keys::install_key_command)
+            } else {
+                None
+            };
             SessionInfo {
                 id: t.core.id.clone(),
                 kind: "terminal".into(),
@@ -3372,6 +3588,7 @@ fn session_info(entry: &SessionEntry) -> SessionInfo {
                 active_port: t.core.active_port as u32,
                 cwd: t.core.terminal.screen.cwd.clone(),
                 title: t.core.terminal.screen.title.clone(),
+                key_install_command,
             }
         }
         SessionEntry::Files(f) => SessionInfo {
@@ -3392,6 +3609,7 @@ fn session_info(entry: &SessionEntry) -> SessionInfo {
                 .map(|r| r.cwd.clone())
                 .or_else(|| f.left_local.as_ref().map(|p| p.cwd.display().to_string())),
             title: f.title.clone(),
+            key_install_command: None,
         },
     }
 }
@@ -3431,50 +3649,75 @@ fn local_connect_params(config: &SavedConnection) -> LocalConnectParams {
     }
 }
 
+struct OpenedTerminal {
+    handle: ConnectionHandle,
+    metrics: SessionMetrics,
+    sftp: Option<std::sync::Arc<SftpClient>>,
+    ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
+    install_key_public_key: Option<String>,
+}
+
 fn open_terminal(
     config: &SavedConnection,
     profile: &TerminalProfile,
     user: Option<&AuthUser>,
-) -> Result<
-    (
-        ConnectionHandle,
-        SessionMetrics,
-        Option<std::sync::Arc<SftpClient>>,
-    ),
-    String,
-> {
+    ssh_key: Option<&SshKey>,
+) -> Result<OpenedTerminal, String> {
     let _ = profile;
     let rows = 24u16;
     let cols = 80u16;
     match config.conn_type {
         ConnectionType::Local => {
             let handle = local::connect_local(&local_connect_params(config), rows, cols)?;
-            Ok((handle, SessionMetrics::new(), None))
+            Ok(OpenedTerminal {
+                handle,
+                metrics: SessionMetrics::new(),
+                sftp: None,
+                ssh_auth: None,
+                install_key_public_key: None,
+            })
         }
         ConnectionType::Ssh => {
             let params = connect_params::ssh_params(config)?;
-            let auth = connect_params::ssh_auth(config, user);
+            let install_key_public_key = ssh_key.map(|key| key.public_key.clone());
+            let auth = connect_params::ssh_auth(config, user, ssh_key);
             let outcome = ssh::connect_ssh_session(&params, auth, rows, cols)?;
             let sftp = std::sync::Arc::new(SftpClient::from_endpoint(outcome.sftp_endpoint));
-            Ok((outcome.handle, outcome.metrics, Some(sftp)))
+            Ok(OpenedTerminal {
+                handle: outcome.handle,
+                metrics: outcome.metrics,
+                sftp: Some(sftp),
+                ssh_auth: Some(outcome.auth_state),
+                install_key_public_key,
+            })
         }
         ConnectionType::Serial => {
             let handle = serial::connect_serial(&connect_params::serial_params(config)?)?;
-            Ok((handle, SessionMetrics::new(), None))
+            Ok(OpenedTerminal {
+                handle,
+                metrics: SessionMetrics::new(),
+                sftp: None,
+                ssh_auth: None,
+                install_key_public_key: None,
+            })
         }
         ConnectionType::Ble => {
             let handle = ble::connect_ble(&connect_params::ble_params(config)?)?;
-            Ok((handle, SessionMetrics::new(), None))
+            Ok(OpenedTerminal {
+                handle,
+                metrics: SessionMetrics::new(),
+                sftp: None,
+                ssh_auth: None,
+                install_key_public_key: None,
+            })
         }
     }
 }
 
 fn build_active_session(
-    handle: ConnectionHandle,
+    opened: OpenedTerminal,
     config: &SavedConnection,
     profile: &TerminalProfile,
-    metrics: SessionMetrics,
-    sftp: Option<std::sync::Arc<SftpClient>>,
 ) -> ActiveSession {
     let rows = rsterm_terminal::DEFAULT_GRID_ROWS;
     let cols = rsterm_terminal::DEFAULT_GRID_COLS;
@@ -3497,15 +3740,17 @@ fn build_active_session(
             saved_conn_id: Some(config.id.clone()),
             name: config.name.clone(),
             user_at_host,
-            handle,
+            handle: opened.handle,
             terminal,
             active_port: 0,
             ports: Vec::new(),
             inactive_port_states: Default::default(),
             port_unread: Default::default(),
             scrollback_lines: profile.scrollback_lines,
-            metrics,
-            session_sftp: sftp,
+            metrics: opened.metrics,
+            ssh_auth: opened.ssh_auth,
+            install_key_public_key: opened.install_key_public_key,
+            session_sftp: opened.sftp,
             files: Default::default(),
             external_opens: Vec::new(),
             text_edits: Vec::new(),
@@ -3539,6 +3784,7 @@ fn reconnect_terminal(
     conn_id: &str,
     connections: &[SavedConnection],
     users: &[AuthUser],
+    ssh_keys: &[SshKey],
 ) -> bool {
     let Some(config) = connections.iter().find(|c| c.id == conn_id) else {
         return false;
@@ -3547,6 +3793,9 @@ fn reconnect_terminal(
         .auth_user_id
         .as_ref()
         .and_then(|uid| users.iter().find(|u| u.id == *uid));
+    let ssh_key = user
+        .and_then(|u| u.ssh_key_id.as_ref())
+        .and_then(|key_id| ssh_keys.iter().find(|key| key.id == *key_id));
     let profile = term.view.profile_id.clone();
     let _ = profile;
     let result = match config.conn_type {
@@ -3555,34 +3804,41 @@ fn reconnect_terminal(
                 Ok(p) => p,
                 Err(_) => return false,
             };
-            match ssh::connect_ssh_session(&params, connect_params::ssh_auth(config, user), 24, 80)
-            {
+            let install_key_public_key = ssh_key.map(|key| key.public_key.clone());
+            match ssh::connect_ssh_session(
+                &params,
+                connect_params::ssh_auth(config, user, ssh_key),
+                24,
+                80,
+            ) {
                 Ok(out) => Some((
                     out.handle,
                     Some(out.metrics),
                     Some(std::sync::Arc::new(SftpClient::from_endpoint(
                         out.sftp_endpoint,
                     ))),
+                    Some(out.auth_state),
+                    install_key_public_key,
                 )),
                 Err(_) => None,
             }
         }
         ConnectionType::Local => {
             match local::connect_local(&local_connect_params(config), 24, 80) {
-                Ok(handle) => Some((handle, None, None)),
+                Ok(handle) => Some((handle, None, None, None, None)),
                 Err(_) => None,
             }
         }
         ConnectionType::Serial => connect_params::serial_params(config)
             .and_then(|p| serial::connect_serial(&p))
             .ok()
-            .map(|h| (h, None, None)),
+            .map(|h| (h, None, None, None, None)),
         ConnectionType::Ble => connect_params::ble_params(config)
             .and_then(|p| ble::connect_ble(&p))
             .ok()
-            .map(|h| (h, None, None)),
+            .map(|h| (h, None, None, None, None)),
     };
-    if let Some((handle, metrics, sftp)) = result {
+    if let Some((handle, metrics, sftp, ssh_auth, install_key_public_key)) = result {
         term.core.handle = handle;
         if let Some(m) = metrics {
             term.core.metrics = m;
@@ -3591,6 +3847,8 @@ fn reconnect_terminal(
             term.core.session_sftp = sftp;
             term.core.files.invalidate_pending();
         }
+        term.core.ssh_auth = ssh_auth;
+        term.core.install_key_public_key = install_key_public_key;
         term.core.disconnect_message = None;
         term.view.want_terminal_focus = true;
         true
@@ -4919,43 +5177,82 @@ fn profile_from_data(d: &ProfileData) -> TerminalProfile {
     }
 }
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn ssh_key_to_data(key: &SshKey) -> SshKeyData {
+    SshKeyData {
+        id: key.id.clone(),
+        name: key.name.clone(),
+        algorithm: key.algorithm.clone(),
+        fingerprint: key.fingerprint.clone(),
+        public_key: key.public_key.clone(),
+        has_passphrase: key
+            .passphrase
+            .as_deref()
+            .is_some_and(|passphrase| !passphrase.is_empty()),
+    }
+}
+
+fn migrate_legacy_auth_users(persist: &Persist) {
+    for legacy in persist.list_legacy_auth_user_keys() {
+        let name = format!("{} key", legacy.user_name.trim());
+        let material = match ssh_keys::import_key_material(
+            &legacy.private_key,
+            None,
+            legacy.key_passphrase.as_deref(),
+            &name,
+        ) {
+            Ok(material) => material,
+            Err(e) => {
+                log::warn!(
+                    "legacy SSH key migration failed for user {}: {e}",
+                    legacy.user_name
+                );
+                continue;
+            }
+        };
+        let key = SshKey::new(
+            &name,
+            &material.algorithm,
+            &material.public_key,
+            &material.private_key,
+            material.passphrase.as_deref(),
+            &material.fingerprint,
+        );
+        if let Err(e) = persist.link_legacy_auth_user_key(&legacy.user_id, &key) {
+            log::warn!(
+                "legacy SSH key migration persist failed for user {}: {e}",
+                legacy.user_name
+            );
+        }
+    }
+}
+
 fn user_to_data(u: &AuthUser) -> UserData {
     UserData {
         id: u.id.clone(),
         name: u.name.clone(),
         username: u.username.clone(),
-        auth_method: u.auth_method.as_str().to_string(),
         password: u.password.clone(),
-        private_key: u.private_key.clone(),
-        key_passphrase: u.key_passphrase.clone(),
+        ssh_key_id: u.ssh_key_id.clone(),
     }
 }
 
 fn user_from_data(d: &UserData) -> AuthUser {
-    let method = match d.auth_method.as_str() {
-        "private_key" => AuthMethod::PrivateKey,
-        _ => AuthMethod::Password,
-    };
     AuthUser {
         id: d.id.clone(),
-        name: d.name.clone(),
-        username: d.username.clone(),
-        auth_method: method,
-        password: if method == AuthMethod::Password {
-            d.password.clone()
-        } else {
-            None
-        },
-        private_key: if method == AuthMethod::PrivateKey {
-            d.private_key.clone()
-        } else {
-            None
-        },
-        key_passphrase: if method == AuthMethod::PrivateKey {
-            d.key_passphrase.clone()
-        } else {
-            None
-        },
+        name: d.name.trim().to_string(),
+        username: d.username.trim().to_string(),
+        password: d.password.clone().filter(|password| !password.is_empty()),
+        ssh_key_id: d
+            .ssh_key_id
+            .clone()
+            .filter(|key_id| !key_id.trim().is_empty()),
     }
 }
 

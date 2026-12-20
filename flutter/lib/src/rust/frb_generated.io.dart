@@ -212,6 +212,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ShortcutData> dco_decode_list_shortcut_data(dynamic raw);
 
   @protected
+  List<SshKeyData> dco_decode_list_ssh_key_data(dynamic raw);
+
+  @protected
+  List<SystemSshKeyData> dco_decode_list_system_ssh_key_data(dynamic raw);
+
+  @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
@@ -294,6 +300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShortcutData dco_decode_shortcut_data(dynamic raw);
+
+  @protected
+  SshKeyData dco_decode_ssh_key_data(dynamic raw);
+
+  @protected
+  SystemSshKeyData dco_decode_system_ssh_key_data(dynamic raw);
 
   @protected
   TerminalCellData dco_decode_terminal_cell_data(dynamic raw);
@@ -557,6 +569,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SshKeyData> sse_decode_list_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  List<SystemSshKeyData> sse_decode_list_system_ssh_key_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
     SseDeserializer deserializer,
   );
@@ -655,6 +675,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShortcutData sse_decode_shortcut_data(SseDeserializer deserializer);
+
+  @protected
+  SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SystemSshKeyData sse_decode_system_ssh_key_data(SseDeserializer deserializer);
 
   @protected
   TerminalCellData sse_decode_terminal_cell_data(SseDeserializer deserializer);
@@ -994,6 +1020,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ssh_key_data(
+    List<SshKeyData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_system_ssh_key_data(
+    List<SystemSshKeyData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
     SseSerializer serializer,
@@ -1112,6 +1150,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_shortcut_data(ShortcutData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_system_ssh_key_data(
+    SystemSshKeyData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_terminal_cell_data(

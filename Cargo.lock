@@ -2082,6 +2082,7 @@ dependencies = [
  "libc",
  "log",
  "portable-pty",
+ "rand",
  "rsterm-platform",
  "rsterm-remote",
  "russh",

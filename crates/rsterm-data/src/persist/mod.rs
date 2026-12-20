@@ -18,8 +18,8 @@ use rusqlite::Connection;
 use crate::paths::config_dir;
 use crate::persist::db::schema;
 use crate::persist::types::{
-    AuthUser, FavoriteCommand, SavedConnection, SecretRecord, TerminalProfile,
-    default_local_env_vars, default_ssh_env_vars,
+    AuthUser, FavoriteCommand, LegacyAuthUserKey, SavedConnection, SecretRecord, SshKey,
+    TerminalProfile, default_local_env_vars, default_ssh_env_vars,
 };
 use crate::prefs::io;
 
@@ -270,6 +270,50 @@ impl Persist {
         db::auth_users::upsert(&db, user).map_err(|e| e.to_string())
     }
 
+    pub fn list_legacy_auth_user_keys(&self) -> Vec<LegacyAuthUserKey> {
+        let db = self.db.lock().unwrap();
+        db::auth_users::list_legacy_keys(&db).unwrap_or_default()
+    }
+
+    pub fn link_legacy_auth_user_key(&self, user_id: &str, key: &SshKey) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db::ssh_keys::upsert(&db, key).map_err(|e| e.to_string())?;
+        db::auth_users::link_legacy_key(&db, user_id, &key.id).map_err(|e| e.to_string())
+    }
+
+    pub fn list_ssh_keys(&self) -> Vec<SshKey> {
+        let db = self.db.lock().unwrap();
+        db::ssh_keys::list_all(&db).unwrap_or_default()
+    }
+
+    pub fn get_ssh_key(&self, id: &str) -> Option<SshKey> {
+        let db = self.db.lock().unwrap();
+        db::ssh_keys::get(&db, id).ok().flatten()
+    }
+
+    pub fn upsert_ssh_key(&self, key: &SshKey) -> Result<(), String> {
+        let db = self.db.lock().unwrap();
+        db::ssh_keys::upsert(&db, key).map_err(|e| e.to_string())
+    }
+
+    pub fn delete_ssh_key(&self, id: &str) -> Result<(), PersistError> {
+        let db = self.db.lock().unwrap();
+        let count = db::ssh_keys::count_using(&db, id).unwrap_or(0);
+        if count > 0 {
+            return Err(PersistError::SshKeyInUse { count });
+        }
+        db::ssh_keys::delete(&db, id).map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("FOREIGN KEY") || msg.contains("constraint") {
+                PersistError::SshKeyInUse {
+                    count: count.max(1),
+                }
+            } else {
+                PersistError::other(msg)
+            }
+        })
+    }
+
     pub fn delete_auth_user(&self, id: &str) -> Result<(), PersistError> {
         let db = self.db.lock().unwrap();
         let n = db::connections::count_using_auth_user(&db, id).unwrap_or(0);
@@ -306,6 +350,48 @@ mod tests {
         Persist {
             db: Mutex::new(conn),
         }
+    }
+
+    #[test]
+    fn ssh_key_crud_blocks_delete_when_user_references_it() {
+        let persist = in_memory_persist();
+        let key = SshKey::new(
+            "work",
+            "ed25519",
+            "ssh-ed25519 AAAA test",
+            "PRIVATE",
+            Some("pass"),
+            "SHA256:test",
+        );
+        let key_id = key.id.clone();
+        persist.upsert_ssh_key(&key).expect("create key");
+        let loaded = persist.get_ssh_key(&key_id).expect("key exists");
+        assert_eq!(loaded.name, "work");
+        assert_eq!(loaded.passphrase.as_deref(), Some("pass"));
+        assert_eq!(persist.list_ssh_keys().len(), 1);
+
+        let user = AuthUser::new("alice", "alice", Some("pw"), Some(&key_id));
+        persist.upsert_auth_user(&user).expect("create user");
+        let users = persist.list_auth_users();
+        assert_eq!(users[0].ssh_key_id.as_deref(), Some(key_id.as_str()));
+        assert_eq!(users[0].password.as_deref(), Some("pw"));
+        let err = persist.delete_ssh_key(&key_id).unwrap_err();
+        assert!(matches!(err, PersistError::SshKeyInUse { count: 1 }));
+
+        persist.delete_auth_user(&user.id).expect("delete user");
+        persist.delete_ssh_key(&key_id).expect("delete key");
+        assert!(persist.get_ssh_key(&key_id).is_none());
+    }
+
+    #[test]
+    fn auth_user_upsert_clears_legacy_inline_key_columns() {
+        let persist = in_memory_persist();
+        let user = AuthUser::new("bob", "bob", None, None);
+        persist.upsert_auth_user(&user).expect("create user");
+        let user = AuthUser::new("bob", "bob", Some("pw"), None);
+        persist.upsert_auth_user(&user).expect("update user");
+        let legacy = persist.list_legacy_auth_user_keys();
+        assert!(legacy.is_empty());
     }
 
     #[test]

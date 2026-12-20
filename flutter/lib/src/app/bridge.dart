@@ -35,6 +35,43 @@ class Bridge {
       engine.setDefaultProfile(id: id);
   Future<OpResult> saveUser(UserData data) async => engine.saveUser(data: data);
   Future<OpResult> deleteUser(String id) async => engine.deleteUser(id: id);
+
+  // ── SSH keys ──
+  Future<OpResult> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+  }) async => engine.generateSshKey(
+    name: name,
+    algorithm: algorithm,
+    passphrase: passphrase,
+  );
+  Future<OpResult> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+  }) async =>
+      engine.importSshKey(name: name, path: path, passphrase: passphrase);
+  Future<List<SystemSshKeyData>> listSystemSshKeys() async =>
+      engine.listSystemSshKeys();
+  Future<OpResult> renameSshKey(String id, String name) async =>
+      engine.renameSshKey(id: id, name: name);
+  Future<OpResult> deleteSshKey(String id) async => engine.deleteSshKey(id: id);
+  Future<OpResult> exportSshKey({
+    required String id,
+    required String path,
+    bool overwrite = false,
+  }) async => engine.exportSshKey(id: id, path: path, overwrite: overwrite);
+  Future<OpResult> exportSshKeyToSystem({
+    required String id,
+    required String filename,
+    bool overwrite = false,
+  }) async => engine.exportSshKeyToSystem(
+    id: id,
+    filename: filename,
+    overwrite: overwrite,
+  );
+
   Future<OpResult> saveCommand(CommandData data) async =>
       engine.saveCommand(data: data);
   Future<OpResult> deleteCommand(String id) async =>

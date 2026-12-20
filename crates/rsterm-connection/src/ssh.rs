@@ -4,8 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key, load_secret_key};
+use russh::client::{self, Handle};
 use russh::{Channel, ChannelMsg, Disconnect};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::timeout;
@@ -16,7 +15,8 @@ use crate::sftp_endpoint::{
 use crate::sftp_mux;
 use crate::{
     ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, SshConnectParams,
-    emit_conn_data, ssh_auth::ResolvedSshAuth, ssh_keys,
+    emit_conn_data,
+    ssh_auth::{ResolvedSshAuth, SshAuthState, authenticate_handle},
 };
 use rsterm_remote::AGENT_SCRIPT;
 use rsterm_remote::protocol::{AgentToClient, push_bytes};
@@ -34,6 +34,8 @@ pub struct SshConnectOutcome {
     pub metrics: SessionMetrics,
     /// Shared-session SFTP endpoint; wrap with `fs::SftpClient::from_endpoint` at app boundary.
     pub sftp_endpoint: SftpEndpoint,
+    /// Filled in by the SSH worker once authentication completes.
+    pub auth_state: SshAuthState,
 }
 
 struct SshClient;
@@ -85,6 +87,8 @@ pub fn connect_ssh_session(
     let repaint = RepaintNotifier::default();
     let (sftp_endpoint, sftp_rx) = SftpEndpoint::new(repaint.clone());
     let sftp_status_thread = sftp_endpoint.status.clone();
+    let auth_state = SshAuthState::new(auth.has_private_key());
+    let auth_state_thread = auth_state.clone();
 
     let host_clone = host.clone();
     let from_tx = from_conn_tx.clone();
@@ -110,6 +114,7 @@ pub fn connect_ssh_session(
             metrics_thread,
             sftp_rx,
             sftp_status_thread,
+            auth_state_thread,
         )) {
             let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
         }
@@ -125,6 +130,7 @@ pub fn connect_ssh_session(
         ),
         metrics,
         sftp_endpoint,
+        auth_state,
     })
 }
 
@@ -142,6 +148,7 @@ async fn run_ssh_session(
     metrics: SessionMetrics,
     sftp_rx: mpsc::Receiver<SftpRequest>,
     sftp_status: Arc<Mutex<SftpStatus>>,
+    auth_state: SshAuthState,
 ) -> Result<(), String> {
     // Bridge sync SFTP requests into the async runtime.
     let (sftp_async_tx, mut sftp_async_rx) = unbounded_channel::<SftpRequest>();
@@ -178,20 +185,27 @@ async fn run_ssh_session(
     .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"))?
     .map_err(|e| e.to_string())?;
 
-    let mut password = auth.password.clone();
-    if auth.allow_default_keys {
-        password = password
-            .or_else(|| std::env::var("SSH_PASSWORD").ok())
-            .or_else(|| std::env::var("RSTERMINAL_SSH_PASSWORD").ok());
-    }
-
-    timeout(
+    let auth_result = match timeout(
         Duration::from_secs(30),
-        authenticate(&mut handle, &auth.username, &auth, password.as_deref()),
+        authenticate_handle(&mut handle, &auth),
     )
     .await
-    .map_err(|_| "SSH authentication timed out (30s)".to_string())?
-    .map_err(|e| e.to_string())?;
+    {
+        Ok(Ok(outcome)) => {
+            auth_state.complete_ok(outcome);
+            Ok(())
+        }
+        Ok(Err(e)) => {
+            auth_state.fail(e.clone());
+            Err(e)
+        }
+        Err(_) => {
+            let message = "SSH authentication timed out (30s)".to_string();
+            auth_state.fail(message.clone());
+            Err(message)
+        }
+    };
+    auth_result?;
 
     // Shared SFTP subsystem (sidebar listing + agent script upload).
     let sftp_session = match sftp_mux::open_sftp_on_handle(&handle).await {
@@ -648,124 +662,6 @@ async fn wait_channel_success(ch: &mut Channel<client::Msg>, what: &str) -> Resu
             }
             Ok(Some(other)) => {
                 log::debug!("{what}: ignoring {other:?} while waiting for SUCCESS");
-            }
-        }
-    }
-}
-
-async fn authenticate(
-    handle: &mut Handle<SshClient>,
-    user: &str,
-    auth: &ResolvedSshAuth,
-    password: Option<&str>,
-) -> Result<(), String> {
-    // Prefer in-memory private key from ResolvedSshAuth when present.
-    if let Some(pem) = auth
-        .private_key_pem
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-    {
-        let passphrase = auth.key_passphrase.as_deref().filter(|p| !p.is_empty());
-        match decode_secret_key(pem, passphrase) {
-            Ok(key) => {
-                let hash = handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .flatten();
-                let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-                if handle
-                    .authenticate_publickey(user, key)
-                    .await
-                    .map(|r| r.success())
-                    .unwrap_or(false)
-                {
-                    return Ok(());
-                }
-            }
-            Err(e) => {
-                return Err(format!("Failed to parse private key: {e}"));
-            }
-        }
-    }
-
-    if auth.allow_default_keys {
-        for path in ssh_keys::default_key_paths() {
-            if !path.is_file() {
-                continue;
-            }
-            let Ok(key) = load_secret_key(&path, None) else {
-                continue;
-            };
-            let hash = handle
-                .best_supported_rsa_hash()
-                .await
-                .map_err(|e| e.to_string())?
-                .flatten();
-            let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-            if handle
-                .authenticate_publickey(user, key)
-                .await
-                .map(|r| r.success())
-                .unwrap_or(false)
-            {
-                return Ok(());
-            }
-        }
-    }
-
-    if let Some(pw) = password.filter(|p| !p.is_empty()) {
-        if handle
-            .authenticate_password(user, pw)
-            .await
-            .map(|r| r.success())
-            .unwrap_or(false)
-        {
-            return Ok(());
-        }
-        if try_keyboard_interactive(handle, user, pw).await {
-            return Ok(());
-        }
-    }
-
-    if handle
-        .authenticate_none(user)
-        .await
-        .map(|r| r.success())
-        .unwrap_or(false)
-    {
-        return Ok(());
-    }
-
-    Err("SSH authentication failed (tried public keys, password, and keyboard-interactive)".into())
-}
-
-async fn try_keyboard_interactive(
-    handle: &mut Handle<SshClient>,
-    user: &str,
-    password: &str,
-) -> bool {
-    let mut resp = match handle
-        .authenticate_keyboard_interactive_start(user, None::<String>)
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return false,
-    };
-
-    loop {
-        match resp {
-            KeyboardInteractiveAuthResponse::Success => return true,
-            KeyboardInteractiveAuthResponse::Failure { .. } => return false,
-            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let answers: Vec<String> = prompts.iter().map(|_| password.to_string()).collect();
-                resp = match handle
-                    .authenticate_keyboard_interactive_respond(answers)
-                    .await
-                {
-                    Ok(r) => r,
-                    Err(_) => return false,
-                };
             }
         }
     }

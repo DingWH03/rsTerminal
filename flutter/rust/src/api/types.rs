@@ -26,6 +26,7 @@ pub struct BootstrapData {
     pub connections: Vec<ConnectionData>,
     pub commands: Vec<CommandData>,
     pub users: Vec<UserData>,
+    pub ssh_keys: Vec<SshKeyData>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,11 +145,33 @@ pub struct UserData {
     pub id: String,
     pub name: String,
     pub username: String,
-    /// `password` | `private_key`
-    pub auth_method: String,
+    /// Empty / `None` means password auth is not used.
     pub password: Option<String>,
-    pub private_key: Option<String>,
-    pub key_passphrase: Option<String>,
+    /// Optional reference to an [`SshKeyData`] entry; tried before the password.
+    pub ssh_key_id: Option<String>,
+}
+
+/// UI-facing SSH key metadata. Private key material and passphrases stay in Rust.
+#[derive(Clone, Debug, Default)]
+pub struct SshKeyData {
+    pub id: String,
+    pub name: String,
+    /// `ed25519` | `rsa` | `ecdsa`
+    pub algorithm: String,
+    pub fingerprint: String,
+    /// OpenSSH authorized_keys line.
+    pub public_key: String,
+    pub has_passphrase: bool,
+}
+
+/// Candidate key pair discovered under the local `~/.ssh` directory.
+#[derive(Clone, Debug, Default)]
+pub struct SystemSshKeyData {
+    pub path: String,
+    pub name: String,
+    pub public_key: Option<String>,
+    pub fingerprint: Option<String>,
+    pub has_public_key: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -190,6 +213,9 @@ pub struct SessionInfo {
     pub active_port: u32,
     pub cwd: Option<String>,
     pub title: String,
+    /// Present when the session logged in with the password fallback while a
+    /// key was configured: idempotent shell command that installs the key.
+    pub key_install_command: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

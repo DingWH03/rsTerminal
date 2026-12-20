@@ -27,6 +27,8 @@ class CommandsView extends StatelessWidget {
     final l10n = controller.l10n;
     final commands = [...controller.commands]
       ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final installCommand = controller.activeKeyInstallCommand;
+    final itemCount = commands.length + (installCommand == null ? 0 : 1);
     final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
@@ -70,7 +72,7 @@ class CommandsView extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: commands.isEmpty
+          child: itemCount == 0
               ? EmptyState(
                   dense: true,
                   icon: Icons.bolt_outlined,
@@ -94,8 +96,19 @@ class CommandsView extends StatelessWidget {
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
-                  itemCount: commands.length,
+                  itemCount: itemCount,
                   itemBuilder: (context, index) {
+                    if (index >= commands.length) {
+                      return _InstallKeyCommandTile(
+                        command: installCommand!,
+                        onTap: () async {
+                          await controller.runActiveKeyInstallCommand();
+                          if (context.mounted) {
+                            Scaffold.maybeOf(context)?.closeDrawer();
+                          }
+                        },
+                      );
+                    }
                     final cmd = commands[index];
                     List<AnchoredMenuEntry> buildEntries() => [
                       AnchoredMenuItem(
@@ -205,6 +218,68 @@ class CommandsView extends StatelessWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _InstallKeyCommandTile extends StatelessWidget {
+  const _InstallKeyCommandTile({required this.command, required this.onTap});
+
+  final String command;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppScope.l10n(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Tooltip(
+        message: command,
+        child: Material(
+          color: scheme.primaryContainer.withValues(alpha: .55),
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              child: Row(
+                children: [
+                  Icon(Icons.key_outlined, color: scheme.primary, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          l10n.t('cmd_install_key'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        Text(
+                          l10n.t('cmd_install_key_hint'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -20,6 +20,7 @@ class AppController extends ChangeNotifier {
     connections = List.of(bootstrap.connections);
     commands = List.of(bootstrap.commands);
     users = List.of(bootstrap.users);
+    sshKeys = List.of(bootstrap.sshKeys);
     capabilities = bootstrap.capabilities;
     homeDir = bootstrap.homeDir;
     configDir = bootstrap.configDir;
@@ -39,6 +40,7 @@ class AppController extends ChangeNotifier {
   late List<ConnectionData> connections;
   late List<CommandData> commands;
   late List<UserData> users;
+  late List<SshKeyData> sshKeys;
   late AppCapabilities capabilities;
   late String homeDir;
   late String configDir;
@@ -138,6 +140,25 @@ class AppController extends ChangeNotifier {
     }
     return null;
   }
+
+  SshKeyData? sshKeyById(String? id) {
+    if (id == null) return null;
+    for (final k in sshKeys) {
+      if (k.id == id) return k;
+    }
+    return null;
+  }
+
+  /// Install-key command for the focused terminal session when it logged in
+  /// via password fallback while a key was configured.
+  String? get activeKeyInstallCommand {
+    final session = focusedSession;
+    if (session == null || session.kind != 'terminal') return null;
+    return session.keyInstallCommand;
+  }
+
+  bool isSshKeyInUse(String keyId) =>
+      users.any((user) => user.sshKeyId == keyId);
 
   void setAppBackground(bool value) {
     if (_appBackground == value) return;
@@ -303,6 +324,7 @@ class AppController extends ChangeNotifier {
       connections = List.of(data.connections);
       commands = List.of(data.commands);
       users = List.of(data.users);
+      sshKeys = List.of(data.sshKeys);
       capabilities = data.capabilities;
       _syncShortcuts();
       notifyListeners();
@@ -526,6 +548,46 @@ class AppController extends ChangeNotifier {
       _op(bridge.saveUser(data), refreshCatalog);
   Future<bool> deleteUser(String id) =>
       _op(bridge.deleteUser(id), refreshCatalog);
+  Future<bool> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+  }) => _op(
+    bridge.generateSshKey(
+      name: name,
+      algorithm: algorithm,
+      passphrase: passphrase,
+    ),
+    refreshCatalog,
+  );
+  Future<bool> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+  }) => _op(
+    bridge.importSshKey(name: name, path: path, passphrase: passphrase),
+    refreshCatalog,
+  );
+  Future<List<SystemSshKeyData>> listSystemSshKeys() =>
+      bridge.listSystemSshKeys();
+  Future<bool> renameSshKey(String id, String name) =>
+      _op(bridge.renameSshKey(id, name), refreshCatalog);
+  Future<bool> deleteSshKey(String id) =>
+      _op(bridge.deleteSshKey(id), refreshCatalog);
+  Future<OpResult> exportSshKey(
+    String id,
+    String path, {
+    bool overwrite = false,
+  }) => bridge.exportSshKey(id: id, path: path, overwrite: overwrite);
+  Future<OpResult> exportSshKeyToSystem(
+    String id,
+    String filename, {
+    bool overwrite = false,
+  }) => bridge.exportSshKeyToSystem(
+    id: id,
+    filename: filename,
+    overwrite: overwrite,
+  );
   Future<bool> saveCommand(CommandData data) =>
       _op(bridge.saveCommand(data), refreshCatalog);
   Future<bool> deleteCommand(String id) =>
@@ -564,6 +626,15 @@ class AppController extends ChangeNotifier {
     if (cmd.autoExecute) {
       bridge.sendBytes(id, Uint8List.fromList(const [13]));
     }
+  }
+
+  /// Run the built-in install-key command in the focused terminal.
+  Future<void> runActiveKeyInstallCommand() async {
+    final command = activeKeyInstallCommand;
+    final id = activeSessionId;
+    if (command == null || id == null) return;
+    bridge.sendText(id, command);
+    bridge.sendBytes(id, Uint8List.fromList(const [13]));
   }
 
   Future<void> shutdown() async {
