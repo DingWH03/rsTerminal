@@ -14,6 +14,7 @@ import '../features/monitor/monitor_view.dart';
 import '../features/settings/settings_page.dart';
 import '../features/terminal/terminal_page.dart';
 import '../shared/anchored_menu.dart';
+import '../shared/disconnected_overlay.dart';
 import '../shared/scroll_behavior.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
@@ -328,7 +329,29 @@ class _RootShellState extends State<RootShell> {
           ShortcutScope.global,
           (_) => false,
         );
-        return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+        if (handled) return KeyEventResult.handled;
+        final controller = _controller;
+        final session = controller?.focusedSession;
+        if (controller != null &&
+            session != null &&
+            isSessionDisconnected(session)) {
+          final keyboard = HardwareKeyboard.instance;
+          final plain =
+              !keyboard.isControlPressed &&
+              !keyboard.isAltPressed &&
+              !keyboard.isMetaPressed;
+          if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
+            unawaited(controller.reconnect(session.id));
+            return KeyEventResult.handled;
+          }
+          if (plain &&
+              (event.logicalKey == LogicalKeyboardKey.enter ||
+                  event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+            unawaited(controller.closeSession(session.id));
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
       },
       child: PopScope(
         canPop: controller.sessions.isEmpty,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
@@ -95,6 +97,29 @@ class CommandsView extends StatelessWidget {
                   itemCount: commands.length,
                   itemBuilder: (context, index) {
                     final cmd = commands[index];
+                    List<AnchoredMenuEntry> buildEntries() => [
+                      AnchoredMenuItem(
+                        label: l10n.t('edit'),
+                        icon: Icons.edit_outlined,
+                        onSelected: () async => editCommand(context, cmd),
+                      ),
+                      AnchoredMenuItem(
+                        label: l10n.t('delete'),
+                        icon: Icons.delete_outline,
+                        onSelected: () async {
+                          final ok = await confirm(
+                            context,
+                            title: l10n.t('delete'),
+                            message: cmd.name,
+                            danger: true,
+                            confirmLabel: l10n.t('delete'),
+                          );
+                          if (ok) {
+                            await controller.deleteCommand(cmd.id);
+                          }
+                        },
+                      ),
+                    ];
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: Material(
@@ -108,6 +133,14 @@ class CommandsView extends StatelessWidget {
                               Scaffold.maybeOf(context)?.closeDrawer();
                             }
                           },
+                          onSecondaryTapDown: (details) => unawaited(
+                            showAnchoredMenuActionsAt(
+                              context,
+                              globalPosition: details.globalPosition,
+                              menuWidth: 170,
+                              entries: buildEntries(),
+                            ),
+                          ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
@@ -156,32 +189,7 @@ class CommandsView extends StatelessWidget {
                                   child: AnchoredMenuButton(
                                     tooltip: l10n.t('edit'),
                                     menuWidth: 170,
-                                    entries: [
-                                      AnchoredMenuItem(
-                                        label: l10n.t('edit'),
-                                        icon: Icons.edit_outlined,
-                                        onSelected: () async =>
-                                            editCommand(context, cmd),
-                                      ),
-                                      AnchoredMenuItem(
-                                        label: l10n.t('delete'),
-                                        icon: Icons.delete_outline,
-                                        onSelected: () async {
-                                          final ok = await confirm(
-                                            context,
-                                            title: l10n.t('delete'),
-                                            message: cmd.name,
-                                            danger: true,
-                                            confirmLabel: l10n.t('delete'),
-                                          );
-                                          if (ok) {
-                                            await controller.deleteCommand(
-                                              cmd.id,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                    ],
+                                    entries: buildEntries(),
                                     child: const Center(
                                       child: Icon(Icons.more_vert, size: 16),
                                     ),

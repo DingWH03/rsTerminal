@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
@@ -286,6 +288,45 @@ class _ConnectionCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = connectionColor(context, connection.connType);
     final radius = BorderRadius.circular(compact ? 8 : 12);
+    List<AnchoredMenuEntry> buildEntries() => [
+      AnchoredMenuItem(
+        label: l10n.t('connect'),
+        icon: Icons.play_arrow_rounded,
+        onSelected: () async => _connectAndClose(context),
+      ),
+      if (connection.connType == 'local' || connection.connType == 'ssh')
+        AnchoredMenuItem(
+          label: l10n.t('home_file_manager'),
+          icon: Icons.folder_open_outlined,
+          onSelected: () async => _openFilesAndClose(context),
+        ),
+      AnchoredMenuItem(
+        label: l10n.t('edit'),
+        icon: Icons.edit_outlined,
+        onSelected: () async => editConnection(context, connection),
+      ),
+      AnchoredMenuItem(
+        label: l10n.t('favorite'),
+        icon: Icons.star_outline,
+        onSelected: () async => controller.toggleFavorite(connection.id),
+      ),
+      AnchoredMenuItem(
+        label: l10n.t('delete'),
+        icon: Icons.delete_outline,
+        onSelected: () async {
+          final ok = await confirm(
+            context,
+            title: l10n.t('delete'),
+            message: connection.name,
+            danger: true,
+            confirmLabel: l10n.t('delete'),
+          );
+          if (ok) {
+            await controller.deleteConnection(connection.id);
+          }
+        },
+      ),
+    ];
     return Padding(
       padding: EdgeInsets.only(bottom: compact ? 2 : 5),
       child: Material(
@@ -294,6 +335,14 @@ class _ConnectionCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _connectAndClose(context),
+          onSecondaryTapDown: (details) => unawaited(
+            showAnchoredMenuActionsAt(
+              context,
+              globalPosition: details.globalPosition,
+              menuWidth: 180,
+              entries: buildEntries(),
+            ),
+          ),
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: compact ? 6 : 9,
@@ -368,48 +417,7 @@ class _ConnectionCard extends StatelessWidget {
                   child: AnchoredMenuButton(
                     tooltip: l10n.t('edit'),
                     menuWidth: 180,
-                    entries: [
-                      AnchoredMenuItem(
-                        label: l10n.t('connect'),
-                        icon: Icons.play_arrow_rounded,
-                        onSelected: () async => _connectAndClose(context),
-                      ),
-                      if (connection.connType == 'local' ||
-                          connection.connType == 'ssh')
-                        AnchoredMenuItem(
-                          label: l10n.t('home_file_manager'),
-                          icon: Icons.folder_open_outlined,
-                          onSelected: () async => _openFilesAndClose(context),
-                        ),
-                      AnchoredMenuItem(
-                        label: l10n.t('edit'),
-                        icon: Icons.edit_outlined,
-                        onSelected: () async =>
-                            editConnection(context, connection),
-                      ),
-                      AnchoredMenuItem(
-                        label: l10n.t('favorite'),
-                        icon: Icons.star_outline,
-                        onSelected: () async =>
-                            controller.toggleFavorite(connection.id),
-                      ),
-                      AnchoredMenuItem(
-                        label: l10n.t('delete'),
-                        icon: Icons.delete_outline,
-                        onSelected: () async {
-                          final ok = await confirm(
-                            context,
-                            title: l10n.t('delete'),
-                            message: connection.name,
-                            danger: true,
-                            confirmLabel: l10n.t('delete'),
-                          );
-                          if (ok) {
-                            await controller.deleteConnection(connection.id);
-                          }
-                        },
-                      ),
-                    ],
+                    entries: buildEntries(),
                     child: Center(
                       child: Icon(Icons.more_vert, size: compact ? 16 : 18),
                     ),

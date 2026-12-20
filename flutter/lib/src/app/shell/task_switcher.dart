@@ -124,6 +124,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   final Map<String, FileManagerFrame> _fileFrames = {};
   Timer? _refreshTimer;
   bool _active = false;
+  String? _hoveredSessionId;
   _SwitcherPhase _phase = _SwitcherPhase.idle;
   Rect? _animCardRect;
 
@@ -238,12 +239,39 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     setState(() {});
   }
 
+  SessionInfo? _disconnectedTarget() {
+    final controller = widget.controller;
+    final hovered = _hoveredSessionId == null
+        ? null
+        : controller.sessionById(_hoveredSessionId);
+    if (hovered != null && isSessionDisconnected(hovered)) return hovered;
+    final active = controller.focusedSession;
+    if (active != null && isSessionDisconnected(active)) return active;
+    return null;
+  }
+
   bool _handleKey(KeyEvent event) {
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape &&
-        _active &&
-        _phase == _SwitcherPhase.open) {
+    if (!_active || _phase != _SwitcherPhase.open) return false;
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
       dismiss();
+      return true;
+    }
+    final target = _disconnectedTarget();
+    if (target == null) return false;
+    final keyboard = HardwareKeyboard.instance;
+    final plain =
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed;
+    if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
+      unawaited(widget.controller.reconnect(target.id));
+      return true;
+    }
+    if (plain &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      unawaited(_closeSession(target.id));
       return true;
     }
     return false;
@@ -407,6 +435,26 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                       preview: _previewFor(session, controller),
                       onTap: () => _selectSession(session.id),
                       onClose: () => _requestClose(session.id),
+                      onReconnect: () =>
+                          unawaited(controller.reconnect(session.id)),
+                      onSecondaryTapDown: (details) => unawaited(
+                        showAnchoredMenuActionsAt(
+                          context,
+                          globalPosition: details.globalPosition,
+                          menuWidth: 170,
+                          entries: _activeSessionMenuEntries(
+                            controller,
+                            session,
+                          ),
+                        ),
+                      ),
+                      onHoverChanged: (hovered) {
+                        if (hovered) {
+                          _hoveredSessionId = session.id;
+                        } else if (_hoveredSessionId == session.id) {
+                          _hoveredSessionId = null;
+                        }
+                      },
                     ),
                   ),
               ],
@@ -565,6 +613,9 @@ class _TaskCard extends StatefulWidget {
     required this.showClose,
     this.onTap,
     this.onClose,
+    this.onReconnect,
+    this.onSecondaryTapDown,
+    this.onHoverChanged,
   });
 
   final AppController controller;
@@ -574,6 +625,9 @@ class _TaskCard extends StatefulWidget {
   final bool showClose;
   final VoidCallback? onTap;
   final VoidCallback? onClose;
+  final VoidCallback? onReconnect;
+  final GestureTapDownCallback? onSecondaryTapDown;
+  final ValueChanged<bool>? onHoverChanged;
 
   @override
   State<_TaskCard> createState() => _TaskCardState();
@@ -597,10 +651,17 @@ class _TaskCardState extends State<_TaskCard> {
     final kindColor = session.kind == 'files'
         ? scheme.primary
         : connectionColor(context, session.connType);
+    final disconnected = isSessionDisconnected(session);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+      onEnter: (_) {
+        setState(() => _hover = true);
+        widget.onHoverChanged?.call(true);
+      },
+      onExit: (_) {
+        setState(() => _hover = false);
+        widget.onHoverChanged?.call(false);
+      },
       child: Material(
         color: scheme.surfaceContainerHigh,
         surfaceTintColor: Colors.transparent,
@@ -624,10 +685,25 @@ class _TaskCardState extends State<_TaskCard> {
             Positioned.fill(
               child: InkWell(
                 onTap: widget.onTap,
+                onSecondaryTapDown: widget.onSecondaryTapDown,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: widget.preview),
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          widget.preview,
+                          if (disconnected)
+                            DisconnectedSessionOverlay(
+                              compact: true,
+                              onReconnect: widget.onReconnect ?? () {},
+                              onClose: widget.onClose ?? () {},
+                              onSecondaryTapDown: widget.onSecondaryTapDown,
+                            ),
+                        ],
+                      ),
+                    ),
                     Container(
                       padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
                       color: scheme.surfaceContainerHigh,
@@ -694,7 +770,9 @@ class _TaskCardState extends State<_TaskCard> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            session.cwd ?? session.connType,
+                            disconnected
+                                ? l10n.t('disconnected')
+                                : (session.cwd ?? session.connType),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

@@ -1,5 +1,18 @@
 part of '../shell.dart';
 
+List<AnchoredMenuEntry> _activeSessionMenuEntries(
+  AppController controller,
+  SessionInfo session,
+) {
+  return [
+    AnchoredMenuItem(
+      label: controller.l10n.t('duplicate'),
+      icon: Icons.copy_outlined,
+      onSelected: () => controller.duplicateSession(session.id),
+    ),
+  ];
+}
+
 class ActiveSessionsView extends StatelessWidget {
   const ActiveSessionsView({super.key, this.onSessionSelected});
 
@@ -39,6 +52,18 @@ class ActiveSessionsView extends StatelessWidget {
                     ? 'disconnected'
                     : 'disconnected',
               );
+        final disconnected = isSessionDisconnected(s);
+        void showRowMenu(Offset position) {
+          unawaited(
+            showAnchoredMenuActionsAt(
+              context,
+              globalPosition: position,
+              menuWidth: 170,
+              entries: _activeSessionMenuEntries(controller, s),
+            ),
+          );
+        }
+
         return Material(
           color: active
               ? scheme.secondaryContainer.withValues(alpha: .55)
@@ -51,138 +76,142 @@ class ActiveSessionsView extends StatelessWidget {
               controller.focusSession(s.id);
               Scaffold.maybeOf(context)?.closeDrawer();
             },
+            onSecondaryTapDown: (details) =>
+                showRowMenu(details.globalPosition),
             child: SizedBox(
               height: 38,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 1, right: 2),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 1, right: 2),
+                    child: Row(
+                      children: [
+                        SizedBox(
                           width: 24,
                           height: 24,
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 24,
+                              height: 24,
+                            ),
+                            tooltip: l10n.t('close'),
+                            onPressed: () =>
+                                unawaited(controller.closeSession(s.id)),
+                            icon: Icon(
+                              Icons.close,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                        tooltip: l10n.t('close'),
-                        onPressed: () =>
-                            unawaited(controller.closeSession(s.id)),
-                        icon: Icon(
-                          Icons.close,
-                          size: 14,
-                          color: scheme.onSurfaceVariant,
+                        const SizedBox(width: 2),
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              s.kind == 'files'
+                                  ? Icons.folder_outlined
+                                  : connectionIcon(s.connType),
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            Positioned(
+                              right: -1,
+                              bottom: -1,
+                              child: Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: active
+                                        ? scheme.secondaryContainer
+                                        : scheme.surface,
+                                    width: 1.3,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Icon(
-                          s.kind == 'files'
-                              ? Icons.folder_outlined
-                              : connectionIcon(s.connType),
-                          size: 18,
-                          color: scheme.onSurfaceVariant,
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.15,
+                                ),
+                              ),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: scheme.onSurfaceVariant,
+                                  height: 1.15,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        Positioned(
-                          right: -1,
-                          bottom: -1,
-                          child: Container(
-                            width: 7,
-                            height: 7,
+                        if (s.unread > 0)
+                          Container(
+                            margin: const EdgeInsets.only(left: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
                             decoration: BoxDecoration(
-                              color: color,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: active
-                                    ? scheme.secondaryContainer
-                                    : scheme.surface,
-                                width: 1.3,
+                              color: scheme.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${s.unread}',
+                              style: TextStyle(
+                                fontSize: 9,
+                                color: scheme.onPrimary,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              height: 1.15,
-                            ),
-                          ),
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10,
+                        AnchoredMenuButton(
+                          tooltip: l10n.t('menu_view'),
+                          menuWidth: 170,
+                          entries: _activeSessionMenuEntries(controller, s),
+                          child: SizedBox(
+                            width: 26,
+                            height: 26,
+                            child: Icon(
+                              Icons.more_horiz,
+                              size: 16,
                               color: scheme.onSurfaceVariant,
-                              height: 1.15,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    if (s.unread > 0)
-                      Container(
-                        margin: const EdgeInsets.only(left: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.primary,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${s.unread}',
-                          style: TextStyle(
-                            fontSize: 9,
-                            color: scheme.onPrimary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    AnchoredMenuButton(
-                      tooltip: l10n.t('menu_view'),
-                      menuWidth: 170,
-                      entries: [
-                        AnchoredMenuItem(
-                          label: l10n.t('duplicate'),
-                          icon: Icons.copy_outlined,
-                          onSelected: () => controller.duplicateSession(s.id),
-                        ),
-                        AnchoredMenuItem(
-                          label: l10n.t('reconnect'),
-                          icon: Icons.refresh,
-                          onSelected: () => controller.reconnect(s.id),
                         ),
                       ],
-                      child: SizedBox(
-                        width: 26,
-                        height: 26,
-                        child: Icon(
-                          Icons.more_horiz,
-                          size: 16,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
                     ),
-                  ],
-                ),
+                  ),
+                  if (disconnected)
+                    DisconnectedSessionOverlay(
+                      compact: true,
+                      onReconnect: () => unawaited(controller.reconnect(s.id)),
+                      onClose: () => unawaited(controller.closeSession(s.id)),
+                      onSecondaryTapDown: (details) =>
+                          showRowMenu(details.globalPosition),
+                    ),
+                ],
               ),
             ),
           ),
