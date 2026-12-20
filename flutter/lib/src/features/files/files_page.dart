@@ -1100,22 +1100,6 @@ class _FilesPageState extends State<FilesPage> {
             tooltip: l10n.t('delete'),
             onPressed: () => _delete(pane.pane, selected.toList()),
           ),
-          if (_touchInput) ...[
-            const SizedBox(width: 2),
-            _wrapDraggable(
-              Tooltip(
-                message: l10n.t('fm_drag_selected'),
-                child: const SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: Center(child: Icon(Icons.drag_indicator, size: 18)),
-                ),
-              ),
-              pane,
-              selected.toList(growable: false),
-              allowTouchDrag: true,
-            ),
-          ],
           const Spacer(),
           _ToolbarButton(
             icon: Icon(Icons.close, size: 18),
@@ -2041,12 +2025,11 @@ class _FilesPageState extends State<FilesPage> {
         : const [DropOperation.copy];
   }
 
-  Widget _wrapDraggable(
-    Widget child,
-    FilePaneData pane,
-    List<String> names, {
-    bool allowTouchDrag = false,
-  }) {
+  Widget _wrapDraggable(Widget child, FilePaneData pane, List<String> names) {
+    // Touch mode intentionally has no drag at all: long press opens the
+    // context menu (copy/cut/paste via toolbar), and single-finger drag
+    // scrolls the list. Native mobile drag otherwise steals the long press.
+    if (_touchInput) return child;
     final payload = <String, dynamic>{
       'sessionId': widget.sessionId,
       'pane': pane.pane,
@@ -2060,8 +2043,9 @@ class _FilesPageState extends State<FilesPage> {
         return item;
       },
       child: DraggableWidget(
+        // A touchscreen used in pointer mode must still be able to long-press.
         isLocationDraggable: (_) =>
-            allowTouchDrag || _lastDragPointerKind != PointerDeviceKind.touch,
+            _lastDragPointerKind != PointerDeviceKind.touch,
         onDragConfiguration: (config, session) =>
             _configureDrag(config, session, payload),
         child: Listener(
