@@ -81,41 +81,47 @@ class _TerminalSettings extends StatelessWidget {
                             '${p.fontSize.toStringAsFixed(0)} px',
                             style: const TextStyle(fontSize: 11),
                           ),
-                          PopupMenuButton<String>(
-                            icon: const Icon(Icons.more_vert, size: 18),
-                            onSelected: (v) async {
-                              switch (v) {
-                                case 'edit':
-                                  await editProfile(context, p);
-                                case 'default':
-                                  await controller.setDefaultProfile(p.id);
-                                case 'delete':
-                                  final ok = await confirm(
-                                    context,
-                                    title: l10n.t('delete'),
-                                    message: p.name,
-                                    danger: true,
-                                    confirmLabel: l10n.t('delete'),
-                                  );
-                                  if (ok) await controller.deleteProfile(p.id);
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              PopupMenuItem(
-                                value: 'edit',
-                                child: Text(l10n.t('edit')),
+                          AnchoredMenuButton(
+                            tooltip: l10n.t('edit'),
+                            menuWidth: 190,
+                            entries: [
+                              AnchoredMenuItem(
+                                label: l10n.t('edit'),
+                                icon: Icons.edit_outlined,
+                                onSelected: () async => editProfile(context, p),
                               ),
                               if (!p.isDefault)
-                                PopupMenuItem(
-                                  value: 'default',
-                                  child: Text(l10n.t('settings_set_default')),
+                                AnchoredMenuItem(
+                                  label: l10n.t('settings_set_default'),
+                                  icon: Icons.star_outline,
+                                  onSelected: () async =>
+                                      controller.setDefaultProfile(p.id),
                                 ),
                               if (!p.isDefault)
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text(l10n.t('delete')),
+                                AnchoredMenuItem(
+                                  label: l10n.t('delete'),
+                                  icon: Icons.delete_outline,
+                                  onSelected: () async {
+                                    final ok = await confirm(
+                                      context,
+                                      title: l10n.t('delete'),
+                                      message: p.name,
+                                      danger: true,
+                                      confirmLabel: l10n.t('delete'),
+                                    );
+                                    if (ok) {
+                                      await controller.deleteProfile(p.id);
+                                    }
+                                  },
                                 ),
                             ],
+                            child: const SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Center(
+                                child: Icon(Icons.more_vert, size: 18),
+                              ),
+                            ),
                           ),
                         ],
                       ),

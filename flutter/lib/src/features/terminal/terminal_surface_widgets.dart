@@ -117,6 +117,23 @@ class _CellMetrics {
   }
 }
 
+class _TerminalGlyphCache {
+  static final Map<String, TextPainter> _entries = {};
+  static const int _maxEntries = 4096;
+
+  static TextPainter get(String key, TextStyle style, String text) {
+    final cached = _entries[key];
+    if (cached != null) return cached;
+    if (_entries.length >= _maxEntries) _entries.clear();
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _entries[key] = tp;
+    return tp;
+  }
+}
+
 class _TerminalPainter extends CustomPainter {
   _TerminalPainter({
     required this.frame,
@@ -131,6 +148,73 @@ class _TerminalPainter extends CustomPainter {
   final (CellPos, CellPos)? selection;
 
   int _cellIndex(int row, int col) => row * frame.cols + col;
+
+  TextStyle _style(int fg, int flags) => TextStyle(
+    fontFamily: metrics.fontFamily,
+    fontSize: metrics.fontSize,
+    height: 1,
+    color: Color(fg),
+    fontWeight: flags & 1 != 0 ? FontWeight.w700 : FontWeight.w400,
+    fontStyle: flags & 2 != 0 ? FontStyle.italic : FontStyle.normal,
+  );
+
+  void _paintDecorations(
+    Canvas canvas,
+    double x,
+    double y,
+    double width,
+    int fg,
+    int flags,
+  ) {
+    final color = Color(fg);
+    if (flags & 4 != 0) {
+      canvas.drawLine(
+        Offset(x, y + metrics.height * .84),
+        Offset(x + width, y + metrics.height * .84),
+        Paint()
+          ..color = color
+          ..strokeWidth = 1,
+      );
+    }
+    if (flags & 0x40 != 0) {
+      canvas.drawLine(
+        Offset(x, y + metrics.height * .55),
+        Offset(x + width, y + metrics.height * .55),
+        Paint()
+          ..color = color
+          ..strokeWidth = 1,
+      );
+    }
+  }
+
+  /// Paint one glyph at its exact grid column. Fallback fonts (Braille, CJK,
+  /// symbol fonts) can have different advance widths from the primary mono
+  /// font, so always anchor at the cell x and horizontally fit when needed.
+  void _paintGlyph(
+    Canvas canvas,
+    int code,
+    int fg,
+    int flags,
+    double x,
+    double y,
+    double expectedWidth,
+  ) {
+    final style = _style(fg, flags);
+    final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$code';
+    final tp = _TerminalGlyphCache.get(key, style, String.fromCharCode(code));
+    final dy = y + (metrics.height - tp.height) / 2;
+    final scaleX = tp.width > 0.01 ? expectedWidth / tp.width : 1.0;
+    if ((scaleX - 1.0).abs() > 0.05) {
+      canvas.save();
+      canvas.translate(x, dy);
+      canvas.scale(scaleX, 1.0);
+      tp.paint(canvas, Offset.zero);
+      canvas.restore();
+    } else {
+      tp.paint(canvas, Offset(x, dy));
+    }
+    _paintDecorations(canvas, x, y, expectedWidth, fg, flags);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -170,72 +254,84 @@ class _TerminalPainter extends CustomPainter {
 
       col = 0;
       while (col < frame.cols) {
-        var cell = _cellAt(row, col);
+        final cell = _cellAt(row, col);
         if (cell == null) break;
         if (cell.flags & 0x80 != 0) {
           col++;
           continue;
         }
+        final code = cell.code == 0 ? 32 : cell.code;
+        if (code == 32) {
+          col++;
+          continue;
+        }
         final fg = cell.fg;
         final flags = cell.flags & 0x7F;
-        final start = col;
-        final buffer = StringBuffer();
-        var hasVisible = false;
-        while (col < frame.cols) {
-          cell = _cellAt(row, col);
-          if (cell == null) break;
-          if (cell.flags & 0x80 != 0) {
-            col++;
-            continue;
+
+        if (code >= 0x20 && code <= 0x7E) {
+          final start = col;
+          final buffer = StringBuffer();
+          var cur = col;
+          while (cur < frame.cols) {
+            final next = _cellAt(row, cur);
+            if (next == null || next.flags & 0x80 != 0) break;
+            final nextCode = next.code == 0 ? 32 : next.code;
+            if (nextCode < 0x20 || nextCode > 0x7E) break;
+            if (next.fg != fg || (next.flags & 0x7F) != flags) break;
+            buffer.writeCharCode(nextCode);
+            cur++;
           }
-          if (cell.fg != fg || (cell.flags & 0x7F) != flags) break;
-          final code = cell.code == 0 ? 32 : cell.code;
-          if (code != 32) hasVisible = true;
-          buffer.writeCharCode(code);
-          col++;
-        }
-        if (buffer.isEmpty || !hasVisible) continue;
-        final style = TextStyle(
-          fontFamily: metrics.fontFamily,
-          fontSize: metrics.fontSize,
-          height: 1,
-          color: Color(fg),
-          fontWeight: flags & 1 != 0 ? FontWeight.w700 : FontWeight.w400,
-          fontStyle: flags & 2 != 0 ? FontStyle.italic : FontStyle.normal,
-          decoration: flags & 4 != 0
-              ? TextDecoration.underline
-              : (flags & 0x40 != 0 ? TextDecoration.lineThrough : null),
-          decorationColor: Color(fg),
-        );
-        final key = '$fg|$flags|${metrics.fontSize}';
-        final tp = regular.putIfAbsent(key, () {
-          return TextPainter(
-            text: TextSpan(text: '', style: style),
-            textDirection: TextDirection.ltr,
+          final style = _style(fg, flags);
+          final key = '$fg|$flags|${metrics.fontSize}|${metrics.fontFamily}';
+          final tp = regular.putIfAbsent(key, () {
+            return TextPainter(
+              text: TextSpan(text: '', style: style),
+              textDirection: TextDirection.ltr,
+            );
+          });
+          tp.text = TextSpan(text: buffer.toString(), style: style);
+          tp.layout();
+          final expected = (cur - start) * metrics.width;
+          if ((tp.width - expected).abs() > 0.5) {
+            // User cell width scaling or a fallback font made the run wider or
+            // narrower than the grid: paint per cell to prevent drift.
+            for (var c = start; c < cur; c++) {
+              final cc = _cellAt(row, c);
+              if (cc == null) continue;
+              final ccCode = cc.code == 0 ? 32 : cc.code;
+              if (ccCode == 32) continue;
+              _paintGlyph(
+                canvas,
+                ccCode,
+                cc.fg,
+                cc.flags & 0x7F,
+                c * metrics.width,
+                y,
+                metrics.width,
+              );
+            }
+          } else {
+            final dx = start * metrics.width;
+            final dy = y + (metrics.height - tp.height) / 2;
+            tp.paint(canvas, Offset(dx, dy));
+            _paintDecorations(canvas, dx, y, expected, fg, flags);
+          }
+          col = cur;
+        } else {
+          final nextIsContinuation =
+              col + 1 < frame.cols &&
+              ((_cellAt(row, col + 1)?.flags ?? 0) & 0x80) != 0;
+          final span = nextIsContinuation ? 2 : 1;
+          _paintGlyph(
+            canvas,
+            code,
+            fg,
+            flags,
+            col * metrics.width,
+            y,
+            span * metrics.width,
           );
-        });
-        tp.text = TextSpan(text: buffer.toString(), style: style);
-        tp.layout();
-        final dx = start * metrics.width;
-        final dy = y + (metrics.height - tp.height) / 2;
-        tp.paint(canvas, Offset(dx, dy));
-        if (flags & 4 != 0) {
-          canvas.drawLine(
-            Offset(dx, y + metrics.height * .84),
-            Offset(dx + tp.width, y + metrics.height * .84),
-            Paint()
-              ..color = Color(fg)
-              ..strokeWidth = 1,
-          );
-        }
-        if (flags & 0x40 != 0) {
-          canvas.drawLine(
-            Offset(dx, y + metrics.height * .55),
-            Offset(dx + tp.width, y + metrics.height * .55),
-            Paint()
-              ..color = Color(fg)
-              ..strokeWidth = 1,
-          );
+          col += span;
         }
       }
     }

@@ -39,15 +39,17 @@ impl ConnectionType {
 
 /// Default env for a new local connection.
 pub fn default_local_env_vars() -> HashMap<String, String> {
+    let term = std::env::var("TERM")
+        .ok()
+        .filter(|s| !s.is_empty() && s != "dumb" && s != "unknown")
+        .unwrap_or_else(|| "xterm-256color".to_string());
+    let colorterm = std::env::var("COLORTERM")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "truecolor".to_string());
     HashMap::from([
-        (
-            "TERM".to_string(),
-            std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".to_string()),
-        ),
-        (
-            "COLORTERM".to_string(),
-            std::env::var("COLORTERM").unwrap_or_else(|_| "truecolor".to_string()),
-        ),
+        ("TERM".to_string(), term),
+        ("COLORTERM".to_string(), colorterm),
         (
             "LC_ALL".to_string(),
             std::env::var("LC_ALL").unwrap_or_else(|_| "en_US.UTF-8".to_string()),

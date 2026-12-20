@@ -29,6 +29,13 @@ pub struct BootstrapData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct ShortcutData {
+    pub action: String,
+    /// Canonical chord string (e.g. `Ctrl+Shift+C`); empty disables the action.
+    pub chord: String,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct PrefsData {
     /// `system` | `zh_cn` | `en`
     pub language: String,
@@ -41,9 +48,14 @@ pub struct PrefsData {
     /// `single` | `dual`
     pub file_pane_layout: String,
     pub file_show_hidden: bool,
+    /// Slim one-line host metrics bar at the bottom of terminal sessions.
+    pub terminal_status_bar: bool,
+    /// `copy` | `move`
+    pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
     pub function_pane_width: Option<f64>,
     pub config_dir: String,
+    pub shortcuts: Vec<ShortcutData>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -256,6 +268,107 @@ pub struct FileEntryData {
     pub size: u64,
     /// Unix epoch seconds when available.
     pub modified: Option<i64>,
+    /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
+    pub permissions: Option<String>,
+    /// Owner name (or numeric UID); `None` on non-Unix.
+    pub owner: Option<String>,
+    /// Group name (or numeric GID); `None` on non-Unix.
+    pub group: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileSearchResultData {
+    pub name: String,
+    /// Path relative to the pane's current directory.
+    pub relative_path: String,
+    /// Full path in the pane's path space (remote path for SFTP).
+    pub path: String,
+    pub parent_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Unix epoch seconds when available.
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileOpenData {
+    /// `text` | `external` | `error`
+    pub kind: String,
+    pub pane: String,
+    pub name: String,
+    /// Local filesystem path (source path for local files, temp copy for remote external opens).
+    pub local_path: String,
+    /// First page content when `kind == "text"`.
+    pub content: String,
+    pub size: u64,
+    /// Formatted source modification time used for conflict detection.
+    pub modified: String,
+    pub remote: bool,
+    /// Identifier for tracked remote external opens.
+    pub open_id: String,
+    /// Identifier for the Rust-side text editing session (text files only).
+    pub edit_id: String,
+    /// Number of 2 MiB pages in the text edit session.
+    pub page_count: u32,
+    pub page_size: u32,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextPageData {
+    pub index: u32,
+    pub page_count: u32,
+    pub content: String,
+    pub size: u64,
+    pub modified: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextSearchMatchData {
+    pub page_index: u32,
+    /// UTF-16 offset inside the page (matches Dart string indices).
+    pub offset: u32,
+    pub length: u32,
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextSearchResultData {
+    pub matches: Vec<TextSearchMatchData>,
+    pub total: u32,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileSaveResultData {
+    pub ok: bool,
+    pub conflict: bool,
+    pub message: Option<String>,
+    pub size: u64,
+    pub modified: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExternalOpenData {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub local_path: String,
+    pub remote: bool,
+    pub modified: bool,
+    /// Changes whenever the local temporary copy changes.
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileDragData {
+    /// Local filesystem paths that can be handed to the OS drag source.
+    pub paths: Vec<String>,
+    /// Temporary directory that should be removed after the drag finishes.
+    pub temp_dir: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -272,6 +385,20 @@ pub struct FilePaneData {
     pub filter: String,
     pub show_hidden: bool,
     pub exists: bool,
+    /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+    pub storage_total: u64,
+    /// Available bytes on the filesystem containing `cwd`.
+    pub storage_avail: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TransferTaskData {
+    pub id: u64,
+    pub label: String,
+    /// `queued` | `running` | `done` | `failed` | `cancelled`
+    pub state: String,
+    pub progress: f64,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -283,6 +410,7 @@ pub struct TransferData {
     pub failed: bool,
     pub cancelled: bool,
     pub queued: u32,
+    pub tasks: Vec<TransferTaskData>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -308,6 +436,10 @@ pub struct SessionFilesData {
     pub error: Option<String>,
     pub loading: bool,
     pub waiting_cwd: bool,
+    /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+    pub storage_total: u64,
+    /// Available bytes on the filesystem containing `cwd`.
+    pub storage_avail: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -317,6 +449,14 @@ pub struct EntryInfoData {
     pub kind: String,
     pub size: u64,
     pub permissions: String,
+    pub owner: String,
+    pub group: String,
+    /// Permission bits (0o7777) on Unix; `None` when unavailable.
+    pub mode: Option<u32>,
+    /// Whether the current session may change permission bits.
+    pub can_chmod: bool,
+    /// Whether the current session may change owner/group.
+    pub can_chown: bool,
     pub modified: String,
 }
 
@@ -328,6 +468,13 @@ pub struct MetricsPoint {
     pub load1: f64,
     pub mem_used_ratio: f64,
     pub disk_used_ratio: f64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiskStatusData {
+    pub mount: String,
+    pub total: u64,
+    pub avail: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -344,6 +491,8 @@ pub struct RemoteStatusData {
     pub disk_mount: Option<String>,
     pub disk_total: u64,
     pub disk_avail: u64,
+    /// All meaningful mounts, ordered with the primary/root filesystem first.
+    pub disks: Vec<DiskStatusData>,
     pub uptime_secs: Option<u64>,
 }
 

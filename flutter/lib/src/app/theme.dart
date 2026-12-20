@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../shared/motion.dart';
 
-/// Material 3 theme for rsTerminal.
+/// Material 3 theme for RsTerminal.
 ///
 /// The palette leans on a cool blue/teal accent, matching the old egui chrome
 /// while giving the Flutter app a consistent, modern surface hierarchy.

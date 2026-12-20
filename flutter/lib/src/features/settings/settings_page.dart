@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../app/app_shortcuts.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
@@ -12,11 +16,12 @@ import 'user_editor.dart';
 
 part 'tabs/general.dart';
 part 'tabs/appearance.dart';
+part 'tabs/shortcuts.dart';
 part 'tabs/terminal.dart';
 part 'tabs/users.dart';
 part 'tabs/about.dart';
 
-enum SettingsTab { general, appearance, terminal, users, about }
+enum SettingsTab { general, appearance, shortcuts, terminal, users, about }
 
 Future<void> openSettings(
   BuildContext context, {
@@ -53,6 +58,11 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         SettingsTab.appearance,
         Icons.palette_outlined,
         l10n.t('settings_tab_appearance'),
+      ),
+      (
+        SettingsTab.shortcuts,
+        Icons.keyboard_outlined,
+        l10n.t('settings_tab_shortcuts'),
       ),
       (
         SettingsTab.terminal,
@@ -173,6 +183,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         return _GeneralSettings(controller: controller);
       case SettingsTab.appearance:
         return _AppearanceSettings(controller: controller);
+      case SettingsTab.shortcuts:
+        return _ShortcutsSettings(controller: controller);
       case SettingsTab.terminal:
         return _TerminalSettings(controller: controller);
       case SettingsTab.users:

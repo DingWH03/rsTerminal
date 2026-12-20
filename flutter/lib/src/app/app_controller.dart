@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/types.dart';
+import 'app_shortcuts.dart';
 import 'bridge.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
@@ -24,6 +25,8 @@ class AppController extends ChangeNotifier {
     configDir = bootstrap.configDir;
     defaultShell = bootstrap.defaultShell;
     appVersion = bootstrap.appVersion;
+    _syncShortcuts();
+    bridge.onUserInput = wakeRuntime;
     _scheduleTick();
   }
 
@@ -58,6 +61,7 @@ class AppController extends ChangeNotifier {
   String? lastError;
   bool shuttingDown = false;
   bool _ticking = false;
+  int _idleTicks = 0;
   bool _appBackground = false;
   bool _disposed = false;
   String _lastBackgroundSyncKey = '';
@@ -76,7 +80,7 @@ class AppController extends ChangeNotifier {
     return sessions.isEmpty ? null : sessions.first.id;
   }
 
-  bool get canCloseSession => sessions.length > 1;
+  bool get canCloseSession => sessions.isNotEmpty;
 
   void toggleVirtualKeyboard() {
     virtualKeyboardVisible = !virtualKeyboardVisible;
@@ -204,7 +208,11 @@ class AppController extends ChangeNotifier {
         break;
       }
     }
-    if (hasTerminal) return const Duration(milliseconds: 33);
+    if (hasTerminal) {
+      if (_idleTicks == 0) return const Duration(milliseconds: 16);
+      if (_idleTicks < 3) return const Duration(milliseconds: 33);
+      return const Duration(milliseconds: 80);
+    }
     return const Duration(milliseconds: 100);
   }
 
@@ -220,12 +228,25 @@ class AppController extends ChangeNotifier {
     _tickTimer = Timer(Duration.zero, _tick);
   }
 
+  /// Called when the user sends input to a terminal: reset the idle backoff
+  /// and poll immediately so local/remote echo is not delayed.
+  void wakeRuntime() {
+    if (_disposed || shuttingDown) return;
+    _idleTicks = 0;
+    _kickTick();
+  }
+
   Future<void> _tick() async {
     if (_disposed || shuttingDown || _ticking) return;
     _ticking = true;
     try {
       final delta = await bridge.tick();
       if (_disposed) return;
+      final active =
+          delta.changedIds.isNotEmpty ||
+          delta.sessionsChanged ||
+          delta.hasTransfers;
+      _idleTicks = active ? 0 : _idleTicks + 1;
       for (final id in delta.changedIds) {
         terminalRevisions[id] = (terminalRevisions[id] ?? 0) + 1;
       }
@@ -283,6 +304,7 @@ class AppController extends ChangeNotifier {
       commands = List.of(data.commands);
       users = List.of(data.users);
       capabilities = data.capabilities;
+      _syncShortcuts();
       notifyListeners();
     } catch (e) {
       _fail('$e');
@@ -342,7 +364,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> closeSession(String id) async {
-    if (!canCloseSession) return;
     await _closeSessionInternal(id);
   }
 
@@ -384,8 +405,34 @@ class AppController extends ChangeNotifier {
     }
     prefs = next;
     l10n = l10n.withLanguage(next.language);
+    _syncShortcuts();
     _syncBackgroundService();
     notifyListeners();
+  }
+
+  void _syncShortcuts() {
+    AppShortcutRegistry.instance.applyOverrides({
+      for (final item in prefs.shortcuts) item.action: item.chord,
+    });
+  }
+
+  Future<void> setShortcut(String action, String chord) async {
+    final next = [
+      ...prefs.shortcuts.where((item) => item.action != action),
+      ShortcutData(action: action, chord: chord),
+    ];
+    await savePrefs(_copyPrefs(shortcuts: next));
+  }
+
+  Future<void> resetShortcut(String action) async {
+    final next = prefs.shortcuts
+        .where((item) => item.action != action)
+        .toList(growable: false);
+    await savePrefs(_copyPrefs(shortcuts: next));
+  }
+
+  Future<void> resetAllShortcuts() async {
+    await savePrefs(_copyPrefs(shortcuts: const []));
   }
 
   Future<void> setLanguage(String code) =>
@@ -400,6 +447,10 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(filePaneLayout: mode));
   Future<void> setShowHidden(bool value) =>
       savePrefs(_copyPrefs(fileShowHidden: value));
+  Future<void> setTerminalStatusBar(bool value) =>
+      savePrefs(_copyPrefs(terminalStatusBar: value));
+  Future<void> setFileDragMode(String mode) =>
+      savePrefs(_copyPrefs(fileDragMode: mode));
 
   PrefsData _copyPrefs({
     String? language,
@@ -408,8 +459,11 @@ class AppController extends ChangeNotifier {
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
+    bool? terminalStatusBar,
+    String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
+    List<ShortcutData>? shortcuts,
   }) {
     return PrefsData(
       language: language ?? prefs.language,
@@ -418,10 +472,13 @@ class AppController extends ChangeNotifier {
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
+      terminalStatusBar: terminalStatusBar ?? prefs.terminalStatusBar,
+      fileDragMode: fileDragMode ?? prefs.fileDragMode,
       paneAccentColors: paneAccentColors ?? prefs.paneAccentColors,
 
       functionPaneWidth: functionPaneWidth ?? prefs.functionPaneWidth,
       configDir: prefs.configDir,
+      shortcuts: shortcuts ?? prefs.shortcuts,
     );
   }
 

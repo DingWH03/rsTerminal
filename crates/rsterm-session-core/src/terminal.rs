@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::file_manager::{ExternalOpenState, TextEditState};
 use crate::files_cache::SessionFilesCache;
 use crate::view::{PortViewState, TerminalViewState};
 use rsterm_connection::{ConnectionPort, ConnectionPortKind};
@@ -59,6 +60,8 @@ pub struct TerminalSessionCore {
     pub metrics: rsterm_remote::SessionMetrics,
     pub session_sftp: Option<std::sync::Arc<rsterm_fs::sftp::SftpClient>>,
     pub files: SessionFilesCache,
+    pub external_opens: Vec<ExternalOpenState>,
+    pub text_edits: Vec<TextEditState>,
 }
 
 /// Public facade kept on hot paths so callers do not need two mutable borrows.

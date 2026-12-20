@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -269,12 +269,50 @@ class ConnectionData {
           bleDevice == other.bleDevice;
 }
 
+class DiskStatusData {
+  final String mount;
+  final BigInt total;
+  final BigInt avail;
+
+  const DiskStatusData({
+    required this.mount,
+    required this.total,
+    required this.avail,
+  });
+
+  static Future<DiskStatusData> default_() =>
+      RustLib.instance.api.crateApiTypesDiskStatusDataDefault();
+
+  @override
+  int get hashCode => mount.hashCode ^ total.hashCode ^ avail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiskStatusData &&
+          runtimeType == other.runtimeType &&
+          mount == other.mount &&
+          total == other.total &&
+          avail == other.avail;
+}
+
 class EntryInfoData {
   final String path;
   final String name;
   final String kind;
   final BigInt size;
   final String permissions;
+  final String owner;
+  final String group;
+
+  /// Permission bits (0o7777) on Unix; `None` when unavailable.
+  final int? mode;
+
+  /// Whether the current session may change permission bits.
+  final bool canChmod;
+
+  /// Whether the current session may change owner/group.
+  final bool canChown;
   final String modified;
 
   const EntryInfoData({
@@ -283,6 +321,11 @@ class EntryInfoData {
     required this.kind,
     required this.size,
     required this.permissions,
+    required this.owner,
+    required this.group,
+    this.mode,
+    required this.canChmod,
+    required this.canChown,
     required this.modified,
   });
 
@@ -296,6 +339,11 @@ class EntryInfoData {
       kind.hashCode ^
       size.hashCode ^
       permissions.hashCode ^
+      owner.hashCode ^
+      group.hashCode ^
+      mode.hashCode ^
+      canChmod.hashCode ^
+      canChown.hashCode ^
       modified.hashCode;
 
   @override
@@ -308,6 +356,11 @@ class EntryInfoData {
           kind == other.kind &&
           size == other.size &&
           permissions == other.permissions &&
+          owner == other.owner &&
+          group == other.group &&
+          mode == other.mode &&
+          canChmod == other.canChmod &&
+          canChown == other.canChown &&
           modified == other.modified;
 }
 
@@ -332,6 +385,80 @@ class EnvVarData {
           value == other.value;
 }
 
+class ExternalOpenData {
+  final String id;
+  final String pane;
+  final String name;
+  final String localPath;
+  final bool remote;
+  final bool modified;
+
+  /// Changes whenever the local temporary copy changes.
+  final String signature;
+
+  const ExternalOpenData({
+    required this.id,
+    required this.pane,
+    required this.name,
+    required this.localPath,
+    required this.remote,
+    required this.modified,
+    required this.signature,
+  });
+
+  static Future<ExternalOpenData> default_() =>
+      RustLib.instance.api.crateApiTypesExternalOpenDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      pane.hashCode ^
+      name.hashCode ^
+      localPath.hashCode ^
+      remote.hashCode ^
+      modified.hashCode ^
+      signature.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExternalOpenData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          pane == other.pane &&
+          name == other.name &&
+          localPath == other.localPath &&
+          remote == other.remote &&
+          modified == other.modified &&
+          signature == other.signature;
+}
+
+class FileDragData {
+  /// Local filesystem paths that can be handed to the OS drag source.
+  final List<String> paths;
+
+  /// Temporary directory that should be removed after the drag finishes.
+  final String? tempDir;
+  final String? error;
+
+  const FileDragData({required this.paths, this.tempDir, this.error});
+
+  static Future<FileDragData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragDataDefault();
+
+  @override
+  int get hashCode => paths.hashCode ^ tempDir.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragData &&
+          runtimeType == other.runtimeType &&
+          paths == other.paths &&
+          tempDir == other.tempDir &&
+          error == other.error;
+}
+
 class FileEntryData {
   final String name;
   final bool isDir;
@@ -340,11 +467,23 @@ class FileEntryData {
   /// Unix epoch seconds when available.
   final PlatformInt64? modified;
 
+  /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
+  final String? permissions;
+
+  /// Owner name (or numeric UID); `None` on non-Unix.
+  final String? owner;
+
+  /// Group name (or numeric GID); `None` on non-Unix.
+  final String? group;
+
   const FileEntryData({
     required this.name,
     required this.isDir,
     required this.size,
     this.modified,
+    this.permissions,
+    this.owner,
+    this.group,
   });
 
   static Future<FileEntryData> default_() =>
@@ -352,7 +491,13 @@ class FileEntryData {
 
   @override
   int get hashCode =>
-      name.hashCode ^ isDir.hashCode ^ size.hashCode ^ modified.hashCode;
+      name.hashCode ^
+      isDir.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      permissions.hashCode ^
+      owner.hashCode ^
+      group.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -362,7 +507,10 @@ class FileEntryData {
           name == other.name &&
           isDir == other.isDir &&
           size == other.size &&
-          modified == other.modified;
+          modified == other.modified &&
+          permissions == other.permissions &&
+          owner == other.owner &&
+          group == other.group;
 }
 
 class FileManagerFrame {
@@ -427,6 +575,89 @@ class FileManagerFrame {
           transfer == other.transfer;
 }
 
+class FileOpenData {
+  /// `text` | `external` | `error`
+  final String kind;
+  final String pane;
+  final String name;
+
+  /// Local filesystem path (source path for local files, temp copy for remote external opens).
+  final String localPath;
+
+  /// First page content when `kind == "text"`.
+  final String content;
+  final BigInt size;
+
+  /// Formatted source modification time used for conflict detection.
+  final String modified;
+  final bool remote;
+
+  /// Identifier for tracked remote external opens.
+  final String openId;
+
+  /// Identifier for the Rust-side text editing session (text files only).
+  final String editId;
+
+  /// Number of 2 MiB pages in the text edit session.
+  final int pageCount;
+  final int pageSize;
+  final String? message;
+
+  const FileOpenData({
+    required this.kind,
+    required this.pane,
+    required this.name,
+    required this.localPath,
+    required this.content,
+    required this.size,
+    required this.modified,
+    required this.remote,
+    required this.openId,
+    required this.editId,
+    required this.pageCount,
+    required this.pageSize,
+    this.message,
+  });
+
+  static Future<FileOpenData> default_() =>
+      RustLib.instance.api.crateApiTypesFileOpenDataDefault();
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      pane.hashCode ^
+      name.hashCode ^
+      localPath.hashCode ^
+      content.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      remote.hashCode ^
+      openId.hashCode ^
+      editId.hashCode ^
+      pageCount.hashCode ^
+      pageSize.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileOpenData &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          pane == other.pane &&
+          name == other.name &&
+          localPath == other.localPath &&
+          content == other.content &&
+          size == other.size &&
+          modified == other.modified &&
+          remote == other.remote &&
+          openId == other.openId &&
+          editId == other.editId &&
+          pageCount == other.pageCount &&
+          pageSize == other.pageSize &&
+          message == other.message;
+}
+
 class FilePaneData {
   /// `remote` | `left` | `right`
   final String pane;
@@ -442,6 +673,12 @@ class FilePaneData {
   final bool showHidden;
   final bool exists;
 
+  /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+  final BigInt storageTotal;
+
+  /// Available bytes on the filesystem containing `cwd`.
+  final BigInt storageAvail;
+
   const FilePaneData({
     required this.pane,
     required this.cwd,
@@ -453,6 +690,8 @@ class FilePaneData {
     required this.filter,
     required this.showHidden,
     required this.exists,
+    required this.storageTotal,
+    required this.storageAvail,
   });
 
   static Future<FilePaneData> default_() =>
@@ -469,7 +708,9 @@ class FilePaneData {
       sortAsc.hashCode ^
       filter.hashCode ^
       showHidden.hashCode ^
-      exists.hashCode;
+      exists.hashCode ^
+      storageTotal.hashCode ^
+      storageAvail.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -485,7 +726,99 @@ class FilePaneData {
           sortAsc == other.sortAsc &&
           filter == other.filter &&
           showHidden == other.showHidden &&
-          exists == other.exists;
+          exists == other.exists &&
+          storageTotal == other.storageTotal &&
+          storageAvail == other.storageAvail;
+}
+
+class FileSaveResultData {
+  final bool ok;
+  final bool conflict;
+  final String? message;
+  final BigInt size;
+  final String modified;
+
+  const FileSaveResultData({
+    required this.ok,
+    required this.conflict,
+    this.message,
+    required this.size,
+    required this.modified,
+  });
+
+  static Future<FileSaveResultData> default_() =>
+      RustLib.instance.api.crateApiTypesFileSaveResultDataDefault();
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      conflict.hashCode ^
+      message.hashCode ^
+      size.hashCode ^
+      modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileSaveResultData &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          conflict == other.conflict &&
+          message == other.message &&
+          size == other.size &&
+          modified == other.modified;
+}
+
+class FileSearchResultData {
+  final String name;
+
+  /// Path relative to the pane's current directory.
+  final String relativePath;
+
+  /// Full path in the pane's path space (remote path for SFTP).
+  final String path;
+  final String parentPath;
+  final bool isDir;
+  final BigInt size;
+
+  /// Unix epoch seconds when available.
+  final PlatformInt64? modified;
+
+  const FileSearchResultData({
+    required this.name,
+    required this.relativePath,
+    required this.path,
+    required this.parentPath,
+    required this.isDir,
+    required this.size,
+    this.modified,
+  });
+
+  static Future<FileSearchResultData> default_() =>
+      RustLib.instance.api.crateApiTypesFileSearchResultDataDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      relativePath.hashCode ^
+      path.hashCode ^
+      parentPath.hashCode ^
+      isDir.hashCode ^
+      size.hashCode ^
+      modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileSearchResultData &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          relativePath == other.relativePath &&
+          path == other.path &&
+          parentPath == other.parentPath &&
+          isDir == other.isDir &&
+          size == other.size &&
+          modified == other.modified;
 }
 
 class MetricsPoint {
@@ -630,9 +963,16 @@ class PrefsData {
   /// `single` | `dual`
   final String filePaneLayout;
   final bool fileShowHidden;
+
+  /// Slim one-line host metrics bar at the bottom of terminal sessions.
+  final bool terminalStatusBar;
+
+  /// `copy` | `move`
+  final String fileDragMode;
   final Uint32List paneAccentColors;
   final double? functionPaneWidth;
   final String configDir;
+  final List<ShortcutData> shortcuts;
 
   const PrefsData({
     required this.language,
@@ -641,9 +981,12 @@ class PrefsData {
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
+    required this.terminalStatusBar,
+    required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
     required this.configDir,
+    required this.shortcuts,
   });
 
   static Future<PrefsData> default_() =>
@@ -657,9 +1000,12 @@ class PrefsData {
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
+      terminalStatusBar.hashCode ^
+      fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
-      configDir.hashCode;
+      configDir.hashCode ^
+      shortcuts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -672,9 +1018,12 @@ class PrefsData {
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
+          terminalStatusBar == other.terminalStatusBar &&
+          fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&
-          configDir == other.configDir;
+          configDir == other.configDir &&
+          shortcuts == other.shortcuts;
 }
 
 class ProfileData {
@@ -792,6 +1141,9 @@ class RemoteStatusData {
   final String? diskMount;
   final BigInt diskTotal;
   final BigInt diskAvail;
+
+  /// All meaningful mounts, ordered with the primary/root filesystem first.
+  final List<DiskStatusData> disks;
   final BigInt? uptimeSecs;
 
   const RemoteStatusData({
@@ -807,6 +1159,7 @@ class RemoteStatusData {
     this.diskMount,
     required this.diskTotal,
     required this.diskAvail,
+    required this.disks,
     this.uptimeSecs,
   });
 
@@ -827,6 +1180,7 @@ class RemoteStatusData {
       diskMount.hashCode ^
       diskTotal.hashCode ^
       diskAvail.hashCode ^
+      disks.hashCode ^
       uptimeSecs.hashCode;
 
   @override
@@ -846,6 +1200,7 @@ class RemoteStatusData {
           diskMount == other.diskMount &&
           diskTotal == other.diskTotal &&
           diskAvail == other.diskAvail &&
+          disks == other.disks &&
           uptimeSecs == other.uptimeSecs;
 }
 
@@ -943,12 +1298,20 @@ class SessionFilesData {
   final bool loading;
   final bool waitingCwd;
 
+  /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+  final BigInt storageTotal;
+
+  /// Available bytes on the filesystem containing `cwd`.
+  final BigInt storageAvail;
+
   const SessionFilesData({
     this.cwd,
     required this.entries,
     this.error,
     required this.loading,
     required this.waitingCwd,
+    required this.storageTotal,
+    required this.storageAvail,
   });
 
   static Future<SessionFilesData> default_() =>
@@ -960,7 +1323,9 @@ class SessionFilesData {
       entries.hashCode ^
       error.hashCode ^
       loading.hashCode ^
-      waitingCwd.hashCode;
+      waitingCwd.hashCode ^
+      storageTotal.hashCode ^
+      storageAvail.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -971,7 +1336,9 @@ class SessionFilesData {
           entries == other.entries &&
           error == other.error &&
           loading == other.loading &&
-          waitingCwd == other.waitingCwd;
+          waitingCwd == other.waitingCwd &&
+          storageTotal == other.storageTotal &&
+          storageAvail == other.storageAvail;
 }
 
 class SessionInfo {
@@ -1048,6 +1415,29 @@ class SessionInfo {
           activePort == other.activePort &&
           cwd == other.cwd &&
           title == other.title;
+}
+
+class ShortcutData {
+  final String action;
+
+  /// Canonical chord string (e.g. `Ctrl+Shift+C`); empty disables the action.
+  final String chord;
+
+  const ShortcutData({required this.action, required this.chord});
+
+  static Future<ShortcutData> default_() =>
+      RustLib.instance.api.crateApiTypesShortcutDataDefault();
+
+  @override
+  int get hashCode => action.hashCode ^ chord.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShortcutData &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          chord == other.chord;
 }
 
 class TerminalCellData {
@@ -1185,6 +1575,112 @@ class TerminalFrame {
           cells == other.cells;
 }
 
+class TextPageData {
+  final int index;
+  final int pageCount;
+  final String content;
+  final BigInt size;
+  final String modified;
+  final String? error;
+
+  const TextPageData({
+    required this.index,
+    required this.pageCount,
+    required this.content,
+    required this.size,
+    required this.modified,
+    this.error,
+  });
+
+  static Future<TextPageData> default_() =>
+      RustLib.instance.api.crateApiTypesTextPageDataDefault();
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      pageCount.hashCode ^
+      content.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextPageData &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          pageCount == other.pageCount &&
+          content == other.content &&
+          size == other.size &&
+          modified == other.modified &&
+          error == other.error;
+}
+
+class TextSearchMatchData {
+  final int pageIndex;
+
+  /// UTF-16 offset inside the page (matches Dart string indices).
+  final int offset;
+  final int length;
+  final String preview;
+
+  const TextSearchMatchData({
+    required this.pageIndex,
+    required this.offset,
+    required this.length,
+    required this.preview,
+  });
+
+  static Future<TextSearchMatchData> default_() =>
+      RustLib.instance.api.crateApiTypesTextSearchMatchDataDefault();
+
+  @override
+  int get hashCode =>
+      pageIndex.hashCode ^ offset.hashCode ^ length.hashCode ^ preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextSearchMatchData &&
+          runtimeType == other.runtimeType &&
+          pageIndex == other.pageIndex &&
+          offset == other.offset &&
+          length == other.length &&
+          preview == other.preview;
+}
+
+class TextSearchResultData {
+  final List<TextSearchMatchData> matches;
+  final int total;
+  final bool truncated;
+  final String? error;
+
+  const TextSearchResultData({
+    required this.matches,
+    required this.total,
+    required this.truncated,
+    this.error,
+  });
+
+  static Future<TextSearchResultData> default_() =>
+      RustLib.instance.api.crateApiTypesTextSearchResultDataDefault();
+
+  @override
+  int get hashCode =>
+      matches.hashCode ^ total.hashCode ^ truncated.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextSearchResultData &&
+          runtimeType == other.runtimeType &&
+          matches == other.matches &&
+          total == other.total &&
+          truncated == other.truncated &&
+          error == other.error;
+}
+
 class ThemeColors {
   final int bg;
   final int fg;
@@ -1299,6 +1795,7 @@ class TransferData {
   final bool failed;
   final bool cancelled;
   final int queued;
+  final List<TransferTaskData> tasks;
 
   const TransferData({
     required this.active,
@@ -1308,6 +1805,7 @@ class TransferData {
     required this.failed,
     required this.cancelled,
     required this.queued,
+    required this.tasks,
   });
 
   static Future<TransferData> default_() =>
@@ -1321,7 +1819,8 @@ class TransferData {
       statusMessage.hashCode ^
       failed.hashCode ^
       cancelled.hashCode ^
-      queued.hashCode;
+      queued.hashCode ^
+      tasks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1334,7 +1833,48 @@ class TransferData {
           statusMessage == other.statusMessage &&
           failed == other.failed &&
           cancelled == other.cancelled &&
-          queued == other.queued;
+          queued == other.queued &&
+          tasks == other.tasks;
+}
+
+class TransferTaskData {
+  final BigInt id;
+  final String label;
+
+  /// `queued` | `running` | `done` | `failed` | `cancelled`
+  final String state;
+  final double progress;
+  final String? message;
+
+  const TransferTaskData({
+    required this.id,
+    required this.label,
+    required this.state,
+    required this.progress,
+    this.message,
+  });
+
+  static Future<TransferTaskData> default_() =>
+      RustLib.instance.api.crateApiTypesTransferTaskDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      label.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferTaskData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label &&
+          state == other.state &&
+          progress == other.progress &&
+          message == other.message;
 }
 
 class UserData {

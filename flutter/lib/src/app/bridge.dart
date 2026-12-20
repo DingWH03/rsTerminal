@@ -12,6 +12,10 @@ class Bridge {
 
   final Engine engine;
 
+  /// Invoked after user input is forwarded so the runtime can poll promptly
+  /// instead of waiting for the idle backoff interval.
+  void Function()? onUserInput;
+
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   // ── preferences / catalogue ──
@@ -54,12 +58,26 @@ class Bridge {
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
   int terminalFilesRevision(String id) =>
       engine.terminalFilesRevision(id: id).toInt();
-  void sendBytes(String id, Uint8List bytes) =>
-      engine.sendBytes(id: id, bytes: bytes);
-  void sendText(String id, String text) => engine.sendText(id: id, text: text);
-  void paste(String id, String text) => engine.paste(id: id, text: text);
-  void resize(String id, int rows, int cols) =>
-      engine.resize(id: id, rows: rows, cols: cols);
+  void sendBytes(String id, Uint8List bytes) {
+    engine.sendBytes(id: id, bytes: bytes);
+    onUserInput?.call();
+  }
+
+  void sendText(String id, String text) {
+    engine.sendText(id: id, text: text);
+    onUserInput?.call();
+  }
+
+  void paste(String id, String text) {
+    engine.paste(id: id, text: text);
+    onUserInput?.call();
+  }
+
+  void resize(String id, int rows, int cols) {
+    engine.resize(id: id, rows: rows, cols: cols);
+    onUserInput?.call();
+  }
+
   int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
   void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
   String selectionText(
@@ -82,16 +100,22 @@ class Bridge {
     int row,
     bool release,
     bool motion,
-  ) => engine.sendMouse(
-    id: id,
-    button: button,
-    col: col,
-    row: row,
-    release: release,
-    motion: motion,
-  );
-  void sendWheel(String id, int delta) =>
-      engine.sendWheel(id: id, delta: delta);
+  ) {
+    engine.sendMouse(
+      id: id,
+      button: button,
+      col: col,
+      row: row,
+      release: release,
+      motion: motion,
+    );
+    onUserInput?.call();
+  }
+
+  void sendWheel(String id, int delta) {
+    engine.sendWheel(id: id, delta: delta);
+    onUserInput?.call();
+  }
 
   // ── sidebar files ──
   SessionFilesData? terminalFiles(String id) => engine.terminalFiles(id: id);
@@ -99,6 +123,26 @@ class Bridge {
       engine.terminalFilesEnter(id: id, name: name);
   Future<OpResult> terminalFilesUp(String id) async =>
       engine.terminalFilesUp(id: id);
+  Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
+      engine.terminalFilesInfo(id: id, name: name);
+  Future<BigInt> terminalFilesDirSize(String id, String name) async =>
+      engine.terminalFilesDirSize(id: id, name: name);
+  Future<OpResult> terminalFilesSetPermissions(
+    String id,
+    String name,
+    int mode,
+  ) async => engine.terminalFilesSetPermissions(id: id, name: name, mode: mode);
+  Future<OpResult> terminalFilesSetOwner(
+    String id,
+    String name,
+    String owner,
+    String group,
+  ) async => engine.terminalFilesSetOwner(
+    id: id,
+    name: name,
+    owner: owner,
+    group: group,
+  );
 
   // ── file manager ──
   Future<OpResult> openFileManager({String? connectionId}) async =>
@@ -108,18 +152,25 @@ class Bridge {
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       engine.filesNavigate(id: id, pane: pane, path: path);
   Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
+  Future<FileOpenData> terminalFilesOpen(
+    String id,
+    String name, {
+    bool withChooser = false,
+  }) async =>
+      engine.terminalFilesOpen(id: id, name: name, withChooser: withChooser);
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,
     String input,
   ) async => engine.filesAutocomplete(id: id, pane: pane, input: input);
-  Future<List<FileEntryData>> filesSearch(
+  Future<List<FileSearchResultData>> filesSearch(
     String id,
     String pane, {
     required String query,
     required bool regex,
     required bool caseSensitive,
     required bool showHidden,
+    bool recursive = true,
   }) async => engine.filesSearch(
     id: id,
     pane: pane,
@@ -127,6 +178,54 @@ class Bridge {
     regex: regex,
     caseSensitive: caseSensitive,
     showHidden: showHidden,
+    recursive: recursive,
+  );
+  void filesSearchCancel(String id) => engine.filesSearchCancel(id: id);
+  Future<List<FileEntryData>> filesListChildren(
+    String id,
+    String pane,
+    String path,
+  ) async => engine.filesListChildren(id: id, pane: pane, path: path);
+  Future<List<String>> filesCheckConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+    List<String> names,
+  ) async => engine.filesCheckConflicts(
+    id: id,
+    targetPane: targetPane,
+    destDir: destDir,
+    names: names,
+  );
+  Future<List<String>> filesCheckClipboardConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+  ) async => engine.filesCheckClipboardConflicts(
+    id: id,
+    targetPane: targetPane,
+    destDir: destDir,
+  );
+  Future<FileDragData> filesPrepareDrag(
+    String id,
+    String pane,
+    List<String> names,
+  ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
+  void filesCleanupTempDir(String dir) => engine.filesCleanupTempDir(dir: dir);
+  Future<OpResult> filesImportExternal(
+    String id,
+    String pane,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => engine.filesImportExternal(
+    id: id,
+    pane: pane,
+    destDir: destDir,
+    paths: paths,
+    cut: cut,
+    conflict: conflict,
   );
   Future<OpResult> filesSetOptions(
     String id,
@@ -168,25 +267,133 @@ class Bridge {
     bool cut,
   ) async =>
       engine.filesSetClipboard(id: id, pane: pane, names: names, cut: cut);
-  Future<OpResult> filesPaste(String id, String pane) async =>
-      engine.filesPaste(id: id, pane: pane);
+  Future<OpResult> filesPaste(
+    String id,
+    String pane, {
+    String conflict = 'rename',
+  }) async => engine.filesPaste(id: id, pane: pane, conflict: conflict);
   Future<OpResult> filesPasteInto(
     String id,
     String sourcePane,
     List<String> names,
     String targetPane,
     String destDir,
-    bool cut,
-  ) async => engine.filesPasteInto(
+    bool cut, {
+    String conflict = 'rename',
+  }) async => engine.filesPasteInto(
     id: id,
     sourcePane: sourcePane,
     names: names,
     targetPane: targetPane,
     destDir: destDir,
     cut: cut,
+    conflict: conflict,
   );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
+  Future<BigInt> filesDirSize(String id, String pane, String name) async =>
+      engine.filesDirSize(id: id, pane: pane, name: name);
+  Future<OpResult> filesSetPermissions(
+    String id,
+    String pane,
+    String name,
+    int mode,
+  ) async =>
+      engine.filesSetPermissions(id: id, pane: pane, name: name, mode: mode);
+  Future<OpResult> filesSetOwner(
+    String id,
+    String pane,
+    String name,
+    String owner,
+    String group,
+  ) async => engine.filesSetOwner(
+    id: id,
+    pane: pane,
+    name: name,
+    owner: owner,
+    group: group,
+  );
+  Future<FileOpenData> filesOpen(
+    String id,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  }) async => engine.filesOpen(
+    id: id,
+    pane: pane,
+    name: name,
+    withChooser: withChooser,
+  );
+  Future<FileSaveResultData> filesSaveText(
+    String id,
+    String pane,
+    String name, {
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => engine.filesSaveText(
+    id: id,
+    pane: pane,
+    name: name,
+    content: content,
+    expectedSize: expectedSize,
+    expectedModified: expectedModified,
+    force: force,
+  );
+  Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
+      engine.filesPollExternal(id: id);
+  Future<TextPageData> filesTextPage(
+    String id,
+    String editId,
+    int pageIndex,
+  ) async => engine.filesTextPage(id: id, editId: editId, pageIndex: pageIndex);
+  Future<OpResult> filesTextUpdatePage(
+    String id,
+    String editId,
+    int pageIndex,
+    String content,
+  ) async => engine.filesTextUpdatePage(
+    id: id,
+    editId: editId,
+    pageIndex: pageIndex,
+    content: content,
+  );
+  Future<FileSaveResultData> filesTextSave(
+    String id,
+    String editId, {
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => engine.filesTextSave(
+    id: id,
+    editId: editId,
+    expectedSize: expectedSize,
+    expectedModified: expectedModified,
+    force: force,
+  );
+  Future<TextSearchResultData> filesTextSearch(
+    String id,
+    String editId, {
+    required String query,
+    required bool caseSensitive,
+    required bool allPages,
+    required int pageIndex,
+  }) async => engine.filesTextSearch(
+    id: id,
+    editId: editId,
+    query: query,
+    caseSensitive: caseSensitive,
+    allPages: allPages,
+    pageIndex: pageIndex,
+  );
+  void filesTextClose(String id, String editId) =>
+      engine.filesTextClose(id: id, editId: editId);
+  Future<FileSaveResultData> filesCommitExternal(
+    String id,
+    String openId, {
+    bool force = false,
+  }) async => engine.filesCommitExternal(id: id, openId: openId, force: force);
   Future<OpResult> filesTransferCancel(String id) async =>
       engine.filesTransferCancel(id: id);
   Future<OpResult> filesTransferClear(String id) async =>

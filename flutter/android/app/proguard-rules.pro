@@ -4,7 +4,7 @@
 -keep class io.github.gedgygedgy.rust.** { *; }
 
 # Keep JNI entry points in the Flutter activity.
--keep class com.example.rsterm.MainActivity { *; }
+-keep class com.dingvero.rsterminal.MainActivity { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

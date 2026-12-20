@@ -11,17 +11,17 @@
   #define IconFile "..\..\flutter\windows\runner\resources\app_icon.ico"
 #endif
 
-#define AppName "rsTerminal"
+#define AppName "RsTerminal"
 #define AppExeName "rsterm.exe"
 
 [Setup]
 AppId={{B4D7A6B2-7D5D-4A8E-9B4A-1C2F3E4D5A6B}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=rsTerminal
+AppPublisher=DingVero
 AppPublisherURL=https://github.com/DingWH03/rsterm
-DefaultDirName={autopf}\rsTerminal
-DefaultGroupName=rsTerminal
+DefaultDirName={autopf}\RsTerminal
+DefaultGroupName=RsTerminal
 DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=rsTerminal_{#AppVersion}_windows-x64-setup
@@ -46,9 +46,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\rsTerminal"; Filename: "{app}\{#AppExeName}"
-Name: "{autoprograms}\Uninstall rsTerminal"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\rsTerminal"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\RsTerminal"; Filename: "{app}\{#AppExeName}"
+Name: "{autoprograms}\Uninstall RsTerminal"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\RsTerminal"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,rsTerminal}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,RsTerminal}"; Flags: nowait postinstall skipifsilent

@@ -56,16 +56,12 @@ class _AppearanceSettings extends StatelessWidget {
                       child: Text(l10n.t('fm_view_list')),
                     ),
                     DropdownMenuItem(
+                      value: 'grid',
+                      child: Text(l10n.t('fm_view_grid')),
+                    ),
+                    DropdownMenuItem(
                       value: 'details',
                       child: Text(l10n.t('fm_view_details')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'icons_small',
-                      child: Text(l10n.t('fm_view_icons_small')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'icons_large',
-                      child: Text(l10n.t('fm_view_icons_large')),
                     ),
                   ],
                   onChanged: (v) {
@@ -91,11 +87,40 @@ class _AppearanceSettings extends StatelessWidget {
                       controller.setFilePaneLayout(v.first),
                 ),
               ),
+              LabeledField(
+                label: l10n.t('fm_pref_drag'),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'copy',
+                      label: Text(l10n.t('fm_drag_copy')),
+                    ),
+                    ButtonSegment(
+                      value: 'move',
+                      label: Text(l10n.t('fm_drag_move')),
+                    ),
+                  ],
+                  selected: {controller.prefs.fileDragMode},
+                  onSelectionChanged: (v) =>
+                      controller.setFileDragMode(v.first),
+                ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.t('fm_show_hidden')),
                 value: controller.prefs.fileShowHidden,
                 onChanged: controller.setShowHidden,
+              ),
+              const Divider(height: 16),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.t('settings_terminal_monitor_bar')),
+                subtitle: Text(
+                  l10n.t('settings_terminal_monitor_bar_hint'),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                value: controller.prefs.terminalStatusBar,
+                onChanged: controller.setTerminalStatusBar,
               ),
             ],
           ),

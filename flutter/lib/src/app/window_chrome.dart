@@ -61,7 +61,7 @@ class DesktopWindowController extends ChangeNotifier {
           minimumSize: small
               ? null
               : const Size(kDesktopMinWidth, kDesktopMinHeight),
-          title: 'rsTerminal',
+          title: 'RsTerminal',
           titleBarStyle: TitleBarStyle.hidden,
           windowButtonVisibility: false,
         ),

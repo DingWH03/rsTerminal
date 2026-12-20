@@ -1,4 +1,4 @@
-package com.example.rsterm
+package com.dingvero.rsterminal
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class RsTermBackgroundService : Service() {
     companion object {
-        const val ACTION_SYNC = "com.example.rsterm.action.SYNC_BACKGROUND"
-        const val ACTION_STOP = "com.example.rsterm.action.STOP_BACKGROUND"
-        const val ACTION_EXIT = "com.example.rsterm.action.EXIT_APP"
+        const val ACTION_SYNC = "com.dingvero.rsterminal.action.SYNC_BACKGROUND"
+        const val ACTION_STOP = "com.dingvero.rsterminal.action.STOP_BACKGROUND"
+        const val ACTION_EXIT = "com.dingvero.rsterminal.action.EXIT_APP"
         const val EXTRA_SESSION_COUNT = "sessionCount"
         const val EXTRA_TITLE = "title"
         const val EXTRA_BODY = "body"
@@ -114,7 +114,7 @@ class RsTermBackgroundService : Service() {
             }
             ACTION_SYNC -> {
                 val count = intent.getIntExtra(EXTRA_SESSION_COUNT, 0)
-                val title = intent.getStringExtra(EXTRA_TITLE) ?: "rsTerminal"
+                val title = intent.getStringExtra(EXTRA_TITLE) ?: "RsTerminal"
                 val body = intent.getStringExtra(EXTRA_BODY) ?: ""
                 val exitLabel = intent.getStringExtra(EXTRA_EXIT_LABEL) ?: "Exit"
                 if (count <= 0) {

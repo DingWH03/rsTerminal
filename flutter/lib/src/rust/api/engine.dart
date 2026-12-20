@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_pane_data`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `reconnect_terminal`, `refresh_file_panes`, `refresh_local_pane`, `resolve_color`, `resolve_colors`, `resolve_profile_or_default`, `rgba_to_argb`, `session_id`, `session_info`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionEntry`, `State`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `split_text_pages`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `SessionEntry`, `State`
 
 /// Android: point persistence at the app's internal data directory before
 /// `create_engine()` opens SQLite. Desktop is a no-op.
@@ -48,6 +48,30 @@ abstract class Engine implements RustOpaqueInterface {
     required String input,
   });
 
+  /// Conflict names for the current internal clipboard paste.
+  Future<List<String>> filesCheckClipboardConflicts({
+    required String id,
+    required String targetPane,
+    required String destDir,
+  });
+
+  /// Return names from `names` that already exist under `dest_dir`.
+  Future<List<String>> filesCheckConflicts({
+    required String id,
+    required String targetPane,
+    required String destDir,
+    required List<String> names,
+  });
+
+  OpResult filesCleanupTempDir({required String dir});
+
+  /// Write a locally modified temporary copy back to the remote file.
+  Future<FileSaveResultData> filesCommitExternal({
+    required String id,
+    required String openId,
+    required bool force,
+  });
+
   OpResult filesCreateDir({
     required String id,
     required String pane,
@@ -60,12 +84,38 @@ abstract class Engine implements RustOpaqueInterface {
     required List<String> names,
   });
 
+  /// Compute a directory's recursive size off the main thread.
+  Future<BigInt> filesDirSize({
+    required String id,
+    required String pane,
+    required String name,
+  });
+
   FileManagerFrame? filesFrame({required String id});
+
+  /// Import local filesystem paths dropped from another application into a
+  /// local or remote pane. Runs through the normal transfer queue.
+  OpResult filesImportExternal({
+    required String id,
+    required String pane,
+    required String destDir,
+    required List<String> paths,
+    required bool cut,
+    required String conflict,
+  });
 
   EntryInfoData? filesInfo({
     required String id,
     required String pane,
     required String name,
+  });
+
+  /// List direct children of a folder inside the pane. Used by the inline
+  /// folder tree in the Flutter file manager.
+  Future<List<FileEntryData>> filesListChildren({
+    required String id,
+    required String pane,
+    required String path,
   });
 
   OpResult filesNavigate({
@@ -74,7 +124,20 @@ abstract class Engine implements RustOpaqueInterface {
     required String path,
   });
 
-  OpResult filesPaste({required String id, required String pane});
+  /// Open a file: text files return their content for the built-in editor;
+  /// other files (and "Open With") launch the local OS handler.
+  Future<FileOpenData> filesOpen({
+    required String id,
+    required String pane,
+    required String name,
+    required bool withChooser,
+  });
+
+  OpResult filesPaste({
+    required String id,
+    required String pane,
+    required String conflict,
+  });
 
   /// Copy/move entries from one pane into an explicit destination directory.
   /// Used by drag-and-drop onto a folder row.
@@ -85,6 +148,19 @@ abstract class Engine implements RustOpaqueInterface {
     required String targetPane,
     required String destDir,
     required bool cut,
+    required String conflict,
+  });
+
+  /// Poll locally modified temporary copies of remote external files.
+  Future<List<ExternalOpenData>> filesPollExternal({required String id});
+
+  /// Materialize pane entries as local paths for dragging out of the app.
+  /// Local entries are returned directly; remote entries are downloaded to a
+  /// temporary directory whose path is returned for cleanup after the drag.
+  Future<FileDragData> filesPrepareDrag({
+    required String id,
+    required String pane,
+    required List<String> names,
   });
 
   OpResult filesRefresh({required String id});
@@ -98,16 +174,30 @@ abstract class Engine implements RustOpaqueInterface {
 
   BigInt filesRevision({required String id});
 
+  /// Save UTF-8 text content with optional conflict detection.
+  Future<FileSaveResultData> filesSaveText({
+    required String id,
+    required String pane,
+    required String name,
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    required bool force,
+  });
+
   /// Recursive name search under the pane cwd. Local walks the filesystem;
   /// remote walks SFTP with a bounded depth/result cap.
-  Future<List<FileEntryData>> filesSearch({
+  Future<List<FileSearchResultData>> filesSearch({
     required String id,
     required String pane,
     required String query,
     required bool regex,
     required bool caseSensitive,
     required bool showHidden,
+    required bool recursive,
   });
+
+  OpResult filesSearchCancel({required String id});
 
   OpResult filesSetClipboard({
     required String id,
@@ -123,6 +213,58 @@ abstract class Engine implements RustOpaqueInterface {
     required bool sortAsc,
     required bool showHidden,
     required String filter,
+  });
+
+  OpResult filesSetOwner({
+    required String id,
+    required String pane,
+    required String name,
+    required String owner,
+    required String group,
+  });
+
+  OpResult filesSetPermissions({
+    required String id,
+    required String pane,
+    required String name,
+    required int mode,
+  });
+
+  /// Release a Rust text edit session (working copies are discarded).
+  OpResult filesTextClose({required String id, required String editId});
+
+  /// Fetch one 2 MiB page of an open text edit session.
+  Future<TextPageData> filesTextPage({
+    required String id,
+    required String editId,
+    required int pageIndex,
+  });
+
+  /// Save all pages of an open text edit session, with conflict detection.
+  Future<FileSaveResultData> filesTextSave({
+    required String id,
+    required String editId,
+    required BigInt expectedSize,
+    required String expectedModified,
+    required bool force,
+  });
+
+  /// Search one page or every page of a text edit session.
+  Future<TextSearchResultData> filesTextSearch({
+    required String id,
+    required String editId,
+    required String query,
+    required bool caseSensitive,
+    required bool allPages,
+    required int pageIndex,
+  });
+
+  /// Update one page in the working copy (not written to disk until save).
+  Future<OpResult> filesTextUpdatePage({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required String content,
   });
 
   OpResult filesTransferCancel({required String id});
@@ -193,9 +335,38 @@ abstract class Engine implements RustOpaqueInterface {
 
   SessionFilesData? terminalFiles({required String id});
 
+  /// Compute a directory's recursive size on a worker thread so large
+  /// folders do not block the properties dialog or engine lock.
+  Future<BigInt> terminalFilesDirSize({
+    required String id,
+    required String name,
+  });
+
   OpResult terminalFilesEnter({required String id, required String name});
 
+  EntryInfoData? terminalFilesInfo({required String id, required String name});
+
+  /// Open a file from a terminal session's sidebar file list.
+  Future<FileOpenData> terminalFilesOpen({
+    required String id,
+    required String name,
+    required bool withChooser,
+  });
+
   BigInt terminalFilesRevision({required String id});
+
+  OpResult terminalFilesSetOwner({
+    required String id,
+    required String name,
+    required String owner,
+    required String group,
+  });
+
+  OpResult terminalFilesSetPermissions({
+    required String id,
+    required String name,
+    required int mode,
+  });
 
   OpResult terminalFilesUp({required String id});
 

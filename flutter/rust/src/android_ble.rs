@@ -9,7 +9,7 @@ use jni::objects::JObject;
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean};
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_rsterm_MainActivity_initBtleplug(
+pub extern "system" fn Java_com_dingvero_rsterminal_MainActivity_initBtleplug(
     env: JNIEnv,
     _this: JObject,
 ) -> jboolean {

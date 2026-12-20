@@ -34,6 +34,91 @@ pub enum FileClipboardMode {
     Cut,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ConflictPolicy {
+    #[default]
+    Rename,
+    Overwrite,
+    Skip,
+}
+
+impl ConflictPolicy {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "overwrite" => Self::Overwrite,
+            "skip" => Self::Skip,
+            _ => Self::Rename,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferTaskState {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl TransferTaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TransferTaskEntry {
+    pub id: u64,
+    pub label: String,
+    pub state: TransferTaskState,
+    pub progress: f32,
+    pub message: Option<String>,
+}
+
+/// Mutable working state for an open text-file editor session.
+pub struct TextEditInner {
+    pub pages: Vec<String>,
+    pub size: u64,
+    pub modified: String,
+}
+
+/// Rust-owned text editing session. Pages are loaded on demand by Flutter so
+/// large files are never rendered in one text widget.
+#[derive(Clone)]
+pub struct TextEditState {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote: bool,
+    pub path: String,
+    pub client: Option<Arc<SftpClient>>,
+    pub inner: Arc<Mutex<TextEditInner>>,
+}
+
+/// A remote file downloaded to a local temporary copy and opened with an
+/// external application. Used to detect local edits and write them back on
+/// user confirmation.
+#[derive(Clone)]
+pub struct ExternalOpenState {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote_path: String,
+    pub local_path: PathBuf,
+    pub temp_dir: PathBuf,
+    pub remote: bool,
+    pub remote_size: u64,
+    pub remote_modified: String,
+    pub local_baseline: Option<(u64, Option<std::time::SystemTime>)>,
+}
+
 #[derive(Clone)]
 pub struct FileClipboard {
     pub mode: FileClipboardMode,
@@ -77,6 +162,13 @@ pub struct FilePaneState {
     pub filter_case_sensitive: bool,
     pub filter_regex: bool,
     pub filter_recursive: bool,
+    /// Directory mtime observed at the last listing, used for auto refresh.
+    pub dir_mtime: Option<std::time::SystemTime>,
+    pub last_poll: Option<std::time::Instant>,
+    /// Total bytes of the filesystem containing `cwd` (0 when unknown).
+    pub storage_total: u64,
+    /// Available bytes of the filesystem containing `cwd`.
+    pub storage_avail: u64,
 }
 
 /// Compatibility alias for the pre-phase-6 public file-manager path.
@@ -102,6 +194,10 @@ impl FilePaneState {
             filter_case_sensitive: false,
             filter_regex: false,
             filter_recursive: false,
+            dir_mtime: None,
+            last_poll: None,
+            storage_total: 0,
+            storage_avail: 0,
         }
     }
 
@@ -152,6 +248,7 @@ pub struct TransferJob {
     pub dest_local: Option<PathBuf>,
     pub remote_cwd: Option<String>,
     pub remote_client: Option<Arc<SftpClient>>,
+    pub conflict: ConflictPolicy,
 }
 
 pub struct FileTransferState {
@@ -161,6 +258,7 @@ pub struct FileTransferState {
     pub queue: VecDeque<TransferJob>,
     pub current: Option<TransferJob>,
     pub last_failed: Option<TransferJob>,
+    pub tasks: Vec<TransferTaskEntry>,
     pub(crate) next_id: u64,
 }
 
@@ -173,8 +271,26 @@ impl Default for FileTransferState {
             queue: VecDeque::new(),
             current: None,
             last_failed: None,
+            tasks: Vec::new(),
             next_id: 1,
         }
+    }
+}
+
+impl FileTransferState {
+    pub fn task_entries(&self) -> Vec<TransferTaskEntry> {
+        let mut out = self.tasks.clone();
+        let running = self.snapshot.lock().ok().map(|s| s.clone());
+        if let (Some(job), Some(snap)) = (self.current.as_ref(), running)
+            && let Some(task) = out.iter_mut().rev().find(|t| t.id == job.id)
+        {
+            task.state = TransferTaskState::Running;
+            task.progress = snap.progress;
+            if !snap.label.is_empty() {
+                task.label = snap.label;
+            }
+        }
+        out
     }
 }
 
@@ -197,6 +313,8 @@ pub struct RemotePane {
     pub filter_case_sensitive: bool,
     pub filter_regex: bool,
     pub filter_recursive: bool,
+    pub storage_total: u64,
+    pub storage_avail: u64,
 }
 
 impl RemotePane {
@@ -388,6 +506,9 @@ pub struct FileManagerSession {
     pub active_pane: FileActivePane,
     pub recursive_search: Option<RecursiveSearchState>,
     pub path_autocomplete: PathAutocompleteState,
+    pub search_cancel: Arc<AtomicBool>,
+    pub external_opens: Vec<ExternalOpenState>,
+    pub text_edits: Vec<TextEditState>,
 }
 
 impl FileManagerSession {
@@ -444,6 +565,8 @@ impl FileManagerSession {
                 filter_case_sensitive: false,
                 filter_regex: false,
                 filter_recursive: false,
+                storage_total: 0,
+                storage_avail: 0,
             }),
             left_local: None,
             right: FilePaneState::new_local(home_dir()),
@@ -458,6 +581,9 @@ impl FileManagerSession {
             active_pane: FileActivePane::Remote,
             recursive_search: None,
             path_autocomplete: PathAutocompleteState::default(),
+            search_cancel: Arc::new(AtomicBool::new(false)),
+            external_opens: Vec::new(),
+            text_edits: Vec::new(),
         })
     }
 
@@ -483,6 +609,9 @@ impl FileManagerSession {
             active_pane: FileActivePane::LeftLocal,
             recursive_search: None,
             path_autocomplete: PathAutocompleteState::default(),
+            search_cancel: Arc::new(AtomicBool::new(false)),
+            external_opens: Vec::new(),
+            text_edits: Vec::new(),
         }
     }
 }
