@@ -26,7 +26,7 @@ class _AboutSettings extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'rsTerminal',
+                        'RsTerminal',
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w700,

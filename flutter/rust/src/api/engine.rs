@@ -854,6 +854,8 @@ impl Engine {
             error: term.core.files.error().map(str::to_string),
             loading: term.core.files.is_busy(),
             waiting_cwd: term.core.files.is_waiting_cwd(),
+            storage_total: term.core.files.storage_usage().0,
+            storage_avail: term.core.files.storage_usage().1,
         })
     }
 
@@ -1136,6 +1138,82 @@ impl Engine {
         let conn_type = term.core.conn_type;
         term.core.files.go_up(conn_type);
         ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_info(&self, id: String, name: String) -> Option<EntryInfoData> {
+        let st = self.state.lock().unwrap();
+        let term = find_terminal(&st.sessions, &id)?;
+        let source = resolve_terminal_file_source(term, &name).ok()?;
+        let info = match source {
+            FileSource::Local(path) => entry_info::local_entry_info(&path).ok()?,
+            FileSource::Remote(client, remote_path) => client.entry_info(&remote_path).ok()?,
+        };
+        Some(entry_info_data(info))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_set_permissions(&self, id: String, name: String, mode: u32) -> OpResult {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            match resolve_terminal_file_source(term, &name) {
+                Ok(source) => source,
+                Err(e) => return err_result(e),
+            }
+        };
+        let result = match &source {
+            FileSource::Local(path) => entry_info::local_set_permissions(path, mode),
+            FileSource::Remote(client, remote_path) => {
+                client.set_metadata(remote_path, Some(mode), None, None)
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_terminal_files(&id);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn terminal_files_set_owner(
+        &self,
+        id: String,
+        name: String,
+        owner: String,
+        group: String,
+    ) -> OpResult {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            match resolve_terminal_file_source(term, &name) {
+                Ok(source) => source,
+                Err(e) => return err_result(e),
+            }
+        };
+        let owner = Some(owner).filter(|v| !v.trim().is_empty());
+        let group = Some(group).filter(|v| !v.trim().is_empty());
+        let result = match &source {
+            FileSource::Local(path) => {
+                entry_info::local_set_owner(path, owner.as_deref(), group.as_deref())
+            }
+            FileSource::Remote(client, remote_path) => {
+                client.set_metadata(remote_path, None, owner, group)
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_terminal_files(&id);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
     }
 
     // ───────────────────────── file managers ─────────────────────────
@@ -2981,14 +3059,84 @@ impl Engine {
             }
             None => None,
         }?;
-        Some(EntryInfoData {
-            path: info.path,
-            name: info.name,
-            kind: info.kind,
-            size: info.size,
-            permissions: info.permissions,
-            modified: info.modified,
-        })
+        Some(entry_info_data(info))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_set_permissions(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        mode: u32,
+    ) -> OpResult {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(&**f),
+                _ => None,
+            }) else {
+                return err_result("file session not found");
+            };
+            match resolve_file_source(fm, &pane, &name) {
+                Ok(source) => source,
+                Err(e) => return err_result(e),
+            }
+        };
+        let result = match &source {
+            FileSource::Local(path) => entry_info::local_set_permissions(path, mode),
+            FileSource::Remote(client, remote_path) => {
+                client.set_metadata(remote_path, Some(mode), None, None)
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_files_pane(&id, &pane);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_set_owner(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        owner: String,
+        group: String,
+    ) -> OpResult {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(&**f),
+                _ => None,
+            }) else {
+                return err_result("file session not found");
+            };
+            match resolve_file_source(fm, &pane, &name) {
+                Ok(source) => source,
+                Err(e) => return err_result(e),
+            }
+        };
+        let owner = Some(owner).filter(|v| !v.trim().is_empty());
+        let group = Some(group).filter(|v| !v.trim().is_empty());
+        let result = match &source {
+            FileSource::Local(path) => {
+                entry_info::local_set_owner(path, owner.as_deref(), group.as_deref())
+            }
+            FileSource::Remote(client, remote_path) => {
+                client.set_metadata(remote_path, None, owner, group)
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_files_pane(&id, &pane);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -3990,6 +4138,16 @@ fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
                 }
                 Err(e) => remote.error = Some(e),
             }
+            match remote.client.disk_usage(&remote.cwd) {
+                Ok((total, avail)) => {
+                    remote.storage_total = total;
+                    remote.storage_avail = avail;
+                }
+                Err(_) => {
+                    remote.storage_total = 0;
+                    remote.storage_avail = 0;
+                }
+            }
             changed = true;
         }
     }
@@ -4016,6 +4174,16 @@ fn refresh_local_pane(pane: &mut FilePaneState) -> bool {
     }
     pane.dir_mtime = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
     pane.last_poll = Some(Instant::now());
+    match entry_info::local_disk_usage(&pane.cwd) {
+        Some((total, avail)) => {
+            pane.storage_total = total;
+            pane.storage_avail = avail;
+        }
+        None => {
+            pane.storage_total = 0;
+            pane.storage_avail = 0;
+        }
+    }
     true
 }
 
@@ -4076,6 +4244,8 @@ fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
             remote.sort_asc,
             &remote.filter,
             remote.show_hidden,
+            remote.storage_total,
+            remote.storage_avail,
         ));
     }
     if let Some(left) = fm.left_local.as_ref() {
@@ -4145,6 +4315,8 @@ fn local_pane_data(name: &str, pane: &FilePaneState) -> FilePaneData {
         pane.sort_asc,
         &pane.filter,
         pane.show_hidden,
+        pane.storage_total,
+        pane.storage_avail,
     )
 }
 
@@ -4159,6 +4331,8 @@ fn file_pane_data(
     sort_asc: bool,
     filter: &str,
     show_hidden: bool,
+    storage_total: u64,
+    storage_avail: u64,
 ) -> FilePaneData {
     FilePaneData {
         pane: name.into(),
@@ -4176,6 +4350,24 @@ fn file_pane_data(
         filter: filter.to_string(),
         show_hidden,
         exists: true,
+        storage_total,
+        storage_avail,
+    }
+}
+
+fn entry_info_data(info: entry_info::EntryInfo) -> EntryInfoData {
+    EntryInfoData {
+        path: info.path,
+        name: info.name,
+        kind: info.kind,
+        size: info.size,
+        permissions: info.permissions,
+        owner: info.owner,
+        group: info.group,
+        mode: info.mode,
+        can_chmod: info.can_chmod,
+        can_chown: info.can_chown,
+        modified: info.modified,
     }
 }
 
@@ -4194,6 +4386,8 @@ fn file_entry_data_named(name: &str, e: &rsterm_fs::FileEntry) -> FileEntryData 
                 .map(|d| d.as_secs() as i64)
         }),
         permissions: e.permissions.clone(),
+        owner: e.owner.clone(),
+        group: e.group.clone(),
     }
 }
 

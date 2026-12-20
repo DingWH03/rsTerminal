@@ -165,6 +165,10 @@ pub struct FilePaneState {
     /// Directory mtime observed at the last listing, used for auto refresh.
     pub dir_mtime: Option<std::time::SystemTime>,
     pub last_poll: Option<std::time::Instant>,
+    /// Total bytes of the filesystem containing `cwd` (0 when unknown).
+    pub storage_total: u64,
+    /// Available bytes of the filesystem containing `cwd`.
+    pub storage_avail: u64,
 }
 
 /// Compatibility alias for the pre-phase-6 public file-manager path.
@@ -192,6 +196,8 @@ impl FilePaneState {
             filter_recursive: false,
             dir_mtime: None,
             last_poll: None,
+            storage_total: 0,
+            storage_avail: 0,
         }
     }
 
@@ -307,6 +313,8 @@ pub struct RemotePane {
     pub filter_case_sensitive: bool,
     pub filter_regex: bool,
     pub filter_recursive: bool,
+    pub storage_total: u64,
+    pub storage_avail: u64,
 }
 
 impl RemotePane {
@@ -557,6 +565,8 @@ impl FileManagerSession {
                 filter_case_sensitive: false,
                 filter_regex: false,
                 filter_recursive: false,
+                storage_total: 0,
+                storage_avail: 0,
             }),
             left_local: None,
             right: FilePaneState::new_local(home_dir()),

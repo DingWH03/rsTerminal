@@ -38,6 +38,10 @@ pub struct SessionFilesCache {
     pending: Option<PendingOp>,
     /// Last time `/proc/<pid>/cwd` was probed (avoids a syscall every tick).
     last_proc_cwd_check: Option<Instant>,
+    /// In-flight remote filesystem usage request.
+    pending_disk: Option<(String, mpsc::Receiver<rsterm_fs::sftp::DiskUsageResult>)>,
+    storage_total: u64,
+    storage_avail: u64,
     /// Bumped when listing contents change — UI can detect updates.
     pub generation: u64,
 }
@@ -61,6 +65,10 @@ impl SessionFilesCache {
 
     pub fn is_waiting_cwd(&self) -> bool {
         self.effective_cwd().is_none()
+    }
+
+    pub fn storage_usage(&self) -> (u64, u64) {
+        (self.storage_total, self.storage_avail)
     }
 
     fn touch(&mut self) {
@@ -282,6 +290,10 @@ fn tick_local(session: &mut ActiveSession) {
                 cache.generation = cache.generation.wrapping_add(1);
             }
         }
+        if let Some((total, avail)) = rsterm_fs::entry_info::local_disk_usage(Path::new(&cwd)) {
+            cache.storage_total = total;
+            cache.storage_avail = avail;
+        }
         cache.loading = false;
     }
 }
@@ -304,6 +316,7 @@ fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_u
         }
         cache.note_semantic_mark(mark_seq);
         poll_pending(cache);
+        poll_pending_disk(cache);
     }
 
     ensure_session_sftp(session, connections, auth_users);
@@ -342,7 +355,15 @@ fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_u
             }
         }
     }
+    if cache.loading
+        && cache.pending_disk.is_none()
+        && let Some(cwd) = cache.effective_cwd().map(str::to_string)
+        && let Ok(rx) = client.begin_disk_usage(&cwd)
+    {
+        cache.pending_disk = Some((cwd, rx));
+    }
     poll_pending(cache);
+    poll_pending_disk(cache);
 }
 
 fn ensure_session_sftp(
@@ -439,6 +460,28 @@ fn poll_pending(cache: &mut SessionFilesCache) {
                 cache.touch();
             }
         },
+    }
+}
+
+fn poll_pending_disk(cache: &mut SessionFilesCache) {
+    let Some((path, rx)) = cache.pending_disk.take() else {
+        return;
+    };
+    match rx.try_recv() {
+        Ok(Ok((total, avail))) => {
+            if cache.effective_cwd() == Some(path.as_str()) {
+                cache.storage_total = total;
+                cache.storage_avail = avail;
+                cache.touch();
+            }
+        }
+        Ok(Err(e)) => {
+            log::debug!("SFTP disk usage failed: {e}");
+        }
+        Err(mpsc::TryRecvError::Empty) => {
+            cache.pending_disk = Some((path, rx));
+        }
+        Err(mpsc::TryRecvError::Disconnected) => {}
     }
 }
 

@@ -86,12 +86,12 @@ class _SidebarTabs extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
       child: Row(
         children: [
           for (final (value, icon, label) in items)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 1),
               child: Tooltip(
                 message: label,
                 child: InkWell(
@@ -99,7 +99,7 @@ class _SidebarTabs extends StatelessWidget {
                   onTap: () => onChanged(value),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
+                      horizontal: 7,
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(

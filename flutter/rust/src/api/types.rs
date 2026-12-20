@@ -270,6 +270,10 @@ pub struct FileEntryData {
     pub modified: Option<i64>,
     /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
     pub permissions: Option<String>,
+    /// Owner name (or numeric UID); `None` on non-Unix.
+    pub owner: Option<String>,
+    /// Group name (or numeric GID); `None` on non-Unix.
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -381,6 +385,10 @@ pub struct FilePaneData {
     pub filter: String,
     pub show_hidden: bool,
     pub exists: bool,
+    /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+    pub storage_total: u64,
+    /// Available bytes on the filesystem containing `cwd`.
+    pub storage_avail: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -428,6 +436,10 @@ pub struct SessionFilesData {
     pub error: Option<String>,
     pub loading: bool,
     pub waiting_cwd: bool,
+    /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+    pub storage_total: u64,
+    /// Available bytes on the filesystem containing `cwd`.
+    pub storage_avail: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -437,6 +449,14 @@ pub struct EntryInfoData {
     pub kind: String,
     pub size: u64,
     pub permissions: String,
+    pub owner: String,
+    pub group: String,
+    /// Permission bits (0o7777) on Unix; `None` when unavailable.
+    pub mode: Option<u32>,
+    /// Whether the current session may change permission bits.
+    pub can_chmod: bool,
+    /// Whether the current session may change owner/group.
+    pub can_chown: bool,
     pub modified: String,
 }
 

@@ -12,6 +12,7 @@ import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
+import 'file_properties_dialog.dart';
 import 'text_editor_dialog.dart';
 
 class FilesPage extends StatefulWidget {
@@ -636,14 +637,13 @@ class _FilesPageState extends State<FilesPage> {
         : Row(
             children: [
               ...navButtons,
-              const SizedBox(width: 2),
               ...actionButtons,
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               Expanded(child: searchField),
             ],
           );
     return Container(
-      padding: const EdgeInsets.fromLTRB(4, 3, 4, 3),
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 2),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
@@ -1156,19 +1156,32 @@ class _FilesPageState extends State<FilesPage> {
               child: _paneBody(context, pane, ui, selected, l10n, touch),
             ),
             Container(
-              height: 21,
+              height: 23,
               padding: const EdgeInsets.symmetric(horizontal: 6),
-              alignment: Alignment.centerLeft,
               color: scheme.surfaceContainerLow,
-              child: Text(
-                '${pane.entries.length} · ${pane.cwd}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: scheme.onSurfaceVariant,
-                  fontFamily: 'RsTerminalMono',
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      '${pane.entries.length} · ${pane.cwd}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                        fontFamily: 'RsTerminalMono',
+                      ),
+                    ),
+                  ),
+                  if (_asDouble(pane.storageTotal) > 0) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      flex: 2,
+                      child: _storageUsage(context, pane, l10n),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
@@ -1223,7 +1236,7 @@ class _FilesPageState extends State<FilesPage> {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 4, 6, 3),
+      padding: const EdgeInsets.fromLTRB(3, 4, 4, 3),
       child: Row(
         children: [
           if (pane.pane == 'remote')
@@ -1584,6 +1597,7 @@ class _FilesPageState extends State<FilesPage> {
           modifiedTooltip: formatFileFullTime(e.modified),
           sizeLabel: _metaRight(l10n, ui, rel, e),
           permissions: e.permissions,
+          ownerGroup: formatOwnerGroup(e.owner, e.group),
           depth: row.depth,
           expanded: row.expanded,
           showChevron: e.isDir,
@@ -1684,16 +1698,16 @@ class _FilesPageState extends State<FilesPage> {
       children: [
         Container(
           height: 26,
-          padding: const EdgeInsets.only(left: 4, right: 8),
+          padding: const EdgeInsets.only(left: 2, right: 6),
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow,
             border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
           ),
           child: Row(
             children: [
-              const SizedBox(width: 22),
+              const SizedBox(width: 15),
               const SizedBox(width: 16),
-              const SizedBox(width: 7),
+              const SizedBox(width: 5),
               Expanded(
                 child: headerCell(
                   l10n.t('fm_col_name'),
@@ -1704,11 +1718,11 @@ class _FilesPageState extends State<FilesPage> {
               if (showPermissions) ...[
                 const SizedBox(width: 8),
                 SizedBox(
-                  width: 84,
+                  width: 140,
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      l10n.t('fm_col_permissions'),
+                      l10n.t('fm_col_permissions_owner'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1721,7 +1735,7 @@ class _FilesPageState extends State<FilesPage> {
               ],
               const SizedBox(width: 8),
               SizedBox(
-                width: 128,
+                width: 108,
                 child: headerCell(
                   l10n.t('fm_col_modified'),
                   'modified',
@@ -1730,7 +1744,7 @@ class _FilesPageState extends State<FilesPage> {
               ),
               const SizedBox(width: 10),
               SizedBox(
-                width: 76,
+                width: 64,
                 child: headerCell(
                   l10n.t('fm_col_size'),
                   'size',
@@ -1771,6 +1785,9 @@ class _FilesPageState extends State<FilesPage> {
                 modifiedTooltip: formatFileFullTime(e.modified),
                 sizeLabel: _metaRight(l10n, ui, rel, e),
                 permissions: showPermissions ? (e.permissions ?? '—') : null,
+                ownerGroup: showPermissions
+                    ? formatOwnerGroup(e.owner, e.group)
+                    : null,
                 depth: row.depth,
                 expanded: row.expanded,
                 loadingChildren: ui.loadingChildren.contains(rel),
@@ -2890,51 +2907,90 @@ class _FilesPageState extends State<FilesPage> {
       name,
     );
     if (!mounted || info == null) return;
-    final l10n = _controller.l10n;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.t('file_info')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _infoRow(l10n.t('name'), info.name),
-            _infoRow(l10n.t('dialog_type'), info.kind),
-            _infoRow(l10n.t('fm_col_size'), formatBytes(info.size)),
-            _infoRow(l10n.t('fm_col_permissions'), info.permissions),
-            _infoRow(l10n.t('fm_col_modified'), info.modified),
-            _infoRow('Path', info.path),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(l10n.t('ok')),
+    final saved = await showFilePropertiesDialog(
+      context,
+      info: info,
+      onSetPermissions: (mode) => _controller.bridge.filesSetPermissions(
+        widget.sessionId,
+        pane,
+        name,
+        mode,
+      ),
+      onSetOwner: (owner, group) => _controller.bridge.filesSetOwner(
+        widget.sessionId,
+        pane,
+        name,
+        owner,
+        group,
+      ),
+    );
+    if (!mounted || !saved) return;
+    _poll();
+    _refreshExpanded(pane);
+  }
+
+  Widget _storageUsage(
+    BuildContext context,
+    FilePaneData pane,
+    dynamic l10n,
+  ) {
+    final total = _asDouble(pane.storageTotal);
+    if (total <= 0) return const SizedBox.shrink();
+    final avail = _asDouble(pane.storageAvail).clamp(0.0, total).toDouble();
+    final ratio = ((total - avail) / total).clamp(0.0, 1.0).toDouble();
+    final scheme = Theme.of(context).colorScheme;
+    final label = l10n.t('fm_storage_usage', {
+      'percent': (ratio * 100).toStringAsFixed(0),
+      'avail': formatBytes(_asDouble(pane.storageAvail)),
+      'total': formatBytes(_asDouble(pane.storageTotal)),
+    });
+    return Tooltip(
+      message: label,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 34,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 4,
+                backgroundColor: scheme.surfaceContainerHighest,
+                color: ratio >= 0.9
+                    ? scheme.error
+                    : ratio >= 0.75
+                    ? const Color(0xFFD99A2B)
+                    : scheme.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                height: 1.1,
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _infoRow(String key, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 92,
-          child: Text(
-            key,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-          ),
-        ),
-        Expanded(
-          child: SelectableText(value, style: const TextStyle(fontSize: 11.5)),
-        ),
-      ],
-    ),
-  );
+  double _asDouble(Object? value) {
+    if (value is BigInt) return value.toDouble();
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0;
+    return 0;
+  }
 
   Future<void> _showEntryMenu(
     FilePaneData pane,
@@ -2955,7 +3011,7 @@ class _FilesPageState extends State<FilesPage> {
         ('open', l10n.t('open'), Icons.open_in_new_outlined),
         ('open_with', l10n.t('open_with'), Icons.apps_outlined),
       ],
-      ('info', l10n.t('file_info'), Icons.info_outline),
+      ('info', l10n.t('file_properties'), Icons.info_outline),
       ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
       ('copy', l10n.t('copy'), Icons.copy),
       ('cut', l10n.t('cut'), Icons.content_cut),
@@ -3256,9 +3312,9 @@ class _ToolbarButton extends StatelessWidget {
       onPressed: onPressed,
       icon: icon,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      constraints: const BoxConstraints.tightFor(width: 30, height: 30),
       style: IconButton.styleFrom(
-        minimumSize: const Size(32, 32),
+        minimumSize: const Size(30, 30),
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),

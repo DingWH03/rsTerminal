@@ -109,6 +109,8 @@ mod tests {
                 size: 2,
                 modified: None,
                 permissions: None,
+                owner: None,
+                group: None,
             },
             FileEntry {
                 name: "a".into(),
@@ -116,6 +118,8 @@ mod tests {
                 size: 0,
                 modified: None,
                 permissions: None,
+                owner: None,
+                group: None,
             },
             FileEntry {
                 name: ".h".into(),
@@ -123,6 +127,8 @@ mod tests {
                 size: 1,
                 modified: None,
                 permissions: None,
+                owner: None,
+                group: None,
             },
         ];
         let filter = ListingFilter::from_legacy("", false);

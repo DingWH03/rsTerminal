@@ -6,6 +6,7 @@ import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
+import 'file_properties_dialog.dart';
 import 'text_editor_dialog.dart';
 
 class SidebarFilesView extends StatefulWidget {
@@ -204,11 +205,21 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     BuildContext context,
     String sessionId,
     String name,
+    bool isDir,
     Offset? globalPosition,
   ) async {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final touch = controller.prefs.inputMode == 'touch';
+    final entries = <(String, String, IconData)>[
+      (
+        'open',
+        l10n.t('open'),
+        isDir ? Icons.folder_open_outlined : Icons.open_in_new_outlined,
+      ),
+      if (!isDir) ('open_with', l10n.t('open_with'), Icons.apps_outlined),
+      ('properties', l10n.t('file_properties'), Icons.info_outline),
+    ];
     String? action;
     if (touch || globalPosition == null) {
       action = await showModalBottomSheet<String>(
@@ -227,18 +238,13 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.open_in_new_outlined, size: 19),
-                title: Text(l10n.t('open')),
-                onTap: () => Navigator.pop(ctx, 'open'),
-              ),
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.apps_outlined, size: 19),
-                title: Text(l10n.t('open_with')),
-                onTap: () => Navigator.pop(ctx, 'open_with'),
-              ),
+              for (final entry in entries)
+                ListTile(
+                  dense: true,
+                  leading: Icon(entry.$3, size: 19),
+                  title: Text(entry.$2),
+                  onTap: () => Navigator.pop(ctx, entry.$1),
+                ),
             ],
           ),
         ),
@@ -257,40 +263,127 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           overlay.size.height - local.dy,
         ),
         items: [
-          PopupMenuItem(
-            value: 'open',
-            height: 34,
-            child: Row(
-              children: [
-                const Icon(Icons.open_in_new_outlined, size: 16),
-                const SizedBox(width: 8),
-                Text(l10n.t('open'), style: const TextStyle(fontSize: 12.5)),
-              ],
+          for (final entry in entries)
+            PopupMenuItem(
+              value: entry.$1,
+              height: 34,
+              child: Row(
+                children: [
+                  Icon(entry.$3, size: 16),
+                  const SizedBox(width: 8),
+                  Text(entry.$2, style: const TextStyle(fontSize: 12.5)),
+                ],
+              ),
             ),
-          ),
-          PopupMenuItem(
-            value: 'open_with',
-            height: 34,
-            child: Row(
-              children: [
-                const Icon(Icons.apps_outlined, size: 16),
-                const SizedBox(width: 8),
-                Text(
-                  l10n.t('open_with'),
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ],
-            ),
-          ),
         ],
       );
     }
     if (!mounted || action == null) return;
     if (action == 'open') {
-      await _openFile(sessionId, name);
+      if (isDir) {
+        await controller.bridge.terminalFilesEnter(sessionId, name);
+        _poll();
+      } else {
+        await _openFile(sessionId, name);
+      }
     } else if (action == 'open_with') {
       await _openFile(sessionId, name, withChooser: true);
+    } else if (action == 'properties') {
+      await _showProperties(sessionId, name);
     }
+  }
+
+  Future<void> _showProperties(String sessionId, String name) async {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final info = await controller.bridge.terminalFilesInfo(sessionId, name);
+    if (!mounted) return;
+    if (info == null) {
+      _showError(l10n.t('file_open_failed'));
+      return;
+    }
+    final saved = await showFilePropertiesDialog(
+      context,
+      info: info,
+      onSetPermissions: (mode) =>
+          controller.bridge.terminalFilesSetPermissions(sessionId, name, mode),
+      onSetOwner: (owner, group) => controller.bridge.terminalFilesSetOwner(
+        sessionId,
+        name,
+        owner,
+        group,
+      ),
+    );
+    if (mounted && saved) _poll();
+  }
+
+  Widget _storageFooter(
+    BuildContext context,
+    SessionFilesData data,
+    dynamic l10n,
+  ) {
+    final total = _asDouble(data.storageTotal);
+    if (total <= 0) return const SizedBox.shrink();
+    final avail = _asDouble(data.storageAvail).clamp(0.0, total).toDouble();
+    final ratio = ((total - avail) / total).clamp(0.0, 1.0).toDouble();
+    final scheme = Theme.of(context).colorScheme;
+    final label = l10n.t('fm_storage_usage', {
+      'percent': (ratio * 100).toStringAsFixed(0),
+      'avail': formatBytes(_asDouble(data.storageAvail)),
+      'total': formatBytes(_asDouble(data.storageTotal)),
+    });
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Tooltip(
+        message: label,
+        waitDuration: const Duration(milliseconds: 400),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 42,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 4,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  color: ratio >= 0.9
+                      ? scheme.error
+                      : ratio >= 0.75
+                      ? const Color(0xFFD99A2B)
+                      : scheme.primary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  height: 1.1,
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  double _asDouble(Object? value) {
+    if (value is BigInt) return value.toDouble();
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value) ?? 0;
+    return 0;
   }
 
   @override
@@ -330,7 +423,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+          padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
           child: Row(
             children: [
               SizedBox(
@@ -409,6 +502,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                       modifiedTooltip: formatFileFullTime(e.modified),
                       sizeLabel: e.isDir ? '—' : formatBytes(e.size),
                       permissions: e.permissions,
+                      ownerGroup: formatOwnerGroup(e.owner, e.group),
+                      reserveChevronGutter: false,
                       onTap: sessionId == null
                           ? null
                           : e.isDir
@@ -420,18 +515,25 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                               _poll();
                             }
                           : () => unawaited(_openFile(sessionId, e.name)),
-                      onLongPress: sessionId == null || e.isDir
+                      onLongPress: sessionId == null
                           ? null
                           : () => unawaited(
-                              _showFileMenu(context, sessionId, e.name, null),
+                              _showFileMenu(
+                                context,
+                                sessionId,
+                                e.name,
+                                e.isDir,
+                                null,
+                              ),
                             ),
-                      onSecondaryTapDown: sessionId == null || e.isDir
+                      onSecondaryTapDown: sessionId == null
                           ? null
                           : (details) => unawaited(
                               _showFileMenu(
                                 context,
                                 sessionId,
                                 e.name,
+                                e.isDir,
                                 details.globalPosition,
                               ),
                             ),
@@ -439,6 +541,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   },
                 ),
         ),
+        if (_asDouble(data.storageTotal) > 0) _storageFooter(context, data, l10n),
       ],
     );
   }
@@ -449,6 +552,8 @@ bool _sameSessionFilesData(SessionFilesData a, SessionFilesData b) {
       a.error != b.error ||
       a.loading != b.loading ||
       a.waitingCwd != b.waitingCwd ||
+      a.storageTotal != b.storageTotal ||
+      a.storageAvail != b.storageAvail ||
       a.entries.length != b.entries.length) {
     return false;
   }

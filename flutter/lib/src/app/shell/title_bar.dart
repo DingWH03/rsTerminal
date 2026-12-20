@@ -255,7 +255,7 @@ class _DesktopTitleBar extends StatelessWidget {
               ),
             _CompactIconButton(
               icon: Icons.terminal_rounded,
-              tooltip: 'rsTerminal',
+              tooltip: 'RsTerminal',
               onPressed: onHome,
               iconSize: 18,
               buttonSize: 28,

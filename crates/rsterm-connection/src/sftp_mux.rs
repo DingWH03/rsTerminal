@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::sftp_endpoint::{SftpDirEntry, SftpProgress, SftpRequest, SftpStatInfo};
 
 fn format_unix_mode(mode: u32) -> String {
-    const BITS: [(u32, char); 9] = [
+    let masked = mode & 0o7777;
+    let bits = [
         (0o400, 'r'),
         (0o200, 'w'),
         (0o100, 'x'),
@@ -20,10 +22,87 @@ fn format_unix_mode(mode: u32) -> String {
         (0o001, 'x'),
     ];
     let mut s = String::with_capacity(9);
-    for (bit, ch) in BITS {
-        s.push(if mode & bit != 0 { ch } else { '-' });
+    for (bit, ch) in bits {
+        s.push(if masked & bit != 0 { ch } else { '-' });
     }
-    format!("{s} ({mode:o})")
+    format!("{s} ({masked:o})")
+}
+
+#[derive(Default)]
+struct RemoteIds {
+    user_by_uid: HashMap<u32, String>,
+    uid_by_user: HashMap<String, u32>,
+    group_by_gid: HashMap<u32, String>,
+    gid_by_group: HashMap<String, u32>,
+}
+
+async fn read_remote_small_file(sftp: &SftpSession, path: &str, max_bytes: u64) -> Option<String> {
+    let mut file = sftp.open(path).await.ok()?;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 8192];
+    while (data.len() as u64) < max_bytes {
+        let n = file.read(&mut buf).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        let take = (max_bytes - data.len() as u64).min(n as u64) as usize;
+        data.extend_from_slice(&buf[..take]);
+    }
+    let _ = file.shutdown().await;
+    Some(String::from_utf8_lossy(&data).into_owned())
+}
+
+async fn load_remote_ids(sftp: &SftpSession) -> RemoteIds {
+    let mut ids = RemoteIds::default();
+    if let Some(text) = read_remote_small_file(sftp, "/etc/passwd", 2 * 1024 * 1024).await {
+        for line in text.lines() {
+            let mut parts = line.split(':');
+            let Some(name) = parts.next() else { continue };
+            let _ = parts.next();
+            let Some(uid) = parts.next().and_then(|v| v.trim().parse::<u32>().ok()) else {
+                continue;
+            };
+            if !name.is_empty() {
+                ids.user_by_uid
+                    .entry(uid)
+                    .or_insert_with(|| name.to_string());
+                ids.uid_by_user.entry(name.to_string()).or_insert(uid);
+            }
+        }
+    }
+    if let Some(text) = read_remote_small_file(sftp, "/etc/group", 2 * 1024 * 1024).await {
+        for line in text.lines() {
+            let mut parts = line.split(':');
+            let Some(name) = parts.next() else { continue };
+            let _ = parts.next();
+            let Some(gid) = parts.next().and_then(|v| v.trim().parse::<u32>().ok()) else {
+                continue;
+            };
+            if !name.is_empty() {
+                ids.group_by_gid
+                    .entry(gid)
+                    .or_insert_with(|| name.to_string());
+                ids.gid_by_group.entry(name.to_string()).or_insert(gid);
+            }
+        }
+    }
+    ids
+}
+
+fn owner_from_meta(meta: &russh_sftp::protocol::FileAttributes, ids: &RemoteIds) -> Option<String> {
+    meta.user
+        .clone()
+        .filter(|v| !v.is_empty())
+        .or_else(|| meta.uid.and_then(|uid| ids.user_by_uid.get(&uid).cloned()))
+        .or_else(|| meta.uid.map(|uid| uid.to_string()))
+}
+
+fn group_from_meta(meta: &russh_sftp::protocol::FileAttributes, ids: &RemoteIds) -> Option<String> {
+    meta.group
+        .clone()
+        .filter(|v| !v.is_empty())
+        .or_else(|| meta.gid.and_then(|gid| ids.group_by_gid.get(&gid).cloned()))
+        .or_else(|| meta.gid.map(|gid| gid.to_string()))
 }
 
 fn format_time(t: Option<SystemTime>) -> String {
@@ -199,6 +278,18 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
             };
             let _ = reply.send(r);
         }
+        SftpRequest::SetMetadata {
+            path,
+            permissions,
+            owner,
+            group,
+            reply,
+        } => {
+            let _ = reply.send(set_remote_metadata(sftp, &path, permissions, owner, group).await);
+        }
+        SftpRequest::DiskUsage { path, reply } => {
+            let _ = reply.send(remote_disk_usage(sftp, &path).await);
+        }
         SftpRequest::WriteBytes {
             remote,
             data,
@@ -212,21 +303,108 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
 
 async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>, String> {
     let read_dir = sftp.read_dir(path).await.map_err(|e| e.to_string())?;
-    let mut entries = Vec::new();
+    let mut raw = Vec::new();
+    let mut need_users = false;
+    let mut need_groups = false;
     for entry in read_dir {
         let name = entry.file_name();
         let meta = entry.metadata();
-        let is_dir = meta.is_dir();
+        if meta.user.as_deref().is_none_or(str::is_empty) && meta.uid.is_some() {
+            need_users = true;
+        }
+        if meta.group.as_deref().is_none_or(str::is_empty) && meta.gid.is_some() {
+            need_groups = true;
+        }
+        raw.push((name, meta));
+    }
+    let mut ids = RemoteIds::default();
+    if need_users || need_groups {
+        ids = load_remote_ids(sftp).await;
+    }
+    let mut entries = Vec::with_capacity(raw.len());
+    for (name, meta) in raw {
         entries.push(SftpDirEntry {
             name,
-            is_dir,
+            is_dir: meta.is_dir(),
             size: meta.len(),
             modified: metadata_mtime(&meta),
             permissions: meta.permissions,
+            owner: owner_from_meta(&meta, &ids),
+            group: group_from_meta(&meta, &ids),
         });
     }
     entries.sort_by_key(|e| e.sort_key());
     Ok(entries)
+}
+
+async fn set_remote_metadata(
+    sftp: &SftpSession,
+    path: &str,
+    permissions: Option<u32>,
+    owner: Option<String>,
+    group: Option<String>,
+) -> Result<(), String> {
+    let owner = owner
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let group = group
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let mut uid = None;
+    let mut gid = None;
+    if owner.is_some() || group.is_some() {
+        let ids = load_remote_ids(sftp).await;
+        if let Some(name) = owner {
+            let value = match name.parse::<u32>() {
+                Ok(v) => v,
+                Err(_) => ids
+                    .uid_by_user
+                    .get(&name)
+                    .copied()
+                    .ok_or_else(|| format!("Unknown remote user: {name}"))?,
+            };
+            uid = Some(value);
+        }
+        if let Some(name) = group {
+            let value = match name.parse::<u32>() {
+                Ok(v) => v,
+                Err(_) => ids
+                    .gid_by_group
+                    .get(&name)
+                    .copied()
+                    .ok_or_else(|| format!("Unknown remote group: {name}"))?,
+            };
+            gid = Some(value);
+        }
+    }
+    let attrs = russh_sftp::protocol::FileAttributes {
+        permissions: permissions.map(|m| m & 0o7777),
+        uid,
+        gid,
+        ..Default::default()
+    };
+    if attrs.permissions.is_none() && attrs.uid.is_none() && attrs.gid.is_none() {
+        return Ok(());
+    }
+    sftp.set_metadata(path, attrs)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn remote_disk_usage(sftp: &SftpSession, path: &str) -> Result<(u64, u64), String> {
+    match sftp.fs_info(path).await.map_err(|e| e.to_string())? {
+        Some(stat) => {
+            let block = if stat.fragment_size > 0 {
+                stat.fragment_size
+            } else {
+                stat.block_size
+            };
+            let total = stat.blocks.saturating_mul(block);
+            let avail = stat.blocks_avail.saturating_mul(block).min(total);
+            Ok((total, avail))
+        }
+        None => Ok((0, 0)),
+    }
 }
 
 fn check_cancel(progress: Option<&dyn SftpProgress>) -> Result<(), String> {
@@ -367,6 +545,7 @@ async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInf
         stat.len()
     };
     let mode = stat.permissions.unwrap_or(0);
+    let ids = load_remote_ids(sftp).await;
     Ok(SftpStatInfo {
         path: path.to_string(),
         name,
@@ -377,6 +556,9 @@ async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInf
         },
         size,
         permissions: format_unix_mode(mode),
+        owner: owner_from_meta(&stat, &ids).unwrap_or_else(|| "—".into()),
+        group: group_from_meta(&stat, &ids).unwrap_or_else(|| "—".into()),
+        mode: stat.permissions.map(|m| m & 0o7777),
         modified: format_time(metadata_mtime(&stat)),
     })
 }

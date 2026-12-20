@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=rsTerminal
+Name=RsTerminal
 GenericName=Terminal Emulator
 Comment=Multi-protocol terminal emulator with SSH, serial, BLE, and file manager
 Exec=rsTerminal
@@ -8,4 +8,4 @@ Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;
 StartupNotify=true
-StartupWMClass=rsterm
+StartupWMClass=com.dingvero.rsterminal

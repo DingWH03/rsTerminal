@@ -99,6 +99,28 @@ class Bridge {
       engine.terminalFilesEnter(id: id, name: name);
   Future<OpResult> terminalFilesUp(String id) async =>
       engine.terminalFilesUp(id: id);
+  Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
+      engine.terminalFilesInfo(id: id, name: name);
+  Future<OpResult> terminalFilesSetPermissions(
+    String id,
+    String name,
+    int mode,
+  ) async => engine.terminalFilesSetPermissions(
+    id: id,
+    name: name,
+    mode: mode,
+  );
+  Future<OpResult> terminalFilesSetOwner(
+    String id,
+    String name,
+    String owner,
+    String group,
+  ) async => engine.terminalFilesSetOwner(
+    id: id,
+    name: name,
+    owner: owner,
+    group: group,
+  );
 
   // ── file manager ──
   Future<OpResult> openFileManager({String? connectionId}) async =>
@@ -247,6 +269,30 @@ class Bridge {
   );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
+  Future<OpResult> filesSetPermissions(
+    String id,
+    String pane,
+    String name,
+    int mode,
+  ) async => engine.filesSetPermissions(
+    id: id,
+    pane: pane,
+    name: name,
+    mode: mode,
+  );
+  Future<OpResult> filesSetOwner(
+    String id,
+    String pane,
+    String name,
+    String owner,
+    String group,
+  ) async => engine.filesSetOwner(
+    id: id,
+    pane: pane,
+    name: name,
+    owner: owner,
+    group: group,
+  );
   Future<FileOpenData> filesOpen(
     String id,
     String pane,

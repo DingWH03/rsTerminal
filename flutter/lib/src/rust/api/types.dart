@@ -302,6 +302,17 @@ class EntryInfoData {
   final String kind;
   final BigInt size;
   final String permissions;
+  final String owner;
+  final String group;
+
+  /// Permission bits (0o7777) on Unix; `None` when unavailable.
+  final int? mode;
+
+  /// Whether the current session may change permission bits.
+  final bool canChmod;
+
+  /// Whether the current session may change owner/group.
+  final bool canChown;
   final String modified;
 
   const EntryInfoData({
@@ -310,6 +321,11 @@ class EntryInfoData {
     required this.kind,
     required this.size,
     required this.permissions,
+    required this.owner,
+    required this.group,
+    this.mode,
+    required this.canChmod,
+    required this.canChown,
     required this.modified,
   });
 
@@ -323,6 +339,11 @@ class EntryInfoData {
       kind.hashCode ^
       size.hashCode ^
       permissions.hashCode ^
+      owner.hashCode ^
+      group.hashCode ^
+      mode.hashCode ^
+      canChmod.hashCode ^
+      canChown.hashCode ^
       modified.hashCode;
 
   @override
@@ -335,6 +356,11 @@ class EntryInfoData {
           kind == other.kind &&
           size == other.size &&
           permissions == other.permissions &&
+          owner == other.owner &&
+          group == other.group &&
+          mode == other.mode &&
+          canChmod == other.canChmod &&
+          canChown == other.canChown &&
           modified == other.modified;
 }
 
@@ -444,12 +470,20 @@ class FileEntryData {
   /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
   final String? permissions;
 
+  /// Owner name (or numeric UID); `None` on non-Unix.
+  final String? owner;
+
+  /// Group name (or numeric GID); `None` on non-Unix.
+  final String? group;
+
   const FileEntryData({
     required this.name,
     required this.isDir,
     required this.size,
     this.modified,
     this.permissions,
+    this.owner,
+    this.group,
   });
 
   static Future<FileEntryData> default_() =>
@@ -461,7 +495,9 @@ class FileEntryData {
       isDir.hashCode ^
       size.hashCode ^
       modified.hashCode ^
-      permissions.hashCode;
+      permissions.hashCode ^
+      owner.hashCode ^
+      group.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -472,7 +508,9 @@ class FileEntryData {
           isDir == other.isDir &&
           size == other.size &&
           modified == other.modified &&
-          permissions == other.permissions;
+          permissions == other.permissions &&
+          owner == other.owner &&
+          group == other.group;
 }
 
 class FileManagerFrame {
@@ -635,6 +673,12 @@ class FilePaneData {
   final bool showHidden;
   final bool exists;
 
+  /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+  final BigInt storageTotal;
+
+  /// Available bytes on the filesystem containing `cwd`.
+  final BigInt storageAvail;
+
   const FilePaneData({
     required this.pane,
     required this.cwd,
@@ -646,6 +690,8 @@ class FilePaneData {
     required this.filter,
     required this.showHidden,
     required this.exists,
+    required this.storageTotal,
+    required this.storageAvail,
   });
 
   static Future<FilePaneData> default_() =>
@@ -662,7 +708,9 @@ class FilePaneData {
       sortAsc.hashCode ^
       filter.hashCode ^
       showHidden.hashCode ^
-      exists.hashCode;
+      exists.hashCode ^
+      storageTotal.hashCode ^
+      storageAvail.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -678,7 +726,9 @@ class FilePaneData {
           sortAsc == other.sortAsc &&
           filter == other.filter &&
           showHidden == other.showHidden &&
-          exists == other.exists;
+          exists == other.exists &&
+          storageTotal == other.storageTotal &&
+          storageAvail == other.storageAvail;
 }
 
 class FileSaveResultData {
@@ -1248,12 +1298,20 @@ class SessionFilesData {
   final bool loading;
   final bool waitingCwd;
 
+  /// Total bytes on the filesystem containing `cwd`; 0 when unknown.
+  final BigInt storageTotal;
+
+  /// Available bytes on the filesystem containing `cwd`.
+  final BigInt storageAvail;
+
   const SessionFilesData({
     this.cwd,
     required this.entries,
     this.error,
     required this.loading,
     required this.waitingCwd,
+    required this.storageTotal,
+    required this.storageAvail,
   });
 
   static Future<SessionFilesData> default_() =>
@@ -1265,7 +1323,9 @@ class SessionFilesData {
       entries.hashCode ^
       error.hashCode ^
       loading.hashCode ^
-      waitingCwd.hashCode;
+      waitingCwd.hashCode ^
+      storageTotal.hashCode ^
+      storageAvail.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1276,7 +1336,9 @@ class SessionFilesData {
           entries == other.entries &&
           error == other.error &&
           loading == other.loading &&
-          waitingCwd == other.waitingCwd;
+          waitingCwd == other.waitingCwd &&
+          storageTotal == other.storageTotal &&
+          storageAvail == other.storageAvail;
 }
 
 class SessionInfo {

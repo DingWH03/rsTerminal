@@ -20,6 +20,13 @@ String formatFileTime(int? seconds, bool isZh) {
   return '${d.year}-${two(d.month)}-${two(d.day)}';
 }
 
+String? formatOwnerGroup(String? owner, String? group) {
+  final o = (owner ?? '').trim();
+  final g = (group ?? '').trim();
+  if (o.isEmpty && g.isEmpty) return null;
+  return '${o.isEmpty ? '—' : o}:${g.isEmpty ? '—' : g}';
+}
+
 String formatFileFullTime(int? seconds) {
   if (seconds == null) return '—';
   final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
@@ -101,6 +108,8 @@ class FileEntryTile extends StatelessWidget {
     required this.modifiedTooltip,
     required this.sizeLabel,
     this.permissions,
+    this.ownerGroup,
+    this.reserveChevronGutter = true,
     this.depth = 0,
     this.expanded = false,
     this.showChevron = false,
@@ -121,6 +130,8 @@ class FileEntryTile extends StatelessWidget {
   final String modifiedTooltip;
   final String sizeLabel;
   final String? permissions;
+  final String? ownerGroup;
+  final bool reserveChevronGutter;
   final int depth;
   final bool expanded;
   final bool showChevron;
@@ -159,31 +170,29 @@ class FileEntryTile extends StatelessWidget {
         height: 44,
         child: Padding(
           padding: EdgeInsets.only(
-            left: 4 + depth * 16.0,
-            right: 8,
+            left: 2 + depth * 14.0,
+            right: 6,
             top: 3,
             bottom: 3,
           ),
           child: Row(
             children: [
-              if (showChevron || isDir)
+              if (showChevron)
                 SizedBox(
-                  width: 22,
+                  width: 15,
                   height: 36,
-                  child: showChevron
-                      ? GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: onToggleExpand,
-                          child: Icon(
-                            expanded ? Icons.expand_more : Icons.chevron_right,
-                            size: 17,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        )
-                      : const SizedBox.shrink(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onToggleExpand,
+                    child: Icon(
+                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      size: 16,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 )
-              else
-                const SizedBox(width: 22),
+              else if (reserveChevronGutter)
+                const SizedBox(width: 15),
               Icon(
                 isDir
                     ? Icons.folder_outlined
@@ -191,7 +200,7 @@ class FileEntryTile extends StatelessWidget {
                 size: 17,
                 color: iconColor,
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 5),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -235,46 +244,41 @@ class FileEntryTile extends StatelessWidget {
                     const SizedBox(height: 1),
                     Row(
                       children: [
-                        Tooltip(
-                          message: modifiedTooltip,
-                          waitDuration: const Duration(milliseconds: 500),
-                          child: Text(
-                            modifiedLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.2,
-                              height: 1.1,
-                              color: scheme.onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (permissions != null && permissions!.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Tooltip(
-                            message: permissions!,
+                        Expanded(
+                          child: Tooltip(
+                            message: [
+                              modifiedTooltip,
+                              if (permissions != null &&
+                                  permissions!.isNotEmpty)
+                                permissions!,
+                              if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                                ownerGroup!,
+                            ].join('  '),
                             waitDuration: const Duration(milliseconds: 500),
                             child: Text(
-                              permissions!,
+                              [
+                                modifiedLabel,
+                                if (permissions != null &&
+                                    permissions!.isNotEmpty)
+                                  permissions!,
+                                if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                                  ownerGroup!,
+                              ].join('  '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 9.5,
+                                fontSize: 10.2,
                                 height: 1.1,
-                                fontFamily: 'RsTerminalMono',
-                                color: scheme.onSurfaceVariant.withValues(
-                                  alpha: .85,
-                                ),
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
-                        ],
-                        const Spacer(),
+                        ),
                         Padding(
-                          padding: const EdgeInsets.only(left: 8),
+                          padding: const EdgeInsets.only(left: 6),
                           child: Text(
                             sizeLabel,
                             maxLines: 1,
@@ -492,6 +496,8 @@ class FileDetailRow extends StatelessWidget {
     required this.modifiedTooltip,
     required this.sizeLabel,
     this.permissions,
+    this.ownerGroup,
+    this.reserveChevronGutter = true,
     this.depth = 0,
     this.expanded = false,
     this.loadingChildren = false,
@@ -511,6 +517,8 @@ class FileDetailRow extends StatelessWidget {
   final String modifiedTooltip;
   final String sizeLabel;
   final String? permissions;
+  final String? ownerGroup;
+  final bool reserveChevronGutter;
   final int depth;
   final bool expanded;
   final bool loadingChildren;
@@ -546,25 +554,25 @@ class FileDetailRow extends StatelessWidget {
       child: SizedBox(
         height: 34,
         child: Padding(
-          padding: EdgeInsets.only(left: 4 + depth * 16.0, right: 8),
+          padding: EdgeInsets.only(left: 2 + depth * 14.0, right: 6),
           child: Row(
             children: [
               if (isDir)
                 SizedBox(
-                  width: 22,
+                  width: 15,
                   height: 30,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
                     child: Icon(
                       expanded ? Icons.expand_more : Icons.chevron_right,
-                      size: 17,
+                      size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
                 )
-              else
-                const SizedBox(width: 22),
+              else if (reserveChevronGutter)
+                const SizedBox(width: 15),
               Icon(
                 isDir
                     ? Icons.folder_outlined
@@ -574,7 +582,7 @@ class FileDetailRow extends StatelessWidget {
                     ? const Color(0xFFD99A2B)
                     : scheme.onSurfaceVariant,
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 5),
               Expanded(
                 child: Row(
                   children: [
@@ -612,12 +620,20 @@ class FileDetailRow extends StatelessWidget {
               if (permissions != null && permissions!.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 SizedBox(
-                  width: 84,
+                  width: 140,
                   child: Tooltip(
-                    message: permissions!,
+                    message: [
+                      permissions!,
+                      if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                        ownerGroup!,
+                    ].join('  '),
                     waitDuration: const Duration(milliseconds: 500),
                     child: Text(
-                      permissions!,
+                      [
+                        permissions!,
+                        if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                          ownerGroup!,
+                      ].join('  '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -631,7 +647,7 @@ class FileDetailRow extends StatelessWidget {
               ],
               const SizedBox(width: 8),
               SizedBox(
-                width: 128,
+                width: 108,
                 child: Tooltip(
                   message: modifiedTooltip,
                   waitDuration: const Duration(milliseconds: 500),
@@ -650,7 +666,7 @@ class FileDetailRow extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               SizedBox(
-                width: 76,
+                width: 64,
                 child: Text(
                   sizeLabel,
                   maxLines: 1,
