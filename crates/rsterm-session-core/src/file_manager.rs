@@ -294,9 +294,23 @@ impl FileTransferState {
     }
 }
 
+pub type RemoteListPending = (
+    String,
+    std::sync::mpsc::Receiver<Result<Vec<FileEntry>, String>>,
+);
+pub type RemoteDiskPending = (
+    String,
+    std::sync::mpsc::Receiver<Result<(u64, u64), String>>,
+);
+
 pub struct RemotePane {
     pub client: Arc<SftpClient>,
     pub cwd: String,
+    /// Resolve the remote home directory once after connecting.
+    pub needs_home: bool,
+    pub home_pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    pub list_pending: Option<RemoteListPending>,
+    pub disk_pending: Option<RemoteDiskPending>,
     /// Editable path bar buffer.
     pub path_edit: String,
     pub all_entries: Vec<FileEntry>,
@@ -550,6 +564,10 @@ impl FileManagerSession {
             remote: Some(RemotePane {
                 client: Arc::new(client),
                 cwd: "/".to_string(),
+                needs_home: true,
+                home_pending: None,
+                list_pending: None,
+                disk_pending: None,
                 path_edit: "/".to_string(),
                 all_entries: Vec::new(),
                 entries: Vec::new(),

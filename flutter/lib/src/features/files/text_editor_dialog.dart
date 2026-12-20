@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,39 +6,28 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/l10n.dart';
 import '../../rust/api/types.dart';
+import 'editor_state.dart';
 
-Future<void> showTextEditorDialog(
-  BuildContext context, {
-  required String sessionId,
-  required FileOpenData data,
-}) {
-  return showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) =>
-        TextFileEditorDialog(sessionId: sessionId, data: data),
-  );
-}
-
-class TextFileEditorDialog extends StatefulWidget {
-  const TextFileEditorDialog({
+class TextEditorDocument extends StatefulWidget {
+  const TextEditorDocument({
     super.key,
     required this.sessionId,
-    required this.data,
+    required this.handle,
+    required this.onClosed,
   });
 
   final String sessionId;
-  final FileOpenData data;
+  final EditorDocumentHandle handle;
+  final VoidCallback onClosed;
 
   @override
-  State<TextFileEditorDialog> createState() => _TextFileEditorDialogState();
+  State<TextEditorDocument> createState() => _TextEditorDocumentState();
 }
 
-class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
+class _TextEditorDocumentState extends State<TextEditorDocument> {
   late final TextEditingController _controller;
   late final TextEditingController _searchController;
   late final FocusNode _editorFocus;
-  late final ValueNotifier<bool> _dirtyNotifier;
   late String _syncedPageText;
   late BigInt _size;
   late String _modified;
@@ -47,7 +35,6 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
   late int _pageCount;
   bool _saving = false;
   bool _loadingPage = false;
-  bool _allowPop = false;
   bool _closeDialogOpen = false;
   bool _searching = false;
   bool _searchAll = false;
@@ -58,20 +45,23 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
   int _searchTotal = 0;
   String? _error;
 
+  ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
+  FileOpenData get _data => widget.handle.data;
   bool get _dirty => _dirtyNotifier.value;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.data.content);
+    _controller = TextEditingController(text: _data.content);
     _searchController = TextEditingController();
     _editorFocus = FocusNode(debugLabel: 'text-editor');
-    _dirtyNotifier = ValueNotifier(false);
-    _syncedPageText = widget.data.content;
-    _size = widget.data.size;
-    _modified = widget.data.modified;
-    _pageCount = widget.data.pageCount <= 0 ? 1 : widget.data.pageCount;
+    _syncedPageText = _data.content;
+    _size = _data.size;
+    _modified = _data.modified;
+    _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
     _controller.addListener(_onTextChanged);
+    widget.handle.requestClose = _requestClose;
+    widget.handle.reloadFromDisk = _reloadFromDisk;
   }
 
   @override
@@ -80,7 +70,8 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     _controller.dispose();
     _searchController.dispose();
     _editorFocus.dispose();
-    _dirtyNotifier.dispose();
+    widget.handle.requestClose = null;
+    widget.handle.reloadFromDisk = null;
     super.dispose();
   }
 
@@ -93,7 +84,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     }
   }
 
-  String get _baseName => widget.data.name.split(RegExp(r'[/\\]')).last;
+  String get _baseName => _data.name.split(RegExp(r'[/\\]')).last;
 
   Future<bool> _flushCurrentPage() async {
     final text = _controller.text;
@@ -101,7 +92,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     try {
       final res = await AppScope.of(context).bridge.filesTextUpdatePage(
         widget.sessionId,
-        widget.data.editId,
+        _data.editId,
         _pageIndex,
         text,
       );
@@ -135,7 +126,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
       }
       if (!mounted) return;
       final page = await AppScope.of(context).bridge
-          .filesTextPage(widget.sessionId, widget.data.editId, target);
+          .filesTextPage(widget.sessionId, _data.editId, target);
       if (!mounted) return;
       if (page.error != null) {
         setState(() {
@@ -192,7 +183,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
       if (!mounted) return;
       final result = await AppScope.of(context).bridge.filesTextSearch(
         widget.sessionId,
-        widget.data.editId,
+        _data.editId,
         query: query,
         caseSensitive: false,
         allPages: _searchAll,
@@ -245,7 +236,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     if (_saving) return false;
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final remote = widget.data.remote;
+    final remote = _data.remote;
     if (remote) {
       final write = await showDialog<bool>(
         context: context,
@@ -282,7 +273,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
       try {
         res = await controller.bridge.filesTextSave(
           widget.sessionId,
-          widget.data.editId,
+          _data.editId,
           expectedSize: _size,
           expectedModified: _modified,
         );
@@ -331,7 +322,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
         try {
           res = await controller.bridge.filesTextSave(
             widget.sessionId,
-            widget.data.editId,
+            _data.editId,
             expectedSize: _size,
             expectedModified: _modified,
             force: true,
@@ -372,10 +363,56 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     }
   }
 
+  Future<bool> _reloadFromDisk() async {
+    if (_saving || _loadingPage || _searching) return false;
+    setState(() {
+      _loadingPage = true;
+      _error = null;
+    });
+    try {
+      final data = await AppScope.of(context).bridge
+          .filesTextReload(widget.sessionId, _data.editId);
+      if (!mounted) return false;
+      if (data.kind != 'text') {
+        setState(() {
+          _loadingPage = false;
+          _error = data.message ?? 'reload failed';
+        });
+        return false;
+      }
+      setState(() {
+        _pageIndex = 0;
+        _pageCount = data.pageCount <= 0 ? 1 : data.pageCount;
+        _size = data.size;
+        _modified = data.modified;
+        _syncedPageText = data.content;
+        _controller.text = data.content;
+        _controller.selection = const TextSelection.collapsed(offset: 0);
+        _dirtyNotifier.value = false;
+        _loadingPage = false;
+        _matches = const [];
+        _matchIndex = -1;
+        _searchTotal = 0;
+        _searchActive = false;
+        _searchTruncated = false;
+        _error = null;
+      });
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingPage = false;
+          _error = '$e';
+        });
+      }
+      return false;
+    }
+  }
+
   void _releaseSession() {
     try {
       AppScope.of(context).bridge
-          .filesTextClose(widget.sessionId, widget.data.editId);
+          .filesTextClose(widget.sessionId, _data.editId);
     } catch (_) {}
   }
 
@@ -427,10 +464,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
 
   void _closeNow() {
     if (!mounted) return;
-    setState(() => _allowPop = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).pop();
-    });
+    widget.onClosed();
   }
 
   Widget _pageButton(IconData icon, String tooltip, VoidCallback? onPressed) {
@@ -461,12 +495,9 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final screen = MediaQuery.sizeOf(context);
-    final width = math.min(960.0, math.max(320.0, screen.width - 40));
-    final height = math.min(740.0, math.max(340.0, screen.height - 40));
-    final subtitle = widget.data.remote
-        ? '${l10n.t('text_editor_remote')} · ${widget.data.name}'
-        : widget.data.localPath;
+    final subtitle = _data.remote
+        ? '${l10n.t('text_editor_remote')} · ${_data.name}'
+        : _data.localPath;
     final matchLabel = _searchLabel(l10n);
     final canPrevMatch = !_loadingPage && _matchIndex > 0;
     final canNextMatch =
@@ -582,252 +613,228 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
       ],
     );
 
-    return PopScope(
-      canPop: _allowPop,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_requestClose());
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+            unawaited(_save()),
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
+            unawaited(_save()),
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            unawaited(_requestClose()),
       },
-      child: Dialog(
-        insetPadding: const EdgeInsets.all(20),
-        child: SizedBox(
-          width: width,
-          height: height,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(
-                LogicalKeyboardKey.keyS,
-                control: true,
-              ): () =>
-                  unawaited(_save()),
-              const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
-                  unawaited(_save()),
-              const SingleActivator(LogicalKeyboardKey.escape): () =>
-                  unawaited(_requestClose()),
-            },
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+            child: Row(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.edit_document,
-                        size: 18,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _baseName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => unawaited(_requestClose()),
-                        icon: const Icon(Icons.close, size: 18),
-                        tooltip: l10n.t('close'),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 30,
-                          height: 30,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      if (constraints.maxWidth < 620) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            searchField,
-                            const SizedBox(height: 4),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: searchControls,
-                              ),
-                            ),
-                          ],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(child: searchField),
-                          const SizedBox(width: 6),
-                          searchControls,
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
-                const Divider(height: 1),
+                Icon(Icons.edit_document, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _editorFocus,
-                      autofocus: true,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      keyboardType: TextInputType.multiline,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      smartDashesType: SmartDashesType.disabled,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      style: const TextStyle(
-                        fontFamily: 'RsTerminalMono',
-                        fontSize: 12.5,
-                        height: 1.45,
-                      ),
-                      decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.all(10),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      _pageButton(
-                        Icons.first_page,
-                        l10n.t('page_first'),
-                        _pageIndex > 0 && !_loadingPage
-                            ? () => unawaited(_goToPage(0))
-                            : null,
-                      ),
-                      _pageButton(
-                        Icons.chevron_left,
-                        l10n.t('page_prev'),
-                        _pageIndex > 0 && !_loadingPage
-                            ? () => unawaited(_goToPage(_pageIndex - 1))
-                            : null,
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          l10n.t('text_editor_page_info', {
-                            'page': '${_pageIndex + 1}',
-                            'pages': '$_pageCount',
-                          }),
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      Text(
+                        _baseName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      _pageButton(
-                        Icons.chevron_right,
-                        l10n.t('page_next'),
-                        _pageIndex + 1 < _pageCount && !_loadingPage
-                            ? () => unawaited(_goToPage(_pageIndex + 1))
-                            : null,
-                      ),
-                      _pageButton(
-                        Icons.last_page,
-                        l10n.t('page_last'),
-                        _pageIndex + 1 < _pageCount && !_loadingPage
-                            ? () => unawaited(_goToPage(_pageCount - 1))
-                            : null,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: _dirtyNotifier,
-                          builder: (context, dirty, _) => Row(
-                            children: [
-                              if (dirty) ...[
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFD99A2B),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  _error ??
-                                      (dirty
-                                          ? l10n.t('text_editor_modified')
-                                          : ''),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: _error != null
-                                        ? scheme.error
-                                        : scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: scheme.onSurfaceVariant,
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => unawaited(_requestClose()),
-                        child: Text(l10n.t('close')),
-                      ),
-                      const SizedBox(width: 4),
-                      FilledButton.icon(
-                        onPressed: _saving || _loadingPage
-                            ? null
-                            : () => unawaited(_save()),
-                        icon: _saving
-                            ? const SizedBox(
-                                width: 13,
-                                height: 13,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.6,
-                                ),
-                              )
-                            : const Icon(Icons.save_outlined, size: 16),
-                        label: Text(l10n.t('save')),
                       ),
                     ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => unawaited(_requestClose()),
+                  icon: const Icon(Icons.close, size: 18),
+                  tooltip: l10n.t('close'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 30,
+                    height: 30,
                   ),
                 ),
               ],
             ),
           ),
-        ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 620) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      searchField,
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: searchControls,
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 6),
+                    searchControls,
+                  ],
+                );
+              },
+            ),
+          ),
+          if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
+          const Divider(height: 1),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+              child: TextField(
+                controller: _controller,
+                focusNode: _editorFocus,
+                autofocus: true,
+                expands: true,
+                maxLines: null,
+                minLines: null,
+                textAlignVertical: TextAlignVertical.top,
+                keyboardType: TextInputType.multiline,
+                autocorrect: false,
+                enableSuggestions: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontSize: 12.5,
+                  height: 1.45,
+                ),
+                decoration: const InputDecoration(
+                  contentPadding: EdgeInsets.all(10),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
+            child: Row(
+              children: [
+                _pageButton(
+                  Icons.first_page,
+                  l10n.t('page_first'),
+                  _pageIndex > 0 && !_loadingPage
+                      ? () => unawaited(_goToPage(0))
+                      : null,
+                ),
+                _pageButton(
+                  Icons.chevron_left,
+                  l10n.t('page_prev'),
+                  _pageIndex > 0 && !_loadingPage
+                      ? () => unawaited(_goToPage(_pageIndex - 1))
+                      : null,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    l10n.t('text_editor_page_info', {
+                      'page': '${_pageIndex + 1}',
+                      'pages': '$_pageCount',
+                    }),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                _pageButton(
+                  Icons.chevron_right,
+                  l10n.t('page_next'),
+                  _pageIndex + 1 < _pageCount && !_loadingPage
+                      ? () => unawaited(_goToPage(_pageIndex + 1))
+                      : null,
+                ),
+                _pageButton(
+                  Icons.last_page,
+                  l10n.t('page_last'),
+                  _pageIndex + 1 < _pageCount && !_loadingPage
+                      ? () => unawaited(_goToPage(_pageCount - 1))
+                      : null,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _dirtyNotifier,
+                    builder: (context, dirty, _) => Row(
+                      children: [
+                        if (dirty) ...[
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFD99A2B),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            _error ??
+                                (dirty ? l10n.t('text_editor_modified') : ''),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: _error != null
+                                  ? scheme.error
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_requestClose()),
+                  child: Text(l10n.t('close')),
+                ),
+                const SizedBox(width: 4),
+                FilledButton.icon(
+                  onPressed: _saving || _loadingPage
+                      ? null
+                      : () => unawaited(_save()),
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 1.6),
+                        )
+                      : const Icon(Icons.save_outlined, size: 16),
+                  label: Text(l10n.t('save')),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

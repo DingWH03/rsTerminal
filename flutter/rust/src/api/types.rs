@@ -245,6 +245,10 @@ pub struct RuntimeDelta {
     pub has_transfers: bool,
     /// Commands that finished since the previous tick (OSC 133 `D`).
     pub command_completions: Vec<CommandCompletion>,
+    /// Active asynchronous file-open jobs (one per session at most).
+    pub file_open_jobs: Vec<FileOpenJobData>,
+    /// External-change notifications for open text editor files.
+    pub text_edit_events: Vec<TextEditEventData>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────
@@ -327,6 +331,7 @@ pub struct FileSearchResultData {
 pub struct FileOpenData {
     /// `text` | `external` | `error`
     pub kind: String,
+    pub session_id: String,
     pub pane: String,
     pub name: String,
     /// Local filesystem path (source path for local files, temp copy for remote external opens).
@@ -344,6 +349,42 @@ pub struct FileOpenData {
     /// Number of 2 MiB pages in the text edit session.
     pub page_count: u32,
     pub page_size: u32,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileOpenJobData {
+    pub job_id: String,
+    pub session_id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote: bool,
+    /// `preparing` | `reading` | `decoding` | `done` | `error` | `cancelled`
+    pub stage: String,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+    pub cancel_requested: bool,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileOpenStartData {
+    /// `started` | `existing` | `busy` | `error`
+    pub status: String,
+    pub job_id: String,
+    pub data: Option<FileOpenData>,
+    pub job: Option<FileOpenJobData>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextEditEventData {
+    pub session_id: String,
+    pub edit_id: String,
+    pub name: String,
+    /// `modified` | `deleted`
+    pub kind: String,
     pub message: Option<String>,
 }
 

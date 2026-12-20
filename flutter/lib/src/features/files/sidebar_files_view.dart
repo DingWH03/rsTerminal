@@ -8,7 +8,6 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
-import 'text_editor_dialog.dart';
 
 class SidebarFilesView extends StatefulWidget {
   const SidebarFilesView({super.key});
@@ -82,26 +81,12 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     bool withChooser = false,
   }) async {
     final controller = AppScope.of(context);
-    final l10n = controller.l10n;
-    try {
-      final data = await controller.bridge.terminalFilesOpen(
-        sessionId,
-        name,
-        withChooser: withChooser,
-      );
-      if (!mounted) return;
-      if (data.kind == 'text') {
-        await showTextEditorDialog(context, sessionId: sessionId, data: data);
-        if (!mounted) return;
-        _poll();
-      } else if (data.kind == 'error') {
-        _showError(data.message ?? l10n.t('file_open_failed'));
-      } else if (data.message != null && data.message!.isNotEmpty) {
-        _showError(data.message!);
-      }
-    } catch (e) {
-      if (mounted) _showError('$e');
-    }
+    await controller.openTerminalFile(
+      sessionId,
+      name,
+      withChooser: withChooser,
+    );
+    if (mounted) _poll();
   }
 
   Future<void> _pollExternalOpens() async {

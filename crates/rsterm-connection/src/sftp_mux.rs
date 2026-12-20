@@ -52,6 +52,39 @@ async fn read_remote_small_file(sftp: &SftpSession, path: &str, max_bytes: u64) 
     Some(String::from_utf8_lossy(&data).into_owned())
 }
 
+async fn read_sftp_bytes(
+    sftp: &SftpSession,
+    path: &str,
+    max_bytes: u64,
+    progress: Option<&dyn SftpProgress>,
+) -> Result<Vec<u8>, String> {
+    let mut file = sftp.open(path).await.map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        if let Some(p) = progress
+            && p.is_cancelled()
+        {
+            let _ = file.shutdown().await;
+            return Err("cancelled".to_string());
+        }
+        if data.len() as u64 >= max_bytes {
+            break;
+        }
+        let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let take = (max_bytes - data.len() as u64).min(n as u64) as usize;
+        data.extend_from_slice(&buf[..take]);
+        if let Some(p) = progress {
+            p.add_bytes(take as u64, "reading");
+        }
+    }
+    let _ = file.shutdown().await;
+    Ok(data)
+}
+
 async fn load_remote_ids(sftp: &SftpSession) -> RemoteIds {
     let mut ids = RemoteIds::default();
     if let Some(text) = read_remote_small_file(sftp, "/etc/passwd", 2 * 1024 * 1024).await {
@@ -222,25 +255,16 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
             max_bytes,
             reply,
         } => {
-            let result = async {
-                let mut file = sftp.open(&path).await.map_err(|e| e.to_string())?;
-                let mut data = Vec::new();
-                let mut buf = [0u8; 64 * 1024];
-                loop {
-                    if data.len() as u64 >= max_bytes {
-                        break;
-                    }
-                    let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
-                    if n == 0 {
-                        break;
-                    }
-                    let take = (max_bytes - data.len() as u64).min(n as u64) as usize;
-                    data.extend_from_slice(&buf[..take]);
-                }
-                let _ = file.shutdown().await;
-                Ok(data)
-            }
-            .await;
+            let result = read_sftp_bytes(sftp, &path, max_bytes, None).await;
+            let _ = reply.send(result);
+        }
+        SftpRequest::ReadBytesProgress {
+            path,
+            max_bytes,
+            progress,
+            reply,
+        } => {
+            let result = read_sftp_bytes(sftp, &path, max_bytes, progress.as_deref()).await;
             let _ = reply.send(result);
         }
         SftpRequest::Stat { path, reply } => {

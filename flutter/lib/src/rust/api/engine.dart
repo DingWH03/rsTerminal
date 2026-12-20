@@ -9,8 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `migrate_legacy_auth_users`, `now_secs`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `sort_ssh_keys`, `split_path_input`, `split_text_pages`, `ssh_key_to_data`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `OpenedTerminal`, `SessionEntry`, `State`
+// These functions are ignored because they are not marked as `pub`: `apply_monitor_result`, `apply_prefs_data`, `argb_to_rgba`, `begin_file_open_locked`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `complete`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `existing_text_open_data`, `expand_local_home`, `fail`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `file_source_key`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `is_cancelled`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_cancelled`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `migrate_legacy_auth_users`, `new`, `now_secs`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `poll_text_edit_monitors`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `run_local_open_job`, `run_open_job`, `run_remote_open_job`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `snapshot`, `sort_ssh_keys`, `split_path_input`, `split_text_pages`, `ssh_key_to_data`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EditMonitor`, `FileOpenJob`, `FileSource`, `JobSftpProgress`, `OpenJobPayload`, `OpenedTerminal`, `SessionEntry`, `State`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add_bytes`, `is_cancelled`, `set_label`
 
 /// True when the encrypted database needs the user's password before
 /// `create_engine()` can open it.
@@ -30,7 +31,24 @@ Engine createEngine() => RustLib.instance.api.crateApiEngineCreateEngine();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Engine>>
 abstract class Engine implements RustOpaqueInterface {
+  /// Begin opening a file from a file-manager pane. Serialized per session.
+  Future<FileOpenStartData> beginFilesOpen({
+    required String id,
+    required String pane,
+    required String name,
+    required bool withChooser,
+  });
+
+  /// Begin opening a file from a terminal sidebar file list. Serialized per session.
+  Future<FileOpenStartData> beginTerminalFileOpen({
+    required String id,
+    required String name,
+    required bool withChooser,
+  });
+
   BootstrapData bootstrap();
+
+  OpResult cancelFileOpen({required String jobId});
 
   Future<OpResult> changeDatabasePassword({
     required String currentPassword,
@@ -281,6 +299,12 @@ abstract class Engine implements RustOpaqueInterface {
     required int pageIndex,
   });
 
+  /// Reload an open text edit from its source file (after an external change).
+  Future<FileOpenData> filesTextReload({
+    required String id,
+    required String editId,
+  });
+
   /// Save all pages of an open text edit session, with conflict detection.
   Future<FileSaveResultData> filesTextSave({
     required String id,
@@ -395,6 +419,10 @@ abstract class Engine implements RustOpaqueInterface {
   OpResult setDefaultProfile({required String id});
 
   void switchPort({required String id, required int port});
+
+  /// Fetch the completed open result. Registers the text edit session or
+  /// external-open tracking and removes the job.
+  Future<FileOpenData> takeFileOpenResult({required String jobId});
 
   SessionFilesData? terminalFiles({required String id});
 

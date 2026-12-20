@@ -224,6 +224,30 @@ class Bridge {
     bool withChooser = false,
   }) async =>
       engine.terminalFilesOpen(id: id, name: name, withChooser: withChooser);
+  Future<FileOpenStartData> beginTerminalFileOpen(
+    String id,
+    String name, {
+    bool withChooser = false,
+  }) async => engine.beginTerminalFileOpen(
+    id: id,
+    name: name,
+    withChooser: withChooser,
+  );
+  Future<FileOpenStartData> beginFilesOpen(
+    String id,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  }) async => engine.beginFilesOpen(
+    id: id,
+    pane: pane,
+    name: name,
+    withChooser: withChooser,
+  );
+  Future<FileOpenData> takeFileOpenResult(String jobId) async =>
+      engine.takeFileOpenResult(jobId: jobId);
+  Future<OpResult> cancelFileOpen(String jobId) async =>
+      engine.cancelFileOpen(jobId: jobId);
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,
@@ -425,6 +449,8 @@ class Bridge {
     pageIndex: pageIndex,
     content: content,
   );
+  Future<FileOpenData> filesTextReload(String id, String editId) async =>
+      engine.filesTextReload(id: id, editId: editId);
   Future<FileSaveResultData> filesTextSave(
     String id,
     String editId, {

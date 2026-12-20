@@ -72,6 +72,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileManagerFrame dco_decode_box_autoadd_file_manager_frame(dynamic raw);
 
   @protected
+  FileOpenData dco_decode_box_autoadd_file_open_data(dynamic raw);
+
+  @protected
+  FileOpenJobData dco_decode_box_autoadd_file_open_job_data(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
@@ -138,6 +144,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileOpenData dco_decode_file_open_data(dynamic raw);
 
   @protected
+  FileOpenJobData dco_decode_file_open_job_data(dynamic raw);
+
+  @protected
+  FileOpenStartData dco_decode_file_open_start_data(dynamic raw);
+
+  @protected
   FilePaneData dco_decode_file_pane_data(dynamic raw);
 
   @protected
@@ -175,6 +187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileEntryData> dco_decode_list_file_entry_data(dynamic raw);
+
+  @protected
+  List<FileOpenJobData> dco_decode_list_file_open_job_data(dynamic raw);
 
   @protected
   List<FilePaneData> dco_decode_list_file_pane_data(dynamic raw);
@@ -221,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
+  List<TextEditEventData> dco_decode_list_text_edit_event_data(dynamic raw);
+
+  @protected
   List<TextSearchMatchData> dco_decode_list_text_search_match_data(dynamic raw);
 
   @protected
@@ -249,6 +267,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileManagerFrame? dco_decode_opt_box_autoadd_file_manager_frame(dynamic raw);
+
+  @protected
+  FileOpenData? dco_decode_opt_box_autoadd_file_open_data(dynamic raw);
+
+  @protected
+  FileOpenJobData? dco_decode_opt_box_autoadd_file_open_job_data(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
@@ -312,6 +336,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
+
+  @protected
+  TextEditEventData dco_decode_text_edit_event_data(dynamic raw);
 
   @protected
   TextPageData dco_decode_text_page_data(dynamic raw);
@@ -401,6 +428,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FileOpenData sse_decode_box_autoadd_file_open_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FileOpenJobData sse_decode_box_autoadd_file_open_job_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
@@ -473,6 +510,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileOpenData sse_decode_file_open_data(SseDeserializer deserializer);
 
   @protected
+  FileOpenJobData sse_decode_file_open_job_data(SseDeserializer deserializer);
+
+  @protected
+  FileOpenStartData sse_decode_file_open_start_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FilePaneData sse_decode_file_pane_data(SseDeserializer deserializer);
 
   @protected
@@ -522,6 +567,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileEntryData> sse_decode_list_file_entry_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FileOpenJobData> sse_decode_list_file_open_job_data(
     SseDeserializer deserializer,
   );
 
@@ -582,6 +632,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TextEditEventData> sse_decode_list_text_edit_event_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TextSearchMatchData> sse_decode_list_text_search_match_data(
     SseDeserializer deserializer,
   );
@@ -616,6 +671,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileManagerFrame? sse_decode_opt_box_autoadd_file_manager_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FileOpenData? sse_decode_opt_box_autoadd_file_open_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FileOpenJobData? sse_decode_opt_box_autoadd_file_open_job_data(
     SseDeserializer deserializer,
   );
 
@@ -687,6 +752,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
+
+  @protected
+  TextEditEventData sse_decode_text_edit_event_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TextPageData sse_decode_text_page_data(SseDeserializer deserializer);
@@ -788,6 +858,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_file_manager_frame(
     FileManagerFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_file_open_data(
+    FileOpenData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_file_open_job_data(
+    FileOpenJobData self,
     SseSerializer serializer,
   );
 
@@ -894,6 +976,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_file_open_data(FileOpenData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_open_job_data(
+    FileOpenJobData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_file_open_start_data(
+    FileOpenStartData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_file_pane_data(FilePaneData self, SseSerializer serializer);
 
   @protected
@@ -956,6 +1050,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_entry_data(
     List<FileEntryData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_file_open_job_data(
+    List<FileOpenJobData> self,
     SseSerializer serializer,
   );
 
@@ -1038,6 +1138,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_text_edit_event_data(
+    List<TextEditEventData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_text_search_match_data(
     List<TextSearchMatchData> self,
     SseSerializer serializer,
@@ -1076,6 +1182,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_file_manager_frame(
     FileManagerFrame? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_file_open_data(
+    FileOpenData? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_file_open_job_data(
+    FileOpenJobData? self,
     SseSerializer serializer,
   );
 
@@ -1168,6 +1286,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_terminal_frame(TerminalFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_edit_event_data(
+    TextEditEventData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_text_page_data(TextPageData self, SseSerializer serializer);

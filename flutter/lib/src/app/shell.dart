@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import '../features/connections/connection_editor.dart';
 import '../features/connections/connections_view.dart';
 import '../features/files/files_page.dart';
 import '../features/files/sidebar_files_view.dart';
+import '../features/files/text_editor_workspace.dart';
 import '../features/home/home_page.dart';
 import '../features/monitor/monitor_view.dart';
 import '../features/settings/settings_page.dart';
@@ -245,13 +247,45 @@ class _RootShellState extends State<RootShell> {
           ? const HomePage()
           : const WorkspaceView(),
     );
+    final showEditor = controller.editorVisible && !fullscreen;
+    final splitEditor = showEditor && wide && width >= 1120;
+    final editorWidth = math.min(640.0, math.max(420.0, width * 0.40));
+    final Widget mainArea;
+    if (splitEditor) {
+      mainArea = Row(
+        children: [
+          Expanded(child: workspace),
+          const VerticalDivider(width: 1),
+          SizedBox(width: editorWidth, child: const TextEditorWorkspace()),
+        ],
+      );
+    } else if (showEditor) {
+      mainArea = Stack(
+        children: [
+          Positioned.fill(child: workspace),
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: const TextEditorWorkspace(),
+              ),
+            ),
+          ),
+        ],
+      );
+    } else {
+      mainArea = workspace;
+    }
     final body = Row(
       children: [
         if (wide && _sidebarVisible) ...[
           SizedBox(width: 260, child: sidebar),
           const VerticalDivider(width: 1),
         ],
-        Expanded(child: workspace),
+        Expanded(child: mainArea),
       ],
     );
 

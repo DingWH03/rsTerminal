@@ -24,5 +24,9 @@ void main() {
     expect(en.t('home_quick_start'), 'Quick Start');
     expect(zh.t('home_quick_start'), '快速开始');
     expect(zh.t('home_no_connections_hint'), isNotEmpty);
+    expect(en.t('file_external_changed_title'), isNotEmpty);
+    expect(zh.t('file_external_changed_title'), isNotEmpty);
+    expect(zh.t('load_latest'), isNotEmpty);
+    expect(zh.t('file_open_stage_reading'), isNotEmpty);
   });
 }

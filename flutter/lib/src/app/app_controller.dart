@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../features/files/editor_state.dart';
 import '../rust/api/types.dart';
 import 'app_shortcuts.dart';
 import 'bridge.dart';
@@ -60,6 +61,22 @@ class AppController extends ChangeNotifier {
   /// Returning `true` means proceed (unlocked or use password fallback).
   Future<bool> Function(SshKeyData key, bool allowPasswordFallback)?
   onRequestSshKeyPassphrase;
+
+  /// UI hook for showing external file-change dialogs.
+  Future<void> Function(TextEditEventData event)? onTextEditEvent;
+
+  /// Open text editor documents (keyed by Rust edit_id).
+  final Map<String, EditorDocumentHandle> editorDocuments = {};
+
+  /// Currently opening file jobs (one per session at most).
+  final Map<String, FileOpenJobData> editorOpenJobs = {};
+
+  /// Tab order, using `doc:<editId>` and `job:<jobId>` keys.
+  final List<String> editorTabOrder = [];
+  String? activeEditorTabKey;
+  final Set<String> _finishingOpenJobs = {};
+
+  bool get editorVisible => editorTabOrder.isNotEmpty;
 
   /// Incremented whenever the runtime reports new terminal output.
   final Map<String, int> terminalRevisions = {};
@@ -241,6 +258,7 @@ class AppController extends ChangeNotifier {
   }
 
   Duration _nextTickDelay() {
+    if (editorOpenJobs.isNotEmpty) return const Duration(milliseconds: 33);
     if (sessions.isEmpty) return const Duration(milliseconds: 400);
     if (_appBackground) return const Duration(milliseconds: 250);
     var hasTerminal = false;
@@ -287,7 +305,10 @@ class AppController extends ChangeNotifier {
       final active =
           delta.changedIds.isNotEmpty ||
           delta.sessionsChanged ||
-          delta.hasTransfers;
+          delta.hasTransfers ||
+          delta.fileOpenJobs.isNotEmpty ||
+          editorOpenJobs.isNotEmpty ||
+          delta.textEditEvents.isNotEmpty;
       _idleTicks = active ? 0 : _idleTicks + 1;
       for (final id in delta.changedIds) {
         terminalRevisions[id] = (terminalRevisions[id] ?? 0) + 1;
@@ -300,10 +321,18 @@ class AppController extends ChangeNotifier {
           await _notifyCommandComplete(completion);
         }
       }
+      var shouldNotify = false;
       if (delta.sessionsChanged) {
         _applySessions(delta.sessions);
-        notifyListeners();
+        shouldNotify = true;
       }
+      if (_applyOpenJobs(delta.fileOpenJobs)) {
+        shouldNotify = true;
+      }
+      for (final event in delta.textEditEvents) {
+        unawaited(_dispatchTextEditEvent(event));
+      }
+      if (shouldNotify) notifyListeners();
     } catch (e) {
       _fail('$e');
     } finally {
@@ -603,6 +632,204 @@ class AppController extends ChangeNotifier {
       default:
         return ThemeMode.system;
     }
+  }
+
+  // ───────────────────────── editor window ─────────────────────────
+
+  String _docTabKey(String editId) => 'doc:$editId';
+  String _jobTabKey(String jobId) => 'job:$jobId';
+
+  Future<void> openTerminalFile(
+    String sessionId,
+    String name, {
+    bool withChooser = false,
+  }) async {
+    try {
+      final res = await bridge.beginTerminalFileOpen(
+        sessionId,
+        name,
+        withChooser: withChooser,
+      );
+      _applyOpenStart(res);
+    } catch (e) {
+      _fail('$e');
+    }
+  }
+
+  Future<void> openFilesEntry(
+    String sessionId,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  }) async {
+    try {
+      final res = await bridge.beginFilesOpen(
+        sessionId,
+        pane,
+        name,
+        withChooser: withChooser,
+      );
+      _applyOpenStart(res);
+    } catch (e) {
+      _fail('$e');
+    }
+  }
+
+  void _applyOpenStart(FileOpenStartData res) {
+    switch (res.status) {
+      case 'existing':
+        final data = res.data;
+        if (data != null && data.kind == 'text') {
+          _addDocument(data);
+        }
+      case 'started':
+        final job = res.job;
+        if (job != null) {
+          editorOpenJobs[job.jobId] = job;
+          final key = _jobTabKey(job.jobId);
+          if (!editorTabOrder.contains(key)) editorTabOrder.add(key);
+          activeEditorTabKey = key;
+          notifyListeners();
+          _kickTick();
+        }
+      case 'busy':
+        final jobId = res.jobId;
+        if (jobId.isNotEmpty && editorOpenJobs.containsKey(jobId)) {
+          final key = _jobTabKey(jobId);
+          if (editorTabOrder.contains(key) && activeEditorTabKey != key) {
+            activeEditorTabKey = key;
+            notifyListeners();
+          }
+        }
+      case 'error':
+        _fail(res.message ?? l10n.t('file_open_failed'));
+    }
+  }
+
+  bool _applyOpenJobs(List<FileOpenJobData> jobs) {
+    var changed = false;
+    final byId = {for (final job in jobs) job.jobId: job};
+    for (final job in jobs) {
+      final key = _jobTabKey(job.jobId);
+      if (!editorOpenJobs.containsKey(job.jobId)) {
+        if (!editorTabOrder.contains(key)) editorTabOrder.add(key);
+        activeEditorTabKey ??= key;
+        changed = true;
+      }
+      final old = editorOpenJobs[job.jobId];
+      if (old == null ||
+          old.stage != job.stage ||
+          old.bytesDone != job.bytesDone ||
+          old.totalBytes != job.totalBytes ||
+          old.done != job.done) {
+        changed = true;
+      }
+    }
+    for (final id in editorOpenJobs.keys.toList()) {
+      if (_finishingOpenJobs.contains(id)) continue;
+      if (!byId.containsKey(id)) {
+        editorOpenJobs.remove(id);
+        _removeTabKey(_jobTabKey(id), notify: false);
+        changed = true;
+      }
+    }
+    editorOpenJobs
+      ..removeWhere((id, _) => !_finishingOpenJobs.contains(id))
+      ..addAll(byId);
+    for (final job in jobs) {
+      if (job.done && !_finishingOpenJobs.contains(job.jobId)) {
+        _finishingOpenJobs.add(job.jobId);
+        unawaited(_finishOpenJob(job.jobId));
+      }
+    }
+    return changed;
+  }
+
+  Future<void> _finishOpenJob(String jobId) async {
+    try {
+      final data = await bridge.takeFileOpenResult(jobId);
+      final jobKey = _jobTabKey(jobId);
+      editorOpenJobs.remove(jobId);
+      if (data.kind == 'text') {
+        _addDocument(data, replaceJobKey: jobKey);
+      } else {
+        _removeTabKey(jobKey, notify: false);
+        if (data.kind == 'error') {
+          _fail(data.message ?? l10n.t('file_open_failed'));
+        } else if (data.message != null && data.message!.isNotEmpty) {
+          _fail(data.message!);
+        }
+      }
+    } catch (e) {
+      editorOpenJobs.remove(jobId);
+      _removeTabKey(_jobTabKey(jobId), notify: false);
+      _fail('$e');
+    } finally {
+      _finishingOpenJobs.remove(jobId);
+      notifyListeners();
+      _kickTick();
+    }
+  }
+
+  void _addDocument(FileOpenData data, {String? replaceJobKey}) {
+    final editId = data.editId;
+    final docKey = _docTabKey(editId);
+    if (replaceJobKey != null) {
+      final jobIndex = editorTabOrder.indexOf(replaceJobKey);
+      if (jobIndex >= 0) {
+        editorTabOrder[jobIndex] = docKey;
+      } else if (!editorTabOrder.contains(docKey)) {
+        editorTabOrder.add(docKey);
+      }
+    } else if (!editorTabOrder.contains(docKey)) {
+      editorTabOrder.add(docKey);
+    }
+    editorDocuments.putIfAbsent(editId, () => EditorDocumentHandle(data));
+    activeEditorTabKey = docKey;
+    notifyListeners();
+  }
+
+  void _removeTabKey(String key, {bool notify = true}) {
+    final index = editorTabOrder.indexOf(key);
+    if (index >= 0) editorTabOrder.removeAt(index);
+    if (activeEditorTabKey == key) {
+      if (editorTabOrder.isEmpty) {
+        activeEditorTabKey = null;
+      } else {
+        final next = index.clamp(0, editorTabOrder.length - 1);
+        activeEditorTabKey = editorTabOrder[next];
+      }
+    }
+    if (notify) notifyListeners();
+  }
+
+  void setActiveEditorTab(String key) {
+    if (activeEditorTabKey == key || !editorTabOrder.contains(key)) return;
+    activeEditorTabKey = key;
+    notifyListeners();
+  }
+
+  void removeEditorDocument(String editId) {
+    final handle = editorDocuments.remove(editId);
+    _removeTabKey(_docTabKey(editId));
+    if (handle != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        handle.dirty.dispose();
+        handle.saving.dispose();
+        handle.reloading.dispose();
+      });
+    }
+  }
+
+  void cancelOpenJob(String jobId) {
+    editorOpenJobs.remove(jobId);
+    _removeTabKey(_jobTabKey(jobId));
+    unawaited(bridge.cancelFileOpen(jobId));
+  }
+
+  Future<void> _dispatchTextEditEvent(TextEditEventData event) async {
+    final handler = onTextEditEvent;
+    if (handler != null) await handler(event);
   }
 
   // convenience CRUD

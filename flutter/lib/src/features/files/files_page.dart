@@ -13,7 +13,6 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
-import 'text_editor_dialog.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.sessionId});
@@ -2567,32 +2566,15 @@ class _FilesPageState extends State<FilesPage> {
     String rel, {
     bool withChooser = false,
   }) async {
-    final l10n = _controller.l10n;
-    try {
-      final data = await _controller.bridge.filesOpen(
-        widget.sessionId,
-        pane.pane,
-        rel,
-        withChooser: withChooser,
-      );
-      if (!mounted) return;
-      if (data.kind == 'text') {
-        await showTextEditorDialog(
-          context,
-          sessionId: widget.sessionId,
-          data: data,
-        );
-        if (!mounted) return;
-        _poll();
-        _refreshExpanded(pane.pane);
-      } else if (data.kind == 'error') {
-        _error(data.message ?? l10n.t('file_open_failed'));
-      } else if (data.message != null && data.message!.isNotEmpty) {
-        _error(data.message);
-      }
-    } catch (e) {
-      if (mounted) _error('$e');
-    }
+    await _controller.openFilesEntry(
+      widget.sessionId,
+      pane.pane,
+      rel,
+      withChooser: withChooser,
+    );
+    if (!mounted) return;
+    _poll();
+    _refreshExpanded(pane.pane);
   }
 
   Future<void> _pollExternalOpens() async {

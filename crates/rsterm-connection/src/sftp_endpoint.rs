@@ -73,6 +73,12 @@ pub enum SftpRequest {
         max_bytes: u64,
         reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
     },
+    ReadBytesProgress {
+        path: String,
+        max_bytes: u64,
+        progress: Option<Arc<dyn SftpProgress>>,
+        reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
     Stat {
         path: String,
         reply: mpsc::SyncSender<Result<SftpStatInfo, String>>,
@@ -169,7 +175,7 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         | SftpRequest::WriteBytes { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
-        SftpRequest::ReadBytes { reply, .. } => {
+        SftpRequest::ReadBytes { reply, .. } | SftpRequest::ReadBytesProgress { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Stat { reply, .. } => {
