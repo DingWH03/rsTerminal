@@ -79,6 +79,7 @@ class _TerminalPageState extends State<TerminalPage> {
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final keyboardVisible = controller.virtualKeyboardVisible;
+    final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Column(
       children: [
@@ -106,7 +107,9 @@ class _TerminalPageState extends State<TerminalPage> {
             modifiers: _modifiers,
           ),
         ),
-        if (controller.prefs.terminalStatusBar)
+        if (controller.prefs.terminalStatusBar &&
+            !keyboardVisible &&
+            !systemKeyboardOpen)
           TerminalStatusBar(sessionId: widget.sessionId),
         if (keyboardVisible)
           ExcludeFocus(

@@ -108,6 +108,12 @@ class Bridge {
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       engine.filesNavigate(id: id, pane: pane, path: path);
   Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
+  Future<FileOpenData> terminalFilesOpen(
+    String id,
+    String name, {
+    bool withChooser = false,
+  }) async =>
+      engine.terminalFilesOpen(id: id, name: name, withChooser: withChooser);
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,

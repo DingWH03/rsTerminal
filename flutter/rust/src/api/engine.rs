@@ -464,6 +464,11 @@ impl Engine {
         if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
             if let SessionEntry::Terminal(t) = &st.sessions[pos] {
                 t.core.handle.close();
+                for open in &t.core.external_opens {
+                    if !open.temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+                    }
+                }
             }
             if let SessionEntry::Files(fm) = &st.sessions[pos] {
                 for open in &fm.external_opens {
@@ -850,6 +855,265 @@ impl Engine {
             loading: term.core.files.is_busy(),
             waiting_cwd: term.core.files.is_waiting_cwd(),
         })
+    }
+
+    /// Open a file from a terminal session's sidebar file list.
+    pub fn terminal_files_open(
+        &self,
+        id: String,
+        name: String,
+        with_chooser: bool,
+    ) -> FileOpenData {
+        let pane = "terminal".to_string();
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return file_open_error(&pane, &name, "session not found");
+            };
+            match resolve_terminal_file_source(term, &name) {
+                Ok(source) => source,
+                Err(e) => return file_open_error(&pane, &name, &e),
+            }
+        };
+        if !with_chooser {
+            match &source {
+                FileSource::Local(path) => {
+                    let meta = match std::fs::metadata(path) {
+                        Ok(meta) => meta,
+                        Err(e) => return file_open_error(&pane, &name, &e.to_string()),
+                    };
+                    if meta.is_dir() {
+                        return file_open_error(&pane, &name, "Not a file");
+                    }
+                    if meta.len() <= MAX_TEXT_FILE_BYTES
+                        && let Ok(Some(content)) = read_local_text(path, meta.len())
+                    {
+                        let (size, modified) =
+                            local_file_meta(path).unwrap_or((meta.len(), String::new()));
+                        match register_terminal_text_edit(
+                            &self.state,
+                            &id,
+                            &name,
+                            false,
+                            path.display().to_string(),
+                            None,
+                            content,
+                            size,
+                            modified.clone(),
+                        ) {
+                            Ok((edit_id, page_count, first_page)) => {
+                                return FileOpenData {
+                                    kind: "text".into(),
+                                    pane,
+                                    name,
+                                    local_path: path.display().to_string(),
+                                    content: first_page,
+                                    size,
+                                    modified,
+                                    remote: false,
+                                    edit_id,
+                                    page_count,
+                                    page_size: TEXT_PAGE_BYTES as u32,
+                                    ..Default::default()
+                                };
+                            }
+                            Err(e) => return file_open_error(&pane, &name, &e),
+                        }
+                    }
+                }
+                FileSource::Remote(client, remote_path) => {
+                    if let Ok((size, modified)) = remote_file_meta(client, remote_path)
+                        && size <= MAX_TEXT_FILE_BYTES
+                        && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
+                    {
+                        match register_terminal_text_edit(
+                            &self.state,
+                            &id,
+                            &name,
+                            true,
+                            remote_path.clone(),
+                            Some(Arc::clone(client)),
+                            content,
+                            size,
+                            modified.clone(),
+                        ) {
+                            Ok((edit_id, page_count, first_page)) => {
+                                return FileOpenData {
+                                    kind: "text".into(),
+                                    pane,
+                                    name,
+                                    content: first_page,
+                                    size,
+                                    modified,
+                                    remote: true,
+                                    edit_id,
+                                    page_count,
+                                    page_size: TEXT_PAGE_BYTES as u32,
+                                    ..Default::default()
+                                };
+                            }
+                            Err(e) => return file_open_error(&pane, &name, &e),
+                        }
+                    }
+                }
+            }
+        }
+
+        match source {
+            FileSource::Local(path) => {
+                if let Err(e) = rsterm_platform::open::open_file(&path, with_chooser) {
+                    return file_open_error(&pane, &name, &e);
+                }
+                let existing = {
+                    let st = self.state.lock().unwrap();
+                    st.sessions.iter().find_map(|s| match s {
+                        SessionEntry::Terminal(term) if term.core.id == id => term
+                            .core
+                            .external_opens
+                            .iter()
+                            .find(|o| !o.remote && o.local_path == path)
+                            .map(|o| o.id.clone()),
+                        _ => None,
+                    })
+                };
+                if let Some(open_id) = existing {
+                    return FileOpenData {
+                        kind: "external".into(),
+                        pane,
+                        name,
+                        local_path: path.display().to_string(),
+                        remote: false,
+                        open_id,
+                        edit_id: String::new(),
+                        page_count: 0,
+                        page_size: 0,
+                        ..Default::default()
+                    };
+                }
+                let open_id = uuid::Uuid::new_v4().to_string();
+                let baseline = local_file_sig(&path).ok();
+                let mut st = self.state.lock().unwrap();
+                if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+                    term.core.external_opens.push(ExternalOpenState {
+                        id: open_id.clone(),
+                        pane: pane.clone(),
+                        name: name.clone(),
+                        remote_path: path.display().to_string(),
+                        local_path: path.clone(),
+                        temp_dir: PathBuf::new(),
+                        remote: false,
+                        remote_size: 0,
+                        remote_modified: String::new(),
+                        local_baseline: baseline,
+                    });
+                }
+                FileOpenData {
+                    kind: "external".into(),
+                    pane,
+                    name,
+                    local_path: path.display().to_string(),
+                    content: String::new(),
+                    size: 0,
+                    modified: String::new(),
+                    remote: false,
+                    open_id,
+                    edit_id: String::new(),
+                    page_count: 0,
+                    page_size: 0,
+                    message: None,
+                }
+            }
+            FileSource::Remote(client, remote_path) => {
+                let existing = {
+                    let st = self.state.lock().unwrap();
+                    st.sessions.iter().find_map(|s| match s {
+                        SessionEntry::Terminal(term) if term.core.id == id => term
+                            .core
+                            .external_opens
+                            .iter()
+                            .find(|o| o.remote && o.pane == pane && o.name == name)
+                            .cloned(),
+                        _ => None,
+                    })
+                };
+                if let Some(open) = existing {
+                    if open.local_path.exists() {
+                        if let Err(e) =
+                            rsterm_platform::open::open_file(&open.local_path, with_chooser)
+                        {
+                            return file_open_error(&pane, &name, &e);
+                        }
+                        return FileOpenData {
+                            kind: "external".into(),
+                            pane,
+                            name,
+                            local_path: open.local_path.display().to_string(),
+                            remote: true,
+                            open_id: open.id,
+                            edit_id: String::new(),
+                            page_count: 0,
+                            page_size: 0,
+                            ..Default::default()
+                        };
+                    }
+                    let mut st = self.state.lock().unwrap();
+                    if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+                        term.core.external_opens.retain(|o| o.id != open.id);
+                    }
+                }
+                let temp_dir =
+                    std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
+                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                    return file_open_error(&pane, &name, &e.to_string());
+                }
+                let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+                let local_path = temp_dir.join(base);
+                if let Err(e) = client.download(&remote_path, &local_path) {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return file_open_error(&pane, &name, &e);
+                }
+                let (remote_size, remote_modified) =
+                    remote_file_meta(&client, &remote_path).unwrap_or((0, String::new()));
+                let local_baseline = local_file_sig(&local_path).ok();
+                if let Err(e) = rsterm_platform::open::open_file(&local_path, with_chooser) {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return file_open_error(&pane, &name, &e);
+                }
+                let open_id = uuid::Uuid::new_v4().to_string();
+                let mut st = self.state.lock().unwrap();
+                let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return file_open_error(&pane, &name, "session not found");
+                };
+                term.core.external_opens.push(ExternalOpenState {
+                    id: open_id.clone(),
+                    pane: pane.clone(),
+                    name: name.clone(),
+                    remote_path: remote_path.clone(),
+                    local_path: local_path.clone(),
+                    temp_dir,
+                    remote: true,
+                    remote_size,
+                    remote_modified: remote_modified.clone(),
+                    local_baseline,
+                });
+                FileOpenData {
+                    kind: "external".into(),
+                    pane,
+                    name,
+                    local_path: local_path.display().to_string(),
+                    content: String::new(),
+                    size: remote_size,
+                    modified: remote_modified,
+                    remote: true,
+                    open_id,
+                    edit_id: String::new(),
+                    page_count: 0,
+                    page_size: 0,
+                    message: None,
+                }
+            }
+        }
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -2348,38 +2612,28 @@ impl Engine {
     /// Poll locally modified temporary copies of remote external files.
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
         let mut st = self.state.lock().unwrap();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
-            return Vec::new();
-        };
-        let mut out = Vec::with_capacity(fm.external_opens.len());
-        for open in &mut fm.external_opens {
-            let (modified, signature) = match local_file_sig(&open.local_path) {
-                Ok(sig) => {
-                    let changed = open
-                        .local_baseline
-                        .as_ref()
-                        .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
-                    (changed, sig_string(&sig))
+        let mut out = Vec::new();
+        let mut changed_panes = Vec::new();
+        if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+            poll_external_opens(&mut fm.external_opens, &mut out, &mut changed_panes);
+            if !changed_panes.is_empty() {
+                for pane in &changed_panes {
+                    mark_pane_loading(fm, pane);
                 }
-                Err(_) => (false, String::new()),
-            };
-            if modified
-                && !open.remote
-                && let Ok(sig) = local_file_sig(&open.local_path)
-            {
-                // Local external files are edited in place; acknowledge the
-                // change once so the UI refreshes the pane without prompting.
-                open.local_baseline = Some(sig);
+                fm.revision = fm.revision.wrapping_add(1);
+                refresh_file_panes(fm);
             }
-            out.push(ExternalOpenData {
-                id: open.id.clone(),
-                pane: open.pane.clone(),
-                name: open.name.clone(),
-                local_path: open.local_path.display().to_string(),
-                remote: open.remote,
-                modified,
-                signature,
-            });
+        }
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            let mut terminal_changed = Vec::new();
+            poll_external_opens(
+                &mut term.core.external_opens,
+                &mut out,
+                &mut terminal_changed,
+            );
+            if !terminal_changed.is_empty() {
+                term.core.files.reload();
+            }
         }
         out
     }
@@ -2391,31 +2645,39 @@ impl Engine {
         open_id: String,
         force: bool,
     ) -> FileSaveResultData {
-        let open = {
+        let (open, client, is_terminal) = {
             let st = self.state.lock().unwrap();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            if let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
-            }) else {
-                return save_error("file session not found");
-            };
-            match fm.external_opens.iter().find(|o| o.id == open_id).cloned() {
-                Some(open) => open,
-                None => return save_error("open file not found"),
+            }) {
+                let Some(open) = fm.external_opens.iter().find(|o| o.id == open_id).cloned() else {
+                    return save_error("open file not found");
+                };
+                let Some(remote) = fm.remote.as_ref() else {
+                    return save_error("no remote pane");
+                };
+                (open, Arc::clone(&remote.client), false)
+            } else if let Some(term) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(&**t),
+                _ => None,
+            }) {
+                let Some(open) = term
+                    .core
+                    .external_opens
+                    .iter()
+                    .find(|o| o.id == open_id)
+                    .cloned()
+                else {
+                    return save_error("open file not found");
+                };
+                let Some(client) = term.core.session_sftp.as_ref() else {
+                    return save_error("SFTP not connected");
+                };
+                (open, Arc::clone(client), true)
+            } else {
+                return save_error("session not found");
             }
-        };
-        let client = {
-            let st = self.state.lock().unwrap();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
-                return save_error("file session not found");
-            };
-            let Some(remote) = fm.remote.as_ref() else {
-                return save_error("no remote pane");
-            };
-            Arc::clone(&remote.client)
         };
         let current = match remote_file_meta(&client, &open.remote_path) {
             Ok(meta) => meta,
@@ -2438,7 +2700,21 @@ impl Engine {
         let baseline = local_file_sig(&open.local_path).ok();
         {
             let mut st = self.state.lock().unwrap();
-            if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+            if is_terminal {
+                if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+                    if let Some(state) = term
+                        .core
+                        .external_opens
+                        .iter_mut()
+                        .find(|o| o.id == open_id)
+                    {
+                        state.remote_size = size;
+                        state.remote_modified = modified.clone();
+                        state.local_baseline = baseline;
+                    }
+                    term.core.files.reload();
+                }
+            } else if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
                 if let Some(state) = fm.external_opens.iter_mut().find(|o| o.id == open_id) {
                     state.remote_size = size;
                     state.remote_modified = modified.clone();
@@ -2572,6 +2848,7 @@ impl Engine {
             }
         };
         self.refresh_files_pane(&id, &handle.pane);
+        self.refresh_terminal_files(&id);
         FileSaveResultData {
             ok: true,
             conflict: false,
@@ -2585,10 +2862,12 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_text_close(&self, id: String, edit_id: String) -> OpResult {
         let mut st = self.state.lock().unwrap();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
-            return ok_result();
-        };
-        fm.text_edits.retain(|edit| edit.id != edit_id);
+        if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+            fm.text_edits.retain(|edit| edit.id != edit_id);
+        }
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+            term.core.text_edits.retain(|edit| edit.id != edit_id);
+        }
         ok_result()
     }
 
@@ -2656,6 +2935,12 @@ impl Engine {
                 .iter()
                 .find(|edit| edit.id == edit_id)
                 .cloned(),
+            SessionEntry::Terminal(term) if term.core.id == id => term
+                .core
+                .text_edits
+                .iter()
+                .find(|edit| edit.id == edit_id)
+                .cloned(),
             _ => None,
         })
     }
@@ -2666,6 +2951,13 @@ impl Engine {
             fm.revision = fm.revision.wrapping_add(1);
             mark_pane_loading(fm, pane);
             refresh_file_panes(fm);
+        }
+    }
+
+    fn refresh_terminal_files(&self, id: &str) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(term) = find_terminal_mut(&mut st.sessions, id) {
+            term.core.files.reload();
         }
     }
 
@@ -3027,6 +3319,8 @@ fn build_active_session(
             metrics,
             session_sftp: sftp,
             files: Default::default(),
+            external_opens: Vec::new(),
+            text_edits: Vec::new(),
         },
         TerminalViewState {
             profile_id: profile.id.clone(),
@@ -3331,6 +3625,74 @@ fn split_text_pages(content: String) -> Vec<String> {
     pages
 }
 
+fn poll_external_opens(
+    opens: &mut [ExternalOpenState],
+    out: &mut Vec<ExternalOpenData>,
+    changed_panes: &mut Vec<String>,
+) {
+    for open in opens {
+        let (modified, signature) = match local_file_sig(&open.local_path) {
+            Ok(sig) => {
+                let changed = open
+                    .local_baseline
+                    .as_ref()
+                    .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
+                (changed, sig_string(&sig))
+            }
+            Err(_) => (false, String::new()),
+        };
+        if modified
+            && !open.remote
+            && let Ok(sig) = local_file_sig(&open.local_path)
+        {
+            // Local external files are edited in place; acknowledge the change
+            // once so the UI refreshes the pane without prompting.
+            open.local_baseline = Some(sig);
+            changed_panes.push(open.pane.clone());
+        }
+        out.push(ExternalOpenData {
+            id: open.id.clone(),
+            pane: open.pane.clone(),
+            name: open.name.clone(),
+            local_path: open.local_path.display().to_string(),
+            remote: open.remote,
+            modified,
+            signature,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_text_edit(
+    pane: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> (TextEditState, u32, String) {
+    let pages = split_text_pages(content);
+    let first_page = pages.first().cloned().unwrap_or_default();
+    let page_count = pages.len() as u32;
+    let edit_id = uuid::Uuid::new_v4().to_string();
+    let state = TextEditState {
+        id: edit_id.clone(),
+        pane: pane.to_string(),
+        name: name.to_string(),
+        remote,
+        path,
+        client,
+        inner: Arc::new(Mutex::new(TextEditInner {
+            pages,
+            size,
+            modified,
+        })),
+    };
+    (state, page_count, first_page)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn register_text_edit(
     state: &Mutex<State>,
@@ -3344,27 +3706,38 @@ fn register_text_edit(
     size: u64,
     modified: String,
 ) -> Result<(String, u32, String), String> {
-    let pages = split_text_pages(content);
-    let first_page = pages.first().cloned().unwrap_or_default();
-    let page_count = pages.len() as u32;
-    let edit_id = uuid::Uuid::new_v4().to_string();
+    let (edit, page_count, first_page) =
+        build_text_edit(pane, name, remote, path, client, content, size, modified);
+    let edit_id = edit.id.clone();
     let mut st = state.lock().unwrap();
     let Some(fm) = find_files_mut(&mut st.sessions, id) else {
         return Err("file session not found".into());
     };
-    fm.text_edits.push(TextEditState {
-        id: edit_id.clone(),
-        pane: pane.to_string(),
-        name: name.to_string(),
-        remote,
-        path,
-        client,
-        inner: Arc::new(Mutex::new(TextEditInner {
-            pages,
-            size,
-            modified,
-        })),
-    });
+    fm.text_edits.push(edit);
+    Ok((edit_id, page_count, first_page))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_terminal_text_edit(
+    state: &Mutex<State>,
+    id: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> Result<(String, u32, String), String> {
+    let (edit, page_count, first_page) = build_text_edit(
+        "terminal", name, remote, path, client, content, size, modified,
+    );
+    let edit_id = edit.id.clone();
+    let mut st = state.lock().unwrap();
+    let Some(term) = find_terminal_mut(&mut st.sessions, id) else {
+        return Err("terminal session not found".into());
+    };
+    term.core.text_edits.push(edit);
     Ok((edit_id, page_count, first_page))
 }
 
@@ -3477,6 +3850,30 @@ fn looks_binary_bytes(bytes: &[u8]) -> bool {
         .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t'))
         .count();
     control * 20 > total
+}
+
+fn resolve_terminal_file_source(term: &ActiveSession, name: &str) -> Result<FileSource, String> {
+    let cwd = term
+        .core
+        .files
+        .effective_cwd()
+        .ok_or_else(|| "current directory not ready".to_string())?
+        .to_string();
+    match term.core.conn_type {
+        ConnectionType::Local => Ok(FileSource::Local(local_fs::join_path(
+            Path::new(&cwd),
+            name,
+        ))),
+        ConnectionType::Ssh => {
+            let client = term
+                .core
+                .session_sftp
+                .clone()
+                .ok_or_else(|| "SFTP not connected".to_string())?;
+            Ok(FileSource::Remote(client, join_remote(&cwd, name)))
+        }
+        _ => Err("this session has no filesystem".into()),
+    }
 }
 
 fn decode_text_file(bytes: Vec<u8>) -> Option<String> {

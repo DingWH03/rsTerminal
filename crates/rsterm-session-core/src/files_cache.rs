@@ -83,6 +83,11 @@ impl SessionFilesCache {
         // Keep stale `entries` until the new list arrives so focus switches stay instant.
     }
 
+    /// Request a fresh listing (e.g. after saving an opened file).
+    pub fn reload(&mut self) {
+        self.request_reload();
+    }
+
     fn set_shell_cwd(&mut self, cwd: &str) {
         if self.tracked_cwd.as_deref() != Some(cwd) {
             self.tracked_cwd = Some(cwd.to_string());
