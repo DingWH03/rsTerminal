@@ -415,6 +415,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                           entries: _activeSessionMenuEntries(
                             controller,
                             session,
+                            controller.sessions,
+                            includeCloseActions: false,
                           ),
                         ),
                       ),

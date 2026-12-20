@@ -367,6 +367,21 @@ class AppController extends ChangeNotifier {
     await _closeSessionInternal(id);
   }
 
+  /// Close several sessions in one batch and refresh the session list once.
+  Future<void> closeSessions(Iterable<String> ids) async {
+    final targets = ids.toList(growable: false);
+    if (targets.isEmpty) return;
+    var failed = false;
+    for (final id in targets) {
+      final res = await bridge.closeSession(id);
+      if (!res.ok && res.message != null) {
+        _fail(res.message!);
+        failed = true;
+      }
+    }
+    if (!failed) await refreshSessions();
+  }
+
   Future<void> _closeSessionInternal(String id) async {
     final res = await bridge.closeSession(id);
     if (!res.ok && res.message != null) _fail(res.message!);
