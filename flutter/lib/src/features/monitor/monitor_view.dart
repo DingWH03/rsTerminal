@@ -168,28 +168,6 @@ class _MonitorViewState extends State<MonitorView> {
                       ? 0
                       : status.memUsed.toDouble() / status.memTotal.toDouble(),
                 ),
-                if (disks.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  for (var i = 0; i < disks.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 6),
-                    _MetricRow(
-                      label:
-                          '${l10n.t('sidebar_monitor_disk')} · ${disks[i].mount}',
-                      value:
-                          '${formatBytes(disks[i].total - disks[i].avail)} / ${formatBytes(disks[i].total)}',
-                      detail: disks[i].total == BigInt.zero
-                          ? ''
-                          : formatPercent(
-                              (disks[i].total - disks[i].avail).toDouble() /
-                                  disks[i].total.toDouble(),
-                            ),
-                      ratio: disks[i].total == BigInt.zero
-                          ? 0
-                          : (disks[i].total - disks[i].avail).toDouble() /
-                                disks[i].total.toDouble(),
-                    ),
-                  ],
-                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -238,17 +216,120 @@ class _MonitorViewState extends State<MonitorView> {
         const SizedBox(height: 4),
         SectionCard(
           padding: const EdgeInsets.all(8),
-          title: disks.isNotEmpty
-              ? '${l10n.t('sidebar_monitor_disk')} · ${disks.first.mount}'
-              : l10n.t('sidebar_monitor_disk'),
-          child: SizedBox(
-            height: 56,
-            child: _Sparkline(
-              values: history.map((p) => p.diskUsedRatio).toList(),
-              color: const Color(0xFFD99A2B),
-              maxValue: 1,
+          title: l10n.t('sidebar_monitor_disk'),
+          child: disks.isEmpty
+              ? Text(
+                  l10n.t('sidebar_monitor_waiting'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < disks.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      _DiskUsageRow(disk: disks[i]),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DiskUsageRow extends StatelessWidget {
+  const _DiskUsageRow({required this.disk});
+
+  final DiskStatusData disk;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = AppScope.l10n(context);
+    final total = disk.total;
+    final used = total > disk.avail ? total - disk.avail : BigInt.zero;
+    final ratio = total == BigInt.zero
+        ? 0.0
+        : used.toDouble() / total.toDouble();
+    final color = ratio >= .9
+        ? scheme.error
+        : ratio >= .75
+        ? const Color(0xFFD99A2B)
+        : scheme.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: disk.mount,
+                waitDuration: const Duration(milliseconds: 500),
+                child: Text(
+                  disk.mount,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'RsTerminalMono',
+                  ),
+                ),
+              ),
             ),
+            const SizedBox(width: 6),
+            Text(
+              formatPercent(ratio),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: ratio.clamp(0, 1),
+            minHeight: 4,
+            backgroundColor: color.withValues(alpha: .12),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
+        ),
+        const SizedBox(height: 3),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${formatBytes(used)} / ${formatBytes(total)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              l10n.t('sidebar_monitor_disk_free', {
+                'size': formatBytes(disk.avail),
+              }),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: ratio >= .9 ? scheme.error : scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
       ],
     );
