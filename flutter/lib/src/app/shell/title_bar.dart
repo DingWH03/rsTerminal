@@ -45,6 +45,8 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onOpenSidebar,
     required this.taskSwitcherOpen,
     required this.onToggleTaskSwitcher,
+    required this.terminalFullscreen,
+    required this.onToggleFullscreen,
   });
 
   final bool wide;
@@ -52,6 +54,8 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
   final ValueChanged<SidebarTab> onOpenSidebar;
   final bool taskSwitcherOpen;
   final VoidCallback onToggleTaskSwitcher;
+  final bool terminalFullscreen;
+  final VoidCallback onToggleFullscreen;
 
   @override
   Size get preferredSize => const Size.fromHeight(44);
@@ -73,6 +77,8 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
           controller: controller,
           onHome: onHome,
           onOpenSidebar: onOpenSidebar,
+          terminalFullscreen: terminalFullscreen,
+          onToggleFullscreen: onToggleFullscreen,
           iconSize: 18,
           buttonSize: 30,
         ),
@@ -218,6 +224,8 @@ class _DesktopTitleBar extends StatelessWidget {
     required this.onToggleSidebar,
     required this.taskSwitcherOpen,
     required this.onToggleTaskSwitcher,
+    required this.terminalFullscreen,
+    required this.onToggleFullscreen,
   });
 
   final bool wide;
@@ -229,6 +237,8 @@ class _DesktopTitleBar extends StatelessWidget {
   final VoidCallback onToggleSidebar;
   final bool taskSwitcherOpen;
   final VoidCallback onToggleTaskSwitcher;
+  final bool terminalFullscreen;
+  final VoidCallback onToggleFullscreen;
 
   @override
   Widget build(BuildContext context) {
@@ -270,6 +280,9 @@ class _DesktopTitleBar extends StatelessWidget {
                 terminalStatusBar: controller.prefs.terminalStatusBar,
                 onToggleTerminalStatusBar: () => controller
                     .setTerminalStatusBar(!controller.prefs.terminalStatusBar),
+                terminalFullscreen: terminalFullscreen,
+                canFullscreen: controller.focusedSession?.kind == 'terminal',
+                onToggleFullscreen: onToggleFullscreen,
               ),
             Expanded(
               child: Stack(
@@ -299,6 +312,8 @@ class _DesktopTitleBar extends StatelessWidget {
               controller: controller,
               onHome: onHome,
               onOpenSidebar: onOpenSidebar,
+              terminalFullscreen: terminalFullscreen,
+              onToggleFullscreen: onToggleFullscreen,
               iconSize: 16,
               buttonSize: 28,
             ),
@@ -394,6 +409,41 @@ class _WindowButtonState extends State<_WindowButton> {
             height: 33,
             color: bg,
             child: Icon(widget.icon, size: 14, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FullscreenExitButton extends StatelessWidget {
+  const _FullscreenExitButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppScope.l10n(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: l10n.t('menu_view_exit_fullscreen'),
+      child: Material(
+        color: scheme.surfaceContainerHigh.withValues(alpha: .78),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .6)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Icon(
+              Icons.fullscreen_exit,
+              size: 18,
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),

@@ -42,11 +42,26 @@ class _RootShellState extends State<RootShell> {
   SidebarTab _tab = SidebarTab.active;
   bool _sidebarVisible = true;
   bool _taskSwitcherOpen = false;
+  bool _terminalFullscreen = false;
   final GlobalKey<TaskSwitcherStageState> _switcherKey =
       GlobalKey<TaskSwitcherStageState>();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AppController? _controller;
   String? _lastError;
+
+  @override
+  void initState() {
+    super.initState();
+    desktopWindow.addListener(_onDesktopWindowChanged);
+  }
+
+  void _onDesktopWindowChanged() {
+    if (!mounted) return;
+    final fs = desktopWindow.active && desktopWindow.fullScreen;
+    if (fs != _terminalFullscreen) {
+      setState(() => _terminalFullscreen = fs);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -72,6 +87,7 @@ class _RootShellState extends State<RootShell> {
       'app.nextSession': () => _switchSession(1),
       'app.prevSession': () => _switchSession(-1),
       'app.toggleSidebar': _toggleSidebarShortcut,
+      'app.toggleFullscreen': () => unawaited(_toggleTerminalFullscreen()),
     });
   }
 
@@ -85,6 +101,26 @@ class _RootShellState extends State<RootShell> {
     final next = (index + delta + sessions.length) % sessions.length;
     unawaited(controller.focusSession(sessions[next].id));
   }
+
+  Future<void> _setTerminalFullscreen(bool value) async {
+    if (!mounted || _terminalFullscreen == value) return;
+    final controller = _controller;
+    if (value && controller?.focusedSession?.kind != 'terminal') return;
+    if (value && _taskSwitcherOpen) {
+      _switcherKey.currentState?.dismiss();
+    }
+    setState(() => _terminalFullscreen = value);
+    if (desktopWindow.platformSupported) {
+      await desktopWindow.setFullScreen(value);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(
+        value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      );
+    }
+  }
+
+  Future<void> _toggleTerminalFullscreen() =>
+      _setTerminalFullscreen(!_terminalFullscreen);
 
   void _toggleSidebarShortcut() {
     if (!mounted) return;
@@ -103,12 +139,22 @@ class _RootShellState extends State<RootShell> {
   @override
   void dispose() {
     AppShortcutRegistry.instance.clearGlobalHandlers(this);
+    desktopWindow.removeListener(_onDesktopWindowChanged);
     _controller?.removeListener(_onControllerChanged);
+    if (_terminalFullscreen && !desktopWindow.platformSupported) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
     super.dispose();
   }
 
   void _onControllerChanged() {
-    final error = _controller?.lastError;
+    final controller = _controller;
+    if (_terminalFullscreen &&
+        controller != null &&
+        controller.focusedSession?.kind != 'terminal') {
+      unawaited(_setTerminalFullscreen(false));
+    }
+    final error = controller?.lastError;
     if (error == null || error == _lastError) return;
     _lastError = error;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -169,6 +215,8 @@ class _RootShellState extends State<RootShell> {
     final desktop = desktopWindow.active;
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 980;
+    final fullscreen =
+        _terminalFullscreen && controller.focusedSession?.kind == 'terminal';
     final sidebar = _Sidebar(
       tab: _tab,
       onTabChanged: (t) => setState(() => _tab = t),
@@ -198,7 +246,28 @@ class _RootShellState extends State<RootShell> {
     );
 
     Widget scaffold;
-    if (desktop) {
+    if (fullscreen) {
+      scaffold = Scaffold(
+        key: _scaffoldKey,
+        body: SafeArea(
+          top: false,
+          child: Stack(
+            children: [
+              Positioned.fill(child: workspace),
+              Positioned(
+                top: 4,
+                right: 6,
+                child: SafeArea(
+                  child: _FullscreenExitButton(
+                    onPressed: () => unawaited(_setTerminalFullscreen(false)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else if (desktop) {
       scaffold = DragToResizeArea(
         resizeEdgeSize: 4,
         child: Column(
@@ -214,6 +283,8 @@ class _RootShellState extends State<RootShell> {
                   setState(() => _sidebarVisible = !_sidebarVisible),
               taskSwitcherOpen: _taskSwitcherOpen,
               onToggleTaskSwitcher: _handleTitleTap,
+              terminalFullscreen: _terminalFullscreen,
+              onToggleFullscreen: () => unawaited(_toggleTerminalFullscreen()),
             ),
             Expanded(
               child: Scaffold(
@@ -236,6 +307,8 @@ class _RootShellState extends State<RootShell> {
           onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
           taskSwitcherOpen: _taskSwitcherOpen,
           onToggleTaskSwitcher: _handleTitleTap,
+          terminalFullscreen: _terminalFullscreen,
+          onToggleFullscreen: () => unawaited(_toggleTerminalFullscreen()),
         ),
         drawer: wide
             ? null
@@ -261,6 +334,10 @@ class _RootShellState extends State<RootShell> {
         canPop: controller.sessions.isEmpty,
         onPopInvokedWithResult: (didPop, result) async {
           if (didPop) return;
+          if (_terminalFullscreen) {
+            await _setTerminalFullscreen(false);
+            return;
+          }
           if (_taskSwitcherOpen) {
             _switcherKey.currentState?.dismiss();
             return;
