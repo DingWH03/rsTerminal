@@ -208,33 +208,71 @@ async fn run_ssh_session(
         }
     };
 
-    // Detect bash/zsh on the remote side and prepare an integration script file.
-    let mut integration_remote: Option<String> = None;
-    if let Some(shell) = detect_remote_shell(&handle).await {
-        let (kind, script) = if shell == "zsh" {
-            ("zsh", crate::shell_integration::ZSH_INTEGRATION)
-        } else {
-            ("bash", crate::shell_integration::BASH_INTEGRATION)
-        };
-        let safe_tag: String = session_tag
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .take(32)
-            .collect();
-        let path = format!("/tmp/rsterm-integration-{safe_tag}.{kind}");
-        let wrote = if let Some(ref sftp) = sftp_session {
-            match sftp_mux::write_remote_bytes(sftp, &path, script.as_bytes()).await {
-                Ok(()) => true,
-                Err(e) => {
-                    log::warn!("shell integration upload failed: {e}");
-                    false
+    // Detect bash/zsh and prepare a temporary startup file/dir. We start the
+    // shell via exec with --rcfile/ZDOTDIR so no `. /tmp/...` bootstrap line is
+    // ever echoed into the user's PTY or recorded in shell history.
+    let mut cleanup_files: Vec<String> = Vec::new();
+    let mut cleanup_dir: Option<String> = None;
+    let mut shell_exec: Option<String> = None;
+    if let Some((kind, shell_path)) = detect_remote_shell(&handle).await
+        && let Some(ref sftp) = sftp_session
+    {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        if kind == "bash" {
+            let path = format!("/tmp/rsterm-integration-{token}.bashrc");
+            let content =
+                crate::shell_integration::bash_rcfile(crate::shell_integration::BASH_INTEGRATION);
+            match sftp_mux::write_remote_bytes(sftp, &path, content.as_bytes()).await {
+                Ok(()) => {
+                    cleanup_files.push(path.clone());
+                    shell_exec = Some(format!(
+                        "exec {} --rcfile {} -i",
+                        shell_quote(&shell_path),
+                        shell_quote(&path)
+                    ));
+                }
+                Err(e) => log::warn!("shell integration upload failed: {e}"),
+            }
+        } else if kind == "zsh" {
+            let dir = format!("/tmp/rsterm-integration-{token}.zsh");
+            if let Err(e) = sftp.create_dir(&dir).await {
+                log::warn!("shell integration mkdir failed: {e}");
+            } else {
+                let files = [
+                    (
+                        ".zshenv",
+                        crate::shell_integration::zsh_env_rc().to_string(),
+                    ),
+                    (
+                        ".zprofile",
+                        crate::shell_integration::zsh_profile_rc().to_string(),
+                    ),
+                    (
+                        ".zshrc",
+                        crate::shell_integration::zsh_rc(crate::shell_integration::ZSH_INTEGRATION),
+                    ),
+                ];
+                let mut ok = true;
+                for (name, content) in files {
+                    let path = format!("{dir}/{name}");
+                    if let Err(e) =
+                        sftp_mux::write_remote_bytes(sftp, &path, content.as_bytes()).await
+                    {
+                        log::warn!("zsh integration upload failed: {e}");
+                        ok = false;
+                        break;
+                    }
+                    cleanup_files.push(path);
+                }
+                if ok {
+                    cleanup_dir = Some(dir.clone());
+                    shell_exec = Some(format!(
+                        "export ZDOTDIR={}; exec {} -l",
+                        shell_quote(&dir),
+                        shell_quote(&shell_path)
+                    ));
                 }
             }
-        } else {
-            false
-        };
-        if wrote {
-            integration_remote = Some(path);
         }
     }
 
@@ -259,26 +297,30 @@ async fn run_ssh_session(
         if key == "PROMPT_COMMAND" {
             has_prompt_command = true;
         }
-        let _ = channel.set_env(true, key, value).await;
+        let _ = channel.set_env(false, key, value).await;
     }
     if !has_prompt_command {
         let _ = channel
-            .set_env(true, "PROMPT_COMMAND", SSH_OSC7_PROMPT_COMMAND)
+            .set_env(false, "PROMPT_COMMAND", SSH_OSC7_PROMPT_COMMAND)
             .await;
     }
 
-    timeout(Duration::from_secs(10), channel.request_shell(true))
-        .await
-        .map_err(|_| "Shell request timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-
-    if let Some(path) = integration_remote.as_deref() {
-        // Leading space keeps the bootstrap line out of history on shells with
-        // HISTCONTROL=ignorespace; the queued line executes once the shell reads stdin.
-        let bootstrap = format!(" . {path}\r");
-        if let Err(e) = channel.data(bootstrap.as_bytes()).await {
-            log::warn!("shell integration bootstrap failed: {e}");
+    let mut shell_started = false;
+    if let Some(command) = shell_exec.as_deref() {
+        match timeout(Duration::from_secs(10), channel.exec(true, command)).await {
+            Ok(Ok(())) => match wait_shell_start(&mut channel, &from_tx, &repaint).await {
+                Ok(()) => shell_started = true,
+                Err(e) => log::warn!("shell integration exec failed: {e}"),
+            },
+            Ok(Err(e)) => log::warn!("shell integration exec request failed: {e}"),
+            Err(_) => log::warn!("shell integration exec timed out"),
         }
+    }
+    if !shell_started {
+        timeout(Duration::from_secs(10), channel.request_shell(true))
+            .await
+            .map_err(|_| "Shell request timed out".to_string())?
+            .map_err(|e| e.to_string())?;
     }
 
     // Status agent after the interactive shell is up. Deploy via stdin (`sh -s`) so we
@@ -409,11 +451,16 @@ async fn run_ssh_session(
     if let Some(ch) = agent_ch.take() {
         let _ = ch.close().await;
     }
-    if let (Some(sftp), Some(path)) = (sftp_session.as_ref(), agent_remote.as_ref()) {
-        let _ = sftp.remove_file(path).await;
-    }
-    if let (Some(sftp), Some(path)) = (sftp_session.as_ref(), integration_remote.as_ref()) {
-        let _ = sftp.remove_file(path).await;
+    if let Some(sftp) = sftp_session.as_ref() {
+        if let Some(path) = agent_remote.as_ref() {
+            let _ = sftp.remove_file(path).await;
+        }
+        for path in &cleanup_files {
+            let _ = sftp.remove_file(path).await;
+        }
+        if let Some(dir) = cleanup_dir.as_deref() {
+            let _ = sftp.remove_dir(dir).await;
+        }
     }
 
     let _ = channel.close().await;
@@ -474,7 +521,39 @@ fn ingest_agent_bytes(
     }
 }
 
-async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<String> {
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Wait for the shell/exec request to be accepted while forwarding any early
+/// banner/MOTD bytes so they are not lost.
+async fn wait_shell_start(
+    channel: &mut Channel<client::Msg>,
+    from_tx: &mpsc::Sender<ConnIn>,
+    repaint: &RepaintNotifier,
+) -> Result<(), String> {
+    loop {
+        match timeout(Duration::from_secs(10), channel.wait()).await {
+            Err(_) => return Err("timed out waiting for shell start".into()),
+            Ok(None) => return Err("channel closed before shell start".into()),
+            Ok(Some(ChannelMsg::Success)) => return Ok(()),
+            Ok(Some(ChannelMsg::Failure)) => return Err("CHANNEL_FAILURE".into()),
+            Ok(Some(ChannelMsg::Data { data }))
+            | Ok(Some(ChannelMsg::ExtendedData { data, .. })) => {
+                emit_conn_data(from_tx, repaint, data.to_vec());
+            }
+            Ok(Some(ChannelMsg::ExitStatus { exit_status })) => {
+                return Err(format!("exited before shell start (status {exit_status})"));
+            }
+            Ok(Some(ChannelMsg::Eof)) | Ok(Some(ChannelMsg::Close)) => {
+                return Err("closed before shell start".into());
+            }
+            Ok(Some(_)) => {}
+        }
+    }
+}
+
+async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<(String, String)> {
     let mut ch = timeout(Duration::from_secs(5), handle.channel_open_session())
         .await
         .ok()?
@@ -495,11 +574,12 @@ async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<String> {
             Ok(Some(ChannelMsg::ExitStatus { .. })) | Ok(Some(_)) => {}
         }
     }
-    let shell = String::from_utf8_lossy(&out).trim().to_ascii_lowercase();
-    if shell.ends_with("zsh") {
-        Some("zsh".into())
-    } else if shell.ends_with("bash") {
-        Some("bash".into())
+    let shell = String::from_utf8_lossy(&out).trim().to_string();
+    let lower = shell.to_ascii_lowercase();
+    if lower.ends_with("zsh") {
+        Some(("zsh".into(), shell))
+    } else if lower.ends_with("bash") {
+        Some(("bash".into(), shell))
     } else {
         None
     }

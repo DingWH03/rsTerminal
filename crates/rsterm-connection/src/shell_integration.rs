@@ -59,6 +59,30 @@ else
 fi
 "#;
 
+/// Startup files sourced before the integration hooks for an interactive,
+/// non-login bash. Used both locally and for clean SSH shell bootstrap (so no
+/// visible `. /tmp/...` command has to be typed into the PTY).
+pub const BASH_STARTUP: &str = r#"[ -f /etc/profile ] && . /etc/profile
+if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"; elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"; elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"; fi
+[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+"#;
+
+pub fn bash_rcfile(integration: &str) -> String {
+    format!("{BASH_STARTUP}{integration}")
+}
+
+pub fn zsh_env_rc() -> &'static str {
+    "[ -f \"$HOME/.zshenv\" ] && . \"$HOME/.zshenv\"\n"
+}
+
+pub fn zsh_profile_rc() -> &'static str {
+    "[ -f \"$HOME/.zprofile\" ] && . \"$HOME/.zprofile\"\n"
+}
+
+pub fn zsh_rc(integration: &str) -> String {
+    format!("[ -f \"$HOME/.zshrc\" ] && . \"$HOME/.zshrc\"\n{integration}")
+}
+
 /// Integration script for a shell basename (`bash`, `zsh`, `/bin/bash`, ...).
 pub fn script_for_shell(shell: &str) -> Option<&'static str> {
     let base = std::path::Path::new(shell)
@@ -86,5 +110,9 @@ mod tests {
         assert_eq!(script_for_shell("/usr/bin/fish"), None);
         assert!(BASH_INTEGRATION.contains("__rs_osc133_ps0"));
         assert!(!BASH_INTEGRATION.contains("PS0=$'"));
+        let rc = bash_rcfile(BASH_INTEGRATION);
+        assert!(rc.contains("$HOME/.bash_profile"));
+        assert!(rc.contains("__rs_osc133_ps0"));
+        assert!(zsh_rc(ZSH_INTEGRATION).contains("__rs_osc133_precmd"));
     }
 }

@@ -12,6 +12,10 @@ class Bridge {
 
   final Engine engine;
 
+  /// Invoked after user input is forwarded so the runtime can poll promptly
+  /// instead of waiting for the idle backoff interval.
+  void Function()? onUserInput;
+
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   // ── preferences / catalogue ──
@@ -54,12 +58,26 @@ class Bridge {
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
   int terminalFilesRevision(String id) =>
       engine.terminalFilesRevision(id: id).toInt();
-  void sendBytes(String id, Uint8List bytes) =>
-      engine.sendBytes(id: id, bytes: bytes);
-  void sendText(String id, String text) => engine.sendText(id: id, text: text);
-  void paste(String id, String text) => engine.paste(id: id, text: text);
-  void resize(String id, int rows, int cols) =>
-      engine.resize(id: id, rows: rows, cols: cols);
+  void sendBytes(String id, Uint8List bytes) {
+    engine.sendBytes(id: id, bytes: bytes);
+    onUserInput?.call();
+  }
+
+  void sendText(String id, String text) {
+    engine.sendText(id: id, text: text);
+    onUserInput?.call();
+  }
+
+  void paste(String id, String text) {
+    engine.paste(id: id, text: text);
+    onUserInput?.call();
+  }
+
+  void resize(String id, int rows, int cols) {
+    engine.resize(id: id, rows: rows, cols: cols);
+    onUserInput?.call();
+  }
+
   int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
   void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
   String selectionText(
@@ -82,16 +100,22 @@ class Bridge {
     int row,
     bool release,
     bool motion,
-  ) => engine.sendMouse(
-    id: id,
-    button: button,
-    col: col,
-    row: row,
-    release: release,
-    motion: motion,
-  );
-  void sendWheel(String id, int delta) =>
-      engine.sendWheel(id: id, delta: delta);
+  ) {
+    engine.sendMouse(
+      id: id,
+      button: button,
+      col: col,
+      row: row,
+      release: release,
+      motion: motion,
+    );
+    onUserInput?.call();
+  }
+
+  void sendWheel(String id, int delta) {
+    engine.sendWheel(id: id, delta: delta);
+    onUserInput?.call();
+  }
 
   // ── sidebar files ──
   SessionFilesData? terminalFiles(String id) => engine.terminalFiles(id: id);

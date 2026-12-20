@@ -26,6 +26,7 @@ class AppController extends ChangeNotifier {
     defaultShell = bootstrap.defaultShell;
     appVersion = bootstrap.appVersion;
     _syncShortcuts();
+    bridge.onUserInput = wakeRuntime;
     _scheduleTick();
   }
 
@@ -60,6 +61,7 @@ class AppController extends ChangeNotifier {
   String? lastError;
   bool shuttingDown = false;
   bool _ticking = false;
+  int _idleTicks = 0;
   bool _appBackground = false;
   bool _disposed = false;
   String _lastBackgroundSyncKey = '';
@@ -206,7 +208,11 @@ class AppController extends ChangeNotifier {
         break;
       }
     }
-    if (hasTerminal) return const Duration(milliseconds: 33);
+    if (hasTerminal) {
+      if (_idleTicks == 0) return const Duration(milliseconds: 16);
+      if (_idleTicks < 3) return const Duration(milliseconds: 33);
+      return const Duration(milliseconds: 80);
+    }
     return const Duration(milliseconds: 100);
   }
 
@@ -222,12 +228,25 @@ class AppController extends ChangeNotifier {
     _tickTimer = Timer(Duration.zero, _tick);
   }
 
+  /// Called when the user sends input to a terminal: reset the idle backoff
+  /// and poll immediately so local/remote echo is not delayed.
+  void wakeRuntime() {
+    if (_disposed || shuttingDown) return;
+    _idleTicks = 0;
+    _kickTick();
+  }
+
   Future<void> _tick() async {
     if (_disposed || shuttingDown || _ticking) return;
     _ticking = true;
     try {
       final delta = await bridge.tick();
       if (_disposed) return;
+      final active =
+          delta.changedIds.isNotEmpty ||
+          delta.sessionsChanged ||
+          delta.hasTransfers;
+      _idleTicks = active ? 0 : _idleTicks + 1;
       for (final id in delta.changedIds) {
         terminalRevisions[id] = (terminalRevisions[id] ?? 0) + 1;
       }
