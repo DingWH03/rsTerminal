@@ -1,0 +1,405 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/app.dart';
+
+/// Compact modified time for the two-line file row. Full timestamp is shown in
+/// a tooltip.
+String formatFileTime(int? seconds, bool isZh) {
+  if (seconds == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final now = DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final sameDay =
+      d.year == now.year && d.month == now.month && d.day == now.day;
+  if (sameDay) return '${isZh ? '今天' : 'Today'} ${two(d.hour)}:${two(d.minute)}';
+  if (d.year == now.year) {
+    return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+  return '${d.year}-${two(d.month)}-${two(d.day)}';
+}
+
+String formatFileFullTime(int? seconds) {
+  if (seconds == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
+}
+
+class FileEntryTile extends StatelessWidget {
+  const FileEntryTile({
+    super.key,
+    required this.name,
+    required this.isDir,
+    required this.modifiedLabel,
+    required this.modifiedTooltip,
+    required this.sizeLabel,
+    this.depth = 0,
+    this.expanded = false,
+    this.showChevron = false,
+    this.loadingChildren = false,
+    this.selected = false,
+    this.dropHover = false,
+    this.dragging = false,
+    this.pathHint,
+    this.onTap,
+    this.onDoubleTap,
+    this.onLongPress,
+    this.onSecondaryTapDown,
+    this.onToggleExpand,
+  });
+
+  final String name;
+  final bool isDir;
+  final String modifiedLabel;
+  final String modifiedTooltip;
+  final String sizeLabel;
+  final int depth;
+  final bool expanded;
+  final bool showChevron;
+  final bool loadingChildren;
+  final bool selected;
+  final bool dropHover;
+  final bool dragging;
+  final String? pathHint;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onToggleExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final iconColor = isDir
+        ? const Color(0xFFD99A2B)
+        : scheme.onSurfaceVariant;
+    final bg = dropHover
+        ? scheme.primary.withValues(alpha: .18)
+        : selected
+        ? scheme.secondaryContainer.withValues(alpha: .55)
+        : Colors.transparent;
+    final row = Material(
+      color: bg,
+      shape: dropHover
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(6),
+              side: BorderSide(color: scheme.primary.withValues(alpha: .6)),
+            )
+          : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        onDoubleTap: onDoubleTap,
+        onLongPress: onLongPress,
+        onSecondaryTapDown: onSecondaryTapDown,
+        hoverColor: scheme.onSurface.withValues(alpha: .06),
+        child: SizedBox(
+          height: 44,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 4 + depth * 16.0,
+              right: 8,
+              top: 3,
+              bottom: 3,
+            ),
+            child: Row(
+              children: [
+                if (showChevron || isDir)
+                  SizedBox(
+                    width: 22,
+                    height: 36,
+                    child: showChevron
+                        ? InkWell(
+                            borderRadius: BorderRadius.circular(5),
+                            onTap: onToggleExpand,
+                            child: Icon(
+                              expanded
+                                  ? Icons.expand_more
+                                  : Icons.chevron_right,
+                              size: 17,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  )
+                else
+                  const SizedBox(width: 22),
+                Icon(
+                  isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+                  size: 17,
+                  color: iconColor,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.15,
+                              ),
+                            ),
+                          ),
+                          if (pathHint != null && pathHint!.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 170),
+                              child: Text(
+                                pathHint!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 10.2,
+                                  height: 1.1,
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: .78,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Row(
+                        children: [
+                          Tooltip(
+                            message: modifiedTooltip,
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: Text(
+                              modifiedLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.2,
+                                height: 1.1,
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(
+                              sizeLabel,
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 10.2,
+                                height: 1.1,
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (dragging) return Opacity(opacity: .45, child: row);
+    return row;
+  }
+}
+
+class FileLoadingRow extends StatelessWidget {
+  const FileLoadingRow({super.key, required this.depth});
+
+  final int depth;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 30,
+      child: Padding(
+        padding: EdgeInsets.only(left: 30 + depth * 16.0),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 1.6),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              AppScope.l10n(context).t('loading'),
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class FileGridTile extends StatelessWidget {
+  const FileGridTile({
+    super.key,
+    required this.name,
+    required this.isDir,
+    required this.modifiedLabel,
+    required this.modifiedTooltip,
+    required this.sizeLabel,
+    this.childrenPreview = const [],
+    this.selected = false,
+    this.dropHover = false,
+    this.dragging = false,
+    this.pathHint,
+    this.onTap,
+    this.onDoubleTap,
+    this.onLongPress,
+    this.onSecondaryTapDown,
+  });
+
+  final String name;
+  final bool isDir;
+  final String modifiedLabel;
+  final String modifiedTooltip;
+  final String sizeLabel;
+  final List<String> childrenPreview;
+  final bool selected;
+  final bool dropHover;
+  final bool dragging;
+  final String? pathHint;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = dropHover
+        ? scheme.primary.withValues(alpha: .18)
+        : selected
+        ? scheme.secondaryContainer.withValues(alpha: .55)
+        : Colors.transparent;
+    final tile = Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        onDoubleTap: onDoubleTap,
+        onLongPress: onLongPress,
+        onSecondaryTapDown: onSecondaryTapDown,
+        hoverColor: scheme.onSurface.withValues(alpha: .06),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: isDir && childrenPreview.isNotEmpty
+                    ? Container(
+                        padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: .55,
+                          ),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (final child in childrenPreview.take(3))
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 1),
+                                child: Text(
+                                  child,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    height: 1.15,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    : Icon(
+                        isDir
+                            ? Icons.folder_rounded
+                            : Icons.insert_drive_file_outlined,
+                        size: 34,
+                        color: isDir
+                            ? const Color(0xFFD99A2B)
+                            : scheme.onSurfaceVariant,
+                      ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  height: 1.15,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Row(
+                children: [
+                  Tooltip(
+                    message: modifiedTooltip,
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: Text(
+                      modifiedLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 9.3,
+                        height: 1.1,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    sizeLabel,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 9.3,
+                      height: 1.1,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (dragging) return Opacity(opacity: .45, child: tile);
+    return tile;
+  }
+}

@@ -259,6 +259,29 @@ pub struct FileEntryData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct FileSearchResultData {
+    pub name: String,
+    /// Path relative to the pane's current directory.
+    pub relative_path: String,
+    /// Full path in the pane's path space (remote path for SFTP).
+    pub path: String,
+    pub parent_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Unix epoch seconds when available.
+    pub modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileDragData {
+    /// Local filesystem paths that can be handed to the OS drag source.
+    pub paths: Vec<String>,
+    /// Temporary directory that should be removed after the drag finishes.
+    pub temp_dir: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct FilePaneData {
     /// `remote` | `left` | `right`
     pub pane: String,
@@ -275,6 +298,16 @@ pub struct FilePaneData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct TransferTaskData {
+    pub id: u64,
+    pub label: String,
+    /// `queued` | `running` | `done` | `failed` | `cancelled`
+    pub state: String,
+    pub progress: f64,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct TransferData {
     pub active: bool,
     pub progress: f64,
@@ -283,6 +316,7 @@ pub struct TransferData {
     pub failed: bool,
     pub cancelled: bool,
     pub queued: u32,
+    pub tasks: Vec<TransferTaskData>,
 }
 
 #[derive(Clone, Debug, Default)]

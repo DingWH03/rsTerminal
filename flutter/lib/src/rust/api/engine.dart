@@ -48,6 +48,23 @@ abstract class Engine implements RustOpaqueInterface {
     required String input,
   });
 
+  /// Conflict names for the current internal clipboard paste.
+  Future<List<String>> filesCheckClipboardConflicts({
+    required String id,
+    required String targetPane,
+    required String destDir,
+  });
+
+  /// Return names from `names` that already exist under `dest_dir`.
+  Future<List<String>> filesCheckConflicts({
+    required String id,
+    required String targetPane,
+    required String destDir,
+    required List<String> names,
+  });
+
+  OpResult filesCleanupTempDir({required String dir});
+
   OpResult filesCreateDir({
     required String id,
     required String pane,
@@ -62,10 +79,29 @@ abstract class Engine implements RustOpaqueInterface {
 
   FileManagerFrame? filesFrame({required String id});
 
+  /// Import local filesystem paths dropped from another application into a
+  /// local or remote pane. Runs through the normal transfer queue.
+  OpResult filesImportExternal({
+    required String id,
+    required String pane,
+    required String destDir,
+    required List<String> paths,
+    required bool cut,
+    required String conflict,
+  });
+
   EntryInfoData? filesInfo({
     required String id,
     required String pane,
     required String name,
+  });
+
+  /// List direct children of a folder inside the pane. Used by the inline
+  /// folder tree in the Flutter file manager.
+  Future<List<FileEntryData>> filesListChildren({
+    required String id,
+    required String pane,
+    required String path,
   });
 
   OpResult filesNavigate({
@@ -74,7 +110,11 @@ abstract class Engine implements RustOpaqueInterface {
     required String path,
   });
 
-  OpResult filesPaste({required String id, required String pane});
+  OpResult filesPaste({
+    required String id,
+    required String pane,
+    required String conflict,
+  });
 
   /// Copy/move entries from one pane into an explicit destination directory.
   /// Used by drag-and-drop onto a folder row.
@@ -85,6 +125,16 @@ abstract class Engine implements RustOpaqueInterface {
     required String targetPane,
     required String destDir,
     required bool cut,
+    required String conflict,
+  });
+
+  /// Materialize pane entries as local paths for dragging out of the app.
+  /// Local entries are returned directly; remote entries are downloaded to a
+  /// temporary directory whose path is returned for cleanup after the drag.
+  Future<FileDragData> filesPrepareDrag({
+    required String id,
+    required String pane,
+    required List<String> names,
   });
 
   OpResult filesRefresh({required String id});
@@ -100,14 +150,17 @@ abstract class Engine implements RustOpaqueInterface {
 
   /// Recursive name search under the pane cwd. Local walks the filesystem;
   /// remote walks SFTP with a bounded depth/result cap.
-  Future<List<FileEntryData>> filesSearch({
+  Future<List<FileSearchResultData>> filesSearch({
     required String id,
     required String pane,
     required String query,
     required bool regex,
     required bool caseSensitive,
     required bool showHidden,
+    required bool recursive,
   });
+
+  OpResult filesSearchCancel({required String id});
 
   OpResult filesSetClipboard({
     required String id,

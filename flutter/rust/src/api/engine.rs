@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
 use rsterm_config::{
@@ -30,20 +30,20 @@ use rsterm_fs::local as local_fs;
 use rsterm_fs::sftp::{SftpClient, join_remote};
 use rsterm_remote::status::{MetricsEvent, RemoteStatus, SessionMetrics};
 use rsterm_session_core::{
-    ActiveSession, CellPos, ConnectionViewAction, FileActivePane, FileClipboard, FileClipboardMode,
-    FileManagerMode, FileManagerSession, FilePaneState, PasteTarget, TerminalSessionCore,
-    TerminalViewState, apply_transfer_done, connect_params, drain_connection, extract_range_text,
-    tick_session_files,
+    ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, FileActivePane, FileClipboard,
+    FileClipboardMode, FileManagerMode, FileManagerSession, FilePaneState, PasteTarget,
+    TerminalSessionCore, TerminalViewState, apply_transfer_done, connect_params, drain_connection,
+    extract_range_text, tick_session_files,
 };
 use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
 
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, EntryInfoData,
-    EnvVarData, FileEntryData, FileManagerFrame, FilePaneData, MetricsPoint, MonitorData, OpResult,
-    PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
-    SessionFilesData, SessionInfo, TerminalCellData, TerminalFrame, ThemeColors, TransferData,
-    UserData,
+    EnvVarData, FileDragData, FileEntryData, FileManagerFrame, FilePaneData, FileSearchResultData,
+    MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData,
+    RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, TerminalCellData, TerminalFrame,
+    ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -866,7 +866,7 @@ impl Engine {
             }
         };
 
-        let fm = match config {
+        let mut fm = match config {
             Some(config) if config.conn_type == ConnectionType::Ssh => {
                 let host = config.ssh_host.clone().unwrap_or_default();
                 let port = config.ssh_port.unwrap_or(22);
@@ -906,6 +906,14 @@ impl Engine {
             None => FileManagerSession::open_local(),
         };
 
+        let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
+        if let Some(remote) = fm.remote.as_mut() {
+            remote.show_hidden = show_hidden;
+        }
+        if let Some(left) = fm.left_local.as_mut() {
+            left.show_hidden = show_hidden;
+        }
+        fm.right.show_hidden = show_hidden;
         let id = fm.id.clone();
         let mut st = self.state.lock().unwrap();
         st.sessions.push(SessionEntry::Files(Box::new(fm)));
@@ -1063,14 +1071,8 @@ impl Engine {
         regex: bool,
         case_sensitive: bool,
         show_hidden: bool,
-    ) -> Vec<FileEntryData> {
-        let st = self.state.lock().unwrap();
-        let Some(fm) = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        }) else {
-            return Vec::new();
-        };
+        recursive: bool,
+    ) -> Vec<FileSearchResultData> {
         let filter = rsterm_session_core::ListingFilter {
             query: query.clone(),
             case_sensitive,
@@ -1080,25 +1082,457 @@ impl Engine {
         if query.trim().is_empty() {
             return Vec::new();
         }
+        enum SearchSource {
+            Remote(Arc<SftpClient>, String),
+            Local(PathBuf),
+            None,
+        }
+        let (source, cancel) = {
+            let mut st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter_mut().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            fm.search_cancel
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            let cancel = Arc::clone(&fm.search_cancel);
+            let source = match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => match fm.remote.as_ref() {
+                    Some(remote) => {
+                        SearchSource::Remote(Arc::clone(&remote.client), remote.cwd.clone())
+                    }
+                    None => SearchSource::None,
+                },
+                Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
+                    Some(left) => SearchSource::Local(left.cwd.clone()),
+                    None => SearchSource::None,
+                },
+                Some(FileActivePane::Right) => SearchSource::Local(fm.right.cwd.clone()),
+                None => SearchSource::None,
+            };
+            (source, cancel)
+        };
         let mut out = Vec::new();
-        match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => {
-                if let Some(remote) = fm.remote.as_ref() {
-                    walk_remote_search(&remote.client, &remote.cwd, &filter, &mut out, 0);
-                }
+        match source {
+            SearchSource::Remote(client, cwd) => {
+                walk_remote_search(
+                    &client, &cwd, &cwd, &filter, recursive, &cancel, &mut out, 0,
+                );
             }
-            Some(FileActivePane::LeftLocal) => {
-                if let Some(left) = fm.left_local.as_ref() {
-                    walk_local_search(&left.cwd, &left.cwd, &filter, &mut out, 0);
-                }
+            SearchSource::Local(cwd) => {
+                walk_local_search(&cwd, &cwd, &filter, recursive, &cancel, &mut out, 0);
             }
-            Some(FileActivePane::Right) => {
-                walk_local_search(&fm.right.cwd, &fm.right.cwd, &filter, &mut out, 0);
-            }
-            None => {}
+            SearchSource::None => {}
         }
         out.truncate(2000);
         out
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_search_cancel(&self, id: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return err_result("file session not found");
+        };
+        fm.search_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        ok_result()
+    }
+
+    /// List direct children of a folder inside the pane. Used by the inline
+    /// folder tree in the Flutter file manager.
+    pub fn files_list_children(
+        &self,
+        id: String,
+        pane: String,
+        path: String,
+    ) -> Vec<FileEntryData> {
+        enum PaneSource {
+            Remote(Arc<SftpClient>),
+            Local,
+        }
+        let (source, sort_key, sort_asc, filter) = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            let cfg = match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm.remote.as_ref().map(|r| {
+                    (
+                        PaneSource::Remote(Arc::clone(&r.client)),
+                        r.sort_key,
+                        r.sort_asc,
+                        r.filter_case_sensitive,
+                        r.filter_regex,
+                        r.filter.clone(),
+                        r.show_hidden,
+                    )
+                }),
+                Some(FileActivePane::LeftLocal) => fm.left_local.as_ref().map(|p| {
+                    (
+                        PaneSource::Local,
+                        p.sort_key,
+                        p.sort_asc,
+                        p.filter_case_sensitive,
+                        p.filter_regex,
+                        p.filter.clone(),
+                        p.show_hidden,
+                    )
+                }),
+                Some(FileActivePane::Right) => Some((
+                    PaneSource::Local,
+                    fm.right.sort_key,
+                    fm.right.sort_asc,
+                    fm.right.filter_case_sensitive,
+                    fm.right.filter_regex,
+                    fm.right.filter.clone(),
+                    fm.right.show_hidden,
+                )),
+                None => None,
+            };
+            let Some((source, sort_key, sort_asc, case_sensitive, regex, query, hidden)) = cfg
+            else {
+                return Vec::new();
+            };
+            (
+                source,
+                sort_key,
+                sort_asc,
+                rsterm_session_core::ListingFilter {
+                    query,
+                    case_sensitive,
+                    regex,
+                    show_hidden: hidden,
+                },
+            )
+        };
+        let entries = match source {
+            PaneSource::Remote(client) => client.list_dir(&path).unwrap_or_default(),
+            PaneSource::Local => local_fs::list_dir(Path::new(&path)).unwrap_or_default(),
+        };
+        let visible: Vec<_> = entries
+            .into_iter()
+            .filter(|e| filter.show_hidden || !e.name.starts_with('.'))
+            .collect();
+        let filtered: Vec<_> = visible
+            .into_iter()
+            .filter(|e| {
+                let base = e.name.rsplit(['/', '\\']).next().unwrap_or(e.name.as_str());
+                rsterm_session_core::name_matches(base, &filter)
+            })
+            .collect();
+        let mut filtered_entries = filtered;
+        rsterm_session_core::sort_entries(&mut filtered_entries, sort_key, sort_asc);
+        filtered_entries.iter().map(file_entry_data).collect()
+    }
+
+    /// Return names from `names` that already exist under `dest_dir`.
+    pub fn files_check_conflicts(
+        &self,
+        id: String,
+        target_pane: String,
+        dest_dir: String,
+        names: Vec<String>,
+    ) -> Vec<String> {
+        enum DestSource {
+            Remote(Arc<SftpClient>),
+            Local,
+            None,
+        }
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            match pane_kind(&target_pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| DestSource::Remote(Arc::clone(&r.client)))
+                    .unwrap_or(DestSource::None),
+                Some(FileActivePane::LeftLocal) => {
+                    if fm.left_local.is_some() {
+                        DestSource::Local
+                    } else {
+                        DestSource::None
+                    }
+                }
+                Some(FileActivePane::Right) => DestSource::Local,
+                None => DestSource::None,
+            }
+        };
+        match source {
+            DestSource::Remote(client) => names
+                .into_iter()
+                .filter(|name| client.entry_info(&join_remote(&dest_dir, name)).is_ok())
+                .collect(),
+            DestSource::Local => {
+                let dir = PathBuf::from(&dest_dir);
+                names
+                    .into_iter()
+                    .filter(|name| dir.join(name).exists())
+                    .collect()
+            }
+            DestSource::None => Vec::new(),
+        }
+    }
+
+    /// Conflict names for the current internal clipboard paste.
+    pub fn files_check_clipboard_conflicts(
+        &self,
+        id: String,
+        target_pane: String,
+        dest_dir: String,
+    ) -> Vec<String> {
+        enum ConflictDest {
+            Remote(Arc<SftpClient>),
+            Local,
+            None,
+        }
+        let (names, source) = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            let names: Vec<String> = fm
+                .clipboard
+                .as_ref()
+                .map(|c| {
+                    c.paths
+                        .iter()
+                        .filter_map(|p| {
+                            Path::new(p)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let source = match pane_kind(&target_pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| ConflictDest::Remote(Arc::clone(&r.client)))
+                    .unwrap_or(ConflictDest::None),
+                Some(FileActivePane::LeftLocal) => {
+                    if fm.left_local.is_some() {
+                        ConflictDest::Local
+                    } else {
+                        ConflictDest::None
+                    }
+                }
+                Some(FileActivePane::Right) => ConflictDest::Local,
+                None => ConflictDest::None,
+            };
+            (names, source)
+        };
+        match source {
+            ConflictDest::Remote(client) => names
+                .into_iter()
+                .filter(|name| client.entry_info(&join_remote(&dest_dir, name)).is_ok())
+                .collect(),
+            ConflictDest::Local => {
+                let dir = PathBuf::from(&dest_dir);
+                names
+                    .into_iter()
+                    .filter(|name| dir.join(name).exists())
+                    .collect()
+            }
+            ConflictDest::None => Vec::new(),
+        }
+    }
+
+    /// Import local filesystem paths dropped from another application into a
+    /// local or remote pane. Runs through the normal transfer queue.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_import_external(
+        &self,
+        id: String,
+        pane: String,
+        dest_dir: String,
+        paths: Vec<String>,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        if paths.is_empty() {
+            return err_result("No files to import");
+        }
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        fm.revision = fm.revision.wrapping_add(1);
+        let clip = FileClipboard {
+            mode: if cut {
+                FileClipboardMode::Cut
+            } else {
+                FileClipboardMode::Copy
+            },
+            from_remote: false,
+            paths,
+        };
+        let remote_client = fm.remote.as_ref().map(|r| Arc::clone(&r.client));
+        let policy = ConflictPolicy::parse(&conflict);
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                fm.transfer.start_paste(
+                    PasteTarget::Remote,
+                    clip,
+                    None,
+                    Some(dest_dir),
+                    remote_client,
+                    policy,
+                );
+            }
+            Some(FileActivePane::LeftLocal) => {
+                fm.transfer.start_paste(
+                    PasteTarget::LocalLeft,
+                    clip,
+                    Some(PathBuf::from(dest_dir)),
+                    None,
+                    remote_client,
+                    policy,
+                );
+            }
+            Some(FileActivePane::Right) => {
+                fm.transfer.start_paste(
+                    PasteTarget::LocalRight,
+                    clip,
+                    Some(PathBuf::from(dest_dir)),
+                    None,
+                    remote_client,
+                    policy,
+                );
+            }
+            None => return err_result("unknown target pane"),
+        }
+        ok_result()
+    }
+
+    /// Materialize pane entries as local paths for dragging out of the app.
+    /// Local entries are returned directly; remote entries are downloaded to a
+    /// temporary directory whose path is returned for cleanup after the drag.
+    pub fn files_prepare_drag(&self, id: String, pane: String, names: Vec<String>) -> FileDragData {
+        enum DragSource {
+            Remote(Arc<SftpClient>, String),
+            Local(PathBuf),
+            None,
+        }
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return FileDragData {
+                    error: Some("file session not found".into()),
+                    ..Default::default()
+                };
+            };
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| DragSource::Remote(Arc::clone(&r.client), r.cwd.clone()))
+                    .unwrap_or(DragSource::None),
+                Some(FileActivePane::LeftLocal) => fm
+                    .left_local
+                    .as_ref()
+                    .map(|p| DragSource::Local(p.cwd.clone()))
+                    .unwrap_or(DragSource::None),
+                Some(FileActivePane::Right) => DragSource::Local(fm.right.cwd.clone()),
+                None => DragSource::None,
+            }
+        };
+        match source {
+            DragSource::Local(cwd) => {
+                let paths = names
+                    .iter()
+                    .map(|name| {
+                        local_fs::join_path(&cwd, name)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect();
+                FileDragData {
+                    paths,
+                    temp_dir: None,
+                    error: None,
+                }
+            }
+            DragSource::Remote(client, cwd) => {
+                let temp_dir =
+                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
+                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                    return FileDragData {
+                        error: Some(e.to_string()),
+                        ..Default::default()
+                    };
+                }
+                let mut paths = Vec::new();
+                for name in &names {
+                    let remote_path = join_remote(&cwd, name);
+                    let local_path = temp_dir.join(name);
+                    let label = format!("Preparing {name}");
+                    if let Err(e) =
+                        client.download_with_progress(&remote_path, &local_path, None, &label)
+                    {
+                        let _ = std::fs::remove_dir_all(&temp_dir);
+                        return FileDragData {
+                            error: Some(e),
+                            ..Default::default()
+                        };
+                    }
+                    paths.push(local_path.to_string_lossy().into_owned());
+                }
+                FileDragData {
+                    paths,
+                    temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    error: None,
+                }
+            }
+            DragSource::None => FileDragData {
+                error: Some("pane not found".into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_cleanup_temp_dir(&self, dir: String) -> OpResult {
+        let path = PathBuf::from(&dir);
+        let temp_root = std::env::temp_dir();
+        let canonical_root = temp_root.canonicalize().unwrap_or(temp_root);
+        let canonical = match path.canonicalize() {
+            Ok(p) => p,
+            Err(_) => return ok_result(),
+        };
+        let name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if canonical.parent() != Some(canonical_root.as_path()) || !name.starts_with("rsterm-drag-")
+        {
+            return err_result("refusing to remove non-drag temporary directory");
+        }
+        match std::fs::remove_dir_all(&canonical) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e.to_string()),
+        }
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -1197,6 +1631,16 @@ impl Engine {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
+        let trimmed = new_name.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('/')
+            || trimmed.starts_with('\\')
+            || trimmed
+                .split(['/', '\\'])
+                .any(|part| part == "." || part == "..")
+        {
+            return err_result("Invalid name");
+        }
         let result = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => fm
                 .remote
@@ -1205,16 +1649,40 @@ impl Engine {
                 .and_then(|r| {
                     r.client.rename(
                         &join_remote(&r.cwd, &old_name),
-                        &join_remote(&r.cwd, &new_name),
+                        &join_remote(&r.cwd, trimmed),
                     )
                 }),
             Some(FileActivePane::LeftLocal) => fm
                 .left_local
                 .as_ref()
                 .ok_or_else(|| "no left pane".to_string())
-                .and_then(|p| local_fs::rename_entry(&p.cwd, &old_name, &new_name)),
+                .and_then(|p| {
+                    let src = local_fs::join_path(&p.cwd, &old_name);
+                    let dst = local_fs::join_path(&p.cwd, trimmed);
+                    if !src.exists() {
+                        return Err("Source not found".into());
+                    }
+                    if dst.exists() {
+                        return Err("A file with that name already exists".into());
+                    }
+                    if let Some(parent) = dst.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    local_fs::move_path(&src, &dst)
+                }),
             Some(FileActivePane::Right) => {
-                local_fs::rename_entry(&fm.right.cwd, &old_name, &new_name)
+                let src = local_fs::join_path(&fm.right.cwd, &old_name);
+                let dst = local_fs::join_path(&fm.right.cwd, trimmed);
+                if !src.exists() {
+                    Err("Source not found".into())
+                } else if dst.exists() {
+                    Err("A file with that name already exists".into())
+                } else {
+                    if let Some(parent) = dst.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    local_fs::move_path(&src, &dst)
+                }
             }
             None => Err("unknown pane".to_string()),
         };
@@ -1242,7 +1710,18 @@ impl Engine {
                 .and_then(|r| {
                     for name in &names {
                         let path = join_remote(&r.cwd, name);
-                        let is_dir = r.entries.iter().any(|e| e.name == *name && e.is_dir);
+                        let is_dir = r
+                            .entries
+                            .iter()
+                            .find(|e| e.name == *name)
+                            .map(|e| e.is_dir)
+                            .or_else(|| {
+                                r.client
+                                    .entry_info(&path)
+                                    .ok()
+                                    .map(|info| info.kind.to_lowercase().contains("dir"))
+                            })
+                            .unwrap_or(false);
                         r.client.remove(&path, is_dir)?;
                     }
                     Ok(())
@@ -1357,6 +1836,7 @@ impl Engine {
         target_pane: String,
         dest_dir: String,
         cut: bool,
+        conflict: String,
     ) -> OpResult {
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
@@ -1415,6 +1895,7 @@ impl Engine {
             paths,
         };
         let remote_client = fm.remote.as_ref().map(|r| std::sync::Arc::clone(&r.client));
+        let policy = ConflictPolicy::parse(&conflict);
         match pane_kind(&target_pane) {
             Some(FileActivePane::Remote) => {
                 fm.transfer.start_paste(
@@ -1423,6 +1904,7 @@ impl Engine {
                     None,
                     Some(dest_dir),
                     remote_client,
+                    policy,
                 );
             }
             Some(FileActivePane::LeftLocal) => {
@@ -1432,6 +1914,7 @@ impl Engine {
                     Some(PathBuf::from(dest_dir)),
                     None,
                     remote_client,
+                    policy,
                 );
             }
             Some(FileActivePane::Right) => {
@@ -1441,6 +1924,7 @@ impl Engine {
                     Some(PathBuf::from(dest_dir)),
                     None,
                     remote_client,
+                    policy,
                 );
             }
             None => return err_result("unknown target pane"),
@@ -1449,7 +1933,7 @@ impl Engine {
     }
 
     #[flutter_rust_bridge::frb(sync)]
-    pub fn files_paste(&self, id: String, pane: String) -> OpResult {
+    pub fn files_paste(&self, id: String, pane: String, conflict: String) -> OpResult {
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
@@ -1459,6 +1943,7 @@ impl Engine {
             return err_result("clipboard is empty");
         };
         let remote_client = fm.remote.as_ref().map(|r| std::sync::Arc::clone(&r.client));
+        let policy = ConflictPolicy::parse(&conflict);
         match pane_kind(&pane) {
             Some(FileActivePane::Remote) => {
                 let Some(remote) = fm.remote.as_ref() else {
@@ -1470,6 +1955,7 @@ impl Engine {
                     None,
                     Some(remote.cwd.clone()),
                     remote_client,
+                    policy,
                 );
             }
             Some(FileActivePane::LeftLocal) => {
@@ -1482,6 +1968,7 @@ impl Engine {
                     Some(left.cwd.clone()),
                     None,
                     remote_client,
+                    policy,
                 );
             }
             Some(FileActivePane::Right) => {
@@ -1491,6 +1978,7 @@ impl Engine {
                     Some(fm.right.cwd.clone()),
                     None,
                     remote_client,
+                    policy,
                 );
             }
             None => return err_result("unknown pane"),
@@ -2219,6 +2707,18 @@ fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
             failed: transfer_snap.failed,
             cancelled: transfer_snap.cancelled,
             queued: fm.transfer.queue.len() as u32,
+            tasks: fm
+                .transfer
+                .task_entries()
+                .into_iter()
+                .map(|task| TransferTaskData {
+                    id: task.id,
+                    label: task.label,
+                    state: task.state.as_str().into(),
+                    progress: task.progress as f64,
+                    message: task.message,
+                })
+                .collect(),
         },
     }
 }
@@ -2344,63 +2844,117 @@ fn walk_local_search(
     root: &Path,
     dir: &Path,
     filter: &rsterm_session_core::ListingFilter,
-    out: &mut Vec<FileEntryData>,
+    recursive: bool,
+    cancel: &Arc<std::sync::atomic::AtomicBool>,
+    out: &mut Vec<FileSearchResultData>,
     depth: usize,
 ) {
-    if depth > 8 || out.len() >= 2000 {
+    if depth > 8 || out.len() >= 2000 || cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let Ok(entries) = local_fs::list_dir(dir) else {
         return;
     };
     for entry in entries {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if !filter.show_hidden && entry.name.starts_with('.') {
             continue;
         }
         let path = local_fs::join_path(dir, &entry.name);
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
         if rsterm_session_core::name_matches(&entry.name, filter) {
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
-            out.push(file_entry_data_named(&relative, &entry));
+            let parent_path = path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !entry.is_dir || depth < 8 {
+                out.push(FileSearchResultData {
+                    name: entry.name.clone(),
+                    relative_path: relative.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                    parent_path,
+                    is_dir: entry.is_dir,
+                    size: entry.size,
+                    modified: entry
+                        .modified
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() as i64),
+                });
+            }
             if out.len() >= 2000 {
                 return;
             }
         }
-        if entry.is_dir {
-            walk_local_search(root, &path, filter, out, depth + 1);
+        if entry.is_dir && recursive {
+            walk_local_search(root, &path, filter, true, cancel, out, depth + 1);
         }
     }
 }
 
 fn walk_remote_search(
     client: &SftpClient,
+    root: &str,
     dir: &str,
     filter: &rsterm_session_core::ListingFilter,
-    out: &mut Vec<FileEntryData>,
+    recursive: bool,
+    cancel: &Arc<std::sync::atomic::AtomicBool>,
+    out: &mut Vec<FileSearchResultData>,
     depth: usize,
 ) {
-    if depth > 6 || out.len() >= 1000 {
+    if depth > 6 || out.len() >= 1000 || cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let Ok(entries) = client.list_dir(dir) else {
         return;
     };
     for entry in entries {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if !filter.show_hidden && entry.name.starts_with('.') {
             continue;
         }
         let path = join_remote(dir, &entry.name);
         if rsterm_session_core::name_matches(&entry.name, filter) {
-            out.push(file_entry_data_named(&path, &entry));
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .trim_start_matches('/')
+                .to_string();
+            let parent_path = path
+                .rsplit_once('/')
+                .map(|(parent, _)| {
+                    if parent.is_empty() {
+                        "/".to_string()
+                    } else {
+                        parent.to_string()
+                    }
+                })
+                .unwrap_or_else(|| root.to_string());
+            out.push(FileSearchResultData {
+                name: entry.name.clone(),
+                relative_path: relative,
+                path: path.clone(),
+                parent_path,
+                is_dir: entry.is_dir,
+                size: entry.size,
+                modified: entry
+                    .modified
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64),
+            });
             if out.len() >= 1000 {
                 return;
             }
         }
-        if entry.is_dir {
-            walk_remote_search(client, &path, filter, out, depth + 1);
+        if entry.is_dir && recursive {
+            walk_remote_search(client, root, &path, filter, true, cancel, out, depth + 1);
         }
     }
 }
@@ -2450,10 +3004,10 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         file_view_mode: match p.file_manager.view_mode {
-            PrefsFileViewMode::List => "list",
-            PrefsFileViewMode::Details => "details",
-            PrefsFileViewMode::IconsSmall => "icons_small",
-            PrefsFileViewMode::IconsLarge => "icons_large",
+            PrefsFileViewMode::List | PrefsFileViewMode::Details => "list",
+            PrefsFileViewMode::Grid
+            | PrefsFileViewMode::IconsSmall
+            | PrefsFileViewMode::IconsLarge => "grid",
         }
         .into(),
         file_pane_layout: match p.file_manager.pane_layout {
@@ -2493,9 +3047,7 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     };
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
-            "details" => PrefsFileViewMode::Details,
-            "icons_small" => PrefsFileViewMode::IconsSmall,
-            "icons_large" => PrefsFileViewMode::IconsLarge,
+            "grid" | "details" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
             _ => PrefsFileViewMode::List,
         },
         pane_layout: if d.file_pane_layout == "single" {

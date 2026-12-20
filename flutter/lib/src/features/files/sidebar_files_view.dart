@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
+import 'file_entry_tile.dart';
 
 class SidebarFilesView extends StatefulWidget {
   const SidebarFilesView({super.key});
@@ -149,20 +150,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   icon: const Icon(Icons.open_in_new, size: 16),
                 ),
               ),
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
-                  ),
-                  tooltip: l10n.t('refresh'),
-                  onPressed: _poll,
-                  icon: const Icon(Icons.refresh, size: 16),
-                ),
-              ),
             ],
           ),
         ),
@@ -177,33 +164,16 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   title: data.error ?? l10n.t('empty_folder'),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                  padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
                   itemCount: data.entries.length,
                   itemBuilder: (context, index) {
                     final e = data.entries[index];
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        e.isDir
-                            ? Icons.folder_outlined
-                            : Icons.insert_drive_file_outlined,
-                        size: 18,
-                        color: e.isDir
-                            ? const Color(0xFFD99A2B)
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                      title: Text(
-                        e.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                      subtitle: e.isDir
-                          ? null
-                          : Text(
-                              formatBytes(e.size),
-                              style: const TextStyle(fontSize: 10.5),
-                            ),
+                    return FileEntryTile(
+                      name: e.name,
+                      isDir: e.isDir,
+                      modifiedLabel: formatFileTime(e.modified, l10n.isZh),
+                      modifiedTooltip: formatFileFullTime(e.modified),
+                      sizeLabel: e.isDir ? '—' : formatBytes(e.size),
                       onTap: e.isDir
                           ? () async {
                               final id = controller.activeSessionId;

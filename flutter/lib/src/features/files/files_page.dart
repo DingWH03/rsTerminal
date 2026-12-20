@@ -1,12 +1,14 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
+import 'file_entry_tile.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.sessionId});
@@ -17,30 +19,92 @@ class FilesPage extends StatefulWidget {
   State<FilesPage> createState() => _FilesPageState();
 }
 
+class _PaneUi {
+  final TextEditingController search = TextEditingController();
+  final FocusNode searchFocus = FocusNode();
+  final TextEditingController path = TextEditingController();
+  final FocusNode pathFocus = FocusNode();
+  Timer? searchDebounce;
+  Timer? autocompleteDebounce;
+  bool searchInitialized = false;
+  bool editingPath = false;
+  bool recursive = true;
+  bool regex = false;
+  bool caseSensitive = false;
+  bool searching = false;
+  List<FileSearchResultData>? searchResults;
+  String? searchQuery;
+  List<String> history = [];
+  int historyIndex = -1;
+  String sortKey = 'name';
+  bool sortAsc = true;
+  bool showHidden = false;
+  final Set<String> expanded = {};
+  final Map<String, List<FileEntryData>> children = {};
+  final Set<String> loadingChildren = {};
+  final Map<String, String> childErrors = {};
+  final Set<String> previewRequested = {};
+  List<String> suggestions = [];
+  String? lastCwd;
+
+  void dispose() {
+    searchDebounce?.cancel();
+    autocompleteDebounce?.cancel();
+    search.dispose();
+    searchFocus.dispose();
+    path.dispose();
+    pathFocus.dispose();
+  }
+}
+
+class _VisibleRow {
+  const _VisibleRow.entry({
+    required this.entry,
+    required this.relativePath,
+    required this.depth,
+    required this.expanded,
+  }) : loading = false,
+       error = null;
+
+  const _VisibleRow.loading({
+    required this.relativePath,
+    required this.depth,
+  }) : entry = null,
+       expanded = true,
+       loading = true,
+       error = null;
+
+  const _VisibleRow.error({
+    required this.relativePath,
+    required this.depth,
+    required this.error,
+  }) : entry = null,
+       expanded = true,
+       loading = false;
+
+  final FileEntryData? entry;
+  final String relativePath;
+  final int depth;
+  final bool expanded;
+  final bool loading;
+  final String? error;
+}
+
 class _FilesPageState extends State<FilesPage> {
   Timer? _timer;
   FileManagerFrame? _frame;
   int _remoteRevision = -1;
   String _activePane = 'right';
+  final Map<String, _PaneUi> _ui = {};
   final Map<String, Set<String>> _selected = {};
-  final Map<String, TextEditingController> _path = {};
-  final Map<String, FocusNode> _pathFocus = {};
   final Map<String, String?> _anchor = {};
-  final TextEditingController _filter = TextEditingController();
-  final TextEditingController _search = TextEditingController();
-  final Map<String, Timer> _autoDebounce = {};
-  final Map<String, List<String>> _suggestions = {};
-  List<FileEntryData>? _searchResults;
-  bool _searching = false;
-  bool _searchOpen = false;
-  bool _searchRecursive = true;
-  bool _searchRegex = false;
-  bool _searchCase = false;
-  String _sortKey = 'name';
-  bool _sortAsc = true;
-  bool _showHidden = false;
-  bool _optionsLoaded = false;
-  String? _optionsPane;
+  final Map<String, FilePaneData> _lastPanes = {};
+  final Map<String, Timer> _autoExpandTimers = {};
+  final Set<String> _tempDirs = {};
+  final Map<String, String> _dropHover = {};
+  final FocusNode _pageFocus = FocusNode(debugLabel: 'files-page');
+  bool _prefInitDone = false;
+  bool _activePaneInitialized = false;
 
   AppController get _controller => AppScope.of(context);
 
@@ -54,25 +118,23 @@ class _FilesPageState extends State<FilesPage> {
   @override
   void dispose() {
     _timer?.cancel();
-    for (final c in _path.values) {
-      c.dispose();
-    }
-    for (final f in _pathFocus.values) {
-      f.dispose();
-    }
-    _filter.dispose();
-    _search.dispose();
-    for (final t in _autoDebounce.values) {
+    _pageFocus.dispose();
+    for (final t in _autoExpandTimers.values) {
       t.cancel();
+    }
+    for (final ui in _ui.values) {
+      ui.dispose();
+    }
+    for (final dir in _tempDirs) {
+      _controller.bridge.filesCleanupTempDir(dir);
     }
     super.dispose();
   }
 
-  TextEditingController _pathController(String pane) =>
-      _path.putIfAbsent(pane, () => TextEditingController());
+  _PaneUi _paneUi(String pane) => _ui.putIfAbsent(pane, _PaneUi.new);
 
-  FocusNode _pathFocusNode(String pane) =>
-      _pathFocus.putIfAbsent(pane, () => FocusNode());
+  Set<String> _selectedFor(String pane) =>
+      _selected.putIfAbsent(pane, () => <String>{});
 
   @override
   void didChangeDependencies() {
@@ -101,38 +163,114 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   void _applyFrame(FileManagerFrame frame) {
-    if (!_panes(frame).any((p) => p.pane == _activePane)) {
-      _activePane = frame.activePane;
+    final panes = _allPanes(frame);
+    if (!_activePaneInitialized && panes.isNotEmpty) {
+      _activePaneInitialized = true;
+      _activePane = panes.any((p) => p.pane == frame.activePane)
+          ? frame.activePane
+          : panes.first.pane;
     }
-    if (!_optionsLoaded || _optionsPane != _activePane) {
-      final pane = _panes(frame).firstWhere(
-        (p) => p.pane == _activePane,
-        orElse: () => _panes(frame).first,
-      );
-      _sortKey = pane.sortKey;
-      _sortAsc = pane.sortAsc;
-      _showHidden = pane.showHidden;
-      _filter.text = pane.filter;
-      _optionsLoaded = true;
-      if (_optionsPane != _activePane) {
-        _searchResults = null;
-      }
-      _optionsPane = _activePane;
+    if (!panes.any((p) => p.pane == _activePane) && panes.isNotEmpty) {
+      _activePane = panes.any((p) => p.pane == frame.activePane)
+          ? frame.activePane
+          : panes.first.pane;
     }
+    final refreshPanes = <String>[];
     for (final pane in frame.panes) {
-      final focus = _pathFocusNode(pane.pane);
-      if (!focus.hasFocus) {
-        _pathController(pane.pane).text = pane.cwd;
+      final ui = _paneUi(pane.pane);
+      final old = _lastPanes[pane.pane];
+      if (!ui.searchInitialized) {
+        ui.search.text = pane.filter;
+        ui.searchInitialized = true;
       }
-      final sel = _selected.putIfAbsent(pane.pane, () => <String>{});
-      sel.removeWhere((name) => !pane.entries.any((e) => e.name == name));
+      if (old == null) {
+        ui.sortKey = pane.sortKey;
+        ui.sortAsc = pane.sortAsc;
+        ui.showHidden = pane.showHidden;
+        ui.history = [pane.cwd];
+        ui.historyIndex = 0;
+        ui.lastCwd = pane.cwd;
+      }
+      if (!ui.editingPath && !ui.pathFocus.hasFocus) {
+        ui.path.text = pane.cwd;
+      }
+      final cwdChanged = old != null && old.cwd != pane.cwd;
+      final loadingFinished = old != null && old.loading && !pane.loading;
+      final entriesChanged =
+          old != null && !_sameEntries(old.entries, pane.entries);
+      final optionsChanged = old != null &&
+          (old.filter != pane.filter ||
+              old.sortKey != pane.sortKey ||
+              old.sortAsc != pane.sortAsc ||
+              old.showHidden != pane.showHidden);
+      if (cwdChanged) {
+        _selectedFor(pane.pane).clear();
+        _anchor[pane.pane] = null;
+        ui.searchResults = null;
+        ui.searching = false;
+        ui.searchQuery = null;
+        ui.expanded.clear();
+        ui.children.clear();
+        ui.loadingChildren.clear();
+        ui.childErrors.clear();
+        ui.previewRequested.clear();
+        ui.search.clear();
+        ui.searchInitialized = true;
+      } else if (!loadingFinished) {
+        final names = pane.entries.map((e) => e.name).toSet();
+        _selectedFor(pane.pane).removeWhere(
+          (name) => !name.contains('/') && !name.contains('\\') && !names.contains(name),
+        );
+      }
+      if (loadingFinished || cwdChanged || entriesChanged || optionsChanged) {
+        refreshPanes.add(pane.pane);
+      }
+      _lastPanes[pane.pane] = pane;
     }
     if (mounted) {
       setState(() => _frame = frame);
     } else {
       _frame = frame;
     }
+    for (final pane in refreshPanes) {
+      _refreshExpanded(pane);
+    }
+    if (!_prefInitDone) {
+      _prefInitDone = true;
+      final hidden = _controller.prefs.fileShowHidden;
+      if (panes.any((p) => p.showHidden != hidden)) {
+        unawaited(_applyHiddenToAll(hidden));
+      }
+    }
   }
+
+  bool _sameEntries(List<FileEntryData> a, List<FileEntryData> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  List<FilePaneData> _allPanes(FileManagerFrame frame) {
+    final all = frame.mode == 'ssh_sftp'
+        ? frame.panes.where((p) => p.pane != 'left').toList()
+        : frame.panes.where((p) => p.pane != 'remote').toList();
+    return all;
+  }
+
+  FilePaneData _activePaneData(List<FilePaneData> panes) =>
+      panes.firstWhere(
+        (p) => p.pane == _activePane,
+        orElse: () => panes.first,
+      );
+
+  String _paneLabel(dynamic l10n, String pane) => switch (pane) {
+    'remote' => l10n.t('home_remote_files'),
+    'left' => l10n.t('fm_pane_left'),
+    _ => l10n.t('fm_pane_right'),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -142,369 +280,602 @@ class _FilesPageState extends State<FilesPage> {
     if (frame == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    final panes = _panes(frame);
+    final panes = _allPanes(frame);
+    final active = _activePaneData(panes);
+    final selected = _selectedFor(active.pane);
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 760;
-        final activePane = panes.firstWhere(
-          (p) => p.pane == _activePane,
-          orElse: () => panes.first,
-        );
-        return Column(
-          children: [
-            _toolbar(context, frame, l10n),
-            if (_searchOpen) _searchBar(context, l10n),
-            if (frame.transfer.active) _transferBar(context, frame, l10n),
-            const Divider(height: 1),
-            if (!wide && panes.length > 1)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-                child: SegmentedButton<String>(
-                  segments: [
-                    for (final p in panes)
-                      ButtonSegment(
-                        value: p.pane,
-                        label: Text(_paneLabel(l10n, p.pane)),
-                      ),
-                  ],
-                  selected: {activePane.pane},
-                  onSelectionChanged: (v) =>
-                      setState(() => _activePane = v.first),
+        final singlePref = controller.prefs.filePaneLayout == 'single';
+        final showBoth = wide && !singlePref && panes.length > 1;
+        final visiblePanes = showBoth ? panes : [active];
+        return Focus(
+          focusNode: _pageFocus,
+          autofocus: true,
+          onKeyEvent: _onPageKey,
+          child: Column(
+            children: [
+              _toolbar(context, frame, active, l10n, constraints.maxWidth),
+              if (frame.transfer.active || frame.transfer.failed)
+                _transferBar(context, frame, l10n),
+              const Divider(height: 1),
+              if (!showBoth && panes.length > 1)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 4,
+                    children: [
+                      for (final p in panes)
+                        ChoiceChip(
+                          label: Text(_paneLabel(l10n, p.pane)),
+                          selected: p.pane == _activePane,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => _setActivePane(p.pane),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            Expanded(
-              child: wide
-                  ? Row(
-                      children: [
-                        for (var i = 0; i < panes.length; i++) ...[
-                          if (i > 0)
-                            Container(
-                              width: 1,
-                              color: Theme.of(context).dividerColor,
+              Expanded(
+                child: showBoth
+                    ? Row(
+                        children: [
+                          for (var i = 0; i < visiblePanes.length; i++) ...[
+                            if (i > 0)
+                              Container(
+                                width: 1,
+                                color: Theme.of(context).dividerColor,
+                              ),
+                            Expanded(
+                              child: _paneView(
+                                context,
+                                visiblePanes[i],
+                                l10n,
+                              ),
                             ),
-                          Expanded(child: _paneView(context, panes[i], l10n)),
+                          ],
                         ],
-                      ],
-                    )
-                  : _paneView(context, activePane, l10n),
-            ),
-          ],
+                      )
+                    : _paneView(context, active, l10n),
+              ),
+              if (selected.isNotEmpty)
+                _selectionBar(context, active, selected, l10n),
+            ],
+          ),
         );
       },
     );
   }
 
-  List<FilePaneData> _panes(FileManagerFrame frame) {
-    final all = frame.mode == 'ssh_sftp'
-        ? frame.panes.where((p) => p.pane != 'left').toList()
-        : frame.panes.where((p) => p.pane != 'remote').toList();
-    if (_controller.prefs.filePaneLayout == 'single' && all.length > 1) {
-      for (final pane in all) {
-        if (pane.pane == _activePane) return [pane];
-      }
-      return [all.first];
+  KeyEventResult _onPageKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
     }
-    return all;
+    final frame = _frame;
+    if (frame == null) return KeyEventResult.ignored;
+    final panes = _allPanes(frame);
+    if (panes.isEmpty) return KeyEventResult.ignored;
+    final active = _activePaneData(panes);
+    final ui = _paneUi(active.pane);
+    final selected = _selectedFor(active.pane);
+    final editingText = ui.pathFocus.hasFocus || ui.searchFocus.hasFocus;
+    if (editingText) {
+      if (event is KeyDownEvent &&
+          event.logicalKey == LogicalKeyboardKey.escape) {
+        if (ui.editingPath) {
+          setState(() {
+            ui.editingPath = false;
+            ui.path.text = active.cwd;
+            ui.suggestions = [];
+          });
+        } else if (ui.search.text.isNotEmpty || ui.searchResults != null) {
+          _clearSearch(active, ui);
+        }
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final ctrl = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final key = event.logicalKey;
+    if (ctrl && event is KeyDownEvent) {
+      if (key == LogicalKeyboardKey.keyC && selected.isNotEmpty) {
+        unawaited(_setClipboard(active.pane, selected, false));
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyX && selected.isNotEmpty) {
+        unawaited(_setClipboard(active.pane, selected, true));
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyV && frame.clipboardCount > 0) {
+        unawaited(_paste());
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyA) {
+        final rows = ui.searchResults != null
+            ? ui.searchResults!
+                  .map((r) => r.relativePath)
+                  .toList(growable: false)
+            : _visibleRows(active, ui)
+                  .where((r) => r.entry != null)
+                  .map((r) => r.relativePath)
+                  .toList(growable: false);
+        setState(() {
+          selected
+            ..clear()
+            ..addAll(rows);
+        });
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyF) {
+        ui.searchFocus.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+    if (event is KeyDownEvent) {
+      if (key == LogicalKeyboardKey.f2 && selected.length == 1) {
+        unawaited(_rename(active.pane, selected.first));
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.delete && selected.isNotEmpty) {
+        unawaited(_delete(active.pane, selected.toList()));
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.f5) {
+        unawaited(_refresh());
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.backspace ||
+          (key == LogicalKeyboardKey.arrowUp && keyboard.isAltPressed)) {
+        unawaited(_navigateUp(active.pane));
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter && selected.length == 1) {
+        final rel = selected.first;
+        final entry = active.entries.where((e) => e.name == rel).firstOrNull;
+        if (entry != null) {
+          _openEntry(active, rel, entry.isDir);
+          return KeyEventResult.handled;
+        }
+      }
+      if (key == LogicalKeyboardKey.escape) {
+        if (ui.search.text.isNotEmpty || ui.searchResults != null) {
+          _clearSearch(active, ui);
+        }
+        setState(() => selected.clear());
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
   }
 
-  String _paneLabel(dynamic l10n, String pane) => switch (pane) {
-    'remote' => l10n.t('home_remote_files'),
-    'left' => l10n.t('fm_pane_left'),
-    _ => l10n.t('fm_pane_right'),
-  };
+  void _setActivePane(String pane) {
+    if (_activePane == pane) return;
+    setState(() => _activePane = pane);
+  }
 
-  Widget _toolbar(BuildContext context, FileManagerFrame frame, dynamic l10n) {
+  Widget _toolbar(
+    BuildContext context,
+    FileManagerFrame frame,
+    FilePaneData active,
+    dynamic l10n,
+    double width,
+  ) {
     final scheme = Theme.of(context).colorScheme;
-    final filterField = TextField(
-      controller: _filter,
-      style: const TextStyle(fontSize: 11.5),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: l10n.t('fm_filter'),
-        prefixIcon: const Icon(Icons.search, size: 15),
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 30,
-          minHeight: 30,
+    final ui = _paneUi(active.pane);
+    final transfer = frame.transfer;
+    final activeCount =
+        transfer.tasks.where((t) => t.state == 'running' || t.state == 'queued').length;
+    final navButtons = <Widget>[
+      _ToolbarButton(
+        icon: Icon(Icons.arrow_back, size: 18),
+        tooltip: l10n.t('fm_history_back'),
+        onPressed: _canGoBack(ui) ? () => _goHistory(active, ui, -1) : null,
+      ),
+      _ToolbarButton(
+        icon: Icon(Icons.arrow_forward, size: 18),
+        tooltip: l10n.t('fm_history_forward'),
+        onPressed: _canGoForward(ui) ? () => _goHistory(active, ui, 1) : null,
+      ),
+      _ToolbarButton(
+        icon: Icon(Icons.arrow_upward, size: 18),
+        tooltip: l10n.t('parent_folder'),
+        onPressed: () => _navigateUp(active.pane),
+      ),
+      _ToolbarButton(
+        icon: Icon(Icons.refresh, size: 18),
+        tooltip: l10n.t('refresh'),
+        onPressed: () => _refresh(),
+      ),
+    ];
+    final actionButtons = <Widget>[
+      _ToolbarButton(
+        icon: Icon(Icons.create_new_folder_outlined, size: 18),
+        tooltip: l10n.t('fm_create_folder'),
+        onPressed: () => _createFolder(),
+      ),
+      _ToolbarButton(
+        icon: Badge(
+          isLabelVisible: frame.clipboardCount > 0,
+          label: Text('${frame.clipboardCount}'),
+          child: const Icon(Icons.content_paste_outlined, size: 17),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        tooltip: l10n.t('paste'),
+        onPressed: frame.clipboardCount > 0 ? () => _paste() : null,
       ),
-      onChanged: (_) => _applyOptions(),
-    );
-    final sortMenu = SizedBox(
-      width: 34,
-      height: 34,
-      child: PopupMenuButton<String>(
-        tooltip: l10n.t('fm_sort_by'),
-        padding: EdgeInsets.zero,
-        position: PopupMenuPosition.under,
-        child: const Center(child: Icon(Icons.sort, size: 18)),
-        onSelected: (value) {
-          setState(() {
-            if (value == 'toggle') {
-              _sortAsc = !_sortAsc;
-            } else {
-              _sortKey = value;
-              _sortAsc = true;
-            }
-          });
-          _applyOptions();
-        },
-        itemBuilder: (context) => [
-          CheckedPopupMenuItem(
-            value: 'name',
-            checked: _sortKey == 'name',
-            child: Text(l10n.t('fm_col_name')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'size',
-            checked: _sortKey == 'size',
-            child: Text(l10n.t('fm_col_size')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'modified',
-            checked: _sortKey == 'modified',
-            child: Text(l10n.t('fm_col_modified')),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'toggle',
-            child: Text('${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}'),
-          ),
-        ],
-      ),
-    );
-    final hiddenButton = _FileToolbarButton(
-      icon: Icon(
-        _showHidden ? Icons.visibility : Icons.visibility_off_outlined,
-        size: 18,
-        color: _showHidden ? scheme.primary : null,
-      ),
-      tooltip: l10n.t('fm_show_hidden'),
-      onPressed: () {
-        setState(() => _showHidden = !_showHidden);
-        _applyOptions();
-      },
-    );
-    final upButton = _FileToolbarButton(
-      icon: const Icon(Icons.arrow_upward, size: 18),
-      tooltip: l10n.t('parent_folder'),
-      onPressed: () => _navigateUp(),
-    );
-    final refreshButton = _FileToolbarButton(
-      icon: const Icon(Icons.refresh, size: 18),
-      tooltip: l10n.t('refresh'),
-      onPressed: () async {
-        await _controller.bridge.filesRefresh(widget.sessionId);
-        _poll();
-      },
-    );
-    final createButton = _FileToolbarButton(
-      icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-      tooltip: l10n.t('create'),
-      onPressed: () => _createFolder(),
-    );
-    final pasteButton = _FileToolbarButton(
-      icon: Badge(
-        isLabelVisible: frame.clipboardCount > 0,
-        label: Text('${frame.clipboardCount}'),
-        child: const Icon(Icons.content_paste_outlined, size: 18),
-      ),
-      tooltip: l10n.t('paste'),
-      onPressed: frame.clipboardCount > 0 ? () => _paste() : null,
-    );
-    final searchButton = _FileToolbarButton(
-      icon: Icon(
-        _searchOpen ? Icons.search_off : Icons.search,
-        size: 18,
-        color: _searchOpen ? scheme.primary : null,
-      ),
-      tooltip: l10n.t('fm_search_toggle'),
-      onPressed: () => setState(() => _searchOpen = !_searchOpen),
-    );
-    final transferButton = _FileToolbarButton(
-      icon: const Icon(Icons.swap_vert, size: 18),
-      tooltip: l10n.t('fm_transfer_queue'),
-      onPressed: () => _showTransferQueue(frame),
-    );
-    final overflowMenu = SizedBox(
-      width: 34,
-      height: 34,
-      child: PopupMenuButton<String>(
-        tooltip: l10n.t('fm_touch_menu'),
-        padding: EdgeInsets.zero,
-        position: PopupMenuPosition.under,
-        child: const Center(child: Icon(Icons.more_horiz, size: 18)),
-        onSelected: (value) => unawaited(_handleOverflowAction(value, frame)),
-        itemBuilder: (context) => [
-          PopupMenuItem(value: 'up', child: Text(l10n.t('parent_folder'))),
-          PopupMenuItem(value: 'refresh', child: Text(l10n.t('refresh'))),
-          PopupMenuItem(
-            value: 'search',
-            child: Text(l10n.t('fm_search_toggle')),
-          ),
-          PopupMenuItem(
-            value: 'transfer',
-            child: Text(l10n.t('fm_transfer_queue')),
-          ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'hidden',
-            checked: _showHidden,
-            child: Text(l10n.t('fm_show_hidden')),
-          ),
-          PopupMenuItem(value: 'create', child: Text(l10n.t('create'))),
-          PopupMenuItem(
-            value: 'paste',
-            enabled: frame.clipboardCount > 0,
-            child: Text(l10n.t('paste')),
-          ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'sort_name',
-            checked: _sortKey == 'name',
-            child: Text(l10n.t('fm_col_name')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'sort_size',
-            checked: _sortKey == 'size',
-            child: Text(l10n.t('fm_col_size')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'sort_modified',
-            checked: _sortKey == 'modified',
-            child: Text(l10n.t('fm_col_modified')),
-          ),
-          PopupMenuItem(
-            value: 'sort_toggle',
-            child: Text('${l10n.t('fm_sort_by')} ${_sortAsc ? '↑' : '↓'}'),
-          ),
-        ],
-      ),
-    );
-    final title = Row(
-      children: [
-        Icon(Icons.folder_open_outlined, size: 17, color: scheme.primary),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            frame.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-          ),
+      _ToolbarButton(
+        icon: Badge(
+          isLabelVisible: activeCount > 0,
+          label: Text('$activeCount'),
+          child: const Icon(Icons.swap_vert, size: 18),
         ),
-      ],
-    );
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+        tooltip: l10n.t('fm_transfer_tasks'),
+        onPressed: () => _showTransferQueue(frame),
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 760;
-          if (constraints.maxWidth < 260) {
-            return Row(
-              children: [
-                Expanded(child: title),
-                overflowMenu,
-              ],
-            );
-          }
-          if (!narrow) {
-            return Row(
-              children: [
-                Expanded(child: title),
-                const SizedBox(width: 4),
-                SizedBox(width: 168, child: filterField),
-                const SizedBox(width: 4),
-                sortMenu,
-                hiddenButton,
-                upButton,
-                refreshButton,
-                createButton,
-                pasteButton,
-                searchButton,
-                transferButton,
-              ],
-            );
-          }
-          return Column(
+      _viewMenu(context, active, l10n),
+    ];
+    final searchField = _searchField(context, active, l10n, ui);
+    final toolbar = width < 720
+        ? Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 children: [
-                  Expanded(child: title),
-                  upButton,
-                  refreshButton,
-                  searchButton,
-                  transferButton,
+                  ...navButtons,
+                  const Spacer(),
+                  ...actionButtons,
                 ],
               ),
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  Expanded(child: filterField),
-                  const SizedBox(width: 4),
-                  sortMenu,
-                  hiddenButton,
-                  createButton,
-                  pasteButton,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                child: searchField,
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              ...navButtons,
+              const SizedBox(width: 2),
+              ...actionButtons,
+              const SizedBox(width: 4),
+              Expanded(child: searchField),
+            ],
+          );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 3),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: toolbar,
+    );
+  }
+
+  Widget _searchField(
+    BuildContext context,
+    FilePaneData pane,
+    dynamic l10n,
+    _PaneUi ui,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 32,
+      child: TextField(
+        key: ValueKey('search-${pane.pane}'),
+        controller: ui.search,
+        focusNode: ui.searchFocus,
+        style: const TextStyle(fontSize: 12),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: l10n.t('fm_search_hint'),
+          hintStyle: const TextStyle(fontSize: 11.5),
+          prefixIcon: const Icon(Icons.search, size: 16),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 28,
+            minHeight: 30,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 6,
+            vertical: 6,
+          ),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 30,
+            minHeight: 30,
+          ),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (ui.searching)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4),
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (ui.search.text.isNotEmpty || ui.searchResults != null)
+                _iconTap(
+                  Icons.close,
+                  l10n.t('fm_search_clear'),
+                  () => _clearSearch(pane, ui),
+                ),
+              PopupMenuButton<String>(
+                tooltip: l10n.t('fm_search_options'),
+                padding: EdgeInsets.zero,
+                iconSize: 17,
+                icon: Icon(
+                  Icons.tune,
+                  size: 16,
+                  color: ui.recursive || ui.regex || ui.caseSensitive
+                      ? scheme.primary
+                      : null,
+                ),
+                onSelected: (value) {
+                  setState(() {
+                    switch (value) {
+                      case 'recursive':
+                        ui.recursive = !ui.recursive;
+                      case 'regex':
+                        ui.regex = !ui.regex;
+                      case 'case':
+                        ui.caseSensitive = !ui.caseSensitive;
+                      case 'submit':
+                        unawaited(_runSearch(pane, ui));
+                    }
+                  });
+                },
+                itemBuilder: (context) => [
+                  CheckedPopupMenuItem(
+                    value: 'recursive',
+                    checked: ui.recursive,
+                    child: Text(l10n.t('fm_search_recursive')),
+                  ),
+                  CheckedPopupMenuItem(
+                    value: 'regex',
+                    checked: ui.regex,
+                    child: Text(l10n.t('fm_search_regex')),
+                  ),
+                  CheckedPopupMenuItem(
+                    value: 'case',
+                    checked: ui.caseSensitive,
+                    child: Text(l10n.t('fm_search_match_case')),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'submit',
+                    child: Text(l10n.t('fm_search_toggle')),
+                  ),
                 ],
               ),
             ],
-          );
-        },
+          ),
+        ),
+        onChanged: (value) => _onSearchChanged(pane, ui, value),
+        onSubmitted: (_) => _runSearch(pane, ui),
       ),
     );
   }
 
-  Future<void> _handleOverflowAction(
-    String value,
-    FileManagerFrame frame,
-  ) async {
-    switch (value) {
-      case 'up':
-        await _navigateUp();
-      case 'refresh':
-        await _controller.bridge.filesRefresh(widget.sessionId);
-        _poll();
-      case 'search':
-        setState(() => _searchOpen = !_searchOpen);
-      case 'transfer':
-        _showTransferQueue(frame);
-      case 'hidden':
-        setState(() => _showHidden = !_showHidden);
-        await _applyOptions();
-      case 'create':
-        await _createFolder();
-      case 'paste':
-        await _paste();
-      case 'sort_name':
+  Widget _iconTap(IconData icon, String tooltip, VoidCallback onTap) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(icon, size: 16),
+        ),
+      ),
+    );
+  }
+
+  void _onSearchChanged(FilePaneData pane, _PaneUi ui, String value) {
+    ui.searchDebounce?.cancel();
+    ui.searchDebounce = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted) return;
+      if (ui.searchResults != null || ui.searching) {
+        _controller.bridge.filesSearchCancel(widget.sessionId);
         setState(() {
-          _sortKey = 'name';
-          _sortAsc = true;
+          ui.searchResults = null;
+          ui.searching = false;
+          ui.searchQuery = null;
         });
-        await _applyOptions();
-      case 'sort_size':
-        setState(() {
-          _sortKey = 'size';
-          _sortAsc = true;
-        });
-        await _applyOptions();
-      case 'sort_modified':
-        setState(() {
-          _sortKey = 'modified';
-          _sortAsc = true;
-        });
-        await _applyOptions();
-      case 'sort_toggle':
-        setState(() => _sortAsc = !_sortAsc);
-        await _applyOptions();
+      }
+      unawaited(_applyOptions(pane.pane));
+    });
+    setState(() {});
+  }
+
+  Future<void> _runSearch(FilePaneData pane, _PaneUi ui) async {
+    final query = ui.search.text.trim();
+    if (query.isEmpty) {
+      _clearSearch(pane, ui);
+      return;
+    }
+    _controller.bridge.filesSearchCancel(widget.sessionId);
+    setState(() {
+      ui.searching = true;
+      ui.searchResults = null;
+      ui.searchQuery = query;
+    });
+    try {
+      final results = await _controller.bridge.filesSearch(
+        widget.sessionId,
+        pane.pane,
+        query: query,
+        regex: ui.regex,
+        caseSensitive: ui.caseSensitive,
+        showHidden: ui.showHidden,
+        recursive: ui.recursive,
+      );
+      if (!mounted ||
+          ui.search.text.trim() != query ||
+          _paneUi(pane.pane) != ui) {
+        return;
+      }
+      setState(() {
+        ui.searchResults = results;
+        ui.searching = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => ui.searching = false);
     }
   }
+
+  void _clearSearch(FilePaneData pane, _PaneUi ui) {
+    ui.searchDebounce?.cancel();
+    if (ui.searching) {
+      _controller.bridge.filesSearchCancel(widget.sessionId);
+    }
+    ui.search.clear();
+    setState(() {
+      ui.searchResults = null;
+      ui.searching = false;
+      ui.searchQuery = null;
+    });
+    unawaited(_applyOptions(pane.pane));
+  }
+
+  Widget _viewMenu(BuildContext context, FilePaneData active, dynamic l10n) {
+    final ui = _paneUi(active.pane);
+    final prefs = _controller.prefs;
+    final grid = _isGrid(prefs.fileViewMode);
+    final single = prefs.filePaneLayout == 'single';
+    return PopupMenuButton<String>(
+      tooltip: l10n.t('fm_view_options'),
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
+      icon: const Icon(Icons.tune, size: 18),
+      constraints: const BoxConstraints.tightFor(width: 34, height: 32),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(32, 32),
+        padding: EdgeInsets.zero,
+      ),
+      onSelected: (value) => unawaited(_handleViewAction(value, active)),
+      itemBuilder: (context) => [
+        CheckedPopupMenuItem(
+          value: 'sort_name',
+          checked: ui.sortKey == 'name',
+          child: Text(l10n.t('fm_col_name')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_size',
+          checked: ui.sortKey == 'size',
+          child: Text(l10n.t('fm_col_size')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_modified',
+          checked: ui.sortKey == 'modified',
+          child: Text(l10n.t('fm_col_modified')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'sort_order',
+          checked: ui.sortAsc,
+          child: Text(
+            '${l10n.t('fm_sort_by')} ${ui.sortAsc ? l10n.t('fm_sort_asc') : l10n.t('fm_sort_desc')}',
+          ),
+        ),
+        const PopupMenuDivider(),
+        CheckedPopupMenuItem(
+          value: 'hidden',
+          checked: ui.showHidden,
+          child: Text(l10n.t('fm_show_hidden')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'view_list',
+          checked: !grid,
+          child: Text(l10n.t('fm_view_list')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'view_grid',
+          checked: grid,
+          child: Text(l10n.t('fm_view_grid')),
+        ),
+        const PopupMenuDivider(),
+        CheckedPopupMenuItem(
+          value: 'layout_single',
+          checked: single,
+          child: Text(l10n.t('fm_layout_single')),
+        ),
+        CheckedPopupMenuItem(
+          value: 'layout_dual',
+          checked: !single,
+          child: Text(l10n.t('fm_layout_dual')),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _handleViewAction(String value, FilePaneData active) async {
+    final ui = _paneUi(active.pane);
+    switch (value) {
+      case 'sort_name':
+        ui.sortKey = 'name';
+        ui.sortAsc = true;
+        await _applyOptions(active.pane);
+      case 'sort_size':
+        ui.sortKey = 'size';
+        ui.sortAsc = true;
+        await _applyOptions(active.pane);
+      case 'sort_modified':
+        ui.sortKey = 'modified';
+        ui.sortAsc = true;
+        await _applyOptions(active.pane);
+      case 'sort_order':
+        ui.sortAsc = !ui.sortAsc;
+        await _applyOptions(active.pane);
+      case 'hidden':
+        final next = !ui.showHidden;
+        await _applyHiddenToAll(next);
+        await _controller.setShowHidden(next);
+      case 'view_list':
+        await _controller.setFileViewMode('list');
+      case 'view_grid':
+        await _controller.setFileViewMode('grid');
+      case 'layout_single':
+        await _controller.setFilePaneLayout('single');
+      case 'layout_dual':
+        await _controller.setFilePaneLayout('dual');
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _applyHiddenToAll(bool hidden) async {
+    final frame = _frame;
+    if (frame == null) return;
+    for (final pane in _allPanes(frame)) {
+      final ui = _paneUi(pane.pane);
+      ui.showHidden = hidden;
+      await _controller.bridge.filesSetOptions(
+        widget.sessionId,
+        pane.pane,
+        sortKey: ui.sortKey,
+        sortAsc: ui.sortAsc,
+        showHidden: hidden,
+        filter: ui.search.text,
+      );
+    }
+    _poll();
+  }
+
+  Future<void> _applyOptions(String pane) async {
+    final ui = _paneUi(pane);
+    await _controller.bridge.filesSetOptions(
+      widget.sessionId,
+      pane,
+      sortKey: ui.sortKey,
+      sortAsc: ui.sortAsc,
+      showHidden: ui.showHidden,
+      filter: ui.search.text,
+    );
+    _poll();
+  }
+
+  bool _isGrid(String mode) =>
+      mode == 'grid' || mode == 'icons_small' || mode == 'icons_large';
 
   Widget _transferBar(
     BuildContext context,
@@ -513,720 +884,392 @@ class _FilesPageState extends State<FilesPage> {
   ) {
     final t = frame.transfer;
     final scheme = Theme.of(context).colorScheme;
+    final failed = t.failed && !t.active;
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-      color: scheme.surfaceContainerHighest.withValues(alpha: .4),
+      color: (failed ? scheme.errorContainer : scheme.surfaceContainerHighest)
+          .withValues(alpha: .45),
       child: Row(
         children: [
-          const SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          if (t.active)
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Icon(
+              failed ? Icons.error_outline : Icons.check_circle_outline,
+              size: 16,
+              color: failed ? scheme.error : scheme.primary,
+            ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(t.label, style: const TextStyle(fontSize: 11.5)),
-                const SizedBox(height: 3),
-                LinearProgressIndicator(
-                  value: t.progress.clamp(0, 1),
-                  minHeight: 3,
+                Text(
+                  t.label.isEmpty
+                      ? (t.statusMessage ?? l10n.t('fm_transfer_tasks'))
+                      : t.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
                 ),
+                if (t.active) ...[
+                  const SizedBox(height: 3),
+                  LinearProgressIndicator(
+                    value: t.progress.clamp(0, 1),
+                    minHeight: 3,
+                  ),
+                ],
               ],
             ),
           ),
-          IconButton(
-            tooltip: l10n.t('stop'),
-            onPressed: () =>
-                _controller.bridge.filesTransferCancel(widget.sessionId),
-            icon: const Icon(Icons.stop_circle_outlined, size: 18),
-          ),
-          if (t.failed)
-            IconButton(
+          if (t.active)
+            _ToolbarButton(
+              icon: Icon(Icons.stop_circle_outlined, size: 18),
+              tooltip: l10n.t('stop'),
+              onPressed: () =>
+                  _controller.bridge.filesTransferCancel(widget.sessionId),
+            ),
+          if (failed)
+            _ToolbarButton(
+              icon: Icon(Icons.replay, size: 18),
               tooltip: l10n.t('fm_retry'),
               onPressed: () async {
                 await _controller.bridge.filesTransferRetry(widget.sessionId);
                 _poll();
               },
-              icon: const Icon(Icons.replay, size: 18),
             ),
+          _ToolbarButton(
+            icon: Icon(Icons.list_alt, size: 18),
+            tooltip: l10n.t('fm_transfer_tasks'),
+            onPressed: () => _showTransferQueue(frame),
+          ),
         ],
       ),
     );
   }
 
-  Widget _searchBar(BuildContext context, dynamic l10n) {
+  Widget _selectionBar(
+    BuildContext context,
+    FilePaneData pane,
+    Set<String> selected,
+    dynamic l10n,
+  ) {
     final scheme = Theme.of(context).colorScheme;
+    final single = selected.length == 1 ? selected.first : null;
     return Container(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-      color: scheme.surfaceContainerLow,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _search,
-                  autofocus: true,
-                  style: const TextStyle(fontSize: 12),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: l10n.t('fm_search_query'),
-                    prefixIcon: const Icon(
-                      Icons.find_in_page_outlined,
-                      size: 16,
-                    ),
-                  ),
-                  onSubmitted: (_) => _runSearch(),
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: l10n.t('fm_search_toggle'),
-                onPressed: _searchResults != null
-                    ? () => setState(() {
-                        _searchResults = null;
-                        _search.clear();
-                      })
-                    : _runSearch,
-                icon: _searching
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        _searchResults != null
-                            ? Icons.close
-                            : Icons.play_arrow_rounded,
-                        size: 18,
-                      ),
-              ),
-            ],
+          Text(
+            '${selected.length}',
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              FilterChip(
-                label: Text(l10n.t('fm_search_regex')),
-                selected: _searchRegex,
-                onSelected: (v) => setState(() => _searchRegex = v),
-              ),
-              FilterChip(
-                label: Text(l10n.t('fm_search_match_case')),
-                selected: _searchCase,
-                onSelected: (v) => setState(() => _searchCase = v),
-              ),
-              FilterChip(
-                label: Text(l10n.t('fm_search_recursive')),
-                selected: _searchRecursive,
-                onSelected: (v) => setState(() => _searchRecursive = v),
-              ),
-            ],
+          const SizedBox(width: 6),
+          _ToolbarButton(
+            icon: Icon(Icons.copy, size: 18),
+            tooltip: l10n.t('copy'),
+            onPressed: () => _setClipboard(pane.pane, selected, false),
+          ),
+          _ToolbarButton(
+            icon: Icon(Icons.content_cut, size: 18),
+            tooltip: l10n.t('cut'),
+            onPressed: () => _setClipboard(pane.pane, selected, true),
+          ),
+          if (single != null)
+            _ToolbarButton(
+              icon: Icon(Icons.drive_file_rename_outline, size: 18),
+              tooltip: l10n.t('rename'),
+              onPressed: () => _rename(pane.pane, single),
+            ),
+          _ToolbarButton(
+            icon: Icon(Icons.delete_outline, size: 18),
+            tooltip: l10n.t('delete'),
+            onPressed: () => _delete(pane.pane, selected.toList()),
+          ),
+          const Spacer(),
+          _ToolbarButton(
+            icon: Icon(Icons.close, size: 18),
+            tooltip: l10n.t('clear_selection'),
+            onPressed: () => setState(() => selected.clear()),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _runSearch() async {
-    final query = _search.text.trim();
-    if (query.isEmpty) return;
-    final pane = _activePane;
-    setState(() {
-      _searchResults = null;
-      _searching = true;
-    });
-    try {
-      final results = await _controller.bridge.filesSearch(
-        widget.sessionId,
-        pane,
-        query: query,
-        regex: _searchRegex,
-        caseSensitive: _searchCase,
-        showHidden: _showHidden,
-      );
-      if (!mounted || pane != _activePane) return;
-      setState(() {
-        _searchResults = results;
-        _searching = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _searching = false);
-    }
-  }
-
-  void _requestAutocomplete(String pane, String input) {
-    _autoDebounce[pane]?.cancel();
-    _autoDebounce[pane] = Timer(const Duration(milliseconds: 180), () async {
-      try {
-        final suggestions = await _controller.bridge.filesAutocomplete(
-          widget.sessionId,
-          pane,
-          input,
-        );
-        if (!mounted) return;
-        if (_pathController(pane).text != input) return;
-        setState(() => _suggestions[pane] = suggestions);
-      } catch (_) {}
-    });
-  }
-
-  Widget _suggestionsView(FilePaneData pane, dynamic l10n) {
-    final items = _suggestions[pane.pane] ?? const <String>[];
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Material(
-      elevation: 4,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 170),
-        child: ListView(
-          shrinkWrap: true,
+  Widget _paneView(
+    BuildContext context,
+    FilePaneData pane,
+    dynamic l10n,
+  ) {
+    final ui = _paneUi(pane.pane);
+    final selected = _selectedFor(pane.pane);
+    final scheme = Theme.of(context).colorScheme;
+    final active = pane.pane == _activePane;
+    final touch = _touchInput;
+    return Listener(
+      onPointerDown: (_) => _setActivePane(pane.pane),
+      child: Container(
+        decoration: BoxDecoration(
+          border: active
+              ? Border.all(color: scheme.primary.withValues(alpha: .32))
+              : null,
+        ),
+        child: Column(
           children: [
-            for (final path in items)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.subdirectory_arrow_right, size: 16),
-                title: Text(
-                  path,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'RsTerminalMono',
+            _paneHeader(context, pane, ui, l10n),
+            if (ui.suggestions.isNotEmpty) _suggestionsView(pane, ui),
+            if (pane.error != null)
+              Container(
+                width: double.infinity,
+                color: scheme.errorContainer,
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  pane.error!,
+                  style: TextStyle(
+                    color: scheme.onErrorContainer,
                     fontSize: 11.5,
                   ),
                 ),
-                onTap: () {
-                  _pathController(pane.pane).text = path;
-                  setState(() => _suggestions[pane.pane] = const []);
-                  _navigate(pane.pane, path);
-                },
               ),
+            const Divider(height: 1),
+            Expanded(
+              child: _paneBody(context, pane, ui, selected, l10n, touch),
+            ),
+            Container(
+              height: 21,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              alignment: Alignment.centerLeft,
+              color: scheme.surfaceContainerLow,
+              child: Text(
+                '${pane.entries.length} · ${pane.cwd}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: scheme.onSurfaceVariant,
+                  fontFamily: 'RsTerminalMono',
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _searchResultsView(FilePaneData pane, dynamic l10n) {
-    final results = _searchResults!;
+  Widget _paneHeader(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+    dynamic l10n,
+  ) {
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          color: scheme.secondaryContainer.withValues(alpha: .4),
-          child: Row(
-            children: [
-              Text(
-                '${results.length} · ${l10n.t('fm_search_recursive')}',
-                style: const TextStyle(fontSize: 11.5),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: () => setState(() {
-                  _searchResults = null;
-                  _search.clear();
-                }),
-                child: Text(l10n.t('fm_search_clear')),
-              ),
-            ],
+    if (ui.editingPath) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 3),
+        child: TextField(
+          controller: ui.path,
+          focusNode: ui.pathFocus,
+          autofocus: true,
+          style: const TextStyle(fontFamily: 'RsTerminalMono', fontSize: 12),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 7,
+            ),
+            prefixIcon: const Icon(Icons.folder_outlined, size: 15),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 28,
+              minHeight: 28,
+            ),
+            suffixIcon: _iconTap(Icons.close, l10n.t('cancel'), () {
+              setState(() {
+                ui.editingPath = false;
+                ui.path.text = pane.cwd;
+                ui.suggestions = [];
+              });
+            }),
           ),
+          onSubmitted: (value) {
+            setState(() {
+              ui.editingPath = false;
+              ui.suggestions = [];
+            });
+            unawaited(_navigate(pane.pane, value.trim()));
+          },
+          onChanged: (value) => _requestAutocomplete(pane.pane, value),
         ),
-        Expanded(
-          child: results.isEmpty
-              ? Center(child: Text(l10n.t('empty_folder')))
-              : ListView.builder(
-                  itemCount: results.length,
-                  itemBuilder: (context, index) {
-                    final e = results[index];
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        e.isDir
-                            ? Icons.folder_outlined
-                            : Icons.insert_drive_file_outlined,
-                        size: 17,
-                        color: e.isDir
-                            ? const Color(0xFFD99A2B)
-                            : scheme.onSurfaceVariant,
-                      ),
-                      title: Text(
-                        e.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontFamily: 'RsTerminalMono',
-                        ),
-                      ),
-                      subtitle: e.isDir
-                          ? null
-                          : Text(
-                              formatBytes(e.size),
-                              style: const TextStyle(fontSize: 10.5),
-                            ),
-                      onTap: () => _openEntry(pane, e),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _paneView(BuildContext context, FilePaneData pane, dynamic l10n) {
-    final selected = _selected[pane.pane] ?? <String>{};
-    final scheme = Theme.of(context).colorScheme;
-    final active = pane.pane == _activePane;
-    return Container(
-      decoration: BoxDecoration(
-        border: active
-            ? Border.all(color: scheme.primary.withValues(alpha: .35))
-            : null,
-      ),
-      child: Column(
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(7, 4, 6, 3),
+      child: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 6, 3),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _pathController(pane.pane),
-                    focusNode: _pathFocusNode(pane.pane),
-                    style: const TextStyle(
-                      fontFamily: 'RsTerminalMono',
-                      fontSize: 12,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 8,
-                      ),
-                      prefixIcon: const Icon(Icons.folder_outlined, size: 15),
-                    ),
-                    onSubmitted: (value) => _navigate(pane.pane, value),
-                    onChanged: (value) =>
-                        _requestAutocomplete(pane.pane, value),
-                    onTap: () => setState(() => _activePane = pane.pane),
-                  ),
-                ),
-                _FileToolbarButton(
-                  icon: const Icon(Icons.arrow_upward, size: 17),
-                  tooltip: l10n.t('parent_folder'),
-                  onPressed: () => _navigateUp(pane.pane),
-                ),
-                _FileToolbarButton(
-                  icon: const Icon(Icons.refresh, size: 17),
-                  tooltip: l10n.t('refresh'),
-                  onPressed: () async {
-                    await _controller.bridge.filesRefresh(widget.sessionId);
-                    _poll();
-                  },
-                ),
-              ],
+          if (pane.pane == 'remote')
+            Padding(
+              padding: const EdgeInsets.only(right: 5),
+              child: Icon(Icons.cloud_outlined, size: 15, color: scheme.primary),
             ),
-          ),
-          _suggestionsView(pane, l10n),
-          if (selected.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              color: scheme.secondaryContainer.withValues(alpha: .45),
-              child: Row(
-                children: [
-                  Text(
-                    '${selected.length}',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                  const SizedBox(width: 4),
-                  _FileToolbarButton(
-                    icon: const Icon(Icons.copy, size: 16),
-                    tooltip: l10n.t('copy'),
-                    onPressed: () => _setClipboard(pane.pane, selected, false),
-                  ),
-                  _FileToolbarButton(
-                    icon: const Icon(Icons.content_cut, size: 16),
-                    tooltip: l10n.t('cut'),
-                    onPressed: () => _setClipboard(pane.pane, selected, true),
-                  ),
-                  _FileToolbarButton(
-                    icon: const Icon(Icons.delete_outline, size: 16),
-                    tooltip: l10n.t('delete'),
-                    onPressed: () => _delete(pane.pane, selected.toList()),
-                  ),
-                  const Spacer(),
-                  _FileToolbarButton(
-                    icon: const Icon(Icons.close, size: 16),
-                    tooltip: l10n.t('clear_selection'),
-                    onPressed: () => setState(() => selected.clear()),
-                  ),
-                ],
-              ),
-            ),
-          if (pane.error != null)
-            Container(
-              width: double.infinity,
-              color: scheme.errorContainer,
-              padding: const EdgeInsets.all(8),
-              child: Text(
-                pane.error!,
-                style: TextStyle(
-                  color: scheme.onErrorContainer,
-                  fontSize: 11.5,
-                ),
-              ),
-            ),
-          const Divider(height: 1),
           Expanded(
-            child: _searchResults != null && pane.pane == _activePane
-                ? _searchResultsView(pane, l10n)
-                : pane.loading && pane.entries.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : pane.entries.isEmpty
-                ? EmptyState(
-                    icon: Icons.folder_open,
-                    title: l10n.t('empty_folder'),
-                  )
-                : _entriesView(pane, selected, l10n),
-          ),
-          Container(
-            height: 21,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            alignment: Alignment.centerLeft,
-            color: scheme.surfaceContainerLow,
-            child: Text(
-              '${pane.entries.length} · ${pane.cwd}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: scheme.onSurfaceVariant,
-                fontFamily: 'RsTerminalMono',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => ui.editingPath = true),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _breadcrumbs(context, pane, ui),
+                ),
               ),
             ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            l10n.t('fm_items', {'count': pane.entries.length}),
+            style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
           ),
         ],
       ),
     );
   }
 
-  String _encodeDrag(String pane, String name) => '$pane\u0000$name';
-
-  (String, String)? _decodeDrag(String data) {
-    final i = data.indexOf('\u0000');
-    if (i <= 0) return null;
-    return (data.substring(0, i), data.substring(i + 1));
-  }
-
-  Widget _withDragSource(FilePaneData pane, FileEntryData e, Widget child) {
-    return Draggable<String>(
-      data: _encodeDrag(pane.pane, e.name),
-      feedback: Material(
-        elevation: 6,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Text(e.name, style: const TextStyle(fontSize: 12)),
-        ),
-      ),
-      childWhenDragging: Opacity(opacity: .4, child: child),
-      child: child,
-    );
-  }
-
-  Widget _withFolderDrop(FilePaneData pane, FileEntryData e, Widget child) {
-    if (!e.isDir) return child;
+  List<Widget> _breadcrumbs(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+  ) {
     final scheme = Theme.of(context).colorScheme;
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (details) {
-        final src = _decodeDrag(details.data);
-        if (src == null) return false;
-        return !(src.$1 == pane.pane && src.$2 == e.name);
-      },
-      onAcceptWithDetails: (details) => _dropInto(pane, e.name, details.data),
-      builder: (context, candidates, rejected) {
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: candidates.isNotEmpty
-                ? scheme.primary.withValues(alpha: .18)
-                : null,
-            border: candidates.isNotEmpty
-                ? Border.all(color: scheme.primary.withValues(alpha: .5))
-                : null,
+    final cwd = pane.cwd;
+    final remote = pane.pane == 'remote';
+    final sep = remote ? '/' : (cwd.contains('\\') && !cwd.contains('/') ? '\\' : '/');
+    final parts = <(String, String)>[];
+    if (remote) {
+      var acc = '';
+      for (final part in cwd.split('/').where((p) => p.isNotEmpty)) {
+        acc = '$acc/$part';
+        parts.add((part, acc));
+      }
+      if (parts.isEmpty) parts.add(('/', '/'));
+    } else if (RegExp(r'^[A-Za-z]:').hasMatch(cwd)) {
+      final drive = cwd.substring(0, 2);
+      var acc = '$drive$sep';
+      parts.add((drive, acc));
+      for (final part in cwd
+          .substring(2)
+          .split(RegExp(r'[/\\]'))
+          .where((p) => p.isNotEmpty)) {
+        acc = acc.endsWith(sep) ? '$acc$part' : '$acc$sep$part';
+        parts.add((part, acc));
+      }
+    } else {
+      var acc = '';
+      for (final part in cwd.split('/').where((p) => p.isNotEmpty)) {
+        acc = '$acc/$part';
+        parts.add((part, acc));
+      }
+      if (parts.isEmpty) parts.add(('/', '/'));
+    }
+    final children = <Widget>[];
+    for (var i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Icon(
+              Icons.chevron_right,
+              size: 14,
+              color: scheme.onSurfaceVariant.withValues(alpha: .65),
+            ),
           ),
-          child: child,
         );
-      },
-    );
+      }
+      final part = parts[i];
+      children.add(
+        InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: () => unawaited(_navigate(pane.pane, part.$2)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            child: Text(
+              part.$1,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontFamily: 'RsTerminalMono',
+                color: i == parts.length - 1
+                    ? scheme.onSurface
+                    : scheme.onSurfaceVariant,
+                fontWeight: i == parts.length - 1
+                    ? FontWeight.w600
+                    : FontWeight.w400,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return children;
   }
 
-  Future<void> _dropInto(
-    FilePaneData targetPane,
-    String folder,
-    String data,
-  ) async {
-    final src = _decodeDrag(data);
-    if (src == null) return;
-    final dest = _join(targetPane, folder);
-    final res = await _controller.bridge.filesPasteInto(
+  Future<void> _navigate(String pane, String path, {bool recordHistory = true}) async {
+    if (path.isEmpty) return;
+    final res = await _controller.bridge.filesNavigate(
       widget.sessionId,
-      src.$1,
-      [src.$2],
-      targetPane.pane,
-      dest,
-      false,
+      pane,
+      path,
     );
     if (!res.ok) _error(res.message);
     _poll();
-  }
-
-  Widget _entriesView(FilePaneData pane, Set<String> selected, dynamic l10n) {
-    final mode = _controller.prefs.fileViewMode;
-    if (mode == 'icons_small' || mode == 'icons_large') {
-      return GridView.builder(
-        padding: const EdgeInsets.all(6),
-        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: mode == 'icons_large' ? 140 : 100,
-          mainAxisExtent: mode == 'icons_large' ? 112 : 90,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-        ),
-        itemCount: pane.entries.length,
-        itemBuilder: (context, index) {
-          final e = pane.entries[index];
-          final isSelected = selected.contains(e.name);
-          return _withDragSource(
-            pane,
-            e,
-            _withFolderDrop(
-              pane,
-              e,
-              Material(
-                color: isSelected
-                    ? Theme.of(context).colorScheme.secondaryContainer
-                          .withValues(alpha: .55)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(9),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(9),
-                  onTap: () => _tapEntry(pane, e, selected),
-                  onDoubleTap: _touchInput ? null : () => _openEntry(pane, e),
-                  onLongPress: () => _contextMenu(pane, e),
-                  onSecondaryTap: () => _contextMenu(pane, e),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      children: [
-                        Icon(
-                          e.isDir
-                              ? Icons.folder_rounded
-                              : Icons.insert_drive_file_outlined,
-                          size: mode == 'icons_large' ? 38 : 28,
-                          color: e.isDir
-                              ? const Color(0xFFD99A2B)
-                              : Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 4),
-                        Expanded(
-                          child: Text(
-                            e.name,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    }
-    final details = mode == 'details';
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showSize = details && constraints.maxWidth >= 360;
-        final showModified = details && constraints.maxWidth >= 520;
-        return ListView.builder(
-          itemCount: pane.entries.length,
-          itemBuilder: (context, index) {
-            final e = pane.entries[index];
-            final isSelected = selected.contains(e.name);
-            final scheme = Theme.of(context).colorScheme;
-            return _withDragSource(
-              pane,
-              e,
-              _withFolderDrop(
-                pane,
-                e,
-                Material(
-                  color: isSelected
-                      ? scheme.secondaryContainer.withValues(alpha: .45)
-                      : Colors.transparent,
-                  child: InkWell(
-                    onTap: () => _tapEntry(pane, e, selected),
-                    onDoubleTap: _touchInput ? null : () => _openEntry(pane, e),
-                    onLongPress: () => _contextMenu(pane, e),
-                    onSecondaryTap: () => _contextMenu(pane, e),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            e.isDir
-                                ? Icons.folder_outlined
-                                : Icons.insert_drive_file_outlined,
-                            size: 17,
-                            color: e.isDir
-                                ? const Color(0xFFD99A2B)
-                                : scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            flex: 5,
-                            child: Text(
-                              e.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                          ),
-                          if (showSize) ...[
-                            SizedBox(
-                              width: 86,
-                              child: Text(
-                                e.isDir
-                                    ? l10n.t('parent_folder')
-                                    : formatBytes(e.size),
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                          ],
-                          if (showModified)
-                            SizedBox(
-                              width: 130,
-                              child: Text(
-                                formatEpoch(e.modified),
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  bool get _touchInput => _controller.prefs.inputMode == 'touch';
-
-  void _tapEntry(FilePaneData pane, FileEntryData entry, Set<String> selected) {
-    if (_touchInput && entry.isDir) {
-      _openEntry(pane, entry);
-      return;
-    }
-    _select(pane, entry, selected);
-  }
-
-  void _select(FilePaneData pane, FileEntryData entry, Set<String> selected) {
-    final keyboard = HardwareKeyboard.instance;
-    setState(() {
-      _activePane = pane.pane;
-      if (keyboard.isShiftPressed && _anchor[pane.pane] != null) {
-        final names = pane.entries.map((e) => e.name).toList();
-        final a = names.indexOf(_anchor[pane.pane]!);
-        final b = names.indexOf(entry.name);
-        if (a >= 0 && b >= 0) {
-          selected
-            ..clear()
-            ..addAll(names.sublist(a < b ? a : b, (a > b ? a : b) + 1));
-          return;
+    if (!res.ok) return;
+    final ui = _paneUi(pane);
+    final resolved = _frame?.panes
+            .where((p) => p.pane == pane)
+            .map((p) => p.cwd)
+            .firstOrNull ??
+        path;
+    if (recordHistory) {
+      if (ui.historyIndex < 0 ||
+          ui.history.isEmpty ||
+          ui.history[ui.historyIndex] != resolved) {
+        if (ui.historyIndex + 1 < ui.history.length) {
+          ui.history = ui.history.sublist(0, ui.historyIndex + 1);
         }
+        ui.history.add(resolved);
+        ui.historyIndex = ui.history.length - 1;
       }
-      if (keyboard.isControlPressed || keyboard.isMetaPressed) {
-        if (!selected.add(entry.name)) selected.remove(entry.name);
-      } else {
-        selected
-          ..clear()
-          ..add(entry.name);
-      }
-      _anchor[pane.pane] = entry.name;
-    });
-  }
-
-  void _openEntry(FilePaneData pane, FileEntryData entry) {
-    if (entry.isDir) {
-      _navigate(pane.pane, _join(pane, entry.name));
-    } else {
-      _showInfo(pane.pane, entry.name);
     }
   }
 
-  String _join(FilePaneData pane, String name) {
-    if (pane.pane == 'remote') {
-      return pane.cwd.endsWith('/') ? '${pane.cwd}$name' : '${pane.cwd}/$name';
-    }
-    return pane.cwd.endsWith('/') ? '${pane.cwd}$name' : '${pane.cwd}/$name';
+  bool _canGoBack(_PaneUi ui) => ui.historyIndex > 0;
+  bool _canGoForward(_PaneUi ui) =>
+      ui.historyIndex >= 0 && ui.historyIndex + 1 < ui.history.length;
+
+  void _goHistory(FilePaneData pane, _PaneUi ui, int delta) {
+    final next = ui.historyIndex + delta;
+    if (next < 0 || next >= ui.history.length) return;
+    ui.historyIndex = next;
+    unawaited(_navigate(pane.pane, ui.history[next], recordHistory: false));
   }
 
-  Future<void> _applyOptions() async {
-    await _controller.bridge.filesSetOptions(
-      widget.sessionId,
-      _activePane,
-      sortKey: _sortKey,
-      sortAsc: _sortAsc,
-      showHidden: _showHidden,
-      filter: _filter.text,
-    );
-    _poll();
-  }
-
-  Future<void> _navigate(String pane, String path) async {
-    await _controller.bridge.filesNavigate(widget.sessionId, pane, path);
-    _poll();
-  }
-
-  Future<void> _navigateUp([String? pane]) async {
+  Future<void> _navigateUp([String? paneName]) async {
     final frame = _frame;
     if (frame == null) return;
-    final p =
-        pane ??
-        _panes(frame)
-            .firstWhere(
-              (p) => p.pane == _activePane,
-              orElse: () => _panes(frame).first,
-            )
-            .pane;
-    final data = _panes(frame).firstWhere((x) => x.pane == p);
-    final parent = _parentPath(data);
-    if (parent != null) await _navigate(p, parent);
+    final panes = _allPanes(frame);
+    final pane = panes.firstWhere(
+      (p) => p.pane == (paneName ?? _activePane),
+      orElse: () => panes.first,
+    );
+    final parent = _parentPath(pane);
+    if (parent != null) await _navigate(pane.pane, parent);
   }
 
   String? _parentPath(FilePaneData pane) {
@@ -1238,8 +1281,987 @@ class _FilesPageState extends State<FilesPage> {
       return path.substring(0, idx);
     }
     final idx = path.lastIndexOf(RegExp(r'[/\\]'));
-    if (idx <= 0) return path == '/' ? null : '/';
+    if (idx < 0) return null;
+    if (idx == 0) return path.startsWith('/') ? '/' : null;
+    if (RegExp(r'^[A-Za-z]:[\\/]$').hasMatch(path.substring(0, idx + 1))) {
+      return path.substring(0, idx + 1);
+    }
+    if (idx == 2 && RegExp(r'^[A-Za-z]:').hasMatch(path)) {
+      return path.substring(0, 3);
+    }
     return path.substring(0, idx);
+  }
+
+  void _requestAutocomplete(String pane, String input) {
+    final ui = _paneUi(pane);
+    ui.autocompleteDebounce?.cancel();
+    ui.autocompleteDebounce = Timer(const Duration(milliseconds: 180), () async {
+      try {
+        final suggestions = await _controller.bridge.filesAutocomplete(
+          widget.sessionId,
+          pane,
+          input,
+        );
+        if (!mounted || ui.path.text != input) return;
+        setState(() => ui.suggestions = suggestions);
+      } catch (_) {}
+    });
+  }
+
+  Widget _suggestionsView(FilePaneData pane, _PaneUi ui) {
+    final items = ui.suggestions;
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Material(
+      elevation: 4,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 150),
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final path in items)
+              InkWell(
+                onTap: () {
+                  ui.path.text = path;
+                  setState(() {
+                    ui.suggestions = [];
+                    ui.editingPath = false;
+                  });
+                  unawaited(_navigate(pane.pane, path));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'RsTerminalMono',
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _paneBody(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+    Set<String> selected,
+    dynamic l10n,
+    bool touch,
+  ) {
+    if (ui.searchResults != null) {
+      return _searchResultsView(pane, ui, selected, l10n, touch);
+    }
+    if (ui.searching) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (pane.loading && pane.entries.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final content = pane.entries.isEmpty
+        ? EmptyState(icon: Icons.folder_open, title: l10n.t('empty_folder'))
+        : _isGrid(_controller.prefs.fileViewMode)
+        ? _entriesGrid(context, pane, ui, selected, l10n, touch)
+        : _entriesList(context, pane, ui, selected, l10n, touch);
+    return _paneDropRegion(pane, ui, content);
+  }
+
+  List<_VisibleRow> _visibleRows(FilePaneData pane, _PaneUi ui) {
+    final rows = <_VisibleRow>[];
+    void addEntries(List<FileEntryData> entries, String prefix, int depth) {
+      for (final e in entries) {
+        final rel = prefix.isEmpty ? e.name : '$prefix/${e.name}';
+        final expanded = e.isDir && ui.expanded.contains(rel);
+        rows.add(
+          _VisibleRow.entry(
+            entry: e,
+            relativePath: rel,
+            depth: depth,
+            expanded: expanded,
+          ),
+        );
+        if (!expanded) continue;
+        if (ui.loadingChildren.contains(rel) && !ui.children.containsKey(rel)) {
+          rows.add(_VisibleRow.loading(relativePath: rel, depth: depth + 1));
+        } else if (ui.childErrors[rel] != null && !ui.children.containsKey(rel)) {
+          rows.add(
+            _VisibleRow.error(
+              relativePath: rel,
+              depth: depth + 1,
+              error: ui.childErrors[rel]!,
+            ),
+          );
+        } else {
+          final children = ui.children[rel];
+          if (children != null) addEntries(children, rel, depth + 1);
+        }
+      }
+    }
+
+    addEntries(pane.entries, '', 0);
+    return rows;
+  }
+
+  Widget _entriesList(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+    Set<String> selected,
+    dynamic l10n,
+    bool touch,
+  ) {
+    final rows = _visibleRows(pane, ui);
+    final l10nZh = l10n.isZh == true;
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final row = rows[index];
+        if (row.loading) {
+          return FileLoadingRow(depth: row.depth);
+        }
+        if (row.error != null) {
+          return Padding(
+            padding: EdgeInsets.only(left: 30 + row.depth * 16.0, top: 4, bottom: 4),
+            child: Text(
+              '${l10n.t('fm_children_load_failed')}: ${row.error}',
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          );
+        }
+        final e = row.entry!;
+        final rel = row.relativePath;
+        final isSelected = selected.contains(rel);
+        final tile = FileEntryTile(
+          name: e.name,
+          isDir: e.isDir,
+          modifiedLabel: formatFileTime(e.modified, l10nZh),
+          modifiedTooltip: formatFileFullTime(e.modified),
+          sizeLabel: _metaRight(l10n, ui, rel, e),
+          depth: row.depth,
+          expanded: row.expanded,
+          showChevron: e.isDir,
+          loadingChildren: ui.loadingChildren.contains(rel),
+          selected: isSelected,
+          dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
+          dragging: _isDraggingSelected(pane.pane, rel, selected),
+          onTap: () => _tapEntry(pane, rel, e.isDir, selected, rows),
+          onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          onLongPress: () =>
+              _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
+          onSecondaryTapDown: (details) => _showEntryMenu(
+            pane,
+            rel,
+            e.isDir,
+            e.name,
+            selected,
+            details.globalPosition,
+          ),
+          onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
+        );
+        final draggable = _wrapDraggable(
+          tile,
+          pane,
+          _dragNames(rel, selected),
+        );
+        if (!e.isDir) return draggable;
+        return _folderDropRegion(
+          pane,
+          ui,
+          rel,
+          _folderRowWithDropHighlight(tile, pane, rel, ui),
+        );
+      },
+    );
+  }
+
+  Widget _folderRowWithDropHighlight(
+    Widget tile,
+    FilePaneData pane,
+    String rel,
+    _PaneUi ui,
+  ) {
+    // FileEntryTile already renders drop hover through its property; this
+    // wrapper keeps the drop target lifecycle simple.
+    return tile;
+  }
+
+  Widget _entriesGrid(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+    Set<String> selected,
+    dynamic l10n,
+    bool touch,
+  ) {
+    final l10nZh = l10n.isZh == true;
+    final entries = pane.entries;
+    _schedulePreviewPrefetch(pane, ui, entries);
+    return GridView.builder(
+      padding: const EdgeInsets.all(6),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 144,
+        mainAxisExtent: 112,
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final e = entries[index];
+        final rel = e.name;
+        final isSelected = selected.contains(rel);
+        final children = e.isDir ? ui.children[rel] : null;
+        final preview = children
+            ?.map((c) => c.name)
+            .toList(growable: false);
+        final tile = FileGridTile(
+          name: e.name,
+          isDir: e.isDir,
+          modifiedLabel: formatFileTime(e.modified, l10nZh),
+          modifiedTooltip: formatFileFullTime(e.modified),
+          sizeLabel: _metaRight(l10n, ui, rel, e),
+          childrenPreview: preview ?? const [],
+          selected: isSelected,
+          dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
+          dragging: _isDraggingSelected(pane.pane, rel, selected),
+          onTap: () => _tapEntry(pane, rel, e.isDir, selected, [
+            for (final entry in entries)
+              _VisibleRow.entry(
+                entry: entry,
+                relativePath: entry.name,
+                depth: 0,
+                expanded: false,
+              ),
+          ]),
+          onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          onLongPress: () =>
+              _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
+          onSecondaryTapDown: (details) => _showEntryMenu(
+            pane,
+            rel,
+            e.isDir,
+            e.name,
+            selected,
+            details.globalPosition,
+          ),
+        );
+        final draggable = _wrapDraggable(
+          tile,
+          pane,
+          _dragNames(rel, selected),
+        );
+        if (!e.isDir) return draggable;
+        return _folderDropRegion(pane, ui, rel, draggable);
+      },
+    );
+  }
+
+  Widget _searchResultsView(
+    FilePaneData pane,
+    _PaneUi ui,
+    Set<String> selected,
+    dynamic l10n,
+    bool touch,
+  ) {
+    final results = ui.searchResults ?? const <FileSearchResultData>[];
+    final scheme = Theme.of(context).colorScheme;
+    final l10nZh = l10n.isZh == true;
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          color: scheme.secondaryContainer.withValues(alpha: .35),
+          child: Row(
+            children: [
+              Text(
+                l10n.t('fm_search_results', {'count': results.length}),
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              const Spacer(),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 26),
+                ),
+                onPressed: () => _clearSearch(pane, ui),
+                child: Text(l10n.t('fm_search_clear')),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: results.isEmpty
+              ? EmptyState(
+                  dense: true,
+                  icon: Icons.search_off,
+                  title: l10n.t('fm_search_no_results'),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  itemCount: results.length,
+                  itemBuilder: (context, index) {
+                    final r = results[index];
+                    final rel = r.relativePath;
+                    final isSelected = selected.contains(rel);
+                    final tile = FileEntryTile(
+                      name: r.name,
+                      isDir: r.isDir,
+                      modifiedLabel: formatFileTime(r.modified, l10nZh),
+                      modifiedTooltip: formatFileFullTime(r.modified),
+                      sizeLabel: r.isDir
+                          ? '—'
+                          : formatBytes(r.size),
+                      pathHint: _relativeParent(rel),
+                      selected: isSelected,
+                      onTap: () => _tapEntry(
+                        pane,
+                        rel,
+                        r.isDir,
+                        selected,
+                        [
+                          for (final res in results)
+                            _VisibleRow.entry(
+                              entry: FileEntryData(
+                                name: res.name,
+                                isDir: res.isDir,
+                                size: res.size,
+                                modified: res.modified,
+                              ),
+                              relativePath: res.relativePath,
+                              depth: 0,
+                              expanded: false,
+                            ),
+                        ],
+                      ),
+                      onDoubleTap: touch
+                          ? null
+                          : () => _revealSearchResult(pane, ui, r),
+                      onLongPress: () => _showEntryMenu(
+                        pane,
+                        rel,
+                        r.isDir,
+                        r.name,
+                        selected,
+                        null,
+                      ),
+                      onSecondaryTapDown: (details) => _showEntryMenu(
+                        pane,
+                        rel,
+                        r.isDir,
+                        r.name,
+                        selected,
+                        details.globalPosition,
+                      ),
+                    );
+                    return _wrapDraggable(tile, pane, _dragNames(rel, selected));
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _schedulePreviewPrefetch(
+    FilePaneData pane,
+    _PaneUi ui,
+    List<FileEntryData> entries,
+  ) {
+    if (!_isGrid(_controller.prefs.fileViewMode)) return;
+    var scheduled = 0;
+    for (final e in entries) {
+      if (!e.isDir) continue;
+      if (ui.children.containsKey(e.name) ||
+          ui.loadingChildren.contains(e.name) ||
+          ui.previewRequested.contains(e.name)) {
+        continue;
+      }
+      if (scheduled >= 12) break;
+      ui.previewRequested.add(e.name);
+      scheduled++;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadChildren(pane, e.name));
+      });
+    }
+  }
+
+  String _metaRight(
+    dynamic l10n,
+    _PaneUi ui,
+    String rel,
+    FileEntryData e,
+  ) {
+    if (!e.isDir) return formatBytes(e.size);
+    final children = ui.children[rel];
+    if (children != null) {
+      return l10n.t('fm_items', {'count': children.length});
+    }
+    return '—';
+  }
+
+  bool _isDraggingSelected(String pane, String rel, Set<String> selected) {
+    // The native drag layer provides the actual feedback; we don't recreate
+    // the drag ghost here, which keeps row builds cheap.
+    return false;
+  }
+
+  List<String> _dragNames(String rel, Set<String> selected) {
+    if (selected.contains(rel)) {
+      return selected.toList(growable: false);
+    }
+    return [rel];
+  }
+
+  Widget _wrapDraggable(Widget child, FilePaneData pane, List<String> names) {
+    final payload = <String, dynamic>{
+      'sessionId': widget.sessionId,
+      'pane': pane.pane,
+      'cwd': pane.cwd,
+      'names': names,
+    };
+    return DragItemWidget(
+      allowedOperations: () => const [DropOperation.copy, DropOperation.move],
+      dragItemProvider: (request) async {
+        final item = DragItem(localData: payload);
+        return item;
+      },
+      child: DraggableWidget(
+        onDragConfiguration: (config, session) =>
+            _configureDrag(config, session, payload),
+        child: child,
+      ),
+    );
+  }
+
+  Future<DragConfiguration?> _configureDrag(
+    DragConfiguration config,
+    DragSession session,
+    Map<String, dynamic> payload,
+  ) async {
+    final pane = payload['pane'] as String;
+    final names = (payload['names'] as List).cast<String>();
+    try {
+      final data = await _controller.bridge.filesPrepareDrag(
+        widget.sessionId,
+        pane,
+        names,
+      );
+      if (data.error != null || data.paths.isEmpty) {
+        if (mounted) {
+          _error(
+            _controller.l10n.t('fm_drag_failed', {
+              'error': data.error ?? 'empty',
+            }),
+          );
+        }
+        return null;
+      }
+      if (data.tempDir != null) {
+        _tempDirs.add(data.tempDir!);
+        final temp = data.tempDir!;
+        void listener() {
+          if (session.dragCompleted.value != null) {
+            session.dragCompleted.removeListener(listener);
+            _tempDirs.remove(temp);
+            _controller.bridge.filesCleanupTempDir(temp);
+          }
+        }
+
+        session.dragCompleted.addListener(listener);
+      }
+      if (config.items.isEmpty) return null;
+      final image = config.items.first.image;
+      final items = <DragConfigurationItem>[];
+      for (var i = 0; i < data.paths.length; i++) {
+        final name = names.length == data.paths.length
+            ? names[i].split(RegExp(r'[/\\]')).last
+            : names.first.split(RegExp(r'[/\\]')).last;
+        final item = DragItem(localData: payload, suggestedName: name);
+        item.add(Formats.fileUri(Uri.file(data.paths[i])));
+        items.add(DragConfigurationItem(item: item, image: image));
+      }
+      return DragConfiguration(
+        items: items,
+        allowedOperations: config.allowedOperations,
+      );
+    } catch (e) {
+      if (mounted) {
+        _error(_controller.l10n.t('fm_drag_failed', {'error': '$e'}));
+      }
+      return null;
+    }
+  }
+
+  Widget _paneDropRegion(
+    FilePaneData pane,
+    _PaneUi ui,
+    Widget child,
+  ) {
+    final destDir = pane.cwd;
+    final hoverKey = '${pane.pane}|';
+    return DropRegion(
+      formats: const [Formats.fileUri],
+      hitTestBehavior: HitTestBehavior.translucent,
+      onDropEnter: (_) => _setDropHover(hoverKey, true),
+      onDropLeave: (_) => _setDropHover(hoverKey, false),
+      onDropEnded: (_) => _setDropHover(hoverKey, false),
+      onDropOver: (event) =>
+          _dropOperation(event, pane.pane, destDir, ui: ui),
+      onPerformDrop: (event) {
+        final items = List<DropItem>.of(event.session.items);
+        final pathsFuture = _collectDroppedPaths(items);
+        final localPayloads = _collectLocalPayloads(items);
+        unawaited(
+          _finishDrop(
+            pane: pane,
+            destDir: destDir,
+            items: items,
+            localPayloads: localPayloads,
+            pathsFuture: pathsFuture,
+            operation: event.acceptedOperation,
+            ui: ui,
+          ),
+        );
+        return Future<void>.value();
+      },
+      child: child,
+    );
+  }
+
+  Widget _folderDropRegion(
+    FilePaneData pane,
+    _PaneUi ui,
+    String rel,
+    Widget child,
+  ) {
+    final destDir = _joinPath(pane.cwd, rel);
+    final hoverKey = '${pane.pane}|$rel';
+    return DropRegion(
+      formats: const [Formats.fileUri],
+      hitTestBehavior: HitTestBehavior.translucent,
+      onDropEnter: (_) {
+        _setDropHover(hoverKey, true);
+        _scheduleAutoExpand(pane, ui, rel);
+      },
+      onDropLeave: (_) {
+        _setDropHover(hoverKey, false);
+        _cancelAutoExpand(hoverKey);
+      },
+      onDropEnded: (_) {
+        _setDropHover(hoverKey, false);
+        _cancelAutoExpand(hoverKey);
+      },
+      onDropOver: (event) =>
+          _dropOperation(event, pane.pane, destDir, ui: ui, folderRel: rel),
+      onPerformDrop: (event) {
+        final items = List<DropItem>.of(event.session.items);
+        final pathsFuture = _collectDroppedPaths(items);
+        final localPayloads = _collectLocalPayloads(items);
+        unawaited(
+          _finishDrop(
+            pane: pane,
+            destDir: destDir,
+            items: items,
+            localPayloads: localPayloads,
+            pathsFuture: pathsFuture,
+            operation: event.acceptedOperation,
+            ui: ui,
+          ),
+        );
+        return Future<void>.value();
+      },
+      child: child,
+    );
+  }
+
+  Map<String, dynamic>? _payloadFromItem(DropItem item) {
+    final data = item.localData;
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _collectLocalPayloads(List<DropItem> items) {
+    final out = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final payload = _payloadFromItem(item);
+      if (payload != null && payload['sessionId'] == widget.sessionId) {
+        out.add(payload);
+      }
+    }
+    return out;
+  }
+
+  Future<List<String>> _collectDroppedPaths(List<DropItem> items) async {
+    final futures = <Future<List<String>>>[];
+    for (final item in items) {
+      if (item.localData != null) continue;
+      final reader = item.dataReader;
+      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
+      final completer = Completer<List<String>>();
+      reader.getValue<Uri>(
+        Formats.fileUri,
+        (uri) {
+          final path =
+              uri != null && uri.isScheme('file') ? uri.toFilePath() : null;
+          if (!completer.isCompleted) {
+            completer.complete(path == null ? const [] : [path]);
+          }
+        },
+        onError: (_) {
+          if (!completer.isCompleted) completer.complete(const []);
+        },
+      );
+      futures.add(
+        completer.future.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => const [],
+        ),
+      );
+    }
+    final lists = await Future.wait(futures);
+    return lists.expand((e) => e).toList(growable: false);
+  }
+
+  DropOperation _dropOperation(
+    DropOverEvent event,
+    String targetPane,
+    String destDir, {
+    required _PaneUi ui,
+    String? folderRel,
+  }) {
+    final items = event.session.items;
+    final hasInternal = items.any((i) => _payloadFromItem(i) != null);
+    final hasExternal = items.any(
+      (i) => i.localData == null && i.canProvide(Formats.fileUri),
+    );
+    if (!hasInternal && !hasExternal) return DropOperation.none;
+    if (hasInternal) {
+      final payload = items
+          .map(_payloadFromItem)
+          .whereType<Map<String, dynamic>>()
+          .firstWhere(
+            (p) => p['sessionId'] == widget.sessionId,
+            orElse: () => const <String, dynamic>{},
+          );
+      if (payload.isEmpty) return DropOperation.none;
+      final sourcePane = payload['pane'] as String;
+      final sourceCwd = payload['cwd'] as String? ?? '';
+      final names = (payload['names'] as List).cast<String>();
+      if (sourcePane == targetPane && sourceCwd == destDir) return DropOperation.none;
+      if (folderRel != null &&
+          sourcePane == targetPane &&
+          names.any((n) => n == folderRel || folderRel.startsWith('$n/'))) {
+        return DropOperation.none;
+      }
+      final keyboard = HardwareKeyboard.instance;
+      final allowed = event.session.allowedOperations;
+      if (sourcePane != 'remote' &&
+          targetPane != 'remote' &&
+          !keyboard.isControlPressed &&
+          allowed.contains(DropOperation.move) &&
+          !keyboard.isShiftPressed) {
+        return DropOperation.move;
+      }
+      if (keyboard.isShiftPressed &&
+          keyboard.isControlPressed &&
+          allowed.contains(DropOperation.move)) {
+        return DropOperation.move;
+      }
+      if (allowed.contains(DropOperation.copy)) {
+        return DropOperation.copy;
+      }
+      if (allowed.contains(DropOperation.move)) {
+        return DropOperation.move;
+      }
+      return DropOperation.copy;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed &&
+        event.session.allowedOperations.contains(DropOperation.move)) {
+      return DropOperation.move;
+    }
+    return DropOperation.copy;
+  }
+
+  Future<void> _finishDrop({
+    required FilePaneData pane,
+    required String destDir,
+    required List<DropItem> items,
+    required List<Map<String, dynamic>> localPayloads,
+    required Future<List<String>> pathsFuture,
+    required DropOperation operation,
+    required _PaneUi ui,
+  }) async {
+    try {
+      if (localPayloads.isNotEmpty) {
+        final payload = localPayloads.first;
+        final sourcePane = payload['pane'] as String;
+        final names = (payload['names'] as List).cast<String>();
+        final baseNames = names.map(_baseName).toList(growable: false);
+        final conflicts = await _controller.bridge.filesCheckConflicts(
+          widget.sessionId,
+          pane.pane,
+          destDir,
+          baseNames,
+        );
+        if (!mounted) return;
+        final policy = await _askConflictPolicy(conflicts);
+        if (policy == null) return;
+        final res = await _controller.bridge.filesPasteInto(
+          widget.sessionId,
+          sourcePane,
+          names,
+          pane.pane,
+          destDir,
+          operation == DropOperation.move,
+          conflict: policy,
+        );
+        if (!res.ok) _error(res.message);
+        _poll();
+        return;
+      }
+      final paths = await pathsFuture;
+      if (!mounted) return;
+      if (paths.isEmpty) return;
+      final names = paths.map(_baseName).toList(growable: false);
+      final conflicts = await _controller.bridge.filesCheckConflicts(
+        widget.sessionId,
+        pane.pane,
+        destDir,
+        names,
+      );
+      if (!mounted) return;
+      final policy = await _askConflictPolicy(conflicts);
+      if (policy == null) return;
+      final res = await _controller.bridge.filesImportExternal(
+        widget.sessionId,
+        pane.pane,
+        destDir,
+        paths,
+        cut: operation == DropOperation.move,
+        conflict: policy,
+      );
+      if (!res.ok) _error(res.message);
+      _poll();
+    } catch (e) {
+      if (mounted) {
+        _error(_controller.l10n.t('fm_drop_failed', {'error': '$e'}));
+      }
+    }
+  }
+
+  Future<String?> _askConflictPolicy(List<String> conflicts) async {
+    if (conflicts.isEmpty) return 'rename';
+    final l10n = _controller.l10n;
+    final names = conflicts.take(5).join('、');
+    final suffix = conflicts.length > 5 ? ' …' : '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.t('fm_conflict_title')),
+        content: Text(l10n.t('fm_conflict_message', {'names': '$names$suffix'})),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'skip'),
+            child: Text(l10n.t('fm_conflict_skip')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'overwrite'),
+            child: Text(l10n.t('fm_conflict_overwrite')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'rename'),
+            child: Text(l10n.t('fm_conflict_rename')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _setDropHover(String key, bool value) {
+    if (_dropHover.containsKey(key) == value) return;
+    if (mounted) {
+      setState(() {
+        if (value) {
+          _dropHover[key] = '1';
+        } else {
+          _dropHover.remove(key);
+        }
+      });
+    }
+  }
+
+  void _scheduleAutoExpand(FilePaneData pane, _PaneUi ui, String rel) {
+    final key = '${pane.pane}|$rel';
+    _autoExpandTimers[key]?.cancel();
+    _autoExpandTimers[key] = Timer(const Duration(milliseconds: 600), () {
+      _autoExpandTimers.remove(key);
+      if (!mounted) return;
+      if (!ui.expanded.contains(rel)) {
+        setState(() => ui.expanded.add(rel));
+      }
+      _loadChildren(pane, rel);
+    });
+  }
+
+  void _cancelAutoExpand(String key) {
+    _autoExpandTimers.remove(key)?.cancel();
+  }
+
+  Future<void> _loadChildren(FilePaneData pane, String rel) async {
+    final ui = _paneUi(pane.pane);
+    if (ui.loadingChildren.contains(rel)) return;
+    if (ui.children.containsKey(rel) && !ui.expanded.contains(rel)) {
+      // Preview prefetch: keep result but no need to reload.
+    }
+    if (mounted) {
+      setState(() {
+        ui.loadingChildren.add(rel);
+        ui.childErrors.remove(rel);
+      });
+    }
+    try {
+      final fullPath = _joinPath(pane.cwd, rel);
+      final children = await _controller.bridge.filesListChildren(
+        widget.sessionId,
+        pane.pane,
+        fullPath,
+      );
+      if (!mounted) return;
+      setState(() {
+        ui.children[rel] = children;
+        ui.loadingChildren.remove(rel);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        ui.loadingChildren.remove(rel);
+        ui.childErrors[rel] = '$e';
+      });
+    }
+  }
+
+  void _toggleFolder(FilePaneData pane, String rel) {
+    final ui = _paneUi(pane.pane);
+    setState(() {
+      if (ui.expanded.contains(rel)) {
+        ui.expanded.remove(rel);
+      } else {
+        ui.expanded.add(rel);
+      }
+    });
+    if (ui.expanded.contains(rel)) {
+      unawaited(_loadChildren(pane, rel));
+    }
+  }
+
+  void _refreshExpanded(String paneName) {
+    final frame = _frame;
+    if (frame == null) return;
+    final pane = frame.panes.where((p) => p.pane == paneName).firstOrNull;
+    if (pane == null) return;
+    final ui = _paneUi(paneName);
+    if (ui.expanded.isEmpty) {
+      ui.children.clear();
+      ui.loadingChildren.clear();
+      ui.childErrors.clear();
+      ui.previewRequested.clear();
+      return;
+    }
+    final expanded = List<String>.of(ui.expanded);
+    ui.children.clear();
+    ui.loadingChildren.clear();
+    ui.childErrors.clear();
+    ui.previewRequested.clear();
+    for (final rel in expanded) {
+      unawaited(_loadChildren(pane, rel));
+    }
+  }
+
+  void _openEntry(FilePaneData pane, String rel, bool isDir) {
+    if (isDir) {
+      unawaited(_navigate(pane.pane, _joinPath(pane.cwd, rel)));
+    } else {
+      unawaited(_showInfo(pane.pane, rel));
+    }
+  }
+
+  void _revealSearchResult(FilePaneData pane, _PaneUi ui, FileSearchResultData r) {
+    if (r.isDir) {
+      unawaited(_navigate(pane.pane, r.path));
+    } else {
+      unawaited(_navigate(pane.pane, r.parentPath));
+    }
+  }
+
+  void _tapEntry(
+    FilePaneData pane,
+    String rel,
+    bool isDir,
+    Set<String> selected,
+    List<_VisibleRow> rows,
+  ) {
+    if (_touchInput && isDir) {
+      _openEntry(pane, rel, true);
+      return;
+    }
+    _select(pane, rel, selected, rows);
+  }
+
+  void _select(
+    FilePaneData pane,
+    String rel,
+    Set<String> selected,
+    List<_VisibleRow> rows,
+  ) {
+    final keyboard = HardwareKeyboard.instance;
+    setState(() {
+      _activePane = pane.pane;
+      if (keyboard.isShiftPressed && _anchor[pane.pane] != null) {
+        final names = rows
+            .map((r) => r.relativePath)
+            .toList(growable: false);
+        final a = names.indexOf(_anchor[pane.pane]!);
+        final b = names.indexOf(rel);
+        if (a >= 0 && b >= 0) {
+          selected
+            ..clear()
+            ..addAll(names.sublist(a < b ? a : b, (a > b ? a : b) + 1));
+          return;
+        }
+      }
+      if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+        if (!selected.add(rel)) selected.remove(rel);
+      } else {
+        selected
+          ..clear()
+          ..add(rel);
+      }
+      _anchor[pane.pane] = rel;
+    });
+  }
+
+  Future<void> _refresh() async {
+    await _controller.bridge.filesRefresh(widget.sessionId);
+    _poll();
   }
 
   Future<void> _setClipboard(String pane, Set<String> names, bool cut) async {
@@ -1255,9 +2277,23 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   Future<void> _paste() async {
+    final pane = _activePane;
+    final frame = _frame;
+    if (frame == null) return;
+    final paneData = frame.panes.where((p) => p.pane == pane).firstOrNull;
+    if (paneData == null) return;
+    final conflicts = await _controller.bridge.filesCheckClipboardConflicts(
+      widget.sessionId,
+      pane,
+      paneData.cwd,
+    );
+    if (!mounted) return;
+    final policy = await _askConflictPolicy(conflicts);
+    if (policy == null) return;
     final res = await _controller.bridge.filesPaste(
       widget.sessionId,
-      _activePane,
+      pane,
+      conflict: policy,
     );
     if (!res.ok) _error(res.message);
     _poll();
@@ -1280,14 +2316,14 @@ class _FilesPageState extends State<FilesPage> {
       names,
     );
     if (!res.ok) _error(res.message);
-    _selected[pane]?.clear();
+    _selectedFor(pane).clear();
     _poll();
   }
 
   Future<void> _createFolder() async {
     final l10n = _controller.l10n;
     final name = await _textPrompt(
-      title: l10n.t('create'),
+      title: l10n.t('fm_create_folder'),
       label: l10n.t('name'),
     );
     if (name == null || name.trim().isEmpty) return;
@@ -1300,19 +2336,24 @@ class _FilesPageState extends State<FilesPage> {
     _poll();
   }
 
-  Future<void> _rename(String pane, String oldName) async {
+  Future<void> _rename(String pane, String oldRel) async {
     final l10n = _controller.l10n;
+    final oldBase = _baseName(oldRel);
+    final parentRel = _relativeParent(oldRel);
     final name = await _textPrompt(
       title: l10n.t('rename'),
       label: l10n.t('new_name'),
-      initial: oldName,
+      initial: oldBase,
     );
-    if (name == null || name.trim().isEmpty || name == oldName) return;
+    if (name == null || name.trim().isEmpty || name.trim() == oldBase) return;
+    final nextRel = parentRel.isEmpty
+        ? name.trim()
+        : '$parentRel/${name.trim()}';
     final res = await _controller.bridge.filesRename(
       widget.sessionId,
       pane,
-      oldName,
-      name.trim(),
+      oldRel,
+      nextRel,
     );
     if (!res.ok) _error(res.message);
     _poll();
@@ -1371,54 +2412,92 @@ class _FilesPageState extends State<FilesPage> {
     ),
   );
 
-  Future<void> _contextMenu(FilePaneData pane, FileEntryData entry) async {
+  Future<void> _showEntryMenu(
+    FilePaneData pane,
+    String rel,
+    bool isDir,
+    String displayName,
+    Set<String> selected,
+    Offset? globalPosition,
+  ) async {
     final l10n = _controller.l10n;
-    final selected = _selected[pane.pane] ?? <String>{};
-    final names = selected.contains(entry.name)
-        ? selected.toList()
-        : [entry.name];
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.info_outline),
-              title: Text(l10n.t('file_info')),
-              onTap: () => Navigator.pop(context, 'info'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline),
-              title: Text(l10n.t('rename')),
-              onTap: () => Navigator.pop(context, 'rename'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.copy),
-              title: Text(l10n.t('copy')),
-              onTap: () => Navigator.pop(context, 'copy'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.content_cut),
-              title: Text(l10n.t('cut')),
-              onTap: () => Navigator.pop(context, 'cut'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(l10n.t('delete')),
-              onTap: () => Navigator.pop(context, 'delete'),
-            ),
-          ],
+    final names = selected.contains(rel)
+        ? selected.toList(growable: false)
+        : [rel];
+    final entries = <(String, String, IconData)>[
+      if (isDir) ('open', l10n.t('open'), Icons.folder_open_outlined),
+      ('info', l10n.t('file_info'), Icons.info_outline),
+      ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
+      ('copy', l10n.t('copy'), Icons.copy),
+      ('cut', l10n.t('cut'), Icons.content_cut),
+      ('delete', l10n.t('delete'), Icons.delete_outline),
+    ];
+    String? action;
+    if (_touchInput || globalPosition == null) {
+      action = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              for (final entry in entries)
+                ListTile(
+                  dense: true,
+                  leading: Icon(entry.$3, size: 19),
+                  title: Text(entry.$2),
+                  onTap: () => Navigator.pop(context, entry.$1),
+                ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      final overlay =
+          Overlay.of(context).context.findRenderObject() as RenderBox?;
+      if (overlay == null) return;
+      final local = overlay.globalToLocal(globalPosition);
+      action = await showMenu<String>(
+        context: context,
+        position: RelativeRect.fromLTRB(
+          local.dx,
+          local.dy,
+          overlay.size.width - local.dx,
+          overlay.size.height - local.dy,
+        ),
+        items: [
+          for (final entry in entries)
+            PopupMenuItem(
+              value: entry.$1,
+              height: 34,
+              child: Row(
+                children: [
+                  Icon(entry.$3, size: 16),
+                  const SizedBox(width: 8),
+                  Text(entry.$2, style: const TextStyle(fontSize: 12.5)),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
     if (!mounted || action == null) return;
     switch (action) {
+      case 'open':
+        unawaited(_navigate(pane.pane, _joinPath(pane.cwd, rel)));
       case 'info':
-        await _showInfo(pane.pane, entry.name);
+        await _showInfo(pane.pane, rel);
       case 'rename':
-        await _rename(pane.pane, entry.name);
+        await _rename(pane.pane, rel);
       case 'copy':
         await _setClipboard(pane.pane, names.toSet(), false);
       case 'cut':
@@ -1462,45 +2541,27 @@ class _FilesPageState extends State<FilesPage> {
 
   void _showTransferQueue(FileManagerFrame frame) {
     final l10n = _controller.l10n;
-    final t = frame.transfer;
+    final tasks = frame.transfer.tasks.reversed.toList(growable: false);
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                l10n.t('fm_transfer_queue'),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 12),
-              if (t.active) ...[
-                Text(t.label),
-                const SizedBox(height: 6),
-                LinearProgressIndicator(value: t.progress.clamp(0, 1)),
-                const SizedBox(height: 6),
-                Text('${(t.progress * 100).toStringAsFixed(0)}%'),
-              ] else
-                Text(l10n.t('clipboard_empty')),
-              if (t.statusMessage != null) ...[
-                const SizedBox(height: 8),
-                Text(t.statusMessage!, style: const TextStyle(fontSize: 12)),
-              ],
-              if (t.queued > 0) ...[
-                const SizedBox(height: 8),
-                Text('${l10n.t('fm_queued')}: ${t.queued}'),
-              ],
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              Row(
                 children: [
-                  if (t.active)
-                    OutlinedButton.icon(
+                  Expanded(
+                    child: Text(
+                      l10n.t('fm_transfer_tasks'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  if (frame.transfer.active)
+                    TextButton.icon(
                       onPressed: () async {
                         await _controller.bridge.filesTransferCancel(
                           widget.sessionId,
@@ -1510,8 +2571,8 @@ class _FilesPageState extends State<FilesPage> {
                       icon: const Icon(Icons.stop_circle_outlined, size: 16),
                       label: Text(l10n.t('stop')),
                     ),
-                  if (t.failed)
-                    FilledButton.icon(
+                  if (frame.transfer.failed)
+                    TextButton.icon(
                       onPressed: () async {
                         await _controller.bridge.filesTransferRetry(
                           widget.sessionId,
@@ -1521,19 +2582,108 @@ class _FilesPageState extends State<FilesPage> {
                       icon: const Icon(Icons.replay, size: 16),
                       label: Text(l10n.t('fm_retry')),
                     ),
-                  if (t.queued > 0)
-                    TextButton.icon(
-                      onPressed: () async {
-                        await _controller.bridge.filesTransferClear(
-                          widget.sessionId,
-                        );
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                      icon: const Icon(Icons.clear_all, size: 16),
-                      label: Text(l10n.t('fm_clear_queue')),
-                    ),
+                  TextButton(
+                    onPressed: () async {
+                      await _controller.bridge.filesTransferClear(
+                        widget.sessionId,
+                      );
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                    child: Text(l10n.t('fm_clear_queue')),
+                  ),
                 ],
               ),
+              if (tasks.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Text(
+                    l10n.t('clipboard_empty'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 360),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: tasks.length,
+                    itemBuilder: (context, index) {
+                      final t = tasks[index];
+                      final stateLabel = l10n.t('fm_transfer_state_${t.state}');
+                      final failed = t.state == 'failed';
+                      final running = t.state == 'running';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  switch (t.state) {
+                                    'done' => Icons.check_circle_outline,
+                                    'failed' => Icons.error_outline,
+                                    'cancelled' => Icons.cancel_outlined,
+                                    'running' => Icons.swap_vert,
+                                    _ => Icons.schedule,
+                                  },
+                                  size: 16,
+                                  color: failed
+                                      ? Theme.of(context).colorScheme.error
+                                      : Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    t.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  stateLabel,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (running) ...[
+                              const SizedBox(height: 3),
+                              LinearProgressIndicator(
+                                value: t.progress.clamp(0, 1),
+                                minHeight: 3,
+                              ),
+                            ],
+                            if (t.message != null && t.message!.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3, left: 22),
+                                child: Text(
+                                  t.message!,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: failed
+                                        ? Theme.of(context).colorScheme.error
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
             ],
           ),
         ),
@@ -1541,15 +2691,17 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
+  bool get _touchInput => _controller.prefs.inputMode == 'touch';
+
   void _error(String? message) {
-    if (message == null) return;
+    if (message == null || message.isEmpty) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
-class _FileToolbarButton extends StatelessWidget {
-  const _FileToolbarButton({
+class _ToolbarButton extends StatelessWidget {
+  const _ToolbarButton({
     required this.icon,
     required this.tooltip,
     required this.onPressed,
@@ -1566,13 +2718,30 @@ class _FileToolbarButton extends StatelessWidget {
       onPressed: onPressed,
       icon: icon,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
       style: IconButton.styleFrom(
-        minimumSize: const Size(34, 34),
+        minimumSize: const Size(32, 32),
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
       ),
     );
   }
+}
+
+String _baseName(String path) {
+  final idx = path.lastIndexOf(RegExp(r'[/\\]'));
+  return idx >= 0 ? path.substring(idx + 1) : path;
+}
+
+String _relativeParent(String rel) {
+  final idx = rel.lastIndexOf(RegExp(r'[/\\]'));
+  return idx >= 0 ? rel.substring(0, idx) : '';
+}
+
+String _joinPath(String base, String rel) {
+  if (rel.isEmpty) return base;
+  final sep = base.contains('\\') && !base.contains('/') ? '\\' : '/';
+  if (base.endsWith('/') || base.endsWith('\\')) return '$base$rel';
+  return '$base$sep$rel';
 }

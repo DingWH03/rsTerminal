@@ -122,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FileDragData dco_decode_file_drag_data(dynamic raw);
+
+  @protected
   FileEntryData dco_decode_file_entry_data(dynamic raw);
 
   @protected
@@ -129,6 +132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FilePaneData dco_decode_file_pane_data(dynamic raw);
+
+  @protected
+  FileSearchResultData dco_decode_file_search_result_data(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -158,6 +164,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FilePaneData> dco_decode_list_file_pane_data(dynamic raw);
 
   @protected
+  List<FileSearchResultData> dco_decode_list_file_search_result_data(
+    dynamic raw,
+  );
+
+  @protected
   List<MetricsPoint> dco_decode_list_metrics_point(dynamic raw);
 
   @protected
@@ -183,6 +194,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
+
+  @protected
+  List<TransferTaskData> dco_decode_list_transfer_task_data(dynamic raw);
 
   @protected
   List<UserData> dco_decode_list_user_data(dynamic raw);
@@ -267,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferData dco_decode_transfer_data(dynamic raw);
+
+  @protected
+  TransferTaskData dco_decode_transfer_task_data(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -392,6 +409,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FileDragData sse_decode_file_drag_data(SseDeserializer deserializer);
+
+  @protected
   FileEntryData sse_decode_file_entry_data(SseDeserializer deserializer);
 
   @protected
@@ -399,6 +419,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FilePaneData sse_decode_file_pane_data(SseDeserializer deserializer);
+
+  @protected
+  FileSearchResultData sse_decode_file_search_result_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -436,6 +461,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FileSearchResultData> sse_decode_list_file_search_result_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MetricsPoint> sse_decode_list_metrics_point(
     SseDeserializer deserializer,
   );
@@ -465,6 +495,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TransferTaskData> sse_decode_list_transfer_task_data(
     SseDeserializer deserializer,
   );
 
@@ -561,6 +596,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferData sse_decode_transfer_data(SseDeserializer deserializer);
+
+  @protected
+  TransferTaskData sse_decode_transfer_task_data(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -719,6 +757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_drag_data(FileDragData self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_entry_data(FileEntryData self, SseSerializer serializer);
 
   @protected
@@ -729,6 +770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_pane_data(FilePaneData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_search_result_data(
+    FileSearchResultData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -772,6 +819,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_pane_data(
     List<FilePaneData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_file_search_result_data(
+    List<FileSearchResultData> self,
     SseSerializer serializer,
   );
 
@@ -820,6 +873,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transfer_task_data(
+    List<TransferTaskData> self,
     SseSerializer serializer,
   );
 
@@ -936,6 +995,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_transfer_data(TransferData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_task_data(
+    TransferTaskData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

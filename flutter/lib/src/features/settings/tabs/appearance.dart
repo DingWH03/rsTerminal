@@ -56,16 +56,8 @@ class _AppearanceSettings extends StatelessWidget {
                       child: Text(l10n.t('fm_view_list')),
                     ),
                     DropdownMenuItem(
-                      value: 'details',
-                      child: Text(l10n.t('fm_view_details')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'icons_small',
-                      child: Text(l10n.t('fm_view_icons_small')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'icons_large',
-                      child: Text(l10n.t('fm_view_icons_large')),
+                      value: 'grid',
+                      child: Text(l10n.t('fm_view_grid')),
                     ),
                   ],
                   onChanged: (v) {

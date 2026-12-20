@@ -113,13 +113,14 @@ class Bridge {
     String pane,
     String input,
   ) async => engine.filesAutocomplete(id: id, pane: pane, input: input);
-  Future<List<FileEntryData>> filesSearch(
+  Future<List<FileSearchResultData>> filesSearch(
     String id,
     String pane, {
     required String query,
     required bool regex,
     required bool caseSensitive,
     required bool showHidden,
+    bool recursive = true,
   }) async => engine.filesSearch(
     id: id,
     pane: pane,
@@ -127,6 +128,54 @@ class Bridge {
     regex: regex,
     caseSensitive: caseSensitive,
     showHidden: showHidden,
+    recursive: recursive,
+  );
+  void filesSearchCancel(String id) => engine.filesSearchCancel(id: id);
+  Future<List<FileEntryData>> filesListChildren(
+    String id,
+    String pane,
+    String path,
+  ) async => engine.filesListChildren(id: id, pane: pane, path: path);
+  Future<List<String>> filesCheckConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+    List<String> names,
+  ) async => engine.filesCheckConflicts(
+    id: id,
+    targetPane: targetPane,
+    destDir: destDir,
+    names: names,
+  );
+  Future<List<String>> filesCheckClipboardConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+  ) async => engine.filesCheckClipboardConflicts(
+    id: id,
+    targetPane: targetPane,
+    destDir: destDir,
+  );
+  Future<FileDragData> filesPrepareDrag(
+    String id,
+    String pane,
+    List<String> names,
+  ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
+  void filesCleanupTempDir(String dir) => engine.filesCleanupTempDir(dir: dir);
+  Future<OpResult> filesImportExternal(
+    String id,
+    String pane,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => engine.filesImportExternal(
+    id: id,
+    pane: pane,
+    destDir: destDir,
+    paths: paths,
+    cut: cut,
+    conflict: conflict,
   );
   Future<OpResult> filesSetOptions(
     String id,
@@ -168,22 +217,27 @@ class Bridge {
     bool cut,
   ) async =>
       engine.filesSetClipboard(id: id, pane: pane, names: names, cut: cut);
-  Future<OpResult> filesPaste(String id, String pane) async =>
-      engine.filesPaste(id: id, pane: pane);
+  Future<OpResult> filesPaste(
+    String id,
+    String pane, {
+    String conflict = 'rename',
+  }) async => engine.filesPaste(id: id, pane: pane, conflict: conflict);
   Future<OpResult> filesPasteInto(
     String id,
     String sourcePane,
     List<String> names,
     String targetPane,
     String destDir,
-    bool cut,
-  ) async => engine.filesPasteInto(
+    bool cut, {
+    String conflict = 'rename',
+  }) async => engine.filesPasteInto(
     id: id,
     sourcePane: sourcePane,
     names: names,
     targetPane: targetPane,
     destDir: destDir,
     cut: cut,
+    conflict: conflict,
   );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);

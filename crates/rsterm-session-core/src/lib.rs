@@ -15,10 +15,11 @@ pub mod view;
 pub use connect_params::{ble_params, local_params, serial_params, ssh_auth, ssh_params};
 pub use drain::{ConnectionViewAction, drain_connection};
 pub use file_manager::{
-    FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode, FileManagerSession,
-    FilePaneState, FileTransferState, InfoDialog, InfoLine, PaneSide, PaneState, PasteTarget,
-    PathAutocompleteResultSlot, PathAutocompleteState, RecursiveSearchResult, RecursiveSearchState,
-    RemotePane, RenameDialog, TransferJob,
+    ConflictPolicy, FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode,
+    FileManagerSession, FilePaneState, FileTransferState, InfoDialog, InfoLine, PaneSide,
+    PaneState, PasteTarget, PathAutocompleteResultSlot, PathAutocompleteState,
+    RecursiveSearchResult, RecursiveSearchState, RemotePane, RenameDialog, TransferJob,
+    TransferTaskEntry, TransferTaskState,
 };
 pub use files_cache::{SessionFilesCache, tick_session_files};
 pub use listing::{FileSortKey, ListingFilter, name_matches, recompute_entries, sort_entries};

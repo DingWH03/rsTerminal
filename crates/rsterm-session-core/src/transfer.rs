@@ -15,9 +15,11 @@ use rsterm_fs::sftp::{SftpClient, join_remote};
 use rsterm_fs::transfer_progress::ByteProgress;
 
 use crate::file_manager::{
-    FileClipboard, FileClipboardMode, FileManagerSession, FileTransferState, PasteTarget,
-    TransferJob,
+    ConflictPolicy, FileClipboard, FileClipboardMode, FileManagerSession, FileTransferState,
+    PasteTarget, TransferJob, TransferTaskEntry, TransferTaskState,
 };
+
+const MAX_TASK_HISTORY: usize = 60;
 
 impl FileTransferState {
     pub fn is_active(&self) -> bool {
@@ -34,14 +36,24 @@ impl FileTransferState {
 
     pub fn clear_queue(&mut self) {
         self.queue.clear();
+        self.last_failed = None;
+        let active_id = self.current.as_ref().map(|j| j.id);
+        self.tasks
+            .retain(|t| Some(t.id) == active_id && t.state == TransferTaskState::Running);
     }
 
     pub fn remove_queued(&mut self, id: u64) {
         self.queue.retain(|j| j.id != id);
+        self.tasks.retain(|t| t.id != id);
     }
 
     pub fn retry_last_failed(&mut self) {
         if let Some(job) = self.last_failed.take() {
+            if let Some(task) = self.tasks.iter_mut().rev().find(|t| t.id == job.id) {
+                task.state = TransferTaskState::Queued;
+                task.progress = 0.0;
+                task.message = None;
+            }
             self.enqueue_job(job);
         }
     }
@@ -54,19 +66,32 @@ impl FileTransferState {
         dest_local: Option<PathBuf>,
         remote_cwd: Option<String>,
         remote_client: Option<Arc<SftpClient>>,
+        conflict: ConflictPolicy,
     ) {
         let label = job_label(&clip, target);
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let job = TransferJob {
             id,
-            label,
+            label: label.clone(),
             target,
             clip,
             dest_local,
             remote_cwd,
             remote_client,
+            conflict,
         };
+        self.tasks.push(TransferTaskEntry {
+            id,
+            label,
+            state: TransferTaskState::Queued,
+            progress: 0.0,
+            message: None,
+        });
+        if self.tasks.len() > MAX_TASK_HISTORY {
+            let remove = self.tasks.len() - MAX_TASK_HISTORY;
+            self.tasks.drain(0..remove);
+        }
         self.enqueue_job(job);
     }
 
@@ -90,6 +115,11 @@ impl FileTransferState {
                 ..Default::default()
             };
         }
+        if let Some(task) = self.tasks.iter_mut().rev().find(|t| t.id == job.id) {
+            task.state = TransferTaskState::Running;
+            task.progress = 0.0;
+            task.message = None;
+        }
 
         let cancel = Arc::clone(&self.cancel);
         let snapshot = Arc::clone(&self.snapshot);
@@ -98,17 +128,23 @@ impl FileTransferState {
         let dest_local = job.dest_local.clone();
         let remote_cwd = job.remote_cwd.clone();
         let remote_client = job.remote_client.clone();
+        let conflict = job.conflict;
+        let job_id = job.id;
+        let label = job.label.clone();
         self.current = Some(job);
 
         let handle = thread::spawn(move || {
             run_paste_job(
                 cancel,
                 snapshot,
+                job_id,
+                &label,
                 target,
                 clip,
                 dest_local,
                 remote_cwd,
                 remote_client,
+                conflict,
             );
         });
         self.join = Some(handle);
@@ -149,6 +185,19 @@ impl FileTransferState {
         }
 
         let finished_job = self.current.take();
+        if let Some(job) = &finished_job
+            && let Some(task) = self.tasks.iter_mut().rev().find(|t| t.id == job.id)
+        {
+            task.state = if done.failed {
+                TransferTaskState::Failed
+            } else if done.cancelled {
+                TransferTaskState::Cancelled
+            } else {
+                TransferTaskState::Done
+            };
+            task.progress = if done.cancelled { task.progress } else { 1.0 };
+            task.message = done.status.clone();
+        }
         if done.failed {
             self.last_failed = finished_job;
         }
@@ -200,15 +249,18 @@ pub struct TransferDone {
     pub cancelled: bool,
 }
 
-/// 在后台线程中执行粘贴作业（复制/移动/上传/下载）。
+#[allow(clippy::too_many_arguments)]
 fn run_paste_job(
     cancel: Arc<AtomicBool>,
     snapshot: Arc<Mutex<TransferSnapshot>>,
+    _job_id: u64,
+    job_label: &str,
     target: PasteTarget,
     clip: FileClipboard,
     dest_local: Option<PathBuf>,
     remote_cwd: Option<String>,
     remote_client: Option<Arc<SftpClient>>,
+    conflict: ConflictPolicy,
 ) {
     if cancelled(&cancel) {
         finish_cancelled(&snapshot, vec![]);
@@ -243,22 +295,28 @@ fn run_paste_job(
                         return;
                     }
                     let name = file_name_from_path(remote_path);
+                    let dest = match resolve_local_dest(None, &dest_dir, &name, clip.mode, conflict)
+                    {
+                        Ok(Some(path)) => path,
+                        Ok(None) => continue,
+                        Err(e) => {
+                            errors.push(e);
+                            continue;
+                        }
+                    };
                     let label = format!("Downloading {name}");
-                    let local_path = dest_dir.join(&name);
-                    if let Err(e) = client.download_with_progress(
+                    match client.download_with_progress(
                         remote_path,
-                        &local_path,
+                        &dest,
                         Some(progress.clone()),
                         &label,
                     ) {
-                        errors.push(e);
-                    }
-                }
-                if clip.mode == FileClipboardMode::Cut && !cancelled(&cancel) {
-                    for path in &clip.paths {
-                        if client.remove(path, false).is_err() {
-                            let _ = client.remove(path, true);
+                        Ok(()) => {
+                            if clip.mode == FileClipboardMode::Cut {
+                                remove_remote(&client, remote_path);
+                            }
                         }
+                        Err(e) => errors.push(e),
                     }
                 }
             } else {
@@ -268,12 +326,18 @@ fn run_paste_job(
                         return;
                     }
                     let src = PathBuf::from(src_str);
-                    let name = src
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("untitled");
+                    let name = file_name_from_path(src_str);
+                    let dst =
+                        match resolve_local_dest(Some(&src), &dest_dir, &name, clip.mode, conflict)
+                        {
+                            Ok(Some(path)) => path,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                errors.push(e);
+                                continue;
+                            }
+                        };
                     let label = format!("Copying {name}");
-                    let dst = dest_dir.join(name);
                     let r = match clip.mode {
                         FileClipboardMode::Copy => {
                             local::copy_file_with_progress(&src, &dst, Some(&progress), &label)
@@ -312,27 +376,45 @@ fn run_paste_job(
                         return;
                     }
                     let name = file_name_from_path(from);
+                    let to = match resolve_remote_dest(
+                        &client,
+                        &cwd,
+                        Some(from),
+                        &name,
+                        clip.mode,
+                        conflict,
+                    ) {
+                        Ok(Some(path)) => path,
+                        Ok(None) => continue,
+                        Err(e) => {
+                            errors.push(e);
+                            continue;
+                        }
+                    };
                     let label = format!("Moving {name}");
-                    let to = join_remote(&cwd, &name);
                     let r = match clip.mode {
                         FileClipboardMode::Cut => client.rename(from, &to),
                         FileClipboardMode::Copy => {
-                            let tmp = std::env::temp_dir().join(&name);
-                            client
+                            let tmp_dir = std::env::temp_dir()
+                                .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
+                            let tmp = tmp_dir.join(&name);
+                            let r = client
                                 .download_with_progress(from, &tmp, Some(progress.clone()), &label)
                                 .and_then(|_| {
-                                    client.upload_with_progress(
+                                    upload_local_path(
+                                        &client,
                                         &tmp,
                                         &to,
-                                        Some(progress.clone()),
+                                        Some(&progress),
                                         &label,
+                                        &cancel,
                                     )
-                                })
-                                .map(|_| {
-                                    if tmp.is_file() {
-                                        let _ = std::fs::remove_file(&tmp);
-                                    }
-                                })
+                                });
+                            let _ = std::fs::remove_dir_all(&tmp_dir);
+                            if tmp.is_file() {
+                                let _ = std::fs::remove_file(&tmp);
+                            }
+                            r
                         }
                     };
                     if let Err(e) = r {
@@ -346,25 +428,46 @@ fn run_paste_job(
                         return;
                     }
                     let src = PathBuf::from(src_str);
-                    let name = src
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("untitled");
+                    let name = file_name_from_path(src_str);
+                    let remote_path = match resolve_remote_dest(
+                        &client, &cwd, None, &name, clip.mode, conflict,
+                    ) {
+                        Ok(Some(path)) => path,
+                        Ok(None) => continue,
+                        Err(e) => {
+                            errors.push(e);
+                            continue;
+                        }
+                    };
                     let label = format!("Uploading {name}");
-                    let remote_path = join_remote(&cwd, name);
-                    if let Err(e) = client.upload_with_progress(
+                    match upload_local_path(
+                        &client,
                         &src,
                         &remote_path,
-                        Some(progress.clone()),
+                        Some(&progress),
                         &label,
+                        &cancel,
                     ) {
-                        errors.push(e);
-                    } else if clip.mode == FileClipboardMode::Cut {
-                        let _ = local::remove_path(&src);
+                        Ok(()) => {
+                            if clip.mode == FileClipboardMode::Cut {
+                                let _ = local::remove_path(&src);
+                            }
+                        }
+                        Err(e) => errors.push(e),
                     }
                 }
             }
             finish_ok(&snapshot, errors, true, false, false, true);
+        }
+    }
+
+    if let Ok(mut s) = snapshot.lock()
+        && s.active
+        && !s.finished
+    {
+        // Ensure job label is visible even if no bytes were transferred yet.
+        if s.label.is_empty() {
+            s.label = job_label.to_string();
         }
     }
 }
@@ -394,6 +497,167 @@ fn file_name_from_path(path: &str) -> String {
 
 fn cancelled(cancel: &Arc<AtomicBool>) -> bool {
     cancel.load(Ordering::Relaxed)
+}
+
+fn same_local_path(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn split_name_ext(name: &str) -> (String, String) {
+    if let Some(dot) = name.rfind('.')
+        && dot > 0
+        && dot + 1 < name.len()
+    {
+        return (name[..dot].to_string(), name[dot..].to_string());
+    }
+    (name.to_string(), String::new())
+}
+
+fn unique_local_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = split_name_ext(name);
+    for index in 1..10_000u32 {
+        let candidate = dir.join(format!("{stem} ({index}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem} (copy){ext}"))
+}
+
+fn remove_local_if_exists(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.is_dir() {
+        std::fs::remove_dir_all(path).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    }
+}
+
+fn resolve_local_dest(
+    src: Option<&Path>,
+    dest_dir: &Path,
+    name: &str,
+    mode: FileClipboardMode,
+    policy: ConflictPolicy,
+) -> Result<Option<PathBuf>, String> {
+    let candidate = dest_dir.join(name);
+    let same = src.is_some_and(|p| same_local_path(p, &candidate));
+    if same {
+        return match (mode, policy) {
+            (FileClipboardMode::Copy, ConflictPolicy::Skip) => Ok(None),
+            (FileClipboardMode::Cut, _) => Ok(None),
+            (FileClipboardMode::Copy, _) => Ok(Some(unique_local_path(dest_dir, name))),
+        };
+    }
+    if !candidate.exists() {
+        return Ok(Some(candidate));
+    }
+    match policy {
+        ConflictPolicy::Skip => Ok(None),
+        ConflictPolicy::Rename => Ok(Some(unique_local_path(dest_dir, name))),
+        ConflictPolicy::Overwrite => {
+            remove_local_if_exists(&candidate)?;
+            Ok(Some(candidate))
+        }
+    }
+}
+
+fn remote_exists(client: &SftpClient, path: &str) -> bool {
+    client.entry_info(path).is_ok()
+}
+
+fn remove_remote(client: &SftpClient, path: &str) {
+    if client.remove(path, true).is_err() {
+        let _ = client.remove(path, false);
+    }
+}
+
+fn unique_remote_path(client: &SftpClient, cwd: &str, name: &str) -> String {
+    let (stem, ext) = split_name_ext(name);
+    for index in 1..10_000u32 {
+        let candidate = join_remote(cwd, &format!("{stem} ({index}){ext}"));
+        if !remote_exists(client, &candidate) {
+            return candidate;
+        }
+    }
+    join_remote(cwd, &format!("{stem} (copy){ext}"))
+}
+
+fn resolve_remote_dest(
+    client: &SftpClient,
+    cwd: &str,
+    src: Option<&str>,
+    name: &str,
+    mode: FileClipboardMode,
+    policy: ConflictPolicy,
+) -> Result<Option<String>, String> {
+    let candidate = join_remote(cwd, name);
+    let same = src.is_some_and(|p| p == candidate);
+    if same {
+        return match (mode, policy) {
+            (FileClipboardMode::Copy, ConflictPolicy::Skip) => Ok(None),
+            (FileClipboardMode::Cut, _) => Ok(None),
+            (FileClipboardMode::Copy, _) => Ok(Some(unique_remote_path(client, cwd, name))),
+        };
+    }
+    if !remote_exists(client, &candidate) {
+        return Ok(Some(candidate));
+    }
+    match policy {
+        ConflictPolicy::Skip => Ok(None),
+        ConflictPolicy::Rename => Ok(Some(unique_remote_path(client, cwd, name))),
+        ConflictPolicy::Overwrite => {
+            remove_remote(client, &candidate);
+            Ok(Some(candidate))
+        }
+    }
+}
+
+fn upload_local_path(
+    client: &SftpClient,
+    src: &Path,
+    remote: &str,
+    progress: Option<&Arc<ByteProgress>>,
+    label: &str,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if cancelled(cancel) {
+        return Err("Transfer stopped".into());
+    }
+    if src.is_dir() {
+        if let Err(e) = client.mkdir(remote)
+            && !remote_exists(client, remote)
+        {
+            return Err(e);
+        }
+        let read = std::fs::read_dir(src).map_err(|e| e.to_string())?;
+        for entry in read {
+            if cancelled(cancel) {
+                return Err("Transfer stopped".into());
+            }
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_src = src.join(&name);
+            let child_remote = join_remote(remote, &name);
+            let child_label = format!("Uploading {name}");
+            upload_local_path(
+                client,
+                &child_src,
+                &child_remote,
+                progress,
+                &child_label,
+                cancel,
+            )?;
+        }
+        Ok(())
+    } else {
+        client.upload_with_progress(src, remote, progress.map(Arc::clone), label)
+    }
 }
 
 fn finish_ok(
@@ -455,17 +719,135 @@ pub fn apply_transfer_done(session: &mut FileManagerSession, done: TransferDone)
     if done.clear_clipboard {
         session.clipboard = None;
     }
-    if done.refresh_remote
-        && let Some(remote) = session.remote.as_mut()
-    {
-        remote.loading = true;
-    }
-    if done.refresh_local_right {
+    // A transfer can affect both source and destination panes (for example
+    // moving between two local panes or cutting after upload), so refresh every
+    // pane instead of only the destination.
+    let any_refresh = done.refresh_remote
+        || done.refresh_local_right
+        || done.refresh_local_left
+        || done.clear_clipboard;
+    if any_refresh {
+        if let Some(remote) = session.remote.as_mut() {
+            remote.loading = true;
+        }
+        if let Some(left) = session.left_local.as_mut() {
+            left.loading = true;
+        }
         session.right.loading = true;
     }
-    if done.refresh_local_left
-        && let Some(left) = session.left_local.as_mut()
-    {
-        left.loading = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-test-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn conflict_policy_parse_defaults_to_rename() {
+        assert_eq!(
+            ConflictPolicy::parse("overwrite"),
+            ConflictPolicy::Overwrite
+        );
+        assert_eq!(ConflictPolicy::parse("skip"), ConflictPolicy::Skip);
+        assert_eq!(ConflictPolicy::parse("unknown"), ConflictPolicy::Rename);
+    }
+
+    #[test]
+    fn unique_local_path_preserves_extension() {
+        let dir = temp_dir("unique");
+        std::fs::write(dir.join("a.txt"), b"x").unwrap();
+        let next = unique_local_path(&dir, "a.txt");
+        assert_eq!(next.file_name().unwrap(), "a (1).txt");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_copy_renames_conflicts_and_tracks_tasks() {
+        let dir = temp_dir("copy");
+        let src = dir.join("source.txt");
+        let dest = dir.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(&src, b"hello").unwrap();
+        std::fs::write(dest.join("source.txt"), b"old").unwrap();
+
+        let mut state = FileTransferState::default();
+        state.start_paste(
+            PasteTarget::LocalRight,
+            FileClipboard {
+                mode: FileClipboardMode::Copy,
+                from_remote: false,
+                paths: vec![src.to_string_lossy().into_owned()],
+            },
+            Some(dest.clone()),
+            None,
+            None,
+            ConflictPolicy::Rename,
+        );
+        let mut done = None;
+        for _ in 0..200 {
+            if let Some(result) = state.poll() {
+                done = Some(result);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = done.expect("transfer should finish");
+        assert!(!result.failed);
+        assert_eq!(std::fs::read(dest.join("source.txt")).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(dest.join("source (1).txt")).unwrap(),
+            b"hello"
+        );
+        assert_eq!(state.tasks.len(), 1);
+        assert_eq!(state.tasks[0].state, TransferTaskState::Done);
+        let ui = state.read_ui();
+        assert!(!ui.active);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_skip_policy_leaves_existing_file() {
+        let dir = temp_dir("skip");
+        let src = dir.join("source.txt");
+        let dest = dir.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(dest.join("source.txt"), b"old").unwrap();
+
+        let mut state = FileTransferState::default();
+        state.start_paste(
+            PasteTarget::LocalRight,
+            FileClipboard {
+                mode: FileClipboardMode::Copy,
+                from_remote: false,
+                paths: vec![src.to_string_lossy().into_owned()],
+            },
+            Some(dest.clone()),
+            None,
+            None,
+            ConflictPolicy::Skip,
+        );
+        for _ in 0..200 {
+            if state.poll().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read(dest.join("source.txt")).unwrap(), b"old");
+        assert!(std::fs::read(dest.join("source (1).txt")).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

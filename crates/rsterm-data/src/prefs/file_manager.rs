@@ -8,6 +8,7 @@ pub enum PrefsFileViewMode {
     #[default]
     List,
     Details,
+    Grid,
     IconsSmall,
     IconsLarge,
 }

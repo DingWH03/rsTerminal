@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -332,6 +332,32 @@ class EnvVarData {
           value == other.value;
 }
 
+class FileDragData {
+  /// Local filesystem paths that can be handed to the OS drag source.
+  final List<String> paths;
+
+  /// Temporary directory that should be removed after the drag finishes.
+  final String? tempDir;
+  final String? error;
+
+  const FileDragData({required this.paths, this.tempDir, this.error});
+
+  static Future<FileDragData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragDataDefault();
+
+  @override
+  int get hashCode => paths.hashCode ^ tempDir.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragData &&
+          runtimeType == other.runtimeType &&
+          paths == other.paths &&
+          tempDir == other.tempDir &&
+          error == other.error;
+}
+
 class FileEntryData {
   final String name;
   final bool isDir;
@@ -486,6 +512,58 @@ class FilePaneData {
           filter == other.filter &&
           showHidden == other.showHidden &&
           exists == other.exists;
+}
+
+class FileSearchResultData {
+  final String name;
+
+  /// Path relative to the pane's current directory.
+  final String relativePath;
+
+  /// Full path in the pane's path space (remote path for SFTP).
+  final String path;
+  final String parentPath;
+  final bool isDir;
+  final BigInt size;
+
+  /// Unix epoch seconds when available.
+  final PlatformInt64? modified;
+
+  const FileSearchResultData({
+    required this.name,
+    required this.relativePath,
+    required this.path,
+    required this.parentPath,
+    required this.isDir,
+    required this.size,
+    this.modified,
+  });
+
+  static Future<FileSearchResultData> default_() =>
+      RustLib.instance.api.crateApiTypesFileSearchResultDataDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      relativePath.hashCode ^
+      path.hashCode ^
+      parentPath.hashCode ^
+      isDir.hashCode ^
+      size.hashCode ^
+      modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileSearchResultData &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          relativePath == other.relativePath &&
+          path == other.path &&
+          parentPath == other.parentPath &&
+          isDir == other.isDir &&
+          size == other.size &&
+          modified == other.modified;
 }
 
 class MetricsPoint {
@@ -1299,6 +1377,7 @@ class TransferData {
   final bool failed;
   final bool cancelled;
   final int queued;
+  final List<TransferTaskData> tasks;
 
   const TransferData({
     required this.active,
@@ -1308,6 +1387,7 @@ class TransferData {
     required this.failed,
     required this.cancelled,
     required this.queued,
+    required this.tasks,
   });
 
   static Future<TransferData> default_() =>
@@ -1321,7 +1401,8 @@ class TransferData {
       statusMessage.hashCode ^
       failed.hashCode ^
       cancelled.hashCode ^
-      queued.hashCode;
+      queued.hashCode ^
+      tasks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1334,7 +1415,48 @@ class TransferData {
           statusMessage == other.statusMessage &&
           failed == other.failed &&
           cancelled == other.cancelled &&
-          queued == other.queued;
+          queued == other.queued &&
+          tasks == other.tasks;
+}
+
+class TransferTaskData {
+  final BigInt id;
+  final String label;
+
+  /// `queued` | `running` | `done` | `failed` | `cancelled`
+  final String state;
+  final double progress;
+  final String? message;
+
+  const TransferTaskData({
+    required this.id,
+    required this.label,
+    required this.state,
+    required this.progress,
+    this.message,
+  });
+
+  static Future<TransferTaskData> default_() =>
+      RustLib.instance.api.crateApiTypesTransferTaskDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      label.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferTaskData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label &&
+          state == other.state &&
+          progress == other.progress &&
+          message == other.message;
 }
 
 class UserData {
