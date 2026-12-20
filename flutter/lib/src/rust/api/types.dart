@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -58,6 +58,10 @@ class BootstrapData {
   final List<ConnectionData> connections;
   final List<CommandData> commands;
   final List<UserData> users;
+  final List<SshKeyData> sshKeys;
+
+  /// Whether the local SQLite database is currently encrypted.
+  final bool dbEncrypted;
 
   const BootstrapData({
     required this.appVersion,
@@ -70,6 +74,8 @@ class BootstrapData {
     required this.connections,
     required this.commands,
     required this.users,
+    required this.sshKeys,
+    required this.dbEncrypted,
   });
 
   static Future<BootstrapData> default_() =>
@@ -86,7 +92,9 @@ class BootstrapData {
       profiles.hashCode ^
       connections.hashCode ^
       commands.hashCode ^
-      users.hashCode;
+      users.hashCode ^
+      sshKeys.hashCode ^
+      dbEncrypted.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -102,7 +110,9 @@ class BootstrapData {
           profiles == other.profiles &&
           connections == other.connections &&
           commands == other.commands &&
-          users == other.users;
+          users == other.users &&
+          sshKeys == other.sshKeys &&
+          dbEncrypted == other.dbEncrypted;
 }
 
 class CommandCompletion {
@@ -1362,6 +1372,10 @@ class SessionInfo {
   final String? cwd;
   final String title;
 
+  /// Present when the session logged in with the password fallback while a
+  /// key was configured: idempotent shell command that installs the key.
+  final String? keyInstallCommand;
+
   const SessionInfo({
     required this.id,
     required this.kind,
@@ -1376,6 +1390,7 @@ class SessionInfo {
     required this.activePort,
     this.cwd,
     required this.title,
+    this.keyInstallCommand,
   });
 
   static Future<SessionInfo> default_() =>
@@ -1395,7 +1410,8 @@ class SessionInfo {
       ports.hashCode ^
       activePort.hashCode ^
       cwd.hashCode ^
-      title.hashCode;
+      title.hashCode ^
+      keyInstallCommand.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1414,7 +1430,8 @@ class SessionInfo {
           ports == other.ports &&
           activePort == other.activePort &&
           cwd == other.cwd &&
-          title == other.title;
+          title == other.title &&
+          keyInstallCommand == other.keyInstallCommand;
 }
 
 class ShortcutData {
@@ -1438,6 +1455,106 @@ class ShortcutData {
           runtimeType == other.runtimeType &&
           action == other.action &&
           chord == other.chord;
+}
+
+/// UI-facing SSH key metadata. Private key material and passphrases stay in Rust.
+class SshKeyData {
+  final String id;
+  final String name;
+
+  /// `ed25519` | `rsa` | `ecdsa`
+  final String algorithm;
+  final String fingerprint;
+
+  /// OpenSSH authorized_keys line.
+  final String publicKey;
+
+  /// True when the private key itself is encrypted with a passphrase.
+  final bool encrypted;
+
+  /// True when the passphrase is persisted in the local database.
+  final bool passphraseSaved;
+
+  /// True when the passphrase is saved or currently cached in memory.
+  final bool passphraseReady;
+
+  const SshKeyData({
+    required this.id,
+    required this.name,
+    required this.algorithm,
+    required this.fingerprint,
+    required this.publicKey,
+    required this.encrypted,
+    required this.passphraseSaved,
+    required this.passphraseReady,
+  });
+
+  static Future<SshKeyData> default_() =>
+      RustLib.instance.api.crateApiTypesSshKeyDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      algorithm.hashCode ^
+      fingerprint.hashCode ^
+      publicKey.hashCode ^
+      encrypted.hashCode ^
+      passphraseSaved.hashCode ^
+      passphraseReady.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SshKeyData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          algorithm == other.algorithm &&
+          fingerprint == other.fingerprint &&
+          publicKey == other.publicKey &&
+          encrypted == other.encrypted &&
+          passphraseSaved == other.passphraseSaved &&
+          passphraseReady == other.passphraseReady;
+}
+
+/// Candidate key pair discovered under the local `~/.ssh` directory.
+class SystemSshKeyData {
+  final String path;
+  final String name;
+  final String? publicKey;
+  final String? fingerprint;
+  final bool hasPublicKey;
+
+  const SystemSshKeyData({
+    required this.path,
+    required this.name,
+    this.publicKey,
+    this.fingerprint,
+    required this.hasPublicKey,
+  });
+
+  static Future<SystemSshKeyData> default_() =>
+      RustLib.instance.api.crateApiTypesSystemSshKeyDataDefault();
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      name.hashCode ^
+      publicKey.hashCode ^
+      fingerprint.hashCode ^
+      hasPublicKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SystemSshKeyData &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          name == other.name &&
+          publicKey == other.publicKey &&
+          fingerprint == other.fingerprint &&
+          hasPublicKey == other.hasPublicKey;
 }
 
 class TerminalCellData {
@@ -1882,20 +1999,18 @@ class UserData {
   final String name;
   final String username;
 
-  /// `password` | `private_key`
-  final String authMethod;
+  /// Empty / `None` means password auth is not used.
   final String? password;
-  final String? privateKey;
-  final String? keyPassphrase;
+
+  /// Optional reference to an [`SshKeyData`] entry; tried before the password.
+  final String? sshKeyId;
 
   const UserData({
     required this.id,
     required this.name,
     required this.username,
-    required this.authMethod,
     this.password,
-    this.privateKey,
-    this.keyPassphrase,
+    this.sshKeyId,
   });
 
   static Future<UserData> default_() =>
@@ -1906,10 +2021,8 @@ class UserData {
       id.hashCode ^
       name.hashCode ^
       username.hashCode ^
-      authMethod.hashCode ^
       password.hashCode ^
-      privateKey.hashCode ^
-      keyPassphrase.hashCode;
+      sshKeyId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1919,8 +2032,6 @@ class UserData {
           id == other.id &&
           name == other.name &&
           username == other.username &&
-          authMethod == other.authMethod &&
           password == other.password &&
-          privateKey == other.privateKey &&
-          keyPassphrase == other.keyPassphrase;
+          sshKeyId == other.sshKeyId;
 }

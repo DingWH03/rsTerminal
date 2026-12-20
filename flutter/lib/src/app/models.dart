@@ -147,19 +147,15 @@ extension UserDataX on UserData {
     String? id,
     String? name,
     String? username,
-    String? authMethod,
     String? password,
-    String? privateKey,
-    String? keyPassphrase,
+    String? sshKeyId,
   }) {
     return UserData(
       id: id ?? this.id,
       name: name ?? this.name,
       username: username ?? this.username,
-      authMethod: authMethod ?? this.authMethod,
       password: password ?? this.password,
-      privateKey: privateKey ?? this.privateKey,
-      keyPassphrase: keyPassphrase ?? this.keyPassphrase,
+      sshKeyId: sshKeyId ?? this.sshKeyId,
     );
   }
 }
@@ -236,14 +232,12 @@ ConnectionData newConnection(String type) {
   );
 }
 
-UserData newUser() => UserData(
+UserData newUser() => const UserData(
   id: '',
   name: '',
   username: '',
-  authMethod: 'password',
-  password: '',
-  privateKey: null,
-  keyPassphrase: null,
+  password: null,
+  sshKeyId: null,
 );
 
 CommandData newCommand() => CommandData(

@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key, load_secret_key};
+use russh::client::{self};
 use russh_sftp::client::SftpSession;
 use tokio::time::timeout;
 
@@ -19,8 +18,7 @@ use rsterm_connection::sftp_endpoint::{
     mark_connected, mark_error,
 };
 use rsterm_connection::sftp_mux;
-use rsterm_connection::ssh_auth::ResolvedSshAuth;
-use rsterm_connection::ssh_keys;
+use rsterm_connection::ssh_auth::{ResolvedSshAuth, authenticate_handle};
 
 pub struct SftpClient {
     req_tx: mpsc::Sender<SftpRequest>,
@@ -449,131 +447,8 @@ async fn connect_sftp(
         .await
         .map_err(|e| e.to_string())?;
 
-    authenticate(&mut handle, auth).await?;
+    authenticate_handle(&mut handle, auth).await?;
     sftp_mux::open_sftp_on_handle(&handle).await
-}
-
-async fn authenticate(
-    handle: &mut Handle<SftpSshClient>,
-    auth: &ResolvedSshAuth,
-) -> Result<(), String> {
-    let user = auth.username.as_str();
-
-    if let Some(pem) = auth
-        .private_key_pem
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-    {
-        let passphrase = auth.key_passphrase.as_deref().filter(|p| !p.is_empty());
-        match decode_secret_key(pem, passphrase) {
-            Ok(key) => {
-                let hash = handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .flatten();
-                let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-                if handle
-                    .authenticate_publickey(user, key)
-                    .await
-                    .map(|r| r.success())
-                    .unwrap_or(false)
-                {
-                    return Ok(());
-                }
-            }
-            Err(e) => {
-                return Err(format!("Failed to parse private key: {e}"));
-            }
-        }
-    }
-
-    if auth.allow_default_keys {
-        for path in ssh_keys::default_key_paths() {
-            if !path.is_file() {
-                continue;
-            }
-            let Ok(key) = load_secret_key(&path, None) else {
-                continue;
-            };
-            let hash = handle
-                .best_supported_rsa_hash()
-                .await
-                .map_err(|e| e.to_string())?
-                .flatten();
-            let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-            if handle
-                .authenticate_publickey(user, key)
-                .await
-                .map(|r| r.success())
-                .unwrap_or(false)
-            {
-                return Ok(());
-            }
-        }
-    }
-
-    let mut password = auth.password.clone();
-    if auth.allow_default_keys {
-        password =
-            password.or_else(|| std::env::var("SSH_PASSWORD").ok().filter(|p| !p.is_empty()));
-    }
-
-    if let Some(pw) = password.as_deref().filter(|p| !p.is_empty()) {
-        if handle
-            .authenticate_password(user, pw)
-            .await
-            .map(|r| r.success())
-            .unwrap_or(false)
-        {
-            return Ok(());
-        }
-        if try_keyboard_interactive(handle, user, pw).await {
-            return Ok(());
-        }
-    }
-
-    if handle
-        .authenticate_none(user)
-        .await
-        .map(|r| r.success())
-        .unwrap_or(false)
-    {
-        return Ok(());
-    }
-
-    Err("SFTP authentication failed".into())
-}
-
-async fn try_keyboard_interactive(
-    handle: &mut Handle<SftpSshClient>,
-    user: &str,
-    password: &str,
-) -> bool {
-    let mut resp = match handle
-        .authenticate_keyboard_interactive_start(user, None::<String>)
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return false,
-    };
-
-    loop {
-        match resp {
-            KeyboardInteractiveAuthResponse::Success => return true,
-            KeyboardInteractiveAuthResponse::Failure { .. } => return false,
-            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let answers: Vec<String> = prompts.iter().map(|_| password.to_string()).collect();
-                resp = match handle
-                    .authenticate_keyboard_interactive_respond(answers)
-                    .await
-                {
-                    Ok(r) => r,
-                    Err(_) => return false,
-                };
-            }
-        }
-    }
 }
 
 fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {

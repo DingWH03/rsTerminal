@@ -277,6 +277,12 @@ class AppShortcutRegistry {
       ],
     ),
     ShortcutActionDefinition(
+      scope: ShortcutScope.global,
+      action: 'app.toggleFullscreen',
+      labelKey: 'shortcut_toggle_fullscreen',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f11)],
+    ),
+    ShortcutActionDefinition(
       scope: ShortcutScope.terminal,
       action: 'terminal.copy',
       labelKey: 'shortcut_terminal_copy',

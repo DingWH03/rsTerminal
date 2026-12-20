@@ -6,3 +6,4 @@ pub mod connections;
 pub mod profiles;
 pub mod schema;
 pub mod secrets;
+pub mod ssh_keys;

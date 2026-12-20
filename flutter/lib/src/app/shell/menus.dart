@@ -19,6 +19,8 @@ List<AnchoredMenuEntry> _appMenuEntries(
   AppController controller, {
   required VoidCallback onHome,
   required ValueChanged<SidebarTab> onOpenSidebar,
+  required bool terminalFullscreen,
+  required VoidCallback onToggleFullscreen,
 }) {
   final l10n = controller.l10n;
   return [
@@ -62,6 +64,15 @@ List<AnchoredMenuEntry> _appMenuEntries(
           !controller.prefs.terminalStatusBar,
         ),
       ),
+      AnchoredMenuItem(
+        label: l10n.t(
+          terminalFullscreen
+              ? 'menu_view_exit_fullscreen'
+              : 'menu_view_fullscreen',
+        ),
+        icon: terminalFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+        onSelected: onToggleFullscreen,
+      ),
     ],
     const AnchoredMenuDivider(),
     AnchoredMenuItem(
@@ -77,6 +88,8 @@ Widget _rightMenuButton({
   required AppController controller,
   required VoidCallback onHome,
   required ValueChanged<SidebarTab> onOpenSidebar,
+  required bool terminalFullscreen,
+  required VoidCallback onToggleFullscreen,
   required double iconSize,
   required double buttonSize,
 }) {
@@ -87,6 +100,8 @@ Widget _rightMenuButton({
       controller,
       onHome: onHome,
       onOpenSidebar: onOpenSidebar,
+      terminalFullscreen: terminalFullscreen,
+      onToggleFullscreen: onToggleFullscreen,
     ),
     child: SizedBox(
       width: buttonSize,
@@ -108,6 +123,9 @@ class _MenuBar extends StatelessWidget {
     required this.onToggleSidebar,
     required this.terminalStatusBar,
     required this.onToggleTerminalStatusBar,
+    required this.terminalFullscreen,
+    required this.canFullscreen,
+    required this.onToggleFullscreen,
   });
 
   final ValueChanged<SidebarTab> onOpenSidebar;
@@ -116,6 +134,9 @@ class _MenuBar extends StatelessWidget {
   final VoidCallback onToggleSidebar;
   final bool terminalStatusBar;
   final VoidCallback onToggleTerminalStatusBar;
+  final bool terminalFullscreen;
+  final bool canFullscreen;
+  final VoidCallback onToggleFullscreen;
 
   @override
   Widget build(BuildContext context) {
@@ -168,6 +189,18 @@ class _MenuBar extends StatelessWidget {
               checked: terminalStatusBar,
               onSelected: onToggleTerminalStatusBar,
             ),
+            if (canFullscreen)
+              AnchoredMenuItem(
+                label: l10n.t(
+                  terminalFullscreen
+                      ? 'menu_view_exit_fullscreen'
+                      : 'menu_view_fullscreen',
+                ),
+                icon: terminalFullscreen
+                    ? Icons.fullscreen_exit
+                    : Icons.fullscreen,
+                onSelected: onToggleFullscreen,
+              ),
           ],
         ),
         _MenuButton(

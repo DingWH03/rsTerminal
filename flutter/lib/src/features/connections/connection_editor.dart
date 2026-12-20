@@ -261,6 +261,9 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
             children: [
               LabeledField(
                 label: l10n.t('dialog_name'),
+                hint: widget.existing == null
+                    ? l10n.t('dialog_name_temporary_hint')
+                    : null,
                 child: TextField(
                   controller: _name,
                   autofocus: true,
@@ -335,9 +338,17 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: Text(l10n.t('cancel')),
         ),
+        if (widget.existing == null)
+          Tooltip(
+            message: l10n.t('dialog_connect_only_tooltip'),
+            child: OutlinedButton(
+              onPressed: _busy ? null : _connectTemporary,
+              child: Text(l10n.t('connect')),
+            ),
+          ),
         FilledButton(
           onPressed: _busy ? null : _save,
           child: Text(l10n.t('save')),
@@ -554,15 +565,20 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
         EnvVarData(key: row.key.text.trim(), value: row.value.text),
   ];
 
-  Future<void> _save() async {
+  ConnectionData? _collectDraft({required bool forSave}) {
     final l10n = widget.controller.l10n;
-    if (_name.text.trim().isEmpty) {
+    if (forSave && _name.text.trim().isEmpty) {
       setState(() => _error = l10n.t('dialog_name'));
-      return;
+      return null;
     }
-    final port = int.tryParse(_sshPort.text.trim()) ?? 22;
+    final portText = _sshPort.text.trim();
+    final port = portText.isEmpty ? 22 : int.tryParse(portText);
+    if (port == null || port < 1 || port > 65535) {
+      setState(() => _error = l10n.t('dialog_port_invalid'));
+      return null;
+    }
     final baud = int.tryParse(_serialBaud.text.trim()) ?? 115200;
-    var data = _draft.copyWith(
+    return _draft.copyWith(
       name: _name.text.trim(),
       shell: _shell.text.trim().isEmpty ? null : _shell.text.trim(),
       workingDir: _workingDir.text.trim().isEmpty
@@ -576,25 +592,50 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       bleDevice: _bleDevice.text.trim().isEmpty ? null : _bleDevice.text.trim(),
       envVars: _collectEnv(),
     );
+  }
+
+  bool _validateDraft(ConnectionData data, {required bool forSave}) {
+    final l10n = widget.controller.l10n;
     if (data.connType == 'ssh') {
       if ((data.sshHost ?? '').isEmpty) {
         setState(() => _error = l10n.t('dialog_host'));
-        return;
+        return false;
       }
-      if (data.authUserId == null && (data.sshUser ?? '').isEmpty) {
+      if (forSave && data.authUserId == null && (data.sshUser ?? '').isEmpty) {
         setState(() => _error = l10n.t('dialog_user'));
-        return;
+        return false;
       }
     }
-    if (data.connType == 'serial' && (data.serialPort ?? '').isEmpty) {
+    if (forSave &&
+        data.connType == 'serial' &&
+        (data.serialPort ?? '').isEmpty) {
       setState(() => _error = l10n.t('dialog_device'));
-      return;
+      return false;
     }
-    if (data.connType == 'ble' && (data.bleDevice ?? '').isEmpty) {
+    if (!forSave &&
+        data.connType == 'serial' &&
+        (data.serialPort ?? '').isEmpty) {
+      setState(() => _error = l10n.t('dialog_device'));
+      return false;
+    }
+    if (forSave && data.connType == 'ble' && (data.bleDevice ?? '').isEmpty) {
       setState(() => _error = l10n.t('dialog_device_name'));
-      return;
+      return false;
     }
-    setState(() => _busy = true);
+    if (!forSave && data.connType == 'ble' && (data.bleDevice ?? '').isEmpty) {
+      setState(() => _error = l10n.t('dialog_device_name'));
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _save() async {
+    final data = _collectDraft(forSave: true);
+    if (data == null || !_validateDraft(data, forSave: true)) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final ok = await widget.controller.saveConnection(data);
     if (!mounted) return;
     setState(() => _busy = false);
@@ -603,5 +644,149 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     } else {
       setState(() => _error = widget.controller.lastError);
     }
+  }
+
+  Future<void> _connectTemporary() async {
+    final l10n = widget.controller.l10n;
+    var data = _collectDraft(forSave: false);
+    if (data == null || !_validateDraft(data, forSave: false)) return;
+    if (data.connType == 'ssh' &&
+        data.authUserId == null &&
+        ((data.sshUser ?? '').isEmpty || (data.sshPassword ?? '').isEmpty)) {
+      final creds = await showDialog<_TemporaryCredentials>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => _TemporaryCredentialsDialog(
+          controller: widget.controller,
+          initialUsername: data!.sshUser ?? '',
+          initialPassword: data.sshPassword ?? '',
+        ),
+      );
+      if (creds == null || !mounted) return;
+      data = data.copyWith(
+        sshUser: creds.username,
+        sshPassword: creds.password.isEmpty ? null : creds.password,
+      );
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final id = await widget.controller.connectTemporary(data);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (id != null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _error = widget.controller.lastError ?? l10n.t('connect'));
+    }
+  }
+}
+
+class _TemporaryCredentials {
+  const _TemporaryCredentials({required this.username, required this.password});
+
+  final String username;
+  final String password;
+}
+
+class _TemporaryCredentialsDialog extends StatefulWidget {
+  const _TemporaryCredentialsDialog({
+    required this.controller,
+    required this.initialUsername,
+    required this.initialPassword,
+  });
+
+  final AppController controller;
+  final String initialUsername;
+  final String initialPassword;
+
+  @override
+  State<_TemporaryCredentialsDialog> createState() =>
+      _TemporaryCredentialsDialogState();
+}
+
+class _TemporaryCredentialsDialogState
+    extends State<_TemporaryCredentialsDialog> {
+  late final TextEditingController _username;
+  late final TextEditingController _password;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _username = TextEditingController(text: widget.initialUsername);
+    _password = TextEditingController(text: widget.initialPassword);
+  }
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final l10n = widget.controller.l10n;
+    final username = _username.text.trim();
+    if (username.isEmpty) {
+      setState(() => _error = l10n.t('temporary_username_required'));
+      return;
+    }
+    Navigator.of(
+      context,
+    ).pop(_TemporaryCredentials(username: username, password: _password.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(l10n.t('temporary_credentials_title')),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n.t('temporary_credentials_hint'),
+              style: const TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            LabeledField(
+              label: l10n.t('dialog_user'),
+              child: TextField(
+                controller: _username,
+                autofocus: true,
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+            LabeledField(
+              label: l10n.t('dialog_password'),
+              hint: l10n.t('temporary_password_hint'),
+              child: TextField(
+                controller: _password,
+                obscureText: true,
+                onSubmitted: (_) => _submit(),
+              ),
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: scheme.error, fontSize: 12),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.t('cancel')),
+        ),
+        FilledButton(onPressed: _submit, child: Text(l10n.t('connect'))),
+      ],
+    );
   }
 }

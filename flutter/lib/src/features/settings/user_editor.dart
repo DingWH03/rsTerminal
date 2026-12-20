@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
-import '../../app/models.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
+import 'ssh_key_manager.dart';
 
 Future<void> editUser(BuildContext context, UserData? existing) async {
   final controller = AppScope.of(context);
@@ -26,22 +26,22 @@ class _UserEditor extends StatefulWidget {
 }
 
 class _UserEditorState extends State<_UserEditor> {
-  late UserData _draft;
   late final TextEditingController _name;
   late final TextEditingController _username;
   late final TextEditingController _password;
-  late final TextEditingController _key;
-  late final TextEditingController _passphrase;
+  String? _sshKeyId;
+  bool _obscurePassword = true;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _draft = widget.existing ?? newUser();
-    _name = TextEditingController(text: _draft.name);
-    _username = TextEditingController(text: _draft.username);
-    _password = TextEditingController(text: _draft.password ?? '');
-    _key = TextEditingController(text: _draft.privateKey ?? '');
-    _passphrase = TextEditingController(text: _draft.keyPassphrase ?? '');
+    final user = widget.existing;
+    _name = TextEditingController(text: user?.name ?? '');
+    _username = TextEditingController(text: user?.username ?? '');
+    _password = TextEditingController(text: user?.password ?? '');
+    _sshKeyId = user?.sshKeyId;
   }
 
   @override
@@ -49,15 +49,59 @@ class _UserEditorState extends State<_UserEditor> {
     _name.dispose();
     _username.dispose();
     _password.dispose();
-    _key.dispose();
-    _passphrase.dispose();
     super.dispose();
+  }
+
+  String? _validSelectedKeyId() {
+    final id = _sshKeyId;
+    if (id == null) return null;
+    return widget.controller.sshKeys.any((key) => key.id == id) ? id : null;
+  }
+
+  Future<void> _save() async {
+    final l10n = widget.controller.l10n;
+    final name = _name.text.trim();
+    final username = _username.text.trim();
+    final password = _password.text.isEmpty ? null : _password.text;
+    final keyId = _validSelectedKeyId();
+    if (name.isEmpty || username.isEmpty) {
+      setState(() => _error = l10n.t('auth_user_required'));
+      return;
+    }
+    if (password == null && keyId == null) {
+      setState(() => _error = l10n.t('auth_user_credentials_required'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final data = UserData(
+      id: widget.existing?.id ?? '',
+      name: name,
+      username: username,
+      password: password,
+      sshKeyId: keyId,
+    );
+    final ok = await widget.controller.saveUser(data);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _saving = false;
+        _error = widget.controller.lastError ?? l10n.t('save_failed');
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final keyMode = _draft.authMethod == 'private_key';
+    final keys = widget.controller.sshKeys;
+    final selectedKeyId = _validSelectedKeyId();
+    final selectedKey = widget.controller.sshKeyById(selectedKeyId);
+    final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       title: Text(
         widget.existing == null
@@ -79,79 +123,109 @@ class _UserEditorState extends State<_UserEditor> {
                 child: TextField(controller: _username),
               ),
               LabeledField(
-                label: l10n.t('auth_user_method'),
-                child: SegmentedButton<String>(
-                  segments: [
-                    ButtonSegment(
-                      value: 'password',
-                      label: Text(l10n.t('auth_user_method_password')),
+                label: l10n.t('auth_user_password'),
+                hint: l10n.t('auth_user_password_optional_hint'),
+                child: TextField(
+                  controller: _password,
+                  obscureText: _obscurePassword,
+                  decoration: InputDecoration(
+                    suffixIcon: IconButton(
+                      tooltip: l10n.t('auth_user_toggle_password'),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                      icon: Icon(
+                        _obscurePassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 18,
+                      ),
                     ),
-                    ButtonSegment(
-                      value: 'private_key',
-                      label: Text(l10n.t('auth_user_method_key')),
-                    ),
-                  ],
-                  selected: {_draft.authMethod},
-                  onSelectionChanged: (v) => setState(
-                    () => _draft = _draft.copyWith(authMethod: v.first),
                   ),
                 ),
               ),
-              if (!keyMode)
-                LabeledField(
-                  label: l10n.t('auth_user_password'),
-                  child: TextField(controller: _password, obscureText: true),
-                )
-              else ...[
-                LabeledField(
-                  label: l10n.t('auth_user_private_key'),
-                  child: TextField(
-                    controller: _key,
-                    minLines: 6,
-                    maxLines: 10,
-                    style: const TextStyle(
-                      fontFamily: 'RsTerminalMono',
-                      fontSize: 12,
+              LabeledField(
+                label: l10n.t('auth_user_method_key'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<String?>(
+                      key: ValueKey('ssh-key-${selectedKeyId ?? 'none'}'),
+                      initialValue: selectedKeyId,
+                      decoration: const InputDecoration(),
+                      items: [
+                        DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text(l10n.t('auth_user_key_none')),
+                        ),
+                        for (final key in keys)
+                          DropdownMenuItem<String?>(
+                            value: key.id,
+                            child: Text(
+                              '${key.name} · ${key.algorithm.toUpperCase()}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() => _sshKeyId = value),
                     ),
-                    decoration: InputDecoration(
-                      hintText: l10n.t('auth_user_key_hint'),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            selectedKey == null
+                                ? l10n.t('auth_user_key_none_hint')
+                                : selectedKey.fingerprint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontFamily: selectedKey == null
+                                  ? null
+                                  : 'RsTerminalMono',
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            await showSshKeyManagerDialog(context);
+                            if (mounted) setState(() {});
+                          },
+                          icon: const Icon(Icons.key_outlined, size: 15),
+                          label: Text(l10n.t('auth_user_manage_keys')),
+                        ),
+                      ],
                     ),
+                  ],
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: scheme.error, fontSize: 12),
                   ),
                 ),
-                LabeledField(
-                  label: l10n.t('auth_user_key_passphrase'),
-                  child: TextField(controller: _passphrase, obscureText: true),
-                ),
-              ],
             ],
           ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: Text(l10n.t('cancel')),
         ),
         FilledButton(
-          onPressed: () async {
-            final canSave =
-                _name.text.trim().isNotEmpty &&
-                _username.text.trim().isNotEmpty &&
-                (keyMode
-                    ? _key.text.trim().isNotEmpty
-                    : _password.text.isNotEmpty);
-            if (!canSave) return;
-            final data = _draft.copyWith(
-              name: _name.text.trim(),
-              username: _username.text.trim(),
-              password: keyMode ? null : _password.text,
-              privateKey: keyMode ? _key.text : null,
-              keyPassphrase: keyMode ? _passphrase.text : null,
-            );
-            final ok = await widget.controller.saveUser(data);
-            if (ok && context.mounted) Navigator.of(context).pop();
-          },
-          child: Text(l10n.t('save')),
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(l10n.t('save')),
         ),
       ],
     );

@@ -6,12 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../rust/api/types.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
+import 'database_encryption.dart';
+import 'ssh_key_manager.dart';
 import 'user_editor.dart';
 
 part 'tabs/general.dart';
@@ -109,24 +112,29 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               const Divider(height: 1),
               Expanded(child: content),
               const Divider(height: 1),
-              NavigationBar(
-                height: 62,
-                selectedIndex: selectedIndex,
-                labelBehavior:
-                    NavigationDestinationLabelBehavior.onlyShowSelected,
-                onDestinationSelected: (i) =>
-                    setState(() => _tab = items[i].$1),
-                destinations: [
-                  for (final item in items)
-                    NavigationDestination(
-                      icon: Icon(item.$2),
-                      selectedIcon: Icon(
-                        item.$2,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      label: item.$3,
-                    ),
-                ],
+              SafeArea(
+                top: false,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  child: Row(
+                    children: [
+                      for (final item in items)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 1),
+                            child: _SettingsNavItem(
+                              icon: item.$2,
+                              label: item.$3,
+                              selected: item.$1 == _tab,
+                              compact: true,
+                              onTap: () => setState(() => _tab = item.$1),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -141,21 +149,24 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         height: math.min(620, screen.height - 24),
         child: Row(
           children: [
-            NavigationRail(
-              selectedIndex: selectedIndex,
-              labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (i) => setState(() => _tab = items[i].$1),
-              destinations: [
-                for (final item in items)
-                  NavigationRailDestination(
-                    icon: Icon(item.$2),
-                    selectedIcon: Icon(
-                      item.$2,
-                      color: Theme.of(context).colorScheme.primary,
+            Container(
+              width: 96,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+                children: [
+                  for (final item in items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _SettingsNavItem(
+                        icon: item.$2,
+                        label: item.$3,
+                        selected: item.$1 == _tab,
+                        onTap: () => setState(() => _tab = item.$1),
+                      ),
                     ),
-                    label: Text(item.$3),
-                  ),
-              ],
+                ],
+              ),
             ),
             const VerticalDivider(width: 1),
             Expanded(
@@ -192,5 +203,69 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       case SettingsTab.about:
         return _AboutSettings(controller: controller);
     }
+  }
+}
+
+class _SettingsNavItem extends StatelessWidget {
+  const _SettingsNavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = selected
+        ? scheme.onSecondaryContainer
+        : scheme.onSurfaceVariant;
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: Material(
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 3,
+                vertical: compact ? 5 : 8,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: compact ? 19 : 21, color: foreground),
+                  SizedBox(height: compact ? 2 : 4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: compact ? 9.5 : 11,
+                      height: 1.1,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: foreground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

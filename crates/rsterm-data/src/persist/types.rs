@@ -363,70 +363,100 @@ impl LegacyProfileJson {
     }
 }
 
-/// How an [`AuthUser`] authenticates to SSH.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum AuthMethod {
-    #[default]
-    Password,
-    PrivateKey,
+/// Stored SSH key pair. Private material stays in the local database and is
+/// never exposed through the UI-facing DTO layer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshKey {
+    pub id: String,
+    pub name: String,
+    /// `ed25519` | `rsa` | `ecdsa`
+    pub algorithm: String,
+    /// OpenSSH `authorized_keys` public key line.
+    pub public_key: String,
+    /// OpenSSH/PEM private key text (encrypted when `encrypted` is true).
+    pub private_key: String,
+    /// Passphrase available in memory. Only persisted when `passphrase_saved`.
+    pub passphrase: Option<String>,
+    /// Whether the key pair itself is encrypted with a passphrase.
+    pub encrypted: bool,
+    /// Whether `passphrase` may be written to the local database.
+    pub passphrase_saved: bool,
+    /// SHA-256 fingerprint, e.g. `SHA256:...`.
+    pub fingerprint: String,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
-impl AuthMethod {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Password => "password",
-            Self::PrivateKey => "private_key",
-        }
-    }
-
-    pub fn from_str_db(s: &str) -> Self {
-        match s {
-            "private_key" => Self::PrivateKey,
-            _ => Self::Password,
+impl SshKey {
+    pub fn new(
+        name: &str,
+        algorithm: &str,
+        public_key: &str,
+        private_key: &str,
+        passphrase: Option<&str>,
+        encrypted: bool,
+        fingerprint: &str,
+    ) -> Self {
+        let now = now_secs();
+        let saved = passphrase.filter(|p| !p.is_empty()).map(str::to_string);
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            algorithm: algorithm.to_string(),
+            public_key: public_key.to_string(),
+            private_key: private_key.to_string(),
+            passphrase_saved: saved.is_some(),
+            passphrase: saved,
+            encrypted,
+            fingerprint: fingerprint.to_string(),
+            created_at: now,
+            updated_at: now,
         }
     }
 }
 
+/// SSH login credentials. Password and key reference may both be present;
+/// key auth is attempted first and password is the fallback.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthUser {
     pub id: String,
     pub name: String,
     pub username: String,
-    pub auth_method: AuthMethod,
     pub password: Option<String>,
-    pub private_key: Option<String>,
-    pub key_passphrase: Option<String>,
+    pub ssh_key_id: Option<String>,
 }
 
 impl AuthUser {
-    pub fn new_password(name: &str, username: &str, password: &str) -> Self {
-        Self {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: name.to_string(),
-            username: username.to_string(),
-            auth_method: AuthMethod::Password,
-            password: Some(password.to_string()),
-            private_key: None,
-            key_passphrase: None,
-        }
-    }
-
-    pub fn new_key(
+    pub fn new(
         name: &str,
         username: &str,
-        private_key: &str,
-        passphrase: Option<&str>,
+        password: Option<&str>,
+        ssh_key_id: Option<&str>,
     ) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
             username: username.to_string(),
-            auth_method: AuthMethod::PrivateKey,
-            password: None,
-            private_key: Some(private_key.to_string()),
-            key_passphrase: passphrase.map(|s| s.to_string()),
+            password: password.filter(|p| !p.is_empty()).map(str::to_string),
+            ssh_key_id: ssh_key_id.filter(|k| !k.is_empty()).map(str::to_string),
         }
     }
+}
+
+/// Legacy inline private key stored on an old `auth_users` row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LegacyAuthUserKey {
+    pub user_id: String,
+    pub user_name: String,
+    pub private_key: String,
+    pub key_passphrase: Option<String>,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

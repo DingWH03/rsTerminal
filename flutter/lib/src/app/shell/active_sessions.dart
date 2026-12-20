@@ -1,5 +1,56 @@
 part of '../shell.dart';
 
+List<AnchoredMenuEntry> _activeSessionMenuEntries(
+  AppController controller,
+  SessionInfo session,
+  List<SessionInfo> sessions, {
+  bool includeCloseActions = true,
+}) {
+  final index = sessions.indexWhere((s) => s.id == session.id);
+  final at = index < 0 ? 0 : index;
+  final above = sessions.sublist(0, at);
+  final below = sessions.sublist((at + 1).clamp(0, sessions.length));
+  final others = sessions
+      .where((s) => s.id != session.id)
+      .toList(growable: false);
+  List<String> ids(Iterable<SessionInfo> items) =>
+      items.map((s) => s.id).toList(growable: false);
+  return [
+    AnchoredMenuItem(
+      label: controller.l10n.t('duplicate'),
+      icon: Icons.copy_outlined,
+      onSelected: () => controller.duplicateSession(session.id),
+    ),
+    if (includeCloseActions) ...[
+      const AnchoredMenuDivider(),
+      AnchoredMenuItem(
+        label: controller.l10n.t('close_others'),
+        icon: Icons.close,
+        enabled: others.isNotEmpty,
+        onSelected: () => unawaited(controller.closeSessions(ids(others))),
+      ),
+      AnchoredMenuItem(
+        label: controller.l10n.t('close_above'),
+        icon: Icons.vertical_align_top,
+        enabled: above.isNotEmpty,
+        onSelected: () => unawaited(controller.closeSessions(ids(above))),
+      ),
+      AnchoredMenuItem(
+        label: controller.l10n.t('close_below'),
+        icon: Icons.vertical_align_bottom,
+        enabled: below.isNotEmpty,
+        onSelected: () => unawaited(controller.closeSessions(ids(below))),
+      ),
+      AnchoredMenuItem(
+        label: controller.l10n.t('close_all'),
+        icon: Icons.clear_all,
+        enabled: sessions.isNotEmpty,
+        onSelected: () => unawaited(controller.closeSessions(ids(sessions))),
+      ),
+    ],
+  ];
+}
+
 class ActiveSessionsView extends StatelessWidget {
   const ActiveSessionsView({super.key, this.onSessionSelected});
 
@@ -25,20 +76,31 @@ class ActiveSessionsView extends StatelessWidget {
         final s = controller.sessions[index];
         final active = s.id == controller.activeSessionId;
         final scheme = Theme.of(context).colorScheme;
+        final stateDisconnected =
+            s.state == 'error' || s.state == 'lost' || s.state == 'closed';
         final color = s.state == 'connected'
             ? const Color(0xFF3FB27F)
-            : s.state == 'error' || s.state == 'lost'
+            : stateDisconnected
             ? scheme.error
             : const Color(0xFFD99A2B);
         final subtitle = s.state == 'connected'
             ? (s.cwd ?? s.connType)
-            : l10n.t(
-                s.state == 'connecting'
-                    ? 'connecting'
-                    : s.state == 'lost' || s.state == 'error'
-                    ? 'disconnected'
-                    : 'disconnected',
-              );
+            : l10n.t(s.state == 'connecting' ? 'connecting' : 'disconnected');
+        void showRowMenu(Offset position) {
+          unawaited(
+            showAnchoredMenuActionsAt(
+              context,
+              globalPosition: position,
+              menuWidth: 170,
+              entries: _activeSessionMenuEntries(
+                controller,
+                s,
+                controller.sessions,
+              ),
+            ),
+          );
+        }
+
         return Material(
           color: active
               ? scheme.secondaryContainer.withValues(alpha: .55)
@@ -51,6 +113,8 @@ class ActiveSessionsView extends StatelessWidget {
               controller.focusSession(s.id);
               Scaffold.maybeOf(context)?.closeDrawer();
             },
+            onSecondaryTapDown: (details) =>
+                showRowMenu(details.globalPosition),
             child: SizedBox(
               height: 38,
               child: Padding(
@@ -129,7 +193,12 @@ class ActiveSessionsView extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 10,
-                              color: scheme.onSurfaceVariant,
+                              color: stateDisconnected
+                                  ? scheme.error
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: stateDisconnected
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
                               height: 1.15,
                             ),
                           ),
@@ -159,18 +228,11 @@ class ActiveSessionsView extends StatelessWidget {
                     AnchoredMenuButton(
                       tooltip: l10n.t('menu_view'),
                       menuWidth: 170,
-                      entries: [
-                        AnchoredMenuItem(
-                          label: l10n.t('duplicate'),
-                          icon: Icons.copy_outlined,
-                          onSelected: () => controller.duplicateSession(s.id),
-                        ),
-                        AnchoredMenuItem(
-                          label: l10n.t('reconnect'),
-                          icon: Icons.refresh,
-                          onSelected: () => controller.reconnect(s.id),
-                        ),
-                      ],
+                      entries: _activeSessionMenuEntries(
+                        controller,
+                        s,
+                        controller.sessions,
+                      ),
                       child: SizedBox(
                         width: 26,
                         height: 26,

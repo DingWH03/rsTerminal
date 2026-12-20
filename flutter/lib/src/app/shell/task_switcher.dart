@@ -407,6 +407,19 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                       preview: _previewFor(session, controller),
                       onTap: () => _selectSession(session.id),
                       onClose: () => _requestClose(session.id),
+                      onSecondaryTapDown: (details) => unawaited(
+                        showAnchoredMenuActionsAt(
+                          context,
+                          globalPosition: details.globalPosition,
+                          menuWidth: 170,
+                          entries: _activeSessionMenuEntries(
+                            controller,
+                            session,
+                            controller.sessions,
+                            includeCloseActions: false,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -565,6 +578,7 @@ class _TaskCard extends StatefulWidget {
     required this.showClose,
     this.onTap,
     this.onClose,
+    this.onSecondaryTapDown,
   });
 
   final AppController controller;
@@ -574,6 +588,7 @@ class _TaskCard extends StatefulWidget {
   final bool showClose;
   final VoidCallback? onTap;
   final VoidCallback? onClose;
+  final GestureTapDownCallback? onSecondaryTapDown;
 
   @override
   State<_TaskCard> createState() => _TaskCardState();
@@ -597,6 +612,7 @@ class _TaskCardState extends State<_TaskCard> {
     final kindColor = session.kind == 'files'
         ? scheme.primary
         : connectionColor(context, session.connType);
+    final disconnected = isSessionDisconnected(session);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -624,6 +640,7 @@ class _TaskCardState extends State<_TaskCard> {
             Positioned.fill(
               child: InkWell(
                 onTap: widget.onTap,
+                onSecondaryTapDown: widget.onSecondaryTapDown,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -694,7 +711,9 @@ class _TaskCardState extends State<_TaskCard> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            session.cwd ?? session.connType,
+                            disconnected
+                                ? l10n.t('disconnected')
+                                : (session.cwd ?? session.connType),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

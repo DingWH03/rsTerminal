@@ -264,6 +264,7 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
             onExit: (_) => setState(() => _hovered = false),
             child: InkWell(
               onTap: _toggle,
+              onSecondaryTap: _toggle,
               borderRadius: radius,
               child: Container(
                 key: _anchorKey,
@@ -311,6 +312,25 @@ Future<int?> showAnchoredMenuAt(
   );
   overlay.insert(entry);
   return completer.future;
+}
+
+/// Like [showAnchoredMenuAt], but invokes the selected item's `onSelected`
+/// callback after the close animation completes.
+Future<void> showAnchoredMenuActionsAt(
+  BuildContext context, {
+  required Offset globalPosition,
+  required List<AnchoredMenuEntry> entries,
+  double menuWidth = 200,
+}) async {
+  final index = await showAnchoredMenuAt(
+    context,
+    globalPosition: globalPosition,
+    entries: entries,
+    menuWidth: menuWidth,
+  );
+  if (index == null || index < 0 || index >= entries.length) return;
+  final entry = entries[index];
+  if (entry is AnchoredMenuItem && entry.enabled) entry.onSelected();
 }
 
 double _estimateMenuHeight(List<AnchoredMenuEntry> entries) {
