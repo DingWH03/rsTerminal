@@ -47,6 +47,8 @@ pub trait SftpProgress: Send + Sync {
     fn is_cancelled(&self) -> bool;
     fn add_bytes(&self, n: u64, label: &str);
     fn set_label(&self, label: &str);
+    fn begin_file(&self, _name: &str, _total: u64) {}
+    fn finish_file(&self, _state: &str) {}
 }
 
 pub enum SftpRequest {

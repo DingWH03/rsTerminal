@@ -12,6 +12,13 @@ pub struct GeneralPrefs {
     pub language: Language,
     #[serde(default = "default_input_mode")]
     pub input_mode: InputInteractionMode,
+    /// Monitor remote files open in the built-in text editor for external changes.
+    #[serde(default = "default_true")]
+    pub monitor_remote_files: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for GeneralPrefs {
@@ -19,6 +26,7 @@ impl Default for GeneralPrefs {
         Self {
             language: Language::default(),
             input_mode: default_input_mode(),
+            monitor_remote_files: true,
         }
     }
 }

@@ -16,4 +16,10 @@ class EditorDocumentHandle {
   Future<bool> Function()? reloadFromDisk;
 
   String get editId => data.editId;
+
+  void disposeNotifiers() {
+    dirty.dispose();
+    saving.dispose();
+    reloading.dispose();
+  }
 }

@@ -41,6 +41,8 @@ dependencies:
   flutter_rust_bridge: 2.13.0
   path_provider: ^2.1.5
   window_manager: ^0.7.2
+  desktop_multi_window:
+    path: packages/desktop_multi_window
   screen_retriever: ^0.4.2
   super_drag_and_drop: ^0.9.1
 

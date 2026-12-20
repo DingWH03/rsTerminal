@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/files/editor_state.dart';
 import '../rust/api/types.dart';
 import 'app_shortcuts.dart';
 import 'bridge.dart';
+import 'editor_window.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
 
@@ -15,6 +17,8 @@ class AppController extends ChangeNotifier {
     required this.bridge,
     required this.bootstrap,
     required this.l10n,
+    this.managesEditor = true,
+    this.runtimeTicker = true,
   }) {
     prefs = bootstrap.prefs;
     profiles = List.of(bootstrap.profiles);
@@ -29,10 +33,17 @@ class AppController extends ChangeNotifier {
     appVersion = bootstrap.appVersion;
     _syncShortcuts();
     bridge.onUserInput = wakeRuntime;
-    _scheduleTick();
+    if (runtimeTicker) _scheduleTick();
   }
 
   final Bridge bridge;
+
+  /// Whether this controller owns the text-editor tabs/jobs (main window on
+  /// mobile, or the detached desktop editor window).
+  final bool managesEditor;
+
+  /// Whether this controller drives the Rust runtime `tick()` loop.
+  final bool runtimeTicker;
   BootstrapData bootstrap;
   late L10n l10n;
 
@@ -75,8 +86,20 @@ class AppController extends ChangeNotifier {
   final List<String> editorTabOrder = [];
   String? activeEditorTabKey;
   final Set<String> _finishingOpenJobs = {};
+  final Set<String> _loadingEditorDocs = {};
+  final List<TextEditEventData> _pendingTextEditEvents = [];
+  WindowMethodChannel? _editorBridgeChannel;
+  bool _editorSyncing = false;
+  bool editorInitialized = false;
+  int _editorMutationSeq = 0;
+  Timer? _editorSyncTimer;
 
   bool get editorVisible => editorTabOrder.isNotEmpty;
+
+  List<FileOpenJobData> openJobsForSession(String sessionId) => editorOpenJobs
+      .values
+      .where((job) => job.sessionId == sessionId)
+      .toList(growable: false);
 
   /// Incremented whenever the runtime reports new terminal output.
   final Map<String, int> terminalRevisions = {};
@@ -257,6 +280,15 @@ class AppController extends ChangeNotifier {
     await NativePlatform.instance.exitApp();
   }
 
+  void _kickEditorSnapshot() {
+    if (_disposed || shuttingDown || _editorSyncing) return;
+    _editorSyncTimer?.cancel();
+    _editorSyncTimer = Timer(
+      Duration.zero,
+      () => unawaited(refreshEditorSnapshot()),
+    );
+  }
+
   Duration _nextTickDelay() {
     if (editorOpenJobs.isNotEmpty) return const Duration(milliseconds: 33);
     if (sessions.isEmpty) return const Duration(milliseconds: 400);
@@ -283,7 +315,12 @@ class AppController extends ChangeNotifier {
   }
 
   void _kickTick() {
-    if (_disposed || shuttingDown || _ticking) return;
+    if (_disposed || shuttingDown) return;
+    if (!runtimeTicker) {
+      _kickEditorSnapshot();
+      return;
+    }
+    if (_ticking) return;
     _tickTimer?.cancel();
     _tickTimer = Timer(Duration.zero, _tick);
   }
@@ -291,7 +328,7 @@ class AppController extends ChangeNotifier {
   /// Called when the user sends input to a terminal: reset the idle backoff
   /// and poll immediately so local/remote echo is not delayed.
   void wakeRuntime() {
-    if (_disposed || shuttingDown) return;
+    if (_disposed || shuttingDown || !runtimeTicker) return;
     _idleTicks = 0;
     _kickTick();
   }
@@ -326,11 +363,19 @@ class AppController extends ChangeNotifier {
         _applySessions(delta.sessions);
         shouldNotify = true;
       }
-      if (_applyOpenJobs(delta.fileOpenJobs)) {
+      if (managesEditor) {
+        if (_applyOpenJobs(delta.fileOpenJobs)) {
+          shouldNotify = true;
+        }
+      } else if (_trackOpenJobs(delta.fileOpenJobs)) {
         shouldNotify = true;
       }
       for (final event in delta.textEditEvents) {
-        unawaited(_dispatchTextEditEvent(event));
+        if (managesEditor) {
+          unawaited(_dispatchTextEditEvent(event));
+        } else {
+          unawaited(EditorWindowManager.instance.sendTextEditEvent(event));
+        }
       }
       if (shouldNotify) notifyListeners();
     } catch (e) {
@@ -549,6 +594,11 @@ class AppController extends ChangeNotifier {
     _syncShortcuts();
     _syncBackgroundService();
     notifyListeners();
+    if (!managesEditor) {
+      unawaited(
+        EditorWindowManager.instance.syncPrefs(next.language, next.uiTheme),
+      );
+    }
   }
 
   void _syncShortcuts() {
@@ -592,11 +642,24 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(terminalStatusBar: value));
   Future<void> setFileDragMode(String mode) =>
       savePrefs(_copyPrefs(fileDragMode: mode));
+  Future<void> setMonitorRemoteFiles(bool value) =>
+      savePrefs(_copyPrefs(monitorRemoteFiles: value));
+
+  /// Keep the detached editor window's language/theme in sync with the main
+  /// window.
+  void updateEditorChrome({required String language, String? uiTheme}) {
+    final nextTheme = uiTheme ?? prefs.uiTheme;
+    if (prefs.language == language && prefs.uiTheme == nextTheme) return;
+    prefs = _copyPrefs(language: language, uiTheme: nextTheme);
+    l10n = l10n.withLanguage(language);
+    notifyListeners();
+  }
 
   PrefsData _copyPrefs({
     String? language,
     String? uiTheme,
     String? inputMode,
+    bool? monitorRemoteFiles,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -610,6 +673,7 @@ class AppController extends ChangeNotifier {
       language: language ?? prefs.language,
       uiTheme: uiTheme ?? prefs.uiTheme,
       inputMode: inputMode ?? prefs.inputMode,
+      monitorRemoteFiles: monitorRemoteFiles ?? prefs.monitorRemoteFiles,
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
@@ -650,7 +714,7 @@ class AppController extends ChangeNotifier {
         name,
         withChooser: withChooser,
       );
-      _applyOpenStart(res);
+      await _handleOpenStart(res);
     } catch (e) {
       _fail('$e');
     }
@@ -669,10 +733,67 @@ class AppController extends ChangeNotifier {
         name,
         withChooser: withChooser,
       );
-      _applyOpenStart(res);
+      await _handleOpenStart(res);
     } catch (e) {
       _fail('$e');
     }
+  }
+
+  Future<void> _handleOpenStart(FileOpenStartData res) async {
+    if (managesEditor) {
+      _applyOpenStart(res);
+      return;
+    }
+    if (res.status == 'error') {
+      _fail(res.message ?? l10n.t('file_open_failed'));
+      return;
+    }
+    final job = res.job;
+    if (job != null && editorOpenJobs[job.jobId] != job) {
+      editorOpenJobs[job.jobId] = job;
+      notifyListeners();
+    }
+    _kickTick();
+    await EditorWindowManager.instance.ensureAndFocus(refresh: true);
+  }
+
+  /// Install the main-window handler used by the detached editor window.
+  Future<void> initEditorWindowBridge() async {
+    if (managesEditor) return;
+    final channel = WindowMethodChannel(
+      kEditorBridgeChannel,
+      mode: ChannelMode.unidirectional,
+    );
+    _editorBridgeChannel = channel;
+    await channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'getPrefs':
+          return {'language': prefs.language, 'uiTheme': prefs.uiTheme};
+        case 'drainEvents':
+          return EditorWindowManager.instance.drainPendingEvents();
+        case 'editorReady':
+          return true;
+      }
+      return null;
+    });
+  }
+
+  bool _trackOpenJobs(List<FileOpenJobData> jobs) {
+    final byId = {for (final job in jobs) job.jobId: job};
+    var changed = byId.length != editorOpenJobs.length;
+    if (!changed) {
+      for (final job in jobs) {
+        if (editorOpenJobs[job.jobId] != job) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return false;
+    editorOpenJobs
+      ..clear()
+      ..addAll(byId);
+    return true;
   }
 
   void _applyOpenStart(FileOpenStartData res) {
@@ -771,7 +892,13 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _addDocument(FileOpenData data, {String? replaceJobKey}) {
+  void _addDocument(
+    FileOpenData data, {
+    String? replaceJobKey,
+    bool activate = true,
+    bool notify = true,
+  }) {
+    _editorMutationSeq++;
     final editId = data.editId;
     final docKey = _docTabKey(editId);
     if (replaceJobKey != null) {
@@ -785,8 +912,8 @@ class AppController extends ChangeNotifier {
       editorTabOrder.add(docKey);
     }
     editorDocuments.putIfAbsent(editId, () => EditorDocumentHandle(data));
-    activeEditorTabKey = docKey;
-    notifyListeners();
+    if (activate || activeEditorTabKey == null) activeEditorTabKey = docKey;
+    if (notify) notifyListeners();
   }
 
   void _removeTabKey(String key, {bool notify = true}) {
@@ -810,13 +937,12 @@ class AppController extends ChangeNotifier {
   }
 
   void removeEditorDocument(String editId) {
+    _editorMutationSeq++;
     final handle = editorDocuments.remove(editId);
     _removeTabKey(_docTabKey(editId));
     if (handle != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        handle.dirty.dispose();
-        handle.saving.dispose();
-        handle.reloading.dispose();
+        handle.disposeNotifiers();
       });
     }
   }
@@ -827,10 +953,154 @@ class AppController extends ChangeNotifier {
     unawaited(bridge.cancelFileOpen(jobId));
   }
 
-  Future<void> _dispatchTextEditEvent(TextEditEventData event) async {
-    final handler = onTextEditEvent;
-    if (handler != null) await handler(event);
+  /// Close every open editor tab, prompting for unsaved documents. Returns
+  /// true when everything was closed.
+  Future<bool> closeAllEditorDocuments() async {
+    for (final jobId in editorOpenJobs.keys.toList()) {
+      cancelOpenJob(jobId);
+    }
+    for (final handle in editorDocuments.values.toList()) {
+      if (_disposed) return false;
+      if (!editorDocuments.containsKey(handle.editId)) continue;
+      final future = handle.requestClose?.call();
+      if (future != null) {
+        await future;
+      } else {
+        bridge.filesTextClose(handle.data.sessionId, handle.editId);
+        removeEditorDocument(handle.editId);
+      }
+      if (editorDocuments.containsKey(handle.editId)) return false;
+    }
+    return editorDocuments.isEmpty && editorOpenJobs.isEmpty;
   }
+
+  /// Poll the shared Rust editor state (documents + open jobs) from the
+  /// detached editor window.
+  void startEditorWindowSync() {
+    if (!managesEditor || _disposed) return;
+    _scheduleEditorSnapshot(Duration.zero);
+  }
+
+  void _scheduleEditorSnapshot([Duration? delay]) {
+    if (_disposed || shuttingDown || !managesEditor) return;
+    _editorSyncTimer?.cancel();
+    _editorSyncTimer = Timer(
+      delay ??
+          (editorOpenJobs.isNotEmpty
+              ? const Duration(milliseconds: 80)
+              : const Duration(milliseconds: 240)),
+      () => unawaited(refreshEditorSnapshot()),
+    );
+  }
+
+  Future<void> refreshEditorSnapshot() async {
+    if (_disposed || shuttingDown || !managesEditor || _editorSyncing) return;
+    _editorSyncing = true;
+    try {
+      final seq = _editorMutationSeq;
+      final snapshot = bridge.editorSnapshot();
+      if (_disposed) return;
+      var changed = _applyOpenJobs(snapshot.jobs);
+      final presentIds = <String>{};
+      for (final meta in snapshot.documents) {
+        presentIds.add(meta.editId);
+        if (editorDocuments.containsKey(meta.editId) ||
+            _loadingEditorDocs.contains(meta.editId)) {
+          continue;
+        }
+        _loadingEditorDocs.add(meta.editId);
+        try {
+          final page = await bridge.filesTextPage(
+            meta.sessionId,
+            meta.editId,
+            0,
+          );
+          if (_disposed) return;
+          if (page.error != null || editorDocuments.containsKey(meta.editId)) {
+            continue;
+          }
+          final data = FileOpenData(
+            kind: 'text',
+            sessionId: meta.sessionId,
+            pane: meta.pane,
+            name: meta.name,
+            localPath: meta.localPath,
+            content: page.content,
+            size: page.size,
+            modified: page.modified,
+            remote: meta.remote,
+            openId: '',
+            editId: meta.editId,
+            pageCount: page.pageCount,
+            pageSize: meta.pageSize,
+            message: null,
+          );
+          _addDocument(
+            data,
+            activate: activeEditorTabKey == null,
+            notify: false,
+          );
+          changed = true;
+        } finally {
+          _loadingEditorDocs.remove(meta.editId);
+        }
+      }
+      if (seq == _editorMutationSeq) {
+        for (final id in editorDocuments.keys.toList()) {
+          if (presentIds.contains(id)) continue;
+          _editorMutationSeq++;
+          final handle = editorDocuments.remove(id);
+          _removeTabKey(_docTabKey(id), notify: false);
+          if (handle != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              handle.disposeNotifiers();
+            });
+          }
+          changed = true;
+        }
+      }
+      if (!editorInitialized) {
+        editorInitialized = true;
+        changed = true;
+      }
+      if (changed) notifyListeners();
+    } catch (e) {
+      _fail('$e');
+    } finally {
+      _editorSyncing = false;
+      _scheduleEditorSnapshot();
+    }
+  }
+
+  Future<void> handleTextEditEvent(TextEditEventData event) async {
+    final handler = onTextEditEvent;
+    if (handler == null) {
+      _pendingTextEditEvents.add(event);
+      return;
+    }
+    await handler(event);
+  }
+
+  void attachTextEditEventHandler(
+    Future<void> Function(TextEditEventData event) handler,
+  ) {
+    onTextEditEvent = handler;
+    if (_pendingTextEditEvents.isEmpty) return;
+    final pending = List<TextEditEventData>.of(_pendingTextEditEvents);
+    _pendingTextEditEvents.clear();
+    for (final event in pending) {
+      unawaited(handler(event));
+    }
+  }
+
+  void detachTextEditEventHandler(
+    Future<void> Function(TextEditEventData event) handler,
+  ) {
+    if (onTextEditEvent == handler) onTextEditEvent = null;
+  }
+
+  Future<void> _dispatchTextEditEvent(TextEditEventData event) =>
+      handleTextEditEvent(event);
 
   // convenience CRUD
 
@@ -971,12 +1241,26 @@ class AppController extends ChangeNotifier {
   Future<void> shutdown() async {
     shuttingDown = true;
     _tickTimer?.cancel();
+    _editorSyncTimer?.cancel();
+    final channel = _editorBridgeChannel;
+    _editorBridgeChannel = null;
+    if (channel != null) {
+      try {
+        await channel.setMethodCallHandler(null);
+      } catch (_) {}
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
     _tickTimer?.cancel();
+    _editorSyncTimer?.cancel();
+    final channel = _editorBridgeChannel;
+    _editorBridgeChannel = null;
+    if (channel != null) {
+      unawaited(channel.setMethodCallHandler(null).catchError((_) {}));
+    }
     terminalPulse.dispose();
     super.dispose();
   }

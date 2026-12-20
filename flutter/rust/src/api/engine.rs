@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use rsterm_config::{
@@ -44,13 +44,13 @@ use rsterm_terminal::screen::{Cell, Color, Screen};
 
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
-    EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame,
-    FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData, FileSaveResultData,
-    FileSearchResultData, MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData,
-    RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, ShortcutData,
-    SshKeyData, SystemSshKeyData, TerminalCellData, TerminalFrame, TextEditEventData, TextPageData,
-    TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData, TransferTaskData,
-    UserData,
+    EditorSnapshotData, EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData,
+    FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
+    FileSaveResultData, FileSearchResultData, MetricsPoint, MonitorData, OpResult, PortInfo,
+    PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData,
+    SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData, TerminalFrame,
+    TextEditEventData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
+    TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -213,11 +213,13 @@ impl SftpProgress for JobSftpProgress {
 
 struct EditMonitor {
     source_key: String,
+    session_id: String,
     last_check: Option<Instant>,
     checking: bool,
     observed_sig: Option<(u64, String)>,
     pending_event: Option<String>,
     missing: bool,
+    muted: bool,
 }
 
 struct State {
@@ -240,8 +242,12 @@ struct State {
 
 #[flutter_rust_bridge::frb(opaque)]
 pub struct Engine {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
+
+/// All Flutter engines in the same desktop process (main window + detached
+/// editor window) must operate on the same runtime state.
+static SHARED_STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
@@ -281,17 +287,17 @@ pub fn set_data_dir(path: String) {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn create_engine() -> Engine {
-    ensure_platform();
-    let persist = Persist::open();
-    let prefs = rsterm_data::prefs::load_prefs();
-    let profiles = persist.list_profiles();
-    let connections = persist.list_connections();
-    let commands = persist.list_commands();
-    migrate_legacy_auth_users(&persist);
-    let users = persist.list_auth_users();
-    let ssh_keys = persist.list_ssh_keys();
-    Engine {
-        state: Mutex::new(State {
+    let state = SHARED_STATE.get_or_init(|| {
+        ensure_platform();
+        let persist = Persist::open();
+        let prefs = rsterm_data::prefs::load_prefs();
+        let profiles = persist.list_profiles();
+        let connections = persist.list_connections();
+        let commands = persist.list_commands();
+        migrate_legacy_auth_users(&persist);
+        let users = persist.list_auth_users();
+        let ssh_keys = persist.list_ssh_keys();
+        Arc::new(Mutex::new(State {
             persist,
             prefs,
             profiles,
@@ -307,7 +313,10 @@ pub fn create_engine() -> Engine {
             frame_seq: 0,
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
-        }),
+        }))
+    });
+    Engine {
+        state: Arc::clone(state),
     }
 }
 
@@ -1069,6 +1078,7 @@ impl Engine {
             connections,
             users,
             ssh_keys,
+            prefs,
             file_open_jobs,
             edit_monitors,
             ..
@@ -1176,7 +1186,8 @@ impl Engine {
 
         let file_open_jobs_data: Vec<FileOpenJobData> =
             file_open_jobs.values().map(|job| job.snapshot()).collect();
-        let text_edit_events = poll_text_edit_monitors(sessions, edit_monitors);
+        let text_edit_events =
+            poll_text_edit_monitors(sessions, edit_monitors, prefs.general.monitor_remote_files);
 
         let sessions_changed = *sessions_dirty;
         let sessions_data = if sessions_changed {
@@ -1395,6 +1406,34 @@ impl Engine {
 
     // ───────────────────────── asynchronous file open ─────────────────────────
 
+    /// Shared editor window snapshot: open text documents + open jobs.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn editor_snapshot(&self) -> EditorSnapshotData {
+        let st = self.state.lock().unwrap();
+        let mut documents = Vec::new();
+        for entry in &st.sessions {
+            match entry {
+                SessionEntry::Files(fm) => {
+                    for edit in &fm.text_edits {
+                        documents.push(text_edit_open_data(&fm.id, edit, false));
+                    }
+                }
+                SessionEntry::Terminal(term) => {
+                    for edit in &term.core.text_edits {
+                        documents.push(text_edit_open_data(&term.core.id, edit, false));
+                    }
+                }
+            }
+        }
+        let mut jobs: Vec<FileOpenJobData> = st
+            .file_open_jobs
+            .values()
+            .map(|job| job.snapshot())
+            .collect();
+        jobs.sort_by(|a, b| a.job_id.cmp(&b.job_id));
+        EditorSnapshotData { documents, jobs }
+    }
+
     /// Begin opening a file from a terminal sidebar file list. Serialized per session.
     pub fn begin_terminal_file_open(
         &self,
@@ -1493,11 +1532,13 @@ impl Engine {
                     edit_id.clone(),
                     Arc::new(Mutex::new(EditMonitor {
                         source_key: job.source_key.clone(),
+                        session_id: job.session_id.clone(),
                         last_check: Some(Instant::now()),
                         checking: false,
                         observed_sig: Some((size, modified.clone())),
                         pending_event: None,
                         missing: false,
+                        muted: false,
                     })),
                 );
                 FileOpenData {
@@ -1626,6 +1667,22 @@ impl Engine {
         } else {
             ok_result()
         }
+    }
+
+    /// Stop monitoring one open edit for external changes until it is closed.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn mute_text_edit_monitor(&self, session_id: String, edit_id: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        let Some(monitor) = st.edit_monitors.get(&edit_id) else {
+            return err_result("text edit session not found");
+        };
+        let mut m = monitor.lock().unwrap();
+        if m.session_id != session_id {
+            return err_result("text edit session not found");
+        }
+        m.muted = true;
+        m.pending_event = None;
+        ok_result()
     }
 
     /// Reload an open text edit from its source file (after an external change).
@@ -4541,6 +4598,37 @@ fn file_source_key(source: &FileSource) -> String {
     }
 }
 
+fn text_edit_open_data(
+    session_id: &str,
+    edit: &TextEditState,
+    include_content: bool,
+) -> FileOpenData {
+    let inner = edit.inner.lock().unwrap();
+    FileOpenData {
+        kind: "text".into(),
+        session_id: session_id.to_string(),
+        pane: edit.pane.clone(),
+        name: edit.name.clone(),
+        local_path: if edit.remote {
+            String::new()
+        } else {
+            edit.path.clone()
+        },
+        content: if include_content {
+            inner.pages.first().cloned().unwrap_or_default()
+        } else {
+            String::new()
+        },
+        size: inner.size,
+        modified: inner.modified.clone(),
+        remote: edit.remote,
+        edit_id: edit.id.clone(),
+        page_count: inner.pages.len().max(1) as u32,
+        page_size: TEXT_PAGE_BYTES as u32,
+        ..Default::default()
+    }
+}
+
 fn existing_text_open_data(
     st: &State,
     source_key: &str,
@@ -4893,6 +4981,7 @@ fn apply_monitor_result(
 fn poll_text_edit_monitors(
     sessions: &[SessionEntry],
     monitors: &mut HashMap<String, Arc<Mutex<EditMonitor>>>,
+    monitor_remote: bool,
 ) -> Vec<TextEditEventData> {
     struct EditSnapshot {
         edit_id: String,
@@ -4946,6 +5035,13 @@ fn poll_text_edit_monitors(
         let mut check_local = false;
         {
             let mut m = monitor.lock().unwrap();
+            if m.muted {
+                continue;
+            }
+            if edit.remote && !monitor_remote {
+                m.pending_event = None;
+                continue;
+            }
             if let Some(kind) = m.pending_event.take() {
                 events.push(TextEditEventData {
                     session_id: edit.session_id.clone(),
@@ -5808,6 +5904,18 @@ fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
             failed: transfer_snap.failed,
             cancelled: transfer_snap.cancelled,
             queued: fm.transfer.queue.len() as u32,
+            pending_files: transfer_snap.pending_files,
+            files: transfer_snap
+                .files
+                .iter()
+                .map(|file| super::types::TransferFileData {
+                    name: file.name.clone(),
+                    state: file.state.clone(),
+                    progress: file.progress as f64,
+                    bytes_done: file.bytes_done,
+                    total_bytes: file.total_bytes,
+                })
+                .collect(),
             tasks: fm
                 .transfer
                 .task_entries()
@@ -6129,6 +6237,7 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
             InputInteractionMode::Touch => "touch",
         }
         .into(),
+        monitor_remote_files: p.general.monitor_remote_files,
         file_view_mode: match p.file_manager.view_mode {
             PrefsFileViewMode::List => "list",
             PrefsFileViewMode::Details => "details",
@@ -6187,6 +6296,7 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     } else {
         InputInteractionMode::Pointer
     };
+    p.general.monitor_remote_files = d.monitor_remote_files;
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
             "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
@@ -6601,8 +6711,9 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, decode_text_file, expand_local_home,
-        looks_binary_bytes, search_text_page, split_path_input, split_text_pages,
+        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, apply_monitor_result, decode_text_file,
+        expand_local_home, looks_binary_bytes, search_text_page, split_path_input,
+        split_text_pages,
     };
 
     #[test]
@@ -6669,5 +6780,32 @@ mod tests {
         let expanded = expand_local_home("~/docs");
         assert!(expanded.ends_with("/docs"));
         assert!(!expanded.starts_with('~'));
+    }
+    #[test]
+    fn monitor_events_emit_once_per_change_and_reset_baseline() {
+        let mut monitor = EditMonitor {
+            source_key: "remote:test".into(),
+            session_id: "s1".into(),
+            last_check: None,
+            checking: false,
+            observed_sig: Some((10, "t1".into())),
+            pending_event: None,
+            missing: false,
+            muted: false,
+        };
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("modified"));
+        assert_eq!(monitor.observed_sig, Some((11, "t2".into())));
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert!(monitor.pending_event.is_none());
+
+        apply_monitor_result(&mut monitor, Err("no such file".into()), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("deleted"));
+        assert!(monitor.missing);
+        apply_monitor_result(&mut monitor, Err("connection timeout".into()), true);
+        assert!(monitor.pending_event.is_none());
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("modified"));
+        assert!(!monitor.missing);
     }
 }

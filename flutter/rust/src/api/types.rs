@@ -46,6 +46,8 @@ pub struct PrefsData {
     pub ui_theme: String,
     /// `pointer` | `touch`
     pub input_mode: String,
+    /// Monitor remote files open in the built-in text editor.
+    pub monitor_remote_files: bool,
     /// `list` | `details` | `icons_small` | `icons_large`
     pub file_view_mode: String,
     /// `single` | `dual`
@@ -379,6 +381,14 @@ pub struct FileOpenStartData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct EditorSnapshotData {
+    /// Metadata for every text document currently open in Rust.
+    pub documents: Vec<FileOpenData>,
+    /// Active asynchronous file-open jobs and their progress.
+    pub jobs: Vec<FileOpenJobData>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct TextEditEventData {
     pub session_id: String,
     pub edit_id: String,
@@ -476,6 +486,16 @@ pub struct TransferTaskData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct TransferFileData {
+    pub name: String,
+    /// `queued` | `running` | `done` | `failed` | `cancelled`
+    pub state: String,
+    pub progress: f64,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct TransferData {
     pub active: bool,
     pub progress: f64,
@@ -484,6 +504,8 @@ pub struct TransferData {
     pub failed: bool,
     pub cancelled: bool,
     pub queued: u32,
+    pub pending_files: u32,
+    pub files: Vec<TransferFileData>,
     pub tasks: Vec<TransferTaskData>,
 }
 

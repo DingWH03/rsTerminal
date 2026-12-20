@@ -495,9 +495,6 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final subtitle = _data.remote
-        ? '${l10n.t('text_editor_remote')} · ${_data.name}'
-        : _data.localPath;
     final matchLabel = _searchLabel(l10n);
     final canPrevMatch = !_loadingPage && _matchIndex > 0;
     final canNextMatch =
@@ -625,52 +622,6 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-            child: Row(
-              children: [
-                Icon(Icons.edit_document, size: 18, color: scheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _baseName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => unawaited(_requestClose()),
-                  icon: const Icon(Icons.close, size: 18),
-                  tooltip: l10n.t('close'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: LayoutBuilder(

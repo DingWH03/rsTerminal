@@ -77,26 +77,38 @@ fn copy_file_bytes_progress(
     progress: Option<&Arc<ByteProgress>>,
     label: &str,
 ) -> Result<(), String> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| label.to_string());
+    let total = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     if let Some(p) = progress {
         p.set_label(label);
+        p.begin_file(&name, total);
     }
-    let mut src_f = File::open(src).map_err(|e| e.to_string())?;
-    let mut dst_f = File::create(dst).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        if progress.is_some_and(|p| p.is_cancelled()) {
-            return Err("Transfer stopped".into());
+    let result = (|| {
+        let mut src_f = File::open(src).map_err(|e| e.to_string())?;
+        let mut dst_f = File::create(dst).map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            if progress.is_some_and(|p| p.is_cancelled()) {
+                return Err("Transfer stopped".into());
+            }
+            let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            if let Some(p) = progress {
+                p.add_bytes(n as u64, label);
+            }
         }
-        let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        if let Some(p) = progress {
-            p.add_bytes(n as u64, label);
-        }
+        Ok(())
+    })();
+    if let Some(p) = progress {
+        p.finish_file(if result.is_ok() { "done" } else { "failed" });
     }
-    Ok(())
+    result
 }
 
 fn copy_dir_recursive_progress(

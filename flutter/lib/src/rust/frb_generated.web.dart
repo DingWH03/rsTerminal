@@ -122,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiskStatusData dco_decode_disk_status_data(dynamic raw);
 
   @protected
+  EditorSnapshotData dco_decode_editor_snapshot_data(dynamic raw);
+
+  @protected
   EntryInfoData dco_decode_entry_info_data(dynamic raw);
 
   @protected
@@ -191,6 +194,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileEntryData> dco_decode_list_file_entry_data(dynamic raw);
 
   @protected
+  List<FileOpenData> dco_decode_list_file_open_data(dynamic raw);
+
+  @protected
   List<FileOpenJobData> dco_decode_list_file_open_job_data(dynamic raw);
 
   @protected
@@ -242,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TextSearchMatchData> dco_decode_list_text_search_match_data(dynamic raw);
+
+  @protected
+  List<TransferFileData> dco_decode_list_transfer_file_data(dynamic raw);
 
   @protected
   List<TransferTaskData> dco_decode_list_transfer_task_data(dynamic raw);
@@ -356,6 +365,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferData dco_decode_transfer_data(dynamic raw);
+
+  @protected
+  TransferFileData dco_decode_transfer_file_data(dynamic raw);
 
   @protected
   TransferTaskData dco_decode_transfer_task_data(dynamic raw);
@@ -488,6 +500,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiskStatusData sse_decode_disk_status_data(SseDeserializer deserializer);
 
   @protected
+  EditorSnapshotData sse_decode_editor_snapshot_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EntryInfoData sse_decode_entry_info_data(SseDeserializer deserializer);
 
   @protected
@@ -573,6 +590,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FileOpenData> sse_decode_list_file_open_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FileOpenJobData> sse_decode_list_file_open_job_data(
     SseDeserializer deserializer,
   );
@@ -640,6 +662,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TextSearchMatchData> sse_decode_list_text_search_match_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TransferFileData> sse_decode_list_transfer_file_data(
     SseDeserializer deserializer,
   );
 
@@ -778,6 +805,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferData sse_decode_transfer_data(SseDeserializer deserializer);
+
+  @protected
+  TransferFileData sse_decode_transfer_file_data(SseDeserializer deserializer);
 
   @protected
   TransferTaskData sse_decode_transfer_task_data(SseDeserializer deserializer);
@@ -948,6 +978,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_editor_snapshot_data(
+    EditorSnapshotData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_entry_info_data(EntryInfoData self, SseSerializer serializer);
 
   @protected
@@ -1056,6 +1092,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_file_open_data(
+    List<FileOpenData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_file_open_job_data(
     List<FileOpenJobData> self,
     SseSerializer serializer,
@@ -1148,6 +1190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_text_search_match_data(
     List<TextSearchMatchData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transfer_file_data(
+    List<TransferFileData> self,
     SseSerializer serializer,
   );
 
@@ -1315,6 +1363,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_transfer_data(TransferData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_file_data(
+    TransferFileData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_transfer_task_data(

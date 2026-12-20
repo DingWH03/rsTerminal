@@ -95,6 +95,7 @@ impl<'de> Deserialize<'de> for Prefs {
         let general = raw.general.unwrap_or_else(|| GeneralPrefs {
             language: raw.language.unwrap_or_default(),
             input_mode: default_input_mode(),
+            monitor_remote_files: true,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,
@@ -178,5 +179,18 @@ mod tests {
                 .map(String::as_str),
             Some("")
         );
+    }
+
+    #[test]
+    fn monitor_remote_files_defaults_to_enabled_and_roundtrips() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.general.monitor_remote_files);
+        let mut prefs = Prefs::default();
+        assert!(prefs.general.monitor_remote_files);
+        prefs.general.monitor_remote_files = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains("\"monitor_remote_files\":false"));
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.general.monitor_remote_files);
     }
 }

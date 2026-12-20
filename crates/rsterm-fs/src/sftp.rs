@@ -54,6 +54,14 @@ impl SftpProgress for ByteProgress {
     fn set_label(&self, label: &str) {
         ByteProgress::set_label(self, label)
     }
+
+    fn begin_file(&self, name: &str, total: u64) {
+        ByteProgress::begin_file(self, name, total);
+    }
+
+    fn finish_file(&self, state: &str) {
+        ByteProgress::finish_file(self, state);
+    }
 }
 
 fn file_entry_from(e: SftpDirEntry) -> FileEntry {

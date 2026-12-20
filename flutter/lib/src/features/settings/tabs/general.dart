@@ -61,6 +61,18 @@ class _GeneralSettings extends StatelessWidget {
                   onSelectionChanged: (v) => controller.setInputMode(v.first),
                 ),
               ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.t('settings_monitor_remote_files')),
+                subtitle: Text(
+                  l10n.t('settings_monitor_remote_files_desc'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                value: controller.prefs.monitorRemoteFiles,
+                onChanged: (v) => controller.setMonitorRemoteFiles(v),
+              ),
             ],
           ),
         ),

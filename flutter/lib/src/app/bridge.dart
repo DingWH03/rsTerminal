@@ -248,6 +248,9 @@ class Bridge {
       engine.takeFileOpenResult(jobId: jobId);
   Future<OpResult> cancelFileOpen(String jobId) async =>
       engine.cancelFileOpen(jobId: jobId);
+  EditorSnapshotData editorSnapshot() => engine.editorSnapshot();
+  Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async =>
+      engine.muteTextEditMonitor(sessionId: sessionId, editId: editId);
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,

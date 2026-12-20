@@ -26,16 +26,15 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     super.didChangeDependencies();
     final controller = AppScope.of(context);
     if (_controller != controller) {
+      _controller?.detachTextEditEventHandler(_handleTextEditEvent);
       _controller = controller;
-      controller.onTextEditEvent = _handleTextEditEvent;
+      controller.attachTextEditEventHandler(_handleTextEditEvent);
     }
   }
 
   @override
   void dispose() {
-    if (_controller?.onTextEditEvent != null) {
-      _controller?.onTextEditEvent = null;
-    }
+    _controller?.detachTextEditEventHandler(_handleTextEditEvent);
     super.dispose();
   }
 
@@ -60,12 +59,13 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     if (handle == null) return;
     final l10n = controller.l10n;
     final deleted = event.kind == 'deleted';
+    final remote = handle.data.remote;
     final messageKey = deleted
         ? 'file_deleted_message'
         : handle.dirty.value
         ? 'file_external_changed_dirty_message'
         : 'file_external_changed_message';
-    final load = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
@@ -75,18 +75,33 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
         ),
         content: Text(l10n.t(messageKey, {'name': event.name})),
         actions: [
+          if (remote)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('mute'),
+              child: Text(l10n.t('dont_ask_again')),
+            ),
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop('keep'),
             child: Text(l10n.t('keep_current')),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () => Navigator.of(ctx).pop('load'),
             child: Text(l10n.t('load_latest')),
           ),
         ],
       ),
     );
-    if (load != true || !mounted) return;
+    if (!mounted || choice == null) return;
+    if (choice == 'mute') {
+      if (remote) {
+        await controller.bridge.muteTextEditMonitor(
+          event.sessionId,
+          event.editId,
+        );
+      }
+      return;
+    }
+    if (choice != 'load') return;
     final ok = await handle.reloadFromDisk?.call() ?? false;
     if (!ok && mounted) {
       ScaffoldMessenger.maybeOf(context)
@@ -97,16 +112,7 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
   Future<void> _closeAll() async {
     final controller = _controller;
     if (controller == null) return;
-    for (final jobId in controller.editorOpenJobs.keys.toList()) {
-      controller.cancelOpenJob(jobId);
-    }
-    for (final handle in controller.editorDocuments.values.toList()) {
-      if (!mounted) return;
-      if (!controller.editorDocuments.containsKey(handle.editId)) continue;
-      final future = handle.requestClose?.call();
-      if (future != null) await future;
-      if (controller.editorDocuments.containsKey(handle.editId)) break;
-    }
+    await controller.closeAllEditorDocuments();
   }
 
   @override

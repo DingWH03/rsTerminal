@@ -6,6 +6,7 @@ import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
+import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
 
@@ -293,75 +294,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     if (mounted && saved) _poll();
   }
 
-  Widget _storageFooter(
-    BuildContext context,
-    SessionFilesData data,
-    dynamic l10n,
-  ) {
-    final total = _asDouble(data.storageTotal);
-    if (total <= 0) return const SizedBox.shrink();
-    final avail = _asDouble(data.storageAvail).clamp(0.0, total).toDouble();
-    final ratio = ((total - avail) / total).clamp(0.0, 1.0).toDouble();
-    final scheme = Theme.of(context).colorScheme;
-    final label = l10n.t('fm_storage_usage', {
-      'percent': (ratio * 100).toStringAsFixed(0),
-      'avail': formatBytes(_asDouble(data.storageAvail)),
-      'total': formatBytes(_asDouble(data.storageTotal)),
-    });
-    return Container(
-      padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(top: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: Tooltip(
-        message: label,
-        waitDuration: const Duration(milliseconds: 400),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 42,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 4,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                  color: ratio >= 0.9
-                      ? scheme.error
-                      : ratio >= 0.75
-                      ? const Color(0xFFD99A2B)
-                      : scheme.primary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10,
-                  height: 1.1,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  double _asDouble(Object? value) {
-    if (value is BigInt) return value.toDouble();
-    if (value is num) return value.toDouble();
-    if (value is String) return double.tryParse(value) ?? 0;
-    return 0;
-  }
-
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -517,8 +449,15 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   },
                 ),
         ),
-        if (_asDouble(data.storageTotal) > 0)
-          _storageFooter(context, data, l10n),
+        FileActivityFooter(
+          l10n: l10n,
+          storageTotal: data.storageTotal,
+          storageAvail: data.storageAvail,
+          openJobs: sessionId == null
+              ? const []
+              : controller.openJobsForSession(sessionId),
+          onCancelOpenJob: controller.cancelOpenJob,
+        ),
       ],
     );
   }

@@ -28,5 +28,10 @@ void main() {
     expect(zh.t('file_external_changed_title'), isNotEmpty);
     expect(zh.t('load_latest'), isNotEmpty);
     expect(zh.t('file_open_stage_reading'), isNotEmpty);
+    expect(en.t('dont_ask_again'), "Don't ask again");
+    expect(zh.t('dont_ask_again'), '不再提示');
+    expect(zh.t('settings_monitor_remote_files'), isNotEmpty);
+    expect(en.t('fm_pending_files', {'count': 2}), contains('2'));
+    expect(en.t('fm_transfer_preparing'), isNotEmpty);
   });
 }

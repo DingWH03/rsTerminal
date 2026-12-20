@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -304,6 +304,30 @@ class DiskStatusData {
           mount == other.mount &&
           total == other.total &&
           avail == other.avail;
+}
+
+class EditorSnapshotData {
+  /// Metadata for every text document currently open in Rust.
+  final List<FileOpenData> documents;
+
+  /// Active asynchronous file-open jobs and their progress.
+  final List<FileOpenJobData> jobs;
+
+  const EditorSnapshotData({required this.documents, required this.jobs});
+
+  static Future<EditorSnapshotData> default_() =>
+      RustLib.instance.api.crateApiTypesEditorSnapshotDataDefault();
+
+  @override
+  int get hashCode => documents.hashCode ^ jobs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EditorSnapshotData &&
+          runtimeType == other.runtimeType &&
+          documents == other.documents &&
+          jobs == other.jobs;
 }
 
 class EntryInfoData {
@@ -1074,6 +1098,9 @@ class PrefsData {
   /// `pointer` | `touch`
   final String inputMode;
 
+  /// Monitor remote files open in the built-in text editor.
+  final bool monitorRemoteFiles;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -1095,6 +1122,7 @@ class PrefsData {
     required this.language,
     required this.uiTheme,
     required this.inputMode,
+    required this.monitorRemoteFiles,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1114,6 +1142,7 @@ class PrefsData {
       language.hashCode ^
       uiTheme.hashCode ^
       inputMode.hashCode ^
+      monitorRemoteFiles.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1132,6 +1161,7 @@ class PrefsData {
           language == other.language &&
           uiTheme == other.uiTheme &&
           inputMode == other.inputMode &&
+          monitorRemoteFiles == other.monitorRemoteFiles &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
@@ -2071,6 +2101,8 @@ class TransferData {
   final bool failed;
   final bool cancelled;
   final int queued;
+  final int pendingFiles;
+  final List<TransferFileData> files;
   final List<TransferTaskData> tasks;
 
   const TransferData({
@@ -2081,6 +2113,8 @@ class TransferData {
     required this.failed,
     required this.cancelled,
     required this.queued,
+    required this.pendingFiles,
+    required this.files,
     required this.tasks,
   });
 
@@ -2096,6 +2130,8 @@ class TransferData {
       failed.hashCode ^
       cancelled.hashCode ^
       queued.hashCode ^
+      pendingFiles.hashCode ^
+      files.hashCode ^
       tasks.hashCode;
 
   @override
@@ -2110,7 +2146,49 @@ class TransferData {
           failed == other.failed &&
           cancelled == other.cancelled &&
           queued == other.queued &&
+          pendingFiles == other.pendingFiles &&
+          files == other.files &&
           tasks == other.tasks;
+}
+
+class TransferFileData {
+  final String name;
+
+  /// `queued` | `running` | `done` | `failed` | `cancelled`
+  final String state;
+  final double progress;
+  final BigInt bytesDone;
+  final BigInt totalBytes;
+
+  const TransferFileData({
+    required this.name,
+    required this.state,
+    required this.progress,
+    required this.bytesDone,
+    required this.totalBytes,
+  });
+
+  static Future<TransferFileData> default_() =>
+      RustLib.instance.api.crateApiTypesTransferFileDataDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      bytesDone.hashCode ^
+      totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferFileData &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          state == other.state &&
+          progress == other.progress &&
+          bytesDone == other.bytesDone &&
+          totalBytes == other.totalBytes;
 }
 
 class TransferTaskData {

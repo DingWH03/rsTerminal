@@ -472,29 +472,41 @@ async fn upload_file(
         return Ok(());
     }
 
+    let name = local
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| label.to_string());
+    let total = local.metadata().map(|m| m.len()).unwrap_or(0);
     if let Some(p) = progress {
         p.set_label(label);
+        p.begin_file(&name, total);
     }
-
-    let mut local_f = File::open(local).map_err(|e| e.to_string())?;
-    let mut remote_f = sftp.create(remote).await.map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        check_cancel(progress)?;
-        let n = local_f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let result: Result<(), String> = async {
+        let mut local_f = File::open(local).map_err(|e| e.to_string())?;
+        let mut remote_f = sftp.create(remote).await.map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            check_cancel(progress)?;
+            let n = local_f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            remote_f
+                .write_all(&buf[..n])
+                .await
+                .map_err(|e| e.to_string())?;
+            if let Some(p) = progress {
+                p.add_bytes(n as u64, label);
+            }
         }
-        remote_f
-            .write_all(&buf[..n])
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(p) = progress {
-            p.add_bytes(n as u64, label);
-        }
+        let _ = remote_f.shutdown().await;
+        Ok(())
     }
-    let _ = remote_f.shutdown().await;
-    Ok(())
+    .await;
+    if let Some(p) = progress {
+        p.finish_file(if result.is_ok() { "done" } else { "failed" });
+    }
+    result
 }
 
 async fn download_file(
@@ -531,29 +543,40 @@ async fn download_file(
         return Ok(());
     }
 
+    let name = Path::new(remote)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| label.to_string());
     if let Some(p) = progress {
         p.set_label(label);
+        p.begin_file(&name, meta.len());
     }
-
-    if let Some(parent) = local.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut remote_f = sftp.open(remote).await.map_err(|e| e.to_string())?;
-    let mut local_f = File::create(local).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        check_cancel(progress)?;
-        let n = remote_f.read(&mut buf).await.map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let result: Result<(), String> = async {
+        if let Some(parent) = local.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        local_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        if let Some(p) = progress {
-            p.add_bytes(n as u64, label);
+        let mut remote_f = sftp.open(remote).await.map_err(|e| e.to_string())?;
+        let mut local_f = File::create(local).map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            check_cancel(progress)?;
+            let n = remote_f.read(&mut buf).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            local_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            if let Some(p) = progress {
+                p.add_bytes(n as u64, label);
+            }
         }
+        let _ = remote_f.shutdown().await;
+        Ok(())
     }
-    let _ = remote_f.shutdown().await;
-    Ok(())
+    .await;
+    if let Some(p) = progress {
+        p.finish_file(if result.is_ok() { "done" } else { "failed" });
+    }
+    result
 }
 
 async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInfo, String> {
