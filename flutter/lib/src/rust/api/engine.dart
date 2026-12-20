@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_pane_data`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `reconnect_terminal`, `refresh_file_panes`, `refresh_local_pane`, `resolve_color`, `resolve_colors`, `resolve_profile_or_default`, `rgba_to_argb`, `session_id`, `session_info`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionEntry`, `State`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `rgba_to_argb`, `save_error`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `SessionEntry`, `State`
 
 /// Android: point persistence at the app's internal data directory before
 /// `create_engine()` opens SQLite. Desktop is a no-op.
@@ -65,6 +65,13 @@ abstract class Engine implements RustOpaqueInterface {
 
   OpResult filesCleanupTempDir({required String dir});
 
+  /// Write a locally modified temporary copy back to the remote file.
+  Future<FileSaveResultData> filesCommitExternal({
+    required String id,
+    required String openId,
+    required bool force,
+  });
+
   OpResult filesCreateDir({
     required String id,
     required String pane,
@@ -110,6 +117,15 @@ abstract class Engine implements RustOpaqueInterface {
     required String path,
   });
 
+  /// Open a file: text files return their content for the built-in editor;
+  /// other files (and "Open With") launch the local OS handler.
+  Future<FileOpenData> filesOpen({
+    required String id,
+    required String pane,
+    required String name,
+    required bool withChooser,
+  });
+
   OpResult filesPaste({
     required String id,
     required String pane,
@@ -127,6 +143,9 @@ abstract class Engine implements RustOpaqueInterface {
     required bool cut,
     required String conflict,
   });
+
+  /// Poll locally modified temporary copies of remote external files.
+  Future<List<ExternalOpenData>> filesPollExternal({required String id});
 
   /// Materialize pane entries as local paths for dragging out of the app.
   /// Local entries are returned directly; remote entries are downloaded to a
@@ -147,6 +166,17 @@ abstract class Engine implements RustOpaqueInterface {
   });
 
   BigInt filesRevision({required String id});
+
+  /// Save UTF-8 text content with optional conflict detection.
+  Future<FileSaveResultData> filesSaveText({
+    required String id,
+    required String pane,
+    required String name,
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    required bool force,
+  });
 
   /// Recursive name search under the pane cwd. Local walks the filesystem;
   /// remote walks SFTP with a bounded depth/result cap.

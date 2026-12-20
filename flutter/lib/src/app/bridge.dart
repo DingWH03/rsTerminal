@@ -241,6 +241,41 @@ class Bridge {
   );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
+  Future<FileOpenData> filesOpen(
+    String id,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  }) async => engine.filesOpen(
+    id: id,
+    pane: pane,
+    name: name,
+    withChooser: withChooser,
+  );
+  Future<FileSaveResultData> filesSaveText(
+    String id,
+    String pane,
+    String name, {
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => engine.filesSaveText(
+    id: id,
+    pane: pane,
+    name: name,
+    content: content,
+    expectedSize: expectedSize,
+    expectedModified: expectedModified,
+    force: force,
+  );
+  Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
+      engine.filesPollExternal(id: id);
+  Future<FileSaveResultData> filesCommitExternal(
+    String id,
+    String openId, {
+    bool force = false,
+  }) async => engine.filesCommitExternal(id: id, openId: openId, force: force);
   Future<OpResult> filesTransferCancel(String id) async =>
       engine.filesTransferCancel(id: id);
   Future<OpResult> filesTransferClear(String id) async =>

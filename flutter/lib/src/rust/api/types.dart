@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -332,6 +332,50 @@ class EnvVarData {
           value == other.value;
 }
 
+class ExternalOpenData {
+  final String id;
+  final String pane;
+  final String name;
+  final String localPath;
+  final bool modified;
+
+  /// Changes whenever the local temporary copy changes.
+  final String signature;
+
+  const ExternalOpenData({
+    required this.id,
+    required this.pane,
+    required this.name,
+    required this.localPath,
+    required this.modified,
+    required this.signature,
+  });
+
+  static Future<ExternalOpenData> default_() =>
+      RustLib.instance.api.crateApiTypesExternalOpenDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      pane.hashCode ^
+      name.hashCode ^
+      localPath.hashCode ^
+      modified.hashCode ^
+      signature.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExternalOpenData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          pane == other.pane &&
+          name == other.name &&
+          localPath == other.localPath &&
+          modified == other.modified &&
+          signature == other.signature;
+}
+
 class FileDragData {
   /// Local filesystem paths that can be handed to the OS drag source.
   final List<String> paths;
@@ -453,6 +497,73 @@ class FileManagerFrame {
           transfer == other.transfer;
 }
 
+class FileOpenData {
+  /// `text` | `external` | `error`
+  final String kind;
+  final String pane;
+  final String name;
+
+  /// Local filesystem path (source path for local files, temp copy for remote external opens).
+  final String localPath;
+
+  /// UTF-8 content when `kind == "text"`.
+  final String content;
+  final BigInt size;
+
+  /// Formatted source modification time used for conflict detection.
+  final String modified;
+  final bool remote;
+
+  /// Identifier for tracked remote external opens.
+  final String openId;
+  final String? message;
+
+  const FileOpenData({
+    required this.kind,
+    required this.pane,
+    required this.name,
+    required this.localPath,
+    required this.content,
+    required this.size,
+    required this.modified,
+    required this.remote,
+    required this.openId,
+    this.message,
+  });
+
+  static Future<FileOpenData> default_() =>
+      RustLib.instance.api.crateApiTypesFileOpenDataDefault();
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      pane.hashCode ^
+      name.hashCode ^
+      localPath.hashCode ^
+      content.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      remote.hashCode ^
+      openId.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileOpenData &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          pane == other.pane &&
+          name == other.name &&
+          localPath == other.localPath &&
+          content == other.content &&
+          size == other.size &&
+          modified == other.modified &&
+          remote == other.remote &&
+          openId == other.openId &&
+          message == other.message;
+}
+
 class FilePaneData {
   /// `remote` | `left` | `right`
   final String pane;
@@ -512,6 +623,44 @@ class FilePaneData {
           filter == other.filter &&
           showHidden == other.showHidden &&
           exists == other.exists;
+}
+
+class FileSaveResultData {
+  final bool ok;
+  final bool conflict;
+  final String? message;
+  final BigInt size;
+  final String modified;
+
+  const FileSaveResultData({
+    required this.ok,
+    required this.conflict,
+    this.message,
+    required this.size,
+    required this.modified,
+  });
+
+  static Future<FileSaveResultData> default_() =>
+      RustLib.instance.api.crateApiTypesFileSaveResultDataDefault();
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      conflict.hashCode ^
+      message.hashCode ^
+      size.hashCode ^
+      modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileSaveResultData &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          conflict == other.conflict &&
+          message == other.message &&
+          size == other.size &&
+          modified == other.modified;
 }
 
 class FileSearchResultData {

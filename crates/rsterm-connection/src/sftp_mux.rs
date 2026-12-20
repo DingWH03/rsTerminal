@@ -89,6 +89,13 @@ pub async fn write_remote_bytes(
     remote: &str,
     data: &[u8],
 ) -> Result<(), String> {
+    // Preserve permissions of existing files; newly created files (e.g. the
+    // deployed status agent) remain executable.
+    let existing_mode = sftp
+        .metadata(remote)
+        .await
+        .ok()
+        .and_then(|meta| meta.permissions);
     let mut file = sftp.create(remote).await.map_err(|e| e.to_string())?;
     file.write_all(data).await.map_err(|e| e.to_string())?;
     let _ = file.sync_all().await;
@@ -97,7 +104,7 @@ pub async fn write_remote_bytes(
         .set_metadata(
             remote,
             russh_sftp::protocol::FileAttributes {
-                permissions: Some(0o700),
+                permissions: Some(existing_mode.unwrap_or(0o700)),
                 ..Default::default()
             },
         )
@@ -130,6 +137,31 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
         } => {
             let _ =
                 reply.send(download_file(sftp, &remote, &local, progress.as_deref(), &label).await);
+        }
+        SftpRequest::ReadBytes {
+            path,
+            max_bytes,
+            reply,
+        } => {
+            let result = async {
+                let mut file = sftp.open(&path).await.map_err(|e| e.to_string())?;
+                let mut data = Vec::new();
+                let mut buf = [0u8; 64 * 1024];
+                loop {
+                    let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    if (data.len() + n) as u64 > max_bytes {
+                        return Err("file too large".into());
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let _ = file.shutdown().await;
+                Ok(data)
+            }
+            .await;
+            let _ = reply.send(result);
         }
         SftpRequest::Stat { path, reply } => {
             let _ = reply.send(remote_entry_info(sftp, &path).await);

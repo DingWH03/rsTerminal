@@ -119,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EnvVarData dco_decode_env_var_data(dynamic raw);
 
   @protected
+  ExternalOpenData dco_decode_external_open_data(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -131,7 +134,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileManagerFrame dco_decode_file_manager_frame(dynamic raw);
 
   @protected
+  FileOpenData dco_decode_file_open_data(dynamic raw);
+
+  @protected
   FilePaneData dco_decode_file_pane_data(dynamic raw);
+
+  @protected
+  FileSaveResultData dco_decode_file_save_result_data(dynamic raw);
 
   @protected
   FileSearchResultData dco_decode_file_search_result_data(dynamic raw);
@@ -156,6 +165,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EnvVarData> dco_decode_list_env_var_data(dynamic raw);
+
+  @protected
+  List<ExternalOpenData> dco_decode_list_external_open_data(dynamic raw);
 
   @protected
   List<FileEntryData> dco_decode_list_file_entry_data(dynamic raw);
@@ -412,6 +424,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EnvVarData sse_decode_env_var_data(SseDeserializer deserializer);
 
   @protected
+  ExternalOpenData sse_decode_external_open_data(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
@@ -424,7 +439,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileManagerFrame sse_decode_file_manager_frame(SseDeserializer deserializer);
 
   @protected
+  FileOpenData sse_decode_file_open_data(SseDeserializer deserializer);
+
+  @protected
   FilePaneData sse_decode_file_pane_data(SseDeserializer deserializer);
+
+  @protected
+  FileSaveResultData sse_decode_file_save_result_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FileSearchResultData sse_decode_file_search_result_data(
@@ -455,6 +478,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EnvVarData> sse_decode_list_env_var_data(SseDeserializer deserializer);
+
+  @protected
+  List<ExternalOpenData> sse_decode_list_external_open_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FileEntryData> sse_decode_list_file_entry_data(
@@ -768,6 +796,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_env_var_data(EnvVarData self, SseSerializer serializer);
 
   @protected
+  void sse_encode_external_open_data(
+    ExternalOpenData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -783,7 +817,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_file_open_data(FileOpenData self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_pane_data(FilePaneData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_save_result_data(
+    FileSaveResultData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_file_search_result_data(
@@ -821,6 +864,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_env_var_data(
     List<EnvVarData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_external_open_data(
+    List<ExternalOpenData> self,
     SseSerializer serializer,
   );
 

@@ -12,6 +12,7 @@ import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
+import 'text_editor_dialog.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.sessionId});
@@ -100,6 +101,9 @@ class _FilesPageState extends State<FilesPage> {
   final Map<String, Set<String>> _selected = {};
   final Map<String, String?> _anchor = {};
   final Map<String, FilePaneData> _lastPanes = {};
+  Timer? _externalTimer;
+  bool _externalPolling = false;
+  final Set<String> _promptedExternal = {};
   String? _lastTapKey;
   DateTime? _lastTapAt;
   PointerDeviceKind? _lastDragPointerKind;
@@ -117,12 +121,17 @@ class _FilesPageState extends State<FilesPage> {
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(milliseconds: 300), (_) => _poll());
+    _externalTimer = Timer.periodic(
+      const Duration(milliseconds: 700),
+      (_) => _pollExternalOpens(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _externalTimer?.cancel();
     _pageFocus.dispose();
     for (final t in _autoExpandTimers.values) {
       t.cancel();
@@ -2518,7 +2527,133 @@ class _FilesPageState extends State<FilesPage> {
     if (isDir) {
       unawaited(_navigate(pane.pane, _joinPath(pane.cwd, rel)));
     } else {
-      unawaited(_showInfo(pane.pane, rel));
+      unawaited(_openFile(pane, rel));
+    }
+  }
+
+  Future<void> _openFile(
+    FilePaneData pane,
+    String rel, {
+    bool withChooser = false,
+  }) async {
+    final l10n = _controller.l10n;
+    try {
+      final data = await _controller.bridge.filesOpen(
+        widget.sessionId,
+        pane.pane,
+        rel,
+        withChooser: withChooser,
+      );
+      if (!mounted) return;
+      if (data.kind == 'text') {
+        await showTextEditorDialog(
+          context,
+          sessionId: widget.sessionId,
+          data: data,
+        );
+        if (!mounted) return;
+        _poll();
+        _refreshExpanded(pane.pane);
+      } else if (data.kind == 'error') {
+        _error(data.message ?? l10n.t('file_open_failed'));
+      } else if (data.message != null && data.message!.isNotEmpty) {
+        _error(data.message);
+      }
+    } catch (e) {
+      if (mounted) _error('$e');
+    }
+  }
+
+  Future<void> _pollExternalOpens() async {
+    if (!mounted || _externalPolling) return;
+    _externalPolling = true;
+    try {
+      final items = await _controller.bridge.filesPollExternal(
+        widget.sessionId,
+      );
+      if (!mounted) return;
+      for (final item in items) {
+        if (!item.modified) continue;
+        final key = '${item.id}:${item.signature}';
+        if (!_promptedExternal.add(key)) continue;
+        if (!mounted) return;
+        await _promptWriteExternal(item);
+      }
+    } catch (_) {
+    } finally {
+      _externalPolling = false;
+    }
+  }
+
+  Future<void> _promptWriteExternal(ExternalOpenData item) async {
+    final l10n = _controller.l10n;
+    final base = item.name.split(RegExp(r'[/\\]')).last;
+    final write = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.t('remote_file_modified_title')),
+        content: Text(l10n.t('remote_file_modified_message', {'name': base})),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.t('write_later')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.t('write_remote')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || write != true) return;
+    try {
+      var res = await _controller.bridge.filesCommitExternal(
+        widget.sessionId,
+        item.id,
+      );
+      if (!mounted) return;
+      if (res.conflict) {
+        final overwrite = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.t('remote_conflict_title')),
+            content: Text(l10n.t('remote_conflict_message')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.t('cancel')),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.t('fm_conflict_overwrite')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || overwrite != true) return;
+        res = await _controller.bridge.filesCommitExternal(
+          widget.sessionId,
+          item.id,
+          force: true,
+        );
+        if (!mounted) return;
+      }
+      if (!res.ok) {
+        _error(res.message ?? l10n.t('save_failed'));
+        return;
+      }
+      _poll();
+      _refreshExpanded(item.pane);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(l10n.t('saved_to_remote'))));
+      }
+    } catch (e) {
+      if (mounted) _error('$e');
     }
   }
 
@@ -2786,7 +2921,12 @@ class _FilesPageState extends State<FilesPage> {
         ? selected.toList(growable: false)
         : [rel];
     final entries = <(String, String, IconData)>[
-      if (isDir) ('open', l10n.t('open'), Icons.folder_open_outlined),
+      if (isDir)
+        ('open', l10n.t('open'), Icons.folder_open_outlined)
+      else ...[
+        ('open', l10n.t('open'), Icons.open_in_new_outlined),
+        ('open_with', l10n.t('open_with'), Icons.apps_outlined),
+      ],
       ('info', l10n.t('file_info'), Icons.info_outline),
       ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
       ('copy', l10n.t('copy'), Icons.copy),
@@ -2854,7 +2994,13 @@ class _FilesPageState extends State<FilesPage> {
     if (!mounted || action == null) return;
     switch (action) {
       case 'open':
-        unawaited(_navigate(pane.pane, _joinPath(pane.cwd, rel)));
+        if (isDir) {
+          unawaited(_navigate(pane.pane, _joinPath(pane.cwd, rel)));
+        } else {
+          await _openFile(pane, rel);
+        }
+      case 'open_with':
+        if (!isDir) await _openFile(pane, rel, withChooser: true);
       case 'info':
         await _showInfo(pane.pane, rel);
       case 'rename':

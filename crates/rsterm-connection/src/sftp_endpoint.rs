@@ -60,6 +60,11 @@ pub enum SftpRequest {
         label: String,
         reply: mpsc::SyncSender<Result<(), String>>,
     },
+    ReadBytes {
+        path: String,
+        max_bytes: u64,
+        reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
     Stat {
         path: String,
         reply: mpsc::SyncSender<Result<SftpStatInfo, String>>,
@@ -140,6 +145,9 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         | SftpRequest::Mkdir { reply, .. }
         | SftpRequest::Rename { reply, .. }
         | SftpRequest::WriteBytes { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
+        SftpRequest::ReadBytes { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Stat { reply, .. } => {

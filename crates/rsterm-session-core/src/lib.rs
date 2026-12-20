@@ -15,9 +15,9 @@ pub mod view;
 pub use connect_params::{ble_params, local_params, serial_params, ssh_auth, ssh_params};
 pub use drain::{ConnectionViewAction, drain_connection};
 pub use file_manager::{
-    ConflictPolicy, FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode,
-    FileManagerSession, FilePaneState, FileTransferState, InfoDialog, InfoLine, PaneSide,
-    PaneState, PasteTarget, PathAutocompleteResultSlot, PathAutocompleteState,
+    ConflictPolicy, ExternalOpenState, FileActivePane, FileClipboard, FileClipboardMode,
+    FileManagerMode, FileManagerSession, FilePaneState, FileTransferState, InfoDialog, InfoLine,
+    PaneSide, PaneState, PasteTarget, PathAutocompleteResultSlot, PathAutocompleteState,
     RecursiveSearchResult, RecursiveSearchState, RemotePane, RenameDialog, TransferJob,
     TransferTaskEntry, TransferTaskState,
 };

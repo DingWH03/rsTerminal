@@ -82,6 +82,22 @@ pub struct TransferTaskEntry {
     pub message: Option<String>,
 }
 
+/// A remote file downloaded to a local temporary copy and opened with an
+/// external application. Used to detect local edits and write them back on
+/// user confirmation.
+#[derive(Clone)]
+pub struct ExternalOpenState {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote_path: String,
+    pub local_path: PathBuf,
+    pub temp_dir: PathBuf,
+    pub remote_size: u64,
+    pub remote_modified: String,
+    pub local_baseline: Option<(u64, Option<std::time::SystemTime>)>,
+}
+
 #[derive(Clone)]
 pub struct FileClipboard {
     pub mode: FileClipboardMode,
@@ -462,6 +478,7 @@ pub struct FileManagerSession {
     pub recursive_search: Option<RecursiveSearchState>,
     pub path_autocomplete: PathAutocompleteState,
     pub search_cancel: Arc<AtomicBool>,
+    pub external_opens: Vec<ExternalOpenState>,
 }
 
 impl FileManagerSession {
@@ -533,6 +550,7 @@ impl FileManagerSession {
             recursive_search: None,
             path_autocomplete: PathAutocompleteState::default(),
             search_cancel: Arc::new(AtomicBool::new(false)),
+            external_opens: Vec::new(),
         })
     }
 
@@ -559,6 +577,7 @@ impl FileManagerSession {
             recursive_search: None,
             path_autocomplete: PathAutocompleteState::default(),
             search_cancel: Arc::new(AtomicBool::new(false)),
+            external_opens: Vec::new(),
         }
     }
 }

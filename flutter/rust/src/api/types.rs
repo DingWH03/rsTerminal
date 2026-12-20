@@ -285,6 +285,45 @@ pub struct FileSearchResultData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct FileOpenData {
+    /// `text` | `external` | `error`
+    pub kind: String,
+    pub pane: String,
+    pub name: String,
+    /// Local filesystem path (source path for local files, temp copy for remote external opens).
+    pub local_path: String,
+    /// UTF-8 content when `kind == "text"`.
+    pub content: String,
+    pub size: u64,
+    /// Formatted source modification time used for conflict detection.
+    pub modified: String,
+    pub remote: bool,
+    /// Identifier for tracked remote external opens.
+    pub open_id: String,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileSaveResultData {
+    pub ok: bool,
+    pub conflict: bool,
+    pub message: Option<String>,
+    pub size: u64,
+    pub modified: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExternalOpenData {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub local_path: String,
+    pub modified: bool,
+    /// Changes whenever the local temporary copy changes.
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct FileDragData {
     /// Local filesystem paths that can be handed to the OS drag source.
     pub paths: Vec<String>,

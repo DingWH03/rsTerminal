@@ -252,6 +252,29 @@ impl SftpClient {
         })
     }
 
+    pub fn read_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::ReadBytes {
+                path: path.to_string(),
+                max_bytes,
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP operation timed out".to_string()),
+        }
+    }
+
+    pub fn write_bytes(&self, path: &str, data: &[u8]) -> Result<(), String> {
+        self.call_unit(|reply| SftpRequest::WriteBytes {
+            remote: path.to_string(),
+            data: data.to_vec(),
+            reply,
+        })
+    }
+
     pub fn entry_info(&self, path: &str) -> Result<EntryInfo, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.req_tx
@@ -519,6 +542,9 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
             | SftpRequest::Mkdir { reply, .. }
             | SftpRequest::Rename { reply, .. }
             | SftpRequest::WriteBytes { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::ReadBytes { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Stat { reply, .. } => {
