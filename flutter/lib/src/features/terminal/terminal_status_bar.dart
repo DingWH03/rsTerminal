@@ -104,22 +104,39 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       ),
     );
 
-    void addSegment(String label, String value) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final cpuColor = dark ? const Color(0xFF4A9BF0) : const Color(0xFF2F7FD6);
+    final memColor = dark ? const Color(0xFF45C08A) : const Color(0xFF2E9A6C);
+    final diskColor = dark ? const Color(0xFFE0A43A) : const Color(0xFFC58A1E);
+    final uptimeColor = dark
+        ? const Color(0xFFA493FF)
+        : const Color(0xFF7C6BE0);
+
+    void addSegment(String label, String value, {Color? color}) {
       spans.add(
         TextSpan(
-          text: ' · ',
-          style: TextStyle(color: scheme.outlineVariant),
+          text: ' | ',
+          style: TextStyle(
+            color: scheme.onSurfaceVariant.withValues(alpha: .55),
+          ),
         ),
       );
       if (label.isNotEmpty) {
-        spans.add(TextSpan(text: '$label '));
+        spans.add(
+          TextSpan(
+            text: '$label ',
+            style: TextStyle(
+              color: scheme.onSurfaceVariant.withValues(alpha: .9),
+            ),
+          ),
+        );
       }
       spans.add(
         TextSpan(
           text: value,
           style: TextStyle(
-            color: scheme.onSurface,
-            fontWeight: FontWeight.w500,
+            color: color ?? scheme.onSurface,
+            fontWeight: FontWeight.w600,
           ),
         ),
       );
@@ -129,13 +146,14 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       final cpu = status.cpuUsagePercent != null
           ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
           : status.cpuLoad1.toStringAsFixed(2);
-      addSegment(l10n.t('statusbar_cpu'), cpu);
+      addSegment(l10n.t('statusbar_cpu'), cpu, color: cpuColor);
       if (status.memTotal > BigInt.zero) {
         final ratio = status.memUsed.toDouble() / status.memTotal.toDouble();
         addSegment(
           l10n.t('statusbar_mem'),
           '${formatPercent(ratio)} ${_compactBytes(status.memUsed)}'
           '/${_compactBytes(status.memTotal)}',
+          color: memColor,
         );
       }
       final disks = status.disks.isNotEmpty
@@ -153,20 +171,31 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         if (disk.total <= BigInt.zero) continue;
         final used = disk.total - disk.avail;
         final ratio = used.toDouble() / disk.total.toDouble();
+        final color = ratio >= .9
+            ? scheme.error
+            : ratio >= .75
+            ? const Color(0xFFE67E22)
+            : diskColor;
         addSegment(
           '${l10n.t('statusbar_disk')} ${disk.mount}',
           '${formatPercent(ratio)} ${_compactBytes(used)}'
               '/${_compactBytes(disk.total)}',
+          color: color,
         );
       }
       if (status.uptimeSecs != null) {
         addSegment(
           l10n.t('statusbar_uptime'),
           formatUptime(status.uptimeSecs!.toInt()).replaceAll(' ', ''),
+          color: uptimeColor,
         );
       }
     } else if (session?.connType == 'local' || session?.connType == 'ssh') {
-      addSegment('', l10n.t('statusbar_waiting'));
+      addSegment(
+        '',
+        l10n.t('statusbar_waiting'),
+        color: scheme.onSurfaceVariant,
+      );
     }
 
     return Container(

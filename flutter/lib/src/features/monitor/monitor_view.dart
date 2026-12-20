@@ -150,6 +150,10 @@ class _MonitorViewState extends State<MonitorView> {
                   if (status != null) ...[
                     _MetricRow(
                       label: l10n.t('sidebar_monitor_cpu'),
+                      valueColor:
+                          Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF4A9BF0)
+                          : const Color(0xFF2F7FD6),
                       value: status.cpuUsagePercent != null
                           ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
                           : status.cpuLoad1.toStringAsFixed(2),
@@ -164,6 +168,10 @@ class _MonitorViewState extends State<MonitorView> {
                     const SizedBox(height: 6),
                     _MetricRow(
                       label: l10n.t('sidebar_monitor_mem'),
+                      valueColor:
+                          Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF45C08A)
+                          : const Color(0xFF2E9A6C),
                       value:
                           '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
                       detail: status.memTotal == BigInt.zero
@@ -355,16 +363,19 @@ class _MetricRow extends StatelessWidget {
     required this.value,
     required this.ratio,
     this.detail = '',
+    this.valueColor,
   });
 
   final String label;
   final String value;
   final double ratio;
   final String detail;
+  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
+    final color = valueColor ?? scheme.primary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -381,7 +392,11 @@ class _MetricRow extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               value,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: valueColor ?? scheme.onSurface,
+              ),
             ),
           ],
         ),
@@ -392,6 +407,7 @@ class _MetricRow extends StatelessWidget {
             value: ratio.clamp(0, 1),
             minHeight: 5,
             backgroundColor: color.withValues(alpha: .12),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
           ),
         ),
         if (detail.isNotEmpty)
