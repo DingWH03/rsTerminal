@@ -49,7 +49,10 @@ class _MonitorViewState extends State<MonitorView> {
       return;
     }
     final session = controller.sessionById(id);
-    if (session?.kind != 'terminal' || session?.connType != 'ssh') {
+    final supportsMetrics =
+        session?.kind == 'terminal' &&
+        (session?.connType == 'local' || session?.connType == 'ssh');
+    if (!supportsMetrics) {
       if (_data.available) {
         setState(
           () => _data = const MonitorData(available: false, history: []),
@@ -82,13 +85,22 @@ class _MonitorViewState extends State<MonitorView> {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final session = controller.sessionById(controller.activeSessionId);
-    final isSsh = session?.kind == 'terminal' && session?.connType == 'ssh';
-    if (!isSsh) {
+    if (session == null || session.kind != 'terminal') {
       return EmptyState(
         dense: true,
         icon: Icons.monitor_heart_outlined,
         title: l10n.t('sidebar_monitor_no_terminal'),
-        hint: l10n.t('sidebar_monitor_ssh_only_hint'),
+        hint: l10n.t('sidebar_monitor_no_terminal_hint'),
+      );
+    }
+    final supportsMetrics =
+        session.connType == 'local' || session.connType == 'ssh';
+    if (!supportsMetrics) {
+      return EmptyState(
+        dense: true,
+        icon: Icons.monitor_heart_outlined,
+        title: l10n.t('sidebar_monitor_unsupported'),
+        hint: l10n.t('sidebar_monitor_unsupported_hint'),
       );
     }
     if (!_data.available) {
@@ -107,7 +119,7 @@ class _MonitorViewState extends State<MonitorView> {
         SectionCard(
           padding: const EdgeInsets.all(8),
           title: l10n.t('sidebar_tab_monitor'),
-          subtitle: status?.hostname ?? (session?.label ?? ''),
+          subtitle: status?.hostname ?? session.label,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -121,7 +133,9 @@ class _MonitorViewState extends State<MonitorView> {
                       'load ${status.cpuLoad1.toStringAsFixed(2)} / '
                       '${status.cpuLoad5.toStringAsFixed(2)} / '
                       '${status.cpuLoad15.toStringAsFixed(2)}',
-                  ratio: status.cpuLoad1 / 8,
+                  ratio: status.cpuUsagePercent != null
+                      ? status.cpuUsagePercent! / 100
+                      : status.cpuLoad1 / 8,
                 ),
                 const SizedBox(height: 6),
                 _MetricRow(

@@ -55,6 +55,13 @@ List<AnchoredMenuEntry> _appMenuEntries(
         checked: controller.virtualKeyboardVisible,
         onSelected: controller.toggleVirtualKeyboard,
       ),
+      AnchoredMenuItem(
+        label: l10n.t('menu_view_terminal_status_bar'),
+        checked: controller.prefs.terminalStatusBar,
+        onSelected: () => controller.setTerminalStatusBar(
+          !controller.prefs.terminalStatusBar,
+        ),
+      ),
     ],
     const AnchoredMenuDivider(),
     AnchoredMenuItem(
@@ -99,12 +106,16 @@ class _MenuBar extends StatelessWidget {
     required this.onHome,
     required this.sidebarVisible,
     required this.onToggleSidebar,
+    required this.terminalStatusBar,
+    required this.onToggleTerminalStatusBar,
   });
 
   final ValueChanged<SidebarTab> onOpenSidebar;
   final VoidCallback onHome;
   final bool sidebarVisible;
   final VoidCallback onToggleSidebar;
+  final bool terminalStatusBar;
+  final VoidCallback onToggleTerminalStatusBar;
 
   @override
   Widget build(BuildContext context) {
@@ -150,6 +161,12 @@ class _MenuBar extends StatelessWidget {
               icon: Icons.view_sidebar_outlined,
               checked: sidebarVisible,
               onSelected: onToggleSidebar,
+            ),
+            AnchoredMenuItem(
+              label: l10n.t('menu_view_terminal_status_bar'),
+              icon: Icons.monitor_heart_outlined,
+              checked: terminalStatusBar,
+              onSelected: onToggleTerminalStatusBar,
             ),
           ],
         ),

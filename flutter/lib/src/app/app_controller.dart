@@ -429,6 +429,8 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(filePaneLayout: mode));
   Future<void> setShowHidden(bool value) =>
       savePrefs(_copyPrefs(fileShowHidden: value));
+  Future<void> setTerminalStatusBar(bool value) =>
+      savePrefs(_copyPrefs(terminalStatusBar: value));
   Future<void> setFileDragMode(String mode) =>
       savePrefs(_copyPrefs(fileDragMode: mode));
 
@@ -439,6 +441,7 @@ class AppController extends ChangeNotifier {
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
+    bool? terminalStatusBar,
     String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
@@ -451,6 +454,7 @@ class AppController extends ChangeNotifier {
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
+      terminalStatusBar: terminalStatusBar ?? prefs.terminalStatusBar,
       fileDragMode: fileDragMode ?? prefs.fileDragMode,
       paneAccentColors: paneAccentColors ?? prefs.paneAccentColors,
 

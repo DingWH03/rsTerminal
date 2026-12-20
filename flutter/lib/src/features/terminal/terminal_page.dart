@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import 'key_encoder.dart';
+import 'terminal_status_bar.dart';
 import 'terminal_surface.dart';
 import 'virtual_keyboard.dart';
 
@@ -50,8 +51,7 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   void _sendText(String text) {
-    final hasModifiers =
-        _modifiers.ctrl || _modifiers.alt || _modifiers.shift;
+    final hasModifiers = _modifiers.ctrl || _modifiers.alt || _modifiers.shift;
     if (hasModifiers) {
       final bytes = encodeTerminalText(
         text,
@@ -106,6 +106,8 @@ class _TerminalPageState extends State<TerminalPage> {
             modifiers: _modifiers,
           ),
         ),
+        if (controller.prefs.terminalStatusBar)
+          TerminalStatusBar(sessionId: widget.sessionId),
         if (keyboardVisible)
           ExcludeFocus(
             child: Container(

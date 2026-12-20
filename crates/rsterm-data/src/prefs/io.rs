@@ -62,6 +62,7 @@ pub(crate) fn load_prefs() -> Prefs {
             chrome: ChromePrefs {
                 function_pane_width: legacy.function_pane_width,
                 default_local_connection_id: legacy.default_local_connection_id,
+                terminal_status_bar: true,
             },
             file_manager: FileManagerPrefs::default(),
             ui_state: UiStatePrefs::default(),

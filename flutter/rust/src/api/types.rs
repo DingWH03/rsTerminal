@@ -48,6 +48,8 @@ pub struct PrefsData {
     /// `single` | `dual`
     pub file_pane_layout: String,
     pub file_show_hidden: bool,
+    /// Slim one-line host metrics bar at the bottom of terminal sessions.
+    pub terminal_status_bar: bool,
     /// `copy` | `move`
     pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,

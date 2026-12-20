@@ -267,6 +267,9 @@ class _DesktopTitleBar extends StatelessWidget {
                 onHome: onHome,
                 sidebarVisible: sidebarVisible,
                 onToggleSidebar: onToggleSidebar,
+                terminalStatusBar: controller.prefs.terminalStatusBar,
+                onToggleTerminalStatusBar: () => controller
+                    .setTerminalStatusBar(!controller.prefs.terminalStatusBar),
               ),
             Expanded(
               child: Stack(

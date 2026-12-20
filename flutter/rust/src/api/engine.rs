@@ -516,10 +516,26 @@ impl Engine {
         let connections: &[SavedConnection] = connections;
         let users: &[AuthUser] = users;
         let mut any_terminal_changed = false;
+        let has_local_terminal = sessions.iter().any(|s| {
+            matches!(
+                s,
+                SessionEntry::Terminal(t) if t.core.conn_type == ConnectionType::Local
+            )
+        });
+        let local_status = if has_local_terminal {
+            rsterm_remote::sample_local_status()
+        } else {
+            None
+        };
 
         for entry in sessions.iter_mut() {
             match entry {
                 SessionEntry::Terminal(term) => {
+                    if term.core.conn_type == ConnectionType::Local
+                        && let Some(status) = local_status.clone()
+                    {
+                        term.core.metrics.apply_agent_status(status);
+                    }
                     let mut action = ConnectionViewAction::None;
                     let mut changed = false;
                     while drain_connection(term, &mut action) {
@@ -3069,6 +3085,7 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         file_show_hidden: p.file_manager.show_hidden,
+        terminal_status_bar: p.chrome.terminal_status_bar,
         file_drag_mode: match p.file_manager.drag_mode {
             PrefsFileDragMode::Copy => "copy",
             PrefsFileDragMode::Move => "move",
@@ -3142,6 +3159,7 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
         })
         .collect();
     p.chrome.function_pane_width = d.function_pane_width.map(|v| v as f32);
+    p.chrome.terminal_status_bar = d.terminal_status_bar;
     p.shortcuts.overrides = d
         .shortcuts
         .iter()

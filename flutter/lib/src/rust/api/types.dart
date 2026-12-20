@@ -709,6 +709,9 @@ class PrefsData {
   final String filePaneLayout;
   final bool fileShowHidden;
 
+  /// Slim one-line host metrics bar at the bottom of terminal sessions.
+  final bool terminalStatusBar;
+
   /// `copy` | `move`
   final String fileDragMode;
   final Uint32List paneAccentColors;
@@ -723,6 +726,7 @@ class PrefsData {
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
+    required this.terminalStatusBar,
     required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
@@ -741,6 +745,7 @@ class PrefsData {
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
+      terminalStatusBar.hashCode ^
       fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
@@ -758,6 +763,7 @@ class PrefsData {
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
+          terminalStatusBar == other.terminalStatusBar &&
           fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&

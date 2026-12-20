@@ -4355,8 +4355,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PrefsData dco_decode_prefs_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return PrefsData(
       language: dco_decode_String(arr[0]),
       uiTheme: dco_decode_String(arr[1]),
@@ -4364,11 +4364,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileViewMode: dco_decode_String(arr[3]),
       filePaneLayout: dco_decode_String(arr[4]),
       fileShowHidden: dco_decode_bool(arr[5]),
-      fileDragMode: dco_decode_String(arr[6]),
-      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[7]),
-      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[8]),
-      configDir: dco_decode_String(arr[9]),
-      shortcuts: dco_decode_list_shortcut_data(arr[10]),
+      terminalStatusBar: dco_decode_bool(arr[6]),
+      fileDragMode: dco_decode_String(arr[7]),
+      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[8]),
+      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[9]),
+      configDir: dco_decode_String(arr[10]),
+      shortcuts: dco_decode_list_shortcut_data(arr[11]),
     );
   }
 
@@ -5534,6 +5535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fileViewMode = sse_decode_String(deserializer);
     var var_filePaneLayout = sse_decode_String(deserializer);
     var var_fileShowHidden = sse_decode_bool(deserializer);
+    var var_terminalStatusBar = sse_decode_bool(deserializer);
     var var_fileDragMode = sse_decode_String(deserializer);
     var var_paneAccentColors = sse_decode_list_prim_u_32_strict(deserializer);
     var var_functionPaneWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
@@ -5546,6 +5548,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileViewMode: var_fileViewMode,
       filePaneLayout: var_filePaneLayout,
       fileShowHidden: var_fileShowHidden,
+      terminalStatusBar: var_terminalStatusBar,
       fileDragMode: var_fileDragMode,
       paneAccentColors: var_paneAccentColors,
       functionPaneWidth: var_functionPaneWidth,
@@ -6688,6 +6691,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.fileViewMode, serializer);
     sse_encode_String(self.filePaneLayout, serializer);
     sse_encode_bool(self.fileShowHidden, serializer);
+    sse_encode_bool(self.terminalStatusBar, serializer);
     sse_encode_String(self.fileDragMode, serializer);
     sse_encode_list_prim_u_32_strict(self.paneAccentColors, serializer);
     sse_encode_opt_box_autoadd_f_64(self.functionPaneWidth, serializer);

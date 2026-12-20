@@ -99,6 +99,7 @@ impl<'de> Deserialize<'de> for Prefs {
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,
             default_local_connection_id: raw.default_local_connection_id,
+            terminal_status_bar: true,
         });
         Ok(Self {
             general,
@@ -122,6 +123,18 @@ pub fn save_prefs(prefs: &Prefs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_status_bar_defaults_to_enabled() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.chrome.terminal_status_bar);
+        let mut prefs = Prefs::default();
+        assert!(prefs.chrome.terminal_status_bar);
+        prefs.chrome.terminal_status_bar = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.chrome.terminal_status_bar);
+    }
 
     #[test]
     fn drag_mode_defaults_to_copy_and_roundtrips() {
