@@ -148,14 +148,15 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
                 let mut data = Vec::new();
                 let mut buf = [0u8; 64 * 1024];
                 loop {
+                    if data.len() as u64 >= max_bytes {
+                        break;
+                    }
                     let n = file.read(&mut buf).await.map_err(|e| e.to_string())?;
                     if n == 0 {
                         break;
                     }
-                    if (data.len() + n) as u64 > max_bytes {
-                        return Err("file too large".into());
-                    }
-                    data.extend_from_slice(&buf[..n]);
+                    let take = (max_bytes - data.len() as u64).min(n as u64) as usize;
+                    data.extend_from_slice(&buf[..take]);
                 }
                 let _ = file.shutdown().await;
                 Ok(data)

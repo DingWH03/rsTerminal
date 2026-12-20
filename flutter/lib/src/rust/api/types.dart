@@ -337,6 +337,7 @@ class ExternalOpenData {
   final String pane;
   final String name;
   final String localPath;
+  final bool remote;
   final bool modified;
 
   /// Changes whenever the local temporary copy changes.
@@ -347,6 +348,7 @@ class ExternalOpenData {
     required this.pane,
     required this.name,
     required this.localPath,
+    required this.remote,
     required this.modified,
     required this.signature,
   });
@@ -360,6 +362,7 @@ class ExternalOpenData {
       pane.hashCode ^
       name.hashCode ^
       localPath.hashCode ^
+      remote.hashCode ^
       modified.hashCode ^
       signature.hashCode;
 
@@ -372,6 +375,7 @@ class ExternalOpenData {
           pane == other.pane &&
           name == other.name &&
           localPath == other.localPath &&
+          remote == other.remote &&
           modified == other.modified &&
           signature == other.signature;
 }

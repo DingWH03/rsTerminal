@@ -4323,15 +4323,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExternalOpenData dco_decode_external_open_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ExternalOpenData(
       id: dco_decode_String(arr[0]),
       pane: dco_decode_String(arr[1]),
       name: dco_decode_String(arr[2]),
       localPath: dco_decode_String(arr[3]),
-      modified: dco_decode_bool(arr[4]),
-      signature: dco_decode_String(arr[5]),
+      remote: dco_decode_bool(arr[4]),
+      modified: dco_decode_bool(arr[5]),
+      signature: dco_decode_String(arr[6]),
     );
   }
 
@@ -5349,6 +5350,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pane = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_localPath = sse_decode_String(deserializer);
+    var var_remote = sse_decode_bool(deserializer);
     var var_modified = sse_decode_bool(deserializer);
     var var_signature = sse_decode_String(deserializer);
     return ExternalOpenData(
@@ -5356,6 +5358,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pane: var_pane,
       name: var_name,
       localPath: var_localPath,
+      remote: var_remote,
       modified: var_modified,
       signature: var_signature,
     );
@@ -6661,6 +6664,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.pane, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.localPath, serializer);
+    sse_encode_bool(self.remote, serializer);
     sse_encode_bool(self.modified, serializer);
     sse_encode_String(self.signature, serializer);
   }

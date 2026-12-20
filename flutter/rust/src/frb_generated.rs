@@ -4976,6 +4976,7 @@ impl SseDecode for crate::api::types::ExternalOpenData {
         let mut var_pane = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_localPath = <String>::sse_decode(deserializer);
+        let mut var_remote = <bool>::sse_decode(deserializer);
         let mut var_modified = <bool>::sse_decode(deserializer);
         let mut var_signature = <String>::sse_decode(deserializer);
         return crate::api::types::ExternalOpenData {
@@ -4983,6 +4984,7 @@ impl SseDecode for crate::api::types::ExternalOpenData {
             pane: var_pane,
             name: var_name,
             local_path: var_localPath,
+            remote: var_remote,
             modified: var_modified,
             signature: var_signature,
         };
@@ -6535,6 +6537,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ExternalOpenData {
             self.pane.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.local_path.into_into_dart().into_dart(),
+            self.remote.into_into_dart().into_dart(),
             self.modified.into_into_dart().into_dart(),
             self.signature.into_into_dart().into_dart(),
         ]
@@ -7363,6 +7366,7 @@ impl SseEncode for crate::api::types::ExternalOpenData {
         <String>::sse_encode(self.pane, serializer);
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.local_path, serializer);
+        <bool>::sse_encode(self.remote, serializer);
         <bool>::sse_encode(self.modified, serializer);
         <String>::sse_encode(self.signature, serializer);
     }

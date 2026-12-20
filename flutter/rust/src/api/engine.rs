@@ -465,7 +465,9 @@ impl Engine {
             }
             if let SessionEntry::Files(fm) = &st.sessions[pos] {
                 for open in &fm.external_opens {
-                    let _ = std::fs::remove_dir_all(&open.temp_dir);
+                    if !open.temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+                    }
                 }
             }
             st.sessions.remove(pos);
@@ -2045,8 +2047,7 @@ impl Engine {
                         return file_open_error(&pane, &name, "Not a file");
                     }
                     if meta.len() <= MAX_TEXT_FILE_BYTES
-                        && let Ok(bytes) = std::fs::read(path)
-                        && let Some(content) = decode_text_file(&bytes)
+                        && let Ok(Some(content)) = read_local_text(path, meta.len())
                     {
                         let (size, modified) =
                             local_file_meta(path).unwrap_or((meta.len(), String::new()));
@@ -2064,11 +2065,10 @@ impl Engine {
                     }
                 }
                 FileSource::Remote(client, remote_path) => {
-                    if let Ok(bytes) = client.read_bytes(remote_path, MAX_TEXT_FILE_BYTES)
-                        && let Some(content) = decode_text_file(&bytes)
+                    if let Ok((size, modified)) = remote_file_meta(client, remote_path)
+                        && size <= MAX_TEXT_FILE_BYTES
+                        && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
                     {
-                        let (size, modified) = remote_file_meta(client, remote_path)
-                            .unwrap_or((bytes.len() as u64, String::new()));
                         return FileOpenData {
                             kind: "text".into(),
                             pane,
@@ -2089,12 +2089,52 @@ impl Engine {
                 if let Err(e) = rsterm_platform::open::open_file(&path, with_chooser) {
                     return file_open_error(&pane, &name, &e);
                 }
+                let open_id = uuid::Uuid::new_v4().to_string();
+                let baseline = local_file_sig(&path).ok();
+                let existing = {
+                    let st = self.state.lock().unwrap();
+                    st.sessions.iter().find_map(|s| match s {
+                        SessionEntry::Files(f) if f.id == id => f
+                            .external_opens
+                            .iter()
+                            .find(|o| !o.remote && o.local_path == path)
+                            .map(|o| o.id.clone()),
+                        _ => None,
+                    })
+                };
+                if let Some(id) = existing {
+                    return FileOpenData {
+                        kind: "external".into(),
+                        pane,
+                        name,
+                        local_path: path.display().to_string(),
+                        remote: false,
+                        open_id: id,
+                        ..Default::default()
+                    };
+                }
+                let mut st = self.state.lock().unwrap();
+                if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+                    fm.external_opens.push(ExternalOpenState {
+                        id: open_id.clone(),
+                        pane: pane.clone(),
+                        name: name.clone(),
+                        remote_path: path.display().to_string(),
+                        local_path: path.clone(),
+                        temp_dir: PathBuf::new(),
+                        remote: false,
+                        remote_size: 0,
+                        remote_modified: String::new(),
+                        local_baseline: baseline,
+                    });
+                }
                 FileOpenData {
                     kind: "external".into(),
                     pane,
                     name,
                     local_path: path.display().to_string(),
                     remote: false,
+                    open_id,
                     ..Default::default()
                 }
             }
@@ -2110,22 +2150,27 @@ impl Engine {
                         _ => None,
                     })
                 };
-                if let Some(open) = existing
-                    && open.local_path.exists()
-                {
-                    if let Err(e) = rsterm_platform::open::open_file(&open.local_path, with_chooser)
-                    {
-                        return file_open_error(&pane, &name, &e);
+                if let Some(open) = existing {
+                    if open.local_path.exists() {
+                        if let Err(e) =
+                            rsterm_platform::open::open_file(&open.local_path, with_chooser)
+                        {
+                            return file_open_error(&pane, &name, &e);
+                        }
+                        return FileOpenData {
+                            kind: "external".into(),
+                            pane,
+                            name,
+                            local_path: open.local_path.display().to_string(),
+                            remote: true,
+                            open_id: open.id,
+                            ..Default::default()
+                        };
                     }
-                    return FileOpenData {
-                        kind: "external".into(),
-                        pane,
-                        name,
-                        local_path: open.local_path.display().to_string(),
-                        remote: true,
-                        open_id: open.id,
-                        ..Default::default()
-                    };
+                    let mut st = self.state.lock().unwrap();
+                    if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+                        fm.external_opens.retain(|o| o.id != open.id);
+                    }
                 }
                 let temp_dir =
                     std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
@@ -2158,6 +2203,7 @@ impl Engine {
                     remote_path: remote_path.clone(),
                     local_path: local_path.clone(),
                     temp_dir,
+                    remote: true,
                     remote_size,
                     remote_modified: remote_modified.clone(),
                     local_baseline,
@@ -2258,36 +2304,41 @@ impl Engine {
 
     /// Poll locally modified temporary copies of remote external files.
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
-        let st = self.state.lock().unwrap();
-        let Some(fm) = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(&**f),
-            _ => None,
-        }) else {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return Vec::new();
         };
-        fm.external_opens
-            .iter()
-            .map(|open| {
-                let (modified, signature) = match local_file_sig(&open.local_path) {
-                    Ok(sig) => {
-                        let changed = open
-                            .local_baseline
-                            .as_ref()
-                            .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
-                        (changed, sig_string(&sig))
-                    }
-                    Err(_) => (false, String::new()),
-                };
-                ExternalOpenData {
-                    id: open.id.clone(),
-                    pane: open.pane.clone(),
-                    name: open.name.clone(),
-                    local_path: open.local_path.display().to_string(),
-                    modified,
-                    signature,
+        let mut out = Vec::with_capacity(fm.external_opens.len());
+        for open in &mut fm.external_opens {
+            let (modified, signature) = match local_file_sig(&open.local_path) {
+                Ok(sig) => {
+                    let changed = open
+                        .local_baseline
+                        .as_ref()
+                        .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
+                    (changed, sig_string(&sig))
                 }
-            })
-            .collect()
+                Err(_) => (false, String::new()),
+            };
+            if modified
+                && !open.remote
+                && let Ok(sig) = local_file_sig(&open.local_path)
+            {
+                // Local external files are edited in place; acknowledge the
+                // change once so the UI refreshes the pane without prompting.
+                open.local_baseline = Some(sig);
+            }
+            out.push(ExternalOpenData {
+                id: open.id.clone(),
+                pane: open.pane.clone(),
+                name: open.name.clone(),
+                local_path: open.local_path.display().to_string(),
+                remote: open.remote,
+                modified,
+                signature,
+            });
+        }
+        out
     }
 
     /// Write a locally modified temporary copy back to the remote file.
@@ -2996,7 +3047,8 @@ fn mark_pane_loading(fm: &mut FileManagerSession, pane: &str) {
     }
 }
 
-const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
+const TEXT_PROBE_BYTES: u64 = 64 * 1024;
 
 enum FileSource {
     Local(PathBuf),
@@ -3033,22 +3085,72 @@ fn resolve_file_source(
     }
 }
 
-fn decode_text_file(bytes: &[u8]) -> Option<String> {
-    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES || bytes.contains(&0) {
+fn looks_binary_bytes(bytes: &[u8]) -> bool {
+    if bytes.contains(&0) {
+        return true;
+    }
+    let total = bytes.len();
+    if total == 0 {
+        return false;
+    }
+    let control = bytes
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t'))
+        .count();
+    control * 20 > total
+}
+
+fn decode_text_file(bytes: Vec<u8>) -> Option<String> {
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
         return None;
     }
-    let text = std::str::from_utf8(bytes).ok()?;
-    let total = text.chars().count();
-    if total > 0 {
-        let control = text
-            .chars()
-            .filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            .count();
-        if control * 20 > total {
-            return None;
-        }
+    let mut text = String::from_utf8(bytes).ok()?;
+    if text.contains('\0') {
+        return None;
     }
-    Some(text.strip_prefix('\u{feff}').unwrap_or(text).to_string())
+    if text.starts_with('\u{feff}') {
+        text.replace_range(0..'\u{feff}'.len_utf8(), "");
+    }
+    Some(text)
+}
+
+fn read_local_text(path: &Path, size: u64) -> Result<Option<String>, String> {
+    use std::io::Read;
+    if size > MAX_TEXT_FILE_BYTES {
+        return Ok(None);
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let probe_len = size.min(TEXT_PROBE_BYTES) as usize;
+    let mut bytes = vec![0u8; probe_len];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    if looks_binary_bytes(&bytes) {
+        return Ok(None);
+    }
+    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(decode_text_file(bytes))
+}
+
+fn read_remote_text(client: &SftpClient, path: &str, size: u64) -> Result<Option<String>, String> {
+    if size > MAX_TEXT_FILE_BYTES {
+        return Ok(None);
+    }
+    if size <= TEXT_PROBE_BYTES {
+        let bytes = if size == 0 {
+            Vec::new()
+        } else {
+            client.read_bytes(path, size)?
+        };
+        if looks_binary_bytes(&bytes) {
+            return Ok(None);
+        }
+        return Ok(decode_text_file(bytes));
+    }
+    let probe = client.read_bytes(path, TEXT_PROBE_BYTES)?;
+    if looks_binary_bytes(&probe) {
+        return Ok(None);
+    }
+    let bytes = client.read_bytes(path, size)?;
+    Ok(decode_text_file(bytes))
 }
 
 fn local_file_meta(path: &Path) -> Result<(u64, String), String> {
@@ -3949,7 +4051,24 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_local_home, split_path_input};
+    use super::{
+        MAX_TEXT_FILE_BYTES, decode_text_file, expand_local_home, looks_binary_bytes,
+        split_path_input,
+    };
+
+    #[test]
+    fn text_detection_supports_large_files_and_rejects_binary() {
+        assert_eq!(MAX_TEXT_FILE_BYTES, 200 * 1024 * 1024);
+        assert!(looks_binary_bytes(b"abc\0def"));
+        assert!(looks_binary_bytes(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+        assert!(!looks_binary_bytes(b"hello\n\tworld"));
+        assert_eq!(
+            decode_text_file("\u{feff}hello".as_bytes().to_vec()).as_deref(),
+            Some("hello")
+        );
+        assert!(decode_text_file(vec![0xff, 0xfe]).is_none());
+        assert!(decode_text_file(b"abc\0def".to_vec()).is_none());
+    }
 
     #[test]
     fn split_remote_path_at_last_slash() {

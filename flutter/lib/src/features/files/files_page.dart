@@ -2546,6 +2546,36 @@ class _FilesPageState extends State<FilesPage> {
       );
       if (!mounted) return;
       if (data.kind == 'text') {
+        if (data.size > BigInt.from(32 * 1024 * 1024)) {
+          final choice = await showDialog<String>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l10n.t('large_text_title')),
+              content: Text(
+                l10n.t('large_text_message', {'size': formatBytes(data.size)}),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(l10n.t('cancel')),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop('external'),
+                  child: Text(l10n.t('open_external')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop('edit'),
+                  child: Text(l10n.t('edit_anyway')),
+                ),
+              ],
+            ),
+          );
+          if (!mounted || choice == null) return;
+          if (choice == 'external') {
+            await _openFile(pane, rel, withChooser: true);
+            return;
+          }
+        }
         await showTextEditorDialog(
           context,
           sessionId: widget.sessionId,
@@ -2574,6 +2604,11 @@ class _FilesPageState extends State<FilesPage> {
       if (!mounted) return;
       for (final item in items) {
         if (!item.modified) continue;
+        if (!item.remote) {
+          _poll();
+          _refreshExpanded(item.pane);
+          continue;
+        }
         final key = '${item.id}:${item.signature}';
         if (!_promptedExternal.add(key)) continue;
         if (!mounted) return;

@@ -36,6 +36,7 @@ class TextFileEditorDialog extends StatefulWidget {
 
 class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
   late final TextEditingController _controller;
+  late final ValueNotifier<bool> _dirtyNotifier;
   late String _original;
   late BigInt _size;
   late String _modified;
@@ -50,6 +51,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.data.content);
+    _dirtyNotifier = ValueNotifier(false);
     _original = widget.data.content;
     _size = widget.data.size;
     _modified = widget.data.modified;
@@ -60,11 +62,13 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
   void dispose() {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
+    _dirtyNotifier.dispose();
     super.dispose();
   }
 
   void _onTextChanged() {
-    if (mounted) setState(() {});
+    final dirty = _controller.text != _original;
+    if (_dirtyNotifier.value != dirty) _dirtyNotifier.value = dirty;
   }
 
   String get _baseName => widget.data.name.split(RegExp(r'[/\\]')).last;
@@ -190,6 +194,7 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
         _modified = res.modified;
         _error = null;
       });
+      _dirtyNotifier.value = _controller.text != _original;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.t(remote ? 'saved_to_remote' : 'saved'))),
       );
@@ -347,6 +352,11 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
                       maxLines: null,
                       minLines: null,
                       textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
                       style: const TextStyle(
                         fontFamily: 'RsTerminalMono',
                         fontSize: 12.5,
@@ -364,28 +374,39 @@ class _TextFileEditorDialogState extends State<TextFileEditorDialog> {
                   padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
                   child: Row(
                     children: [
-                      if (_dirty) ...[
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFD99A2B),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
                       Expanded(
-                        child: Text(
-                          _error ??
-                              (_dirty ? l10n.t('text_editor_modified') : ''),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: _error != null
-                                ? scheme.error
-                                : scheme.onSurfaceVariant,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _dirtyNotifier,
+                          builder: (context, dirty, _) => Row(
+                            children: [
+                              if (dirty) ...[
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFD99A2B),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  _error ??
+                                      (dirty
+                                          ? l10n.t('text_editor_modified')
+                                          : ''),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: _error != null
+                                        ? scheme.error
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

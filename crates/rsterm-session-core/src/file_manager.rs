@@ -93,6 +93,7 @@ pub struct ExternalOpenState {
     pub remote_path: String,
     pub local_path: PathBuf,
     pub temp_dir: PathBuf,
+    pub remote: bool,
     pub remote_size: u64,
     pub remote_modified: String,
     pub local_baseline: Option<(u64, Option<std::time::SystemTime>)>,

@@ -318,6 +318,7 @@ pub struct ExternalOpenData {
     pub pane: String,
     pub name: String,
     pub local_path: String,
+    pub remote: bool,
     pub modified: bool,
     /// Changes whenever the local temporary copy changes.
     pub signature: String,
