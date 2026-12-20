@@ -4,8 +4,8 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 use super::{
-    AppearancePrefs, ChromePrefs, FileManagerPrefs, GeneralPrefs, Prefs, UiStatePrefs,
-    default_input_mode,
+    AppearancePrefs, ChromePrefs, FileManagerPrefs, GeneralPrefs, Prefs, ShortcutPrefs,
+    UiStatePrefs, default_input_mode,
 };
 use crate::paths::config_dir;
 use crate::persist::types::LegacyProfileJson;
@@ -65,6 +65,7 @@ pub(crate) fn load_prefs() -> Prefs {
             },
             file_manager: FileManagerPrefs::default(),
             ui_state: UiStatePrefs::default(),
+            shortcuts: ShortcutPrefs::default(),
         };
         save_prefs(&prefs);
         return prefs;

@@ -190,9 +190,11 @@ extension PrefsDataX on PrefsData {
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
+    String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
     String? configDir,
+    List<ShortcutData>? shortcuts,
   }) {
     return PrefsData(
       language: language ?? this.language,
@@ -201,9 +203,11 @@ extension PrefsDataX on PrefsData {
       fileViewMode: fileViewMode ?? this.fileViewMode,
       filePaneLayout: filePaneLayout ?? this.filePaneLayout,
       fileShowHidden: fileShowHidden ?? this.fileShowHidden,
+      fileDragMode: fileDragMode ?? this.fileDragMode,
       paneAccentColors: paneAccentColors ?? this.paneAccentColors,
       functionPaneWidth: functionPaneWidth ?? this.functionPaneWidth,
       configDir: configDir ?? this.configDir,
+      shortcuts: shortcuts ?? this.shortcuts,
     );
   }
 }

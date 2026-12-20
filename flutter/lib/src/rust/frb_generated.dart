@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2046342536;
+  int get rustContentHash => 708884024;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -503,6 +503,8 @@ abstract class RustLibApi extends BaseApi {
   Future<SessionInfo> crateApiTypesSessionInfoDefault();
 
   void crateApiEngineSetDataDir({required String path});
+
+  Future<ShortcutData> crateApiTypesShortcutDataDefault();
 
   Future<TerminalCellData> crateApiTypesTerminalCellDataDefault();
 
@@ -3550,7 +3552,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "set_data_dir", argNames: ["path"]);
 
   @override
-  Future<TerminalCellData> crateApiTypesTerminalCellDataDefault() {
+  Future<ShortcutData> crateApiTypesShortcutDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -3559,6 +3561,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 91,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_shortcut_data,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTypesShortcutDataDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesShortcutDataDefaultConstMeta =>
+      const TaskConstMeta(debugName: "shortcut_data_default", argNames: []);
+
+  @override
+  Future<TerminalCellData> crateApiTypesTerminalCellDataDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 92,
             port: port_,
           );
         },
@@ -3588,7 +3617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 93,
             port: port_,
           );
         },
@@ -3615,7 +3644,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 94,
             port: port_,
           );
         },
@@ -3642,7 +3671,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 95,
             port: port_,
           );
         },
@@ -3669,7 +3698,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 96,
             port: port_,
           );
         },
@@ -3699,7 +3728,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 97,
             port: port_,
           );
         },
@@ -4177,6 +4206,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ShortcutData> dco_decode_list_shortcut_data(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_shortcut_data).toList();
+  }
+
+  @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_terminal_cell_data).toList();
@@ -4320,8 +4355,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PrefsData dco_decode_prefs_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return PrefsData(
       language: dco_decode_String(arr[0]),
       uiTheme: dco_decode_String(arr[1]),
@@ -4329,9 +4364,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileViewMode: dco_decode_String(arr[3]),
       filePaneLayout: dco_decode_String(arr[4]),
       fileShowHidden: dco_decode_bool(arr[5]),
-      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[6]),
-      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[7]),
-      configDir: dco_decode_String(arr[8]),
+      fileDragMode: dco_decode_String(arr[6]),
+      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[7]),
+      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[8]),
+      configDir: dco_decode_String(arr[9]),
+      shortcuts: dco_decode_list_shortcut_data(arr[10]),
     );
   }
 
@@ -4459,6 +4496,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       activePort: dco_decode_u_32(arr[10]),
       cwd: dco_decode_opt_String(arr[11]),
       title: dco_decode_String(arr[12]),
+    );
+  }
+
+  @protected
+  ShortcutData dco_decode_shortcut_data(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ShortcutData(
+      action: dco_decode_String(arr[0]),
+      chord: dco_decode_String(arr[1]),
     );
   }
 
@@ -5234,6 +5283,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ShortcutData> sse_decode_list_shortcut_data(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ShortcutData>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_shortcut_data(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
     SseDeserializer deserializer,
   ) {
@@ -5471,9 +5534,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fileViewMode = sse_decode_String(deserializer);
     var var_filePaneLayout = sse_decode_String(deserializer);
     var var_fileShowHidden = sse_decode_bool(deserializer);
+    var var_fileDragMode = sse_decode_String(deserializer);
     var var_paneAccentColors = sse_decode_list_prim_u_32_strict(deserializer);
     var var_functionPaneWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
     var var_configDir = sse_decode_String(deserializer);
+    var var_shortcuts = sse_decode_list_shortcut_data(deserializer);
     return PrefsData(
       language: var_language,
       uiTheme: var_uiTheme,
@@ -5481,9 +5546,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileViewMode: var_fileViewMode,
       filePaneLayout: var_filePaneLayout,
       fileShowHidden: var_fileShowHidden,
+      fileDragMode: var_fileDragMode,
       paneAccentColors: var_paneAccentColors,
       functionPaneWidth: var_functionPaneWidth,
       configDir: var_configDir,
+      shortcuts: var_shortcuts,
     );
   }
 
@@ -5649,6 +5716,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cwd: var_cwd,
       title: var_title,
     );
+  }
+
+  @protected
+  ShortcutData sse_decode_shortcut_data(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_action = sse_decode_String(deserializer);
+    var var_chord = sse_decode_String(deserializer);
+    return ShortcutData(action: var_action, chord: var_chord);
   }
 
   @protected
@@ -6393,6 +6468,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_shortcut_data(
+    List<ShortcutData> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_shortcut_data(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
     SseSerializer serializer,
@@ -6601,9 +6688,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.fileViewMode, serializer);
     sse_encode_String(self.filePaneLayout, serializer);
     sse_encode_bool(self.fileShowHidden, serializer);
+    sse_encode_String(self.fileDragMode, serializer);
     sse_encode_list_prim_u_32_strict(self.paneAccentColors, serializer);
     sse_encode_opt_box_autoadd_f_64(self.functionPaneWidth, serializer);
     sse_encode_String(self.configDir, serializer);
+    sse_encode_list_shortcut_data(self.shortcuts, serializer);
   }
 
   @protected
@@ -6707,6 +6796,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.activePort, serializer);
     sse_encode_opt_String(self.cwd, serializer);
     sse_encode_String(self.title, serializer);
+  }
+
+  @protected
+  void sse_encode_shortcut_data(ShortcutData self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.action, serializer);
+    sse_encode_String(self.chord, serializer);
   }
 
   @protected

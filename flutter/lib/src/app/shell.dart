@@ -13,6 +13,7 @@ import '../features/home/home_page.dart';
 import '../features/monitor/monitor_view.dart';
 import '../features/settings/settings_page.dart';
 import '../features/terminal/terminal_page.dart';
+import '../shared/anchored_menu.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';
@@ -243,7 +244,7 @@ class _RootShellState extends State<RootShell> {
     }
 
     return Focus(
-      canRequestFocus: false,
+      autofocus: true,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;

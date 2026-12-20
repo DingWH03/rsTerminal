@@ -87,6 +87,24 @@ class _AppearanceSettings extends StatelessWidget {
                       controller.setFilePaneLayout(v.first),
                 ),
               ),
+              LabeledField(
+                label: l10n.t('fm_pref_drag'),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'copy',
+                      label: Text(l10n.t('fm_drag_copy')),
+                    ),
+                    ButtonSegment(
+                      value: 'move',
+                      label: Text(l10n.t('fm_drag_move')),
+                    ),
+                  ],
+                  selected: {controller.prefs.fileDragMode},
+                  onSelectionChanged: (v) =>
+                      controller.setFileDragMode(v.first),
+                ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.t('fm_show_hidden')),

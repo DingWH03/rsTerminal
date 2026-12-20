@@ -193,6 +193,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionInfo> dco_decode_list_session_info(dynamic raw);
 
   @protected
+  List<ShortcutData> dco_decode_list_shortcut_data(dynamic raw);
+
+  @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
@@ -269,6 +272,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionInfo dco_decode_session_info(dynamic raw);
+
+  @protected
+  ShortcutData dco_decode_shortcut_data(dynamic raw);
 
   @protected
   TerminalCellData dco_decode_terminal_cell_data(dynamic raw);
@@ -494,6 +500,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionInfo> sse_decode_list_session_info(SseDeserializer deserializer);
 
   @protected
+  List<ShortcutData> sse_decode_list_shortcut_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
     SseDeserializer deserializer,
   );
@@ -584,6 +595,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionInfo sse_decode_session_info(SseDeserializer deserializer);
+
+  @protected
+  ShortcutData sse_decode_shortcut_data(SseDeserializer deserializer);
 
   @protected
   TerminalCellData sse_decode_terminal_cell_data(SseDeserializer deserializer);
@@ -871,6 +885,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_shortcut_data(
+    List<ShortcutData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
     SseSerializer serializer,
@@ -980,6 +1000,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_session_info(SessionInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shortcut_data(ShortcutData self, SseSerializer serializer);
 
   @protected
   void sse_encode_terminal_cell_data(

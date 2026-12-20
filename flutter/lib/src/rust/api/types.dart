@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -708,9 +708,13 @@ class PrefsData {
   /// `single` | `dual`
   final String filePaneLayout;
   final bool fileShowHidden;
+
+  /// `copy` | `move`
+  final String fileDragMode;
   final Uint32List paneAccentColors;
   final double? functionPaneWidth;
   final String configDir;
+  final List<ShortcutData> shortcuts;
 
   const PrefsData({
     required this.language,
@@ -719,9 +723,11 @@ class PrefsData {
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
+    required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
     required this.configDir,
+    required this.shortcuts,
   });
 
   static Future<PrefsData> default_() =>
@@ -735,9 +741,11 @@ class PrefsData {
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
+      fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
-      configDir.hashCode;
+      configDir.hashCode ^
+      shortcuts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -750,9 +758,11 @@ class PrefsData {
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
+          fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&
-          configDir == other.configDir;
+          configDir == other.configDir &&
+          shortcuts == other.shortcuts;
 }
 
 class ProfileData {
@@ -1126,6 +1136,29 @@ class SessionInfo {
           activePort == other.activePort &&
           cwd == other.cwd &&
           title == other.title;
+}
+
+class ShortcutData {
+  final String action;
+
+  /// Canonical chord string (e.g. `Ctrl+Shift+C`); empty disables the action.
+  final String chord;
+
+  const ShortcutData({required this.action, required this.chord});
+
+  static Future<ShortcutData> default_() =>
+      RustLib.instance.api.crateApiTypesShortcutDataDefault();
+
+  @override
+  int get hashCode => action.hashCode ^ chord.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShortcutData &&
+          runtimeType == other.runtimeType &&
+          action == other.action &&
+          chord == other.chord;
 }
 
 class TerminalCellData {

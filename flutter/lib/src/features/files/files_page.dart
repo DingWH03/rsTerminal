@@ -9,6 +9,7 @@ import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../rust/api/types.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
 
@@ -68,13 +69,11 @@ class _VisibleRow {
   }) : loading = false,
        error = null;
 
-  const _VisibleRow.loading({
-    required this.relativePath,
-    required this.depth,
-  }) : entry = null,
-       expanded = true,
-       loading = true,
-       error = null;
+  const _VisibleRow.loading({required this.relativePath, required this.depth})
+    : entry = null,
+      expanded = true,
+      loading = true,
+      error = null;
 
   const _VisibleRow.error({
     required this.relativePath,
@@ -101,6 +100,8 @@ class _FilesPageState extends State<FilesPage> {
   final Map<String, Set<String>> _selected = {};
   final Map<String, String?> _anchor = {};
   final Map<String, FilePaneData> _lastPanes = {};
+  String? _lastTapKey;
+  DateTime? _lastTapAt;
   final Map<String, Timer> _autoExpandTimers = {};
   final Set<String> _tempDirs = {};
   final Map<String, String> _dropHover = {};
@@ -181,6 +182,8 @@ class _FilesPageState extends State<FilesPage> {
     if (_controller.prefs.filePaneLayout == 'single' && panes.isNotEmpty) {
       _activePane = _primaryPane(panes).pane;
     }
+    final transferFinished =
+        (_frame?.transfer.active ?? false) && !frame.transfer.active;
     final refreshPanes = <String>[];
     for (final pane in frame.panes) {
       final ui = _paneUi(pane.pane);
@@ -204,7 +207,8 @@ class _FilesPageState extends State<FilesPage> {
       final loadingFinished = old != null && old.loading && !pane.loading;
       final entriesChanged =
           old != null && !_sameEntries(old.entries, pane.entries);
-      final optionsChanged = old != null &&
+      final optionsChanged =
+          old != null &&
           (old.filter != pane.filter ||
               old.sortKey != pane.sortKey ||
               old.sortAsc != pane.sortAsc ||
@@ -222,13 +226,14 @@ class _FilesPageState extends State<FilesPage> {
         ui.previewRequested.clear();
         ui.search.clear();
         ui.searchInitialized = true;
-      } else if (!loadingFinished) {
-        final names = pane.entries.map((e) => e.name).toSet();
-        _selectedFor(pane.pane).removeWhere(
-          (name) => !name.contains('/') && !name.contains('\\') && !names.contains(name),
-        );
+      } else {
+        _pruneSelection(pane, ui);
       }
-      if (loadingFinished || cwdChanged || entriesChanged || optionsChanged) {
+      if (loadingFinished ||
+          cwdChanged ||
+          entriesChanged ||
+          optionsChanged ||
+          (transferFinished && !refreshPanes.contains(pane.pane))) {
         refreshPanes.add(pane.pane);
       }
       _lastPanes[pane.pane] = pane;
@@ -259,6 +264,47 @@ class _FilesPageState extends State<FilesPage> {
     return true;
   }
 
+  bool _relativeExists(FilePaneData pane, _PaneUi ui, String rel) {
+    final parts = rel.split('/');
+    if (parts.isEmpty || parts.first.isEmpty) return false;
+    FileEntryData? entry;
+    for (final e in pane.entries) {
+      if (e.name == parts.first) {
+        entry = e;
+        break;
+      }
+    }
+    if (entry == null) return false;
+    var prefix = parts.first;
+    for (var i = 1; i < parts.length; i++) {
+      if (!entry!.isDir) return false;
+      final children = ui.children[prefix];
+      if (children == null) return true;
+      FileEntryData? child;
+      for (final c in children) {
+        if (c.name == parts[i]) {
+          child = c;
+          break;
+        }
+      }
+      if (child == null) return false;
+      entry = child;
+      prefix = '$prefix/${parts[i]}';
+    }
+    return true;
+  }
+
+  /// Drops selections for entries that vanished, while retaining every
+  /// selected entry that still exists across refreshes.
+  void _pruneSelection(FilePaneData pane, _PaneUi ui) {
+    final selected = _selectedFor(pane.pane);
+    selected.removeWhere((rel) => !_relativeExists(pane, ui, rel));
+    final anchor = _anchor[pane.pane];
+    if (anchor != null && !_relativeExists(pane, ui, anchor)) {
+      _anchor[pane.pane] = null;
+    }
+  }
+
   List<FilePaneData> _allPanes(FileManagerFrame frame) {
     final all = frame.mode == 'ssh_sftp'
         ? frame.panes.where((p) => p.pane != 'left').toList()
@@ -266,16 +312,11 @@ class _FilesPageState extends State<FilesPage> {
     return all;
   }
 
-  FilePaneData _primaryPane(List<FilePaneData> panes) => panes.firstWhere(
-    (p) => p.pane == 'remote',
-    orElse: () => panes.first,
-  );
+  FilePaneData _primaryPane(List<FilePaneData> panes) =>
+      panes.firstWhere((p) => p.pane == 'remote', orElse: () => panes.first);
 
   FilePaneData _activePaneData(List<FilePaneData> panes) =>
-      panes.firstWhere(
-        (p) => p.pane == _activePane,
-        orElse: () => panes.first,
-      );
+      panes.firstWhere((p) => p.pane == _activePane, orElse: () => panes.first);
 
   FilePaneData _effectiveActive(List<FilePaneData> panes) =>
       _controller.prefs.filePaneLayout == 'single'
@@ -305,37 +346,37 @@ class _FilesPageState extends State<FilesPage> {
           child: Listener(
             onPointerSignal: _onFilePointerSignal,
             child: Column(
-            children: [
-              _toolbar(context, frame, active, l10n, constraints.maxWidth),
-              if (frame.transfer.active || frame.transfer.failed)
-                _transferBar(context, frame, l10n),
-              const Divider(height: 1),
-              Expanded(
-                child: showBoth
-                    ? Row(
-                        children: [
-                          for (var i = 0; i < visiblePanes.length; i++) ...[
-                            if (i > 0)
-                              Container(
-                                width: 1,
-                                color: Theme.of(context).dividerColor,
+              children: [
+                _toolbar(context, frame, active, l10n, constraints.maxWidth),
+                if (frame.transfer.active || frame.transfer.failed)
+                  _transferBar(context, frame, l10n),
+                const Divider(height: 1),
+                Expanded(
+                  child: showBoth
+                      ? Row(
+                          children: [
+                            for (var i = 0; i < visiblePanes.length; i++) ...[
+                              if (i > 0)
+                                Container(
+                                  width: 1,
+                                  color: Theme.of(context).dividerColor,
+                                ),
+                              Expanded(
+                                child: _paneView(
+                                  context,
+                                  visiblePanes[i],
+                                  l10n,
+                                ),
                               ),
-                            Expanded(
-                              child: _paneView(
-                                context,
-                                visiblePanes[i],
-                                l10n,
-                              ),
-                            ),
+                            ],
                           ],
-                        ],
-                      )
-                    : _paneView(context, active, l10n),
-              ),
-              if (selected.isNotEmpty)
-                _selectionBar(context, active, selected, l10n),
-            ],
-          ),
+                        )
+                      : _paneView(context, active, l10n),
+                ),
+                if (selected.isNotEmpty)
+                  _selectionBar(context, active, selected, l10n),
+              ],
+            ),
           ),
         );
       },
@@ -519,8 +560,9 @@ class _FilesPageState extends State<FilesPage> {
     final scheme = Theme.of(context).colorScheme;
     final ui = _paneUi(active.pane);
     final transfer = frame.transfer;
-    final activeCount =
-        transfer.tasks.where((t) => t.state == 'running' || t.state == 'queued').length;
+    final activeCount = transfer.tasks
+        .where((t) => t.state == 'running' || t.state == 'queued')
+        .length;
     final navButtons = <Widget>[
       _ToolbarButton(
         icon: Icon(Icons.arrow_back, size: 18),
@@ -574,13 +616,7 @@ class _FilesPageState extends State<FilesPage> {
         ? Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  ...navButtons,
-                  const Spacer(),
-                  ...actionButtons,
-                ],
-              ),
+              Row(children: [...navButtons, const Spacer(), ...actionButtons]),
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
                 child: searchField,
@@ -794,6 +830,20 @@ class _FilesPageState extends State<FilesPage> {
     unawaited(_applyOptions(pane.pane));
   }
 
+  void _setSortKey(_PaneUi ui, String key) {
+    if (ui.sortKey == key) {
+      ui.sortAsc = !ui.sortAsc;
+    } else {
+      ui.sortKey = key;
+      ui.sortAsc = true;
+    }
+  }
+
+  Future<void> _sortBy(FilePaneData pane, _PaneUi ui, String key) async {
+    setState(() => _setSortKey(ui, key));
+    await _applyOptions(pane.pane);
+  }
+
   Widget _viewMenu(BuildContext context, FilePaneData active, dynamic l10n) {
     final ui = _paneUi(active.pane);
     final prefs = _controller.prefs;
@@ -801,72 +851,62 @@ class _FilesPageState extends State<FilesPage> {
     final details = _isDetails(prefs.fileViewMode);
     final list = !grid && !details;
     final single = prefs.filePaneLayout == 'single';
-    return SizedBox(
-      width: 32,
-      height: 32,
-      child: PopupMenuButton<String>(
-        tooltip: l10n.t('fm_view_options'),
-        padding: EdgeInsets.zero,
-        position: PopupMenuPosition.under,
-        child: const Center(child: Icon(Icons.tune, size: 18)),
-        onSelected: (value) => unawaited(_handleViewAction(value, active)),
-        itemBuilder: (context) => [
-          CheckedPopupMenuItem(
-            value: 'sort_name',
-            checked: ui.sortKey == 'name',
-            child: Text(l10n.t('fm_col_name')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'sort_size',
-            checked: ui.sortKey == 'size',
-            child: Text(l10n.t('fm_col_size')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'sort_modified',
-            checked: ui.sortKey == 'modified',
-            child: Text(l10n.t('fm_col_modified')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'sort_order',
-            checked: ui.sortAsc,
-            child: Text(
-              '${l10n.t('fm_sort_by')} ${ui.sortAsc ? l10n.t('fm_sort_asc') : l10n.t('fm_sort_desc')}',
-            ),
-          ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'hidden',
-            checked: ui.showHidden,
-            child: Text(l10n.t('fm_show_hidden')),
-          ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'view_list',
-            checked: list,
-            child: Text(l10n.t('fm_view_list')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'view_grid',
-            checked: grid,
-            child: Text(l10n.t('fm_view_grid')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'view_details',
-            checked: details,
-            child: Text(l10n.t('fm_view_details')),
-          ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'layout_single',
-            checked: single,
-            child: Text(l10n.t('fm_layout_single')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'layout_dual',
-            checked: !single,
-            child: Text(l10n.t('fm_layout_dual')),
-          ),
-        ],
+    final scheme = Theme.of(context).colorScheme;
+    final sortArrow = ui.sortAsc ? Icons.arrow_upward : Icons.arrow_downward;
+    AnchoredMenuItem sortEntry(String key, String label) => AnchoredMenuItem(
+      label: label,
+      leading: ui.sortKey == key
+          ? Icon(sortArrow, size: 15, color: scheme.primary)
+          : null,
+      onSelected: () => unawaited(_sortBy(active, ui, key)),
+    );
+    return AnchoredMenuButton(
+      tooltip: l10n.t('fm_view_options'),
+      menuWidth: 220,
+      entries: [
+        sortEntry('name', l10n.t('fm_col_name')),
+        sortEntry('size', l10n.t('fm_col_size')),
+        sortEntry('modified', l10n.t('fm_col_modified')),
+        const AnchoredMenuDivider(),
+        AnchoredMenuItem(
+          label: l10n.t('fm_show_hidden'),
+          checked: ui.showHidden,
+          onSelected: () => unawaited(_handleViewAction('hidden', active)),
+        ),
+        const AnchoredMenuDivider(),
+        AnchoredMenuItem(
+          label: l10n.t('fm_view_list'),
+          checked: list,
+          onSelected: () => unawaited(_handleViewAction('view_list', active)),
+        ),
+        AnchoredMenuItem(
+          label: l10n.t('fm_view_grid'),
+          checked: grid,
+          onSelected: () => unawaited(_handleViewAction('view_grid', active)),
+        ),
+        AnchoredMenuItem(
+          label: l10n.t('fm_view_details'),
+          checked: details,
+          onSelected: () =>
+              unawaited(_handleViewAction('view_details', active)),
+        ),
+        const AnchoredMenuDivider(),
+        AnchoredMenuItem(
+          label: l10n.t('fm_layout_single'),
+          checked: single,
+          onSelected: () =>
+              unawaited(_handleViewAction('layout_single', active)),
+        ),
+        AnchoredMenuItem(
+          label: l10n.t('fm_layout_dual'),
+          checked: !single,
+          onSelected: () => unawaited(_handleViewAction('layout_dual', active)),
+        ),
+      ],
+      child: SizedBox(
+        width: 32,
+        height: 32,
+        child: Center(child: Icon(Icons.tune, size: 18)),
       ),
     );
   }
@@ -875,20 +915,11 @@ class _FilesPageState extends State<FilesPage> {
     final ui = _paneUi(active.pane);
     switch (value) {
       case 'sort_name':
-        ui.sortKey = 'name';
-        ui.sortAsc = true;
-        await _applyOptions(active.pane);
+        await _sortBy(active, ui, 'name');
       case 'sort_size':
-        ui.sortKey = 'size';
-        ui.sortAsc = true;
-        await _applyOptions(active.pane);
+        await _sortBy(active, ui, 'size');
       case 'sort_modified':
-        ui.sortKey = 'modified';
-        ui.sortAsc = true;
-        await _applyOptions(active.pane);
-      case 'sort_order':
-        ui.sortAsc = !ui.sortAsc;
-        await _applyOptions(active.pane);
+        await _sortBy(active, ui, 'modified');
       case 'hidden':
         final next = !ui.showHidden;
         await _applyHiddenToAll(next);
@@ -1079,11 +1110,7 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
-  Widget _paneView(
-    BuildContext context,
-    FilePaneData pane,
-    dynamic l10n,
-  ) {
+  Widget _paneView(BuildContext context, FilePaneData pane, dynamic l10n) {
     final ui = _paneUi(pane.pane);
     final selected = _selectedFor(pane.pane);
     final scheme = Theme.of(context).colorScheme;
@@ -1192,7 +1219,11 @@ class _FilesPageState extends State<FilesPage> {
           if (pane.pane == 'remote')
             Padding(
               padding: const EdgeInsets.only(right: 5),
-              child: Icon(Icons.cloud_outlined, size: 15, color: scheme.primary),
+              child: Icon(
+                Icons.cloud_outlined,
+                size: 15,
+                color: scheme.primary,
+              ),
             ),
           Expanded(
             child: GestureDetector(
@@ -1200,9 +1231,7 @@ class _FilesPageState extends State<FilesPage> {
               onTap: () => setState(() => ui.editingPath = true),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _breadcrumbs(context, pane, ui),
-                ),
+                child: Row(children: _breadcrumbs(context, pane, ui)),
               ),
             ),
           ),
@@ -1224,7 +1253,9 @@ class _FilesPageState extends State<FilesPage> {
     final scheme = Theme.of(context).colorScheme;
     final cwd = pane.cwd;
     final remote = pane.pane == 'remote';
-    final sep = remote ? '/' : (cwd.contains('\\') && !cwd.contains('/') ? '\\' : '/');
+    final sep = remote
+        ? '/'
+        : (cwd.contains('\\') && !cwd.contains('/') ? '\\' : '/');
     final parts = <(String, String)>[];
     if (remote) {
       var acc = '';
@@ -1237,10 +1268,11 @@ class _FilesPageState extends State<FilesPage> {
       final drive = cwd.substring(0, 2);
       var acc = '$drive$sep';
       parts.add((drive, acc));
-      for (final part in cwd
-          .substring(2)
-          .split(RegExp(r'[/\\]'))
-          .where((p) => p.isNotEmpty)) {
+      for (final part
+          in cwd
+              .substring(2)
+              .split(RegExp(r'[/\\]'))
+              .where((p) => p.isNotEmpty)) {
         acc = acc.endsWith(sep) ? '$acc$part' : '$acc$sep$part';
         parts.add((part, acc));
       }
@@ -1294,7 +1326,11 @@ class _FilesPageState extends State<FilesPage> {
     return children;
   }
 
-  Future<void> _navigate(String pane, String path, {bool recordHistory = true}) async {
+  Future<void> _navigate(
+    String pane,
+    String path, {
+    bool recordHistory = true,
+  }) async {
     if (path.isEmpty) return;
     final res = await _controller.bridge.filesNavigate(
       widget.sessionId,
@@ -1305,7 +1341,8 @@ class _FilesPageState extends State<FilesPage> {
     _poll();
     if (!res.ok) return;
     final ui = _paneUi(pane);
-    final resolved = _frame?.panes
+    final resolved =
+        _frame?.panes
             .where((p) => p.pane == pane)
             .map((p) => p.cwd)
             .firstOrNull ??
@@ -1370,17 +1407,20 @@ class _FilesPageState extends State<FilesPage> {
   void _requestAutocomplete(String pane, String input) {
     final ui = _paneUi(pane);
     ui.autocompleteDebounce?.cancel();
-    ui.autocompleteDebounce = Timer(const Duration(milliseconds: 180), () async {
-      try {
-        final suggestions = await _controller.bridge.filesAutocomplete(
-          widget.sessionId,
-          pane,
-          input,
-        );
-        if (!mounted || ui.path.text != input) return;
-        setState(() => ui.suggestions = suggestions);
-      } catch (_) {}
-    });
+    ui.autocompleteDebounce = Timer(
+      const Duration(milliseconds: 180),
+      () async {
+        try {
+          final suggestions = await _controller.bridge.filesAutocomplete(
+            widget.sessionId,
+            pane,
+            input,
+          );
+          if (!mounted || ui.path.text != input) return;
+          setState(() => ui.suggestions = suggestions);
+        } catch (_) {}
+      },
+    );
   }
 
   Widget _suggestionsView(FilePaneData pane, _PaneUi ui) {
@@ -1469,7 +1509,8 @@ class _FilesPageState extends State<FilesPage> {
         if (!expanded) continue;
         if (ui.loadingChildren.contains(rel) && !ui.children.containsKey(rel)) {
           rows.add(_VisibleRow.loading(relativePath: rel, depth: depth + 1));
-        } else if (ui.childErrors[rel] != null && !ui.children.containsKey(rel)) {
+        } else if (ui.childErrors[rel] != null &&
+            !ui.children.containsKey(rel)) {
           rows.add(
             _VisibleRow.error(
               relativePath: rel,
@@ -1509,7 +1550,11 @@ class _FilesPageState extends State<FilesPage> {
         }
         if (row.error != null) {
           return Padding(
-            padding: EdgeInsets.only(left: 30 + row.depth * 16.0, top: 4, bottom: 4),
+            padding: EdgeInsets.only(
+              left: 30 + row.depth * 16.0,
+              top: 4,
+              bottom: 4,
+            ),
             child: Text(
               '${l10n.t('fm_children_load_failed')}: ${row.error}',
               style: TextStyle(
@@ -1535,8 +1580,14 @@ class _FilesPageState extends State<FilesPage> {
           selected: isSelected,
           dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
           dragging: _isDraggingSelected(pane.pane, rel, selected),
-          onTap: () => _tapEntry(pane, rel, e.isDir, selected, rows),
-          onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          onTap: () => _tapEntry(
+            pane,
+            rel,
+            e.isDir,
+            selected,
+            rows,
+            onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          ),
           onLongPress: () =>
               _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
           onSecondaryTapDown: (details) => _showEntryMenu(
@@ -1549,11 +1600,7 @@ class _FilesPageState extends State<FilesPage> {
           ),
           onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
         );
-        final draggable = _wrapDraggable(
-          tile,
-          pane,
-          _dragNames(rel, selected),
-        );
+        final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
         if (!e.isDir) return draggable;
         return _folderDropRegion(
           pane,
@@ -1587,6 +1634,38 @@ class _FilesPageState extends State<FilesPage> {
     final rows = _visibleRows(pane, ui);
     final l10nZh = l10n.isZh == true;
     final scheme = Theme.of(context).colorScheme;
+    Widget headerCell(
+      String label,
+      String key, {
+      required Alignment alignment,
+    }) {
+      final active = ui.sortKey == key;
+      final arrow = ui.sortAsc ? Icons.arrow_upward : Icons.arrow_downward;
+      return InkWell(
+        onTap: () => unawaited(_sortBy(pane, ui, key)),
+        child: Align(
+          alignment: alignment,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (active) ...[
+                Icon(arrow, size: 12, color: scheme.primary),
+                const SizedBox(width: 2),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: active ? scheme.primary : scheme.onSurfaceVariant,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
         Container(
@@ -1602,27 +1681,28 @@ class _FilesPageState extends State<FilesPage> {
               const SizedBox(width: 16),
               const SizedBox(width: 7),
               Expanded(
-                child: Text(
+                child: headerCell(
                   l10n.t('fm_col_name'),
-                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                  'name',
+                  alignment: Alignment.centerLeft,
                 ),
               ),
               const SizedBox(width: 8),
               SizedBox(
                 width: 128,
-                child: Text(
+                child: headerCell(
                   l10n.t('fm_col_modified'),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                  'modified',
+                  alignment: Alignment.centerRight,
                 ),
               ),
               const SizedBox(width: 10),
               SizedBox(
                 width: 76,
-                child: Text(
+                child: headerCell(
                   l10n.t('fm_col_size'),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                  'size',
+                  alignment: Alignment.centerRight,
                 ),
               ),
             ],
@@ -1645,10 +1725,7 @@ class _FilesPageState extends State<FilesPage> {
                   ),
                   child: Text(
                     '${l10n.t('fm_children_load_failed')}: ${row.error}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.error,
-                    ),
+                    style: TextStyle(fontSize: 11, color: scheme.error),
                   ),
                 );
               }
@@ -1666,8 +1743,16 @@ class _FilesPageState extends State<FilesPage> {
                 loadingChildren: ui.loadingChildren.contains(rel),
                 selected: isSelected,
                 dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
-                onTap: () => _tapEntry(pane, rel, e.isDir, selected, rows),
-                onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+                onTap: () => _tapEntry(
+                  pane,
+                  rel,
+                  e.isDir,
+                  selected,
+                  rows,
+                  onDoubleTap: touch
+                      ? null
+                      : () => _openEntry(pane, rel, e.isDir),
+                ),
                 onLongPress: () =>
                     _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
                 onSecondaryTapDown: (details) => _showEntryMenu(
@@ -1710,6 +1795,15 @@ class _FilesPageState extends State<FilesPage> {
       2 => (190.0, 146.0),
       _ => (144.0, 112.0),
     };
+    final rows = [
+      for (final entry in entries)
+        _VisibleRow.entry(
+          entry: entry,
+          relativePath: entry.name,
+          depth: 0,
+          expanded: false,
+        ),
+    ];
     return GridView.builder(
       physics: _fileScrollPhysics,
       padding: const EdgeInsets.all(6),
@@ -1725,9 +1819,7 @@ class _FilesPageState extends State<FilesPage> {
         final rel = e.name;
         final isSelected = selected.contains(rel);
         final children = e.isDir ? ui.children[rel] : null;
-        final preview = children
-            ?.map((c) => c.name)
-            .toList(growable: false);
+        final preview = children?.map((c) => c.name).toList(growable: false);
         final tile = FileGridTile(
           name: e.name,
           isDir: e.isDir,
@@ -1738,16 +1830,14 @@ class _FilesPageState extends State<FilesPage> {
           selected: isSelected,
           dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
           dragging: _isDraggingSelected(pane.pane, rel, selected),
-          onTap: () => _tapEntry(pane, rel, e.isDir, selected, [
-            for (final entry in entries)
-              _VisibleRow.entry(
-                entry: entry,
-                relativePath: entry.name,
-                depth: 0,
-                expanded: false,
-              ),
-          ]),
-          onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          onTap: () => _tapEntry(
+            pane,
+            rel,
+            e.isDir,
+            selected,
+            rows,
+            onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+          ),
           onLongPress: () =>
               _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
           onSecondaryTapDown: (details) => _showEntryMenu(
@@ -1759,11 +1849,7 @@ class _FilesPageState extends State<FilesPage> {
             details.globalPosition,
           ),
         );
-        final draggable = _wrapDraggable(
-          tile,
-          pane,
-          _dragNames(rel, selected),
-        );
+        final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
         if (!e.isDir) return draggable;
         return _folderDropRegion(pane, ui, rel, draggable);
       },
@@ -1780,6 +1866,20 @@ class _FilesPageState extends State<FilesPage> {
     final results = ui.searchResults ?? const <FileSearchResultData>[];
     final scheme = Theme.of(context).colorScheme;
     final l10nZh = l10n.isZh == true;
+    final rows = [
+      for (final res in results)
+        _VisibleRow.entry(
+          entry: FileEntryData(
+            name: res.name,
+            isDir: res.isDir,
+            size: res.size,
+            modified: res.modified,
+          ),
+          relativePath: res.relativePath,
+          depth: 0,
+          expanded: false,
+        ),
+    ];
     return Column(
       children: [
         Container(
@@ -1824,9 +1924,7 @@ class _FilesPageState extends State<FilesPage> {
                       isDir: r.isDir,
                       modifiedLabel: formatFileTime(r.modified, l10nZh),
                       modifiedTooltip: formatFileFullTime(r.modified),
-                      sizeLabel: r.isDir
-                          ? '—'
-                          : formatBytes(r.size),
+                      sizeLabel: r.isDir ? '—' : formatBytes(r.size),
                       pathHint: _relativeParent(rel),
                       selected: isSelected,
                       onTap: () => _tapEntry(
@@ -1834,24 +1932,11 @@ class _FilesPageState extends State<FilesPage> {
                         rel,
                         r.isDir,
                         selected,
-                        [
-                          for (final res in results)
-                            _VisibleRow.entry(
-                              entry: FileEntryData(
-                                name: res.name,
-                                isDir: res.isDir,
-                                size: res.size,
-                                modified: res.modified,
-                              ),
-                              relativePath: res.relativePath,
-                              depth: 0,
-                              expanded: false,
-                            ),
-                        ],
+                        rows,
+                        onDoubleTap: touch
+                            ? null
+                            : () => _revealSearchResult(pane, ui, r),
                       ),
-                      onDoubleTap: touch
-                          ? null
-                          : () => _revealSearchResult(pane, ui, r),
                       onLongPress: () => _showEntryMenu(
                         pane,
                         rel,
@@ -1869,7 +1954,11 @@ class _FilesPageState extends State<FilesPage> {
                         details.globalPosition,
                       ),
                     );
-                    return _wrapDraggable(tile, pane, _dragNames(rel, selected));
+                    return _wrapDraggable(
+                      tile,
+                      pane,
+                      _dragNames(rel, selected),
+                    );
                   },
                 ),
         ),
@@ -1900,12 +1989,7 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
-  String _metaRight(
-    dynamic l10n,
-    _PaneUi ui,
-    String rel,
-    FileEntryData e,
-  ) {
+  String _metaRight(dynamic l10n, _PaneUi ui, String rel, FileEntryData e) {
     if (!e.isDir) return formatBytes(e.size);
     final children = ui.children[rel];
     if (children != null) {
@@ -2007,11 +2091,7 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
-  Widget _paneDropRegion(
-    FilePaneData pane,
-    _PaneUi ui,
-    Widget child,
-  ) {
+  Widget _paneDropRegion(FilePaneData pane, _PaneUi ui, Widget child) {
     final destDir = pane.cwd;
     final hoverKey = '${pane.pane}|';
     return DropRegion(
@@ -2020,8 +2100,7 @@ class _FilesPageState extends State<FilesPage> {
       onDropEnter: (_) => _setDropHover(hoverKey, true),
       onDropLeave: (_) => _setDropHover(hoverKey, false),
       onDropEnded: (_) => _setDropHover(hoverKey, false),
-      onDropOver: (event) =>
-          _dropOperation(event, pane.pane, destDir, ui: ui),
+      onDropOver: (event) => _dropOperation(event, pane.pane, destDir, ui: ui),
       onPerformDrop: (event) {
         final items = List<DropItem>.of(event.session.items);
         final pathsFuture = _collectDroppedPaths(items);
@@ -2118,8 +2197,9 @@ class _FilesPageState extends State<FilesPage> {
       reader.getValue<Uri>(
         Formats.fileUri,
         (uri) {
-          final path =
-              uri != null && uri.isScheme('file') ? uri.toFilePath() : null;
+          final path = uri != null && uri.isScheme('file')
+              ? uri.toFilePath()
+              : null;
           if (!completer.isCompleted) {
             completer.complete(path == null ? const [] : [path]);
           }
@@ -2137,6 +2217,26 @@ class _FilesPageState extends State<FilesPage> {
     }
     final lists = await Future.wait(futures);
     return lists.expand((e) => e).toList(growable: false);
+  }
+
+  DropOperation _preferredDropOperation(Set<DropOperation> allowed) {
+    final keyboard = HardwareKeyboard.instance;
+    final canCopy = allowed.contains(DropOperation.copy);
+    final canMove = allowed.contains(DropOperation.move);
+    // Ctrl/Command forces copy, Shift forces move; otherwise follow the
+    // user's configured drag preference (default: copy).
+    if ((keyboard.isControlPressed || keyboard.isMetaPressed) && canCopy) {
+      return DropOperation.copy;
+    }
+    if (keyboard.isShiftPressed && canMove) {
+      return DropOperation.move;
+    }
+    final preferMove = _controller.prefs.fileDragMode == 'move';
+    if (preferMove && canMove) return DropOperation.move;
+    if (!preferMove && canCopy) return DropOperation.copy;
+    if (canMove) return DropOperation.move;
+    if (canCopy) return DropOperation.copy;
+    return DropOperation.none;
   }
 
   DropOperation _dropOperation(
@@ -2164,40 +2264,16 @@ class _FilesPageState extends State<FilesPage> {
       final sourcePane = payload['pane'] as String;
       final sourceCwd = payload['cwd'] as String? ?? '';
       final names = (payload['names'] as List).cast<String>();
-      if (sourcePane == targetPane && sourceCwd == destDir) return DropOperation.none;
+      if (sourcePane == targetPane && sourceCwd == destDir) {
+        return DropOperation.none;
+      }
       if (folderRel != null &&
           sourcePane == targetPane &&
           names.any((n) => n == folderRel || folderRel.startsWith('$n/'))) {
         return DropOperation.none;
       }
-      final keyboard = HardwareKeyboard.instance;
-      final allowed = event.session.allowedOperations;
-      if (sourcePane != 'remote' &&
-          targetPane != 'remote' &&
-          !keyboard.isControlPressed &&
-          allowed.contains(DropOperation.move) &&
-          !keyboard.isShiftPressed) {
-        return DropOperation.move;
-      }
-      if (keyboard.isShiftPressed &&
-          keyboard.isControlPressed &&
-          allowed.contains(DropOperation.move)) {
-        return DropOperation.move;
-      }
-      if (allowed.contains(DropOperation.copy)) {
-        return DropOperation.copy;
-      }
-      if (allowed.contains(DropOperation.move)) {
-        return DropOperation.move;
-      }
-      return DropOperation.copy;
     }
-    final keyboard = HardwareKeyboard.instance;
-    if (keyboard.isShiftPressed &&
-        event.session.allowedOperations.contains(DropOperation.move)) {
-      return DropOperation.move;
-    }
-    return DropOperation.copy;
+    return _preferredDropOperation(event.session.allowedOperations);
   }
 
   Future<void> _finishDrop({
@@ -2235,6 +2311,7 @@ class _FilesPageState extends State<FilesPage> {
         );
         if (!res.ok) _error(res.message);
         _poll();
+        if (res.ok) _refreshExpanded(pane.pane);
         return;
       }
       final paths = await pathsFuture;
@@ -2260,6 +2337,7 @@ class _FilesPageState extends State<FilesPage> {
       );
       if (!res.ok) _error(res.message);
       _poll();
+      if (res.ok) _refreshExpanded(pane.pane);
     } catch (e) {
       if (mounted) {
         _error(_controller.l10n.t('fm_drop_failed', {'error': '$e'}));
@@ -2276,7 +2354,9 @@ class _FilesPageState extends State<FilesPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l10n.t('fm_conflict_title')),
-        content: Text(l10n.t('fm_conflict_message', {'names': '$names$suffix'})),
+        content: Text(
+          l10n.t('fm_conflict_message', {'names': '$names$suffix'}),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -2329,12 +2409,14 @@ class _FilesPageState extends State<FilesPage> {
     _autoExpandTimers.remove(key)?.cancel();
   }
 
-  Future<void> _loadChildren(FilePaneData pane, String rel) async {
+  Future<void> _loadChildren(
+    FilePaneData pane,
+    String rel, {
+    bool force = false,
+  }) async {
     final ui = _paneUi(pane.pane);
     if (ui.loadingChildren.contains(rel)) return;
-    if (ui.children.containsKey(rel) && !ui.expanded.contains(rel)) {
-      // Preview prefetch: keep result but no need to reload.
-    }
+    if (!force && ui.children.containsKey(rel)) return;
     if (mounted) {
       setState(() {
         ui.loadingChildren.add(rel);
@@ -2352,6 +2434,8 @@ class _FilesPageState extends State<FilesPage> {
       setState(() {
         ui.children[rel] = children;
         ui.loadingChildren.remove(rel);
+        ui.childErrors.remove(rel);
+        _pruneSelection(pane, ui);
       });
     } catch (e) {
       if (!mounted) return;
@@ -2382,20 +2466,26 @@ class _FilesPageState extends State<FilesPage> {
     final pane = frame.panes.where((p) => p.pane == paneName).firstOrNull;
     if (pane == null) return;
     final ui = _paneUi(paneName);
+    ui.previewRequested.clear();
     if (ui.expanded.isEmpty) {
-      ui.children.clear();
-      ui.loadingChildren.clear();
-      ui.childErrors.clear();
-      ui.previewRequested.clear();
       return;
     }
-    final expanded = List<String>.of(ui.expanded);
-    ui.children.clear();
-    ui.loadingChildren.clear();
-    ui.childErrors.clear();
-    ui.previewRequested.clear();
-    for (final rel in expanded) {
-      unawaited(_loadChildren(pane, rel));
+    final roots = {
+      for (final e in pane.entries)
+        if (e.isDir) e.name,
+    };
+    for (final rel in ui.expanded.toList()) {
+      if (!roots.contains(rel.split('/').first)) {
+        ui.expanded.remove(rel);
+        ui.children.remove(rel);
+        ui.loadingChildren.remove(rel);
+        ui.childErrors.remove(rel);
+      }
+    }
+    for (final rel in ui.expanded.toList()) {
+      // Keep the previous child snapshot visible until the fresh one arrives,
+      // so refreshing does not collapse/unmount the whole tree.
+      unawaited(_loadChildren(pane, rel, force: true));
     }
   }
 
@@ -2407,7 +2497,11 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
-  void _revealSearchResult(FilePaneData pane, _PaneUi ui, FileSearchResultData r) {
+  void _revealSearchResult(
+    FilePaneData pane,
+    _PaneUi ui,
+    FileSearchResultData r,
+  ) {
     if (r.isDir) {
       unawaited(_navigate(pane.pane, r.path));
     } else {
@@ -2420,12 +2514,28 @@ class _FilesPageState extends State<FilesPage> {
     String rel,
     bool isDir,
     Set<String> selected,
-    List<_VisibleRow> rows,
-  ) {
+    List<_VisibleRow> rows, {
+    VoidCallback? onDoubleTap,
+  }) {
     if (_touchInput && isDir) {
       _openEntry(pane, rel, true);
       return;
     }
+    final now = DateTime.now();
+    final tapKey = '${pane.pane}|${pane.cwd}|$rel';
+    final isDouble =
+        onDoubleTap != null &&
+        _lastTapKey == tapKey &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!) < const Duration(milliseconds: 360);
+    if (isDouble) {
+      _lastTapKey = null;
+      _lastTapAt = null;
+      onDoubleTap();
+      return;
+    }
+    _lastTapKey = tapKey;
+    _lastTapAt = now;
     _select(pane, rel, selected, rows);
   }
 
@@ -2439,9 +2549,7 @@ class _FilesPageState extends State<FilesPage> {
     setState(() {
       _activePane = pane.pane;
       if (keyboard.isShiftPressed && _anchor[pane.pane] != null) {
-        final names = rows
-            .map((r) => r.relativePath)
-            .toList(growable: false);
+        final names = rows.map((r) => r.relativePath).toList(growable: false);
         final a = names.indexOf(_anchor[pane.pane]!);
         final b = names.indexOf(rel);
         if (a >= 0 && b >= 0) {
@@ -2501,6 +2609,7 @@ class _FilesPageState extends State<FilesPage> {
     );
     if (!res.ok) _error(res.message);
     _poll();
+    if (res.ok) _refreshExpanded(pane);
   }
 
   Future<void> _delete(String pane, List<String> names) async {
@@ -2519,9 +2628,17 @@ class _FilesPageState extends State<FilesPage> {
       pane,
       names,
     );
-    if (!res.ok) _error(res.message);
-    _selectedFor(pane).clear();
+    if (!res.ok) {
+      _error(res.message);
+      return;
+    }
+    setState(() {
+      _selectedFor(pane).removeWhere(
+        (rel) => names.any((n) => rel == n || rel.startsWith('$n/')),
+      );
+    });
     _poll();
+    _refreshExpanded(pane);
   }
 
   Future<void> _createFolder() async {
@@ -2543,6 +2660,7 @@ class _FilesPageState extends State<FilesPage> {
     );
     if (!res.ok) _error(res.message);
     _poll();
+    if (res.ok) _refreshExpanded(pane);
   }
 
   Future<void> _rename(String pane, String oldRel) async {
@@ -2564,8 +2682,17 @@ class _FilesPageState extends State<FilesPage> {
       oldRel,
       nextRel,
     );
-    if (!res.ok) _error(res.message);
+    if (!res.ok) {
+      _error(res.message);
+      return;
+    }
+    setState(() {
+      final sel = _selectedFor(pane);
+      if (sel.remove(oldRel)) sel.add(nextRel);
+      if (_anchor[pane] == oldRel) _anchor[pane] = nextRel;
+    });
     _poll();
+    _refreshExpanded(pane);
   }
 
   Future<void> _showInfo(String pane, String name) async {
@@ -2874,7 +3001,10 @@ class _FilesPageState extends State<FilesPage> {
                             ],
                             if (t.message != null && t.message!.isNotEmpty)
                               Padding(
-                                padding: const EdgeInsets.only(top: 3, left: 22),
+                                padding: const EdgeInsets.only(
+                                  top: 3,
+                                  left: 22,
+                                ),
                                 child: Text(
                                   t.message!,
                                   style: TextStyle(
@@ -2882,8 +3012,8 @@ class _FilesPageState extends State<FilesPage> {
                                     color: failed
                                         ? Theme.of(context).colorScheme.error
                                         : Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
+                                              .colorScheme
+                                              .onSurfaceVariant,
                                   ),
                                 ),
                               ),

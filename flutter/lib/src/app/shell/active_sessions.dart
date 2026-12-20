@@ -75,22 +75,22 @@ class ActiveSessionsView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (s.unread > 0) Badge(label: Text('${s.unread}')),
-              _AnchoredMenuButton(
+              AnchoredMenuButton(
                 tooltip: l10n.t('menu_view'),
                 menuWidth: 180,
                 entries: [
-                  _MenuItem(
+                  AnchoredMenuItem(
                     label: l10n.t('duplicate'),
                     icon: Icons.copy_outlined,
                     onSelected: () => controller.duplicateSession(s.id),
                   ),
-                  _MenuItem(
+                  AnchoredMenuItem(
                     label: l10n.t('reconnect'),
                     icon: Icons.refresh,
                     onSelected: () => controller.reconnect(s.id),
                   ),
                   if (controller.canCloseSession)
-                    _MenuItem(
+                    AnchoredMenuItem(
                       label: l10n.t('delete'),
                       icon: Icons.close,
                       onSelected: () => controller.closeSession(s.id),

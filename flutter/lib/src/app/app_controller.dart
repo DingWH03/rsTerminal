@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/types.dart';
+import 'app_shortcuts.dart';
 import 'bridge.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
@@ -24,6 +25,7 @@ class AppController extends ChangeNotifier {
     configDir = bootstrap.configDir;
     defaultShell = bootstrap.defaultShell;
     appVersion = bootstrap.appVersion;
+    _syncShortcuts();
     _scheduleTick();
   }
 
@@ -283,6 +285,7 @@ class AppController extends ChangeNotifier {
       commands = List.of(data.commands);
       users = List.of(data.users);
       capabilities = data.capabilities;
+      _syncShortcuts();
       notifyListeners();
     } catch (e) {
       _fail('$e');
@@ -384,8 +387,34 @@ class AppController extends ChangeNotifier {
     }
     prefs = next;
     l10n = l10n.withLanguage(next.language);
+    _syncShortcuts();
     _syncBackgroundService();
     notifyListeners();
+  }
+
+  void _syncShortcuts() {
+    AppShortcutRegistry.instance.applyOverrides({
+      for (final item in prefs.shortcuts) item.action: item.chord,
+    });
+  }
+
+  Future<void> setShortcut(String action, String chord) async {
+    final next = [
+      ...prefs.shortcuts.where((item) => item.action != action),
+      ShortcutData(action: action, chord: chord),
+    ];
+    await savePrefs(_copyPrefs(shortcuts: next));
+  }
+
+  Future<void> resetShortcut(String action) async {
+    final next = prefs.shortcuts
+        .where((item) => item.action != action)
+        .toList(growable: false);
+    await savePrefs(_copyPrefs(shortcuts: next));
+  }
+
+  Future<void> resetAllShortcuts() async {
+    await savePrefs(_copyPrefs(shortcuts: const []));
   }
 
   Future<void> setLanguage(String code) =>
@@ -400,6 +429,8 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(filePaneLayout: mode));
   Future<void> setShowHidden(bool value) =>
       savePrefs(_copyPrefs(fileShowHidden: value));
+  Future<void> setFileDragMode(String mode) =>
+      savePrefs(_copyPrefs(fileDragMode: mode));
 
   PrefsData _copyPrefs({
     String? language,
@@ -408,8 +439,10 @@ class AppController extends ChangeNotifier {
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
+    String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
+    List<ShortcutData>? shortcuts,
   }) {
     return PrefsData(
       language: language ?? prefs.language,
@@ -418,10 +451,12 @@ class AppController extends ChangeNotifier {
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
+      fileDragMode: fileDragMode ?? prefs.fileDragMode,
       paneAccentColors: paneAccentColors ?? prefs.paneAccentColors,
 
       functionPaneWidth: functionPaneWidth ?? prefs.functionPaneWidth,
       configDir: prefs.configDir,
+      shortcuts: shortcuts ?? prefs.shortcuts,
     );
   }
 

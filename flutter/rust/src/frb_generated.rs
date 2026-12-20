@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2046342536;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 708884024;
 
 // Section: executor
 
@@ -4215,6 +4215,38 @@ fn wire__crate__api__engine__set_data_dir_impl(
         },
     )
 }
+fn wire__crate__api__types__shortcut_data_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "shortcut_data_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::ShortcutData::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__terminal_cell_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4923,6 +4955,18 @@ impl SseDecode for Vec<crate::api::types::SessionInfo> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::ShortcutData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::ShortcutData>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::TerminalCellData> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5164,9 +5208,11 @@ impl SseDecode for crate::api::types::PrefsData {
         let mut var_fileViewMode = <String>::sse_decode(deserializer);
         let mut var_filePaneLayout = <String>::sse_decode(deserializer);
         let mut var_fileShowHidden = <bool>::sse_decode(deserializer);
+        let mut var_fileDragMode = <String>::sse_decode(deserializer);
         let mut var_paneAccentColors = <Vec<u32>>::sse_decode(deserializer);
         let mut var_functionPaneWidth = <Option<f64>>::sse_decode(deserializer);
         let mut var_configDir = <String>::sse_decode(deserializer);
+        let mut var_shortcuts = <Vec<crate::api::types::ShortcutData>>::sse_decode(deserializer);
         return crate::api::types::PrefsData {
             language: var_language,
             ui_theme: var_uiTheme,
@@ -5174,9 +5220,11 @@ impl SseDecode for crate::api::types::PrefsData {
             file_view_mode: var_fileViewMode,
             file_pane_layout: var_filePaneLayout,
             file_show_hidden: var_fileShowHidden,
+            file_drag_mode: var_fileDragMode,
             pane_accent_colors: var_paneAccentColors,
             function_pane_width: var_functionPaneWidth,
             config_dir: var_configDir,
+            shortcuts: var_shortcuts,
         };
     }
 }
@@ -5350,6 +5398,18 @@ impl SseDecode for crate::api::types::SessionInfo {
             active_port: var_activePort,
             cwd: var_cwd,
             title: var_title,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::ShortcutData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_chord = <String>::sse_decode(deserializer);
+        return crate::api::types::ShortcutData {
+            action: var_action,
+            chord: var_chord,
         };
     }
 }
@@ -5702,26 +5762,29 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         89 => wire__crate__api__types__session_info_default_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__types__terminal_cell_data_default_impl(
+        91 => {
+            wire__crate__api__types__shortcut_data_default_impl(port, ptr, rust_vec_len, data_len)
+        }
+        92 => wire__crate__api__types__terminal_cell_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => {
+        93 => {
             wire__crate__api__types__terminal_frame_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        93 => wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len),
-        94 => {
+        94 => wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len),
+        95 => {
             wire__crate__api__types__transfer_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        95 => wire__crate__api__types__transfer_task_data_default_impl(
+        96 => wire__crate__api__types__transfer_task_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6243,9 +6306,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PrefsData {
             self.file_view_mode.into_into_dart().into_dart(),
             self.file_pane_layout.into_into_dart().into_dart(),
             self.file_show_hidden.into_into_dart().into_dart(),
+            self.file_drag_mode.into_into_dart().into_dart(),
             self.pane_accent_colors.into_into_dart().into_dart(),
             self.function_pane_width.into_into_dart().into_dart(),
             self.config_dir.into_into_dart().into_dart(),
+            self.shortcuts.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6444,6 +6509,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SessionInfo>
     for crate::api::types::SessionInfo
 {
     fn into_into_dart(self) -> crate::api::types::SessionInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::ShortcutData {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.action.into_into_dart().into_dart(),
+            self.chord.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::ShortcutData
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ShortcutData>
+    for crate::api::types::ShortcutData
+{
+    fn into_into_dart(self) -> crate::api::types::ShortcutData {
         self
     }
 }
@@ -6980,6 +7066,16 @@ impl SseEncode for Vec<crate::api::types::SessionInfo> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::ShortcutData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::ShortcutData>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::TerminalCellData> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7169,9 +7265,11 @@ impl SseEncode for crate::api::types::PrefsData {
         <String>::sse_encode(self.file_view_mode, serializer);
         <String>::sse_encode(self.file_pane_layout, serializer);
         <bool>::sse_encode(self.file_show_hidden, serializer);
+        <String>::sse_encode(self.file_drag_mode, serializer);
         <Vec<u32>>::sse_encode(self.pane_accent_colors, serializer);
         <Option<f64>>::sse_encode(self.function_pane_width, serializer);
         <String>::sse_encode(self.config_dir, serializer);
+        <Vec<crate::api::types::ShortcutData>>::sse_encode(self.shortcuts, serializer);
     }
 }
 
@@ -7276,6 +7374,14 @@ impl SseEncode for crate::api::types::SessionInfo {
         <u32>::sse_encode(self.active_port, serializer);
         <Option<String>>::sse_encode(self.cwd, serializer);
         <String>::sse_encode(self.title, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::ShortcutData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.action, serializer);
+        <String>::sse_encode(self.chord, serializer);
     }
 }
 

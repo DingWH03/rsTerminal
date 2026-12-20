@@ -29,6 +29,13 @@ pub struct BootstrapData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct ShortcutData {
+    pub action: String,
+    /// Canonical chord string (e.g. `Ctrl+Shift+C`); empty disables the action.
+    pub chord: String,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct PrefsData {
     /// `system` | `zh_cn` | `en`
     pub language: String,
@@ -41,9 +48,12 @@ pub struct PrefsData {
     /// `single` | `dual`
     pub file_pane_layout: String,
     pub file_show_hidden: bool,
+    /// `copy` | `move`
+    pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
     pub function_pane_width: Option<f64>,
     pub config_dir: String,
+    pub shortcuts: Vec<ShortcutData>,
 }
 
 #[derive(Clone, Debug, Default)]

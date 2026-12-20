@@ -23,7 +23,8 @@ use rsterm_data::persist::types::{
     resolve_profile,
 };
 use rsterm_data::prefs::{
-    FileManagerPrefs, InputInteractionMode, PrefsFilePaneLayout, PrefsFileViewMode,
+    FileManagerPrefs, InputInteractionMode, PrefsFileDragMode, PrefsFilePaneLayout,
+    PrefsFileViewMode,
 };
 use rsterm_fs::entry_info;
 use rsterm_fs::local as local_fs;
@@ -42,8 +43,8 @@ use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, EntryInfoData,
     EnvVarData, FileDragData, FileEntryData, FileManagerFrame, FilePaneData, FileSearchResultData,
     MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData,
-    RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, TerminalCellData, TerminalFrame,
-    ThemeColors, TransferData, TransferTaskData, UserData,
+    RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, ShortcutData, TerminalCellData,
+    TerminalFrame, ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -1611,6 +1612,7 @@ impl Engine {
         };
         match result {
             Ok(()) => {
+                mark_pane_loading(fm, &pane);
                 refresh_file_panes(fm);
                 ok_result()
             }
@@ -1688,6 +1690,7 @@ impl Engine {
         };
         match result {
             Ok(()) => {
+                mark_pane_loading(fm, &pane);
                 refresh_file_panes(fm);
                 ok_result()
             }
@@ -1751,6 +1754,7 @@ impl Engine {
         };
         match result {
             Ok(()) => {
+                mark_pane_loading(fm, &pane);
                 refresh_file_panes(fm);
                 ok_result()
             }
@@ -2592,6 +2596,23 @@ fn encode_mouse(screen: &Screen, button: u32, col: usize, row: usize, release: b
 
 // ───────────────────────────── files ─────────────────────────────
 
+fn mark_pane_loading(fm: &mut FileManagerSession, pane: &str) {
+    match pane_kind(pane) {
+        Some(FileActivePane::Remote) => {
+            if let Some(remote) = fm.remote.as_mut() {
+                remote.loading = true;
+            }
+        }
+        Some(FileActivePane::LeftLocal) => {
+            if let Some(left) = fm.left_local.as_mut() {
+                left.loading = true;
+            }
+        }
+        Some(FileActivePane::Right) => fm.right.loading = true,
+        None => {}
+    }
+}
+
 fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
     let mut changed = false;
     if let Some(remote) = fm.remote.as_mut()
@@ -2614,8 +2635,10 @@ fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
         }
     }
     if let Some(left) = fm.left_local.as_mut() {
+        maybe_auto_refresh_local_pane(left);
         changed = refresh_local_pane(left) || changed;
     }
+    maybe_auto_refresh_local_pane(&mut fm.right);
     changed = refresh_local_pane(&mut fm.right) || changed;
     changed
 }
@@ -2632,7 +2655,36 @@ fn refresh_local_pane(pane: &mut FilePaneState) -> bool {
         }
         Err(e) => pane.error = Some(e),
     }
+    pane.dir_mtime = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
+    pane.last_poll = Some(Instant::now());
     true
+}
+
+/// Cheap directory change detection so external file creation/removal in a
+/// local pane refreshes automatically without polling directory contents every
+/// animation tick.
+fn maybe_auto_refresh_local_pane(pane: &mut FilePaneState) {
+    if pane.loading {
+        return;
+    }
+    let now = Instant::now();
+    if pane
+        .last_poll
+        .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_millis(400))
+    {
+        return;
+    }
+    pane.last_poll = Some(now);
+    let current = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
+    match (pane.dir_mtime, current) {
+        (Some(previous), Some(next)) if previous != next => pane.loading = true,
+        (Some(_), None) => pane.loading = true,
+        (None, Some(next)) => {
+            pane.dir_mtime = Some(next);
+            pane.loading = true;
+        }
+        _ => {}
+    }
 }
 
 fn pane_kind(pane: &str) -> Option<FileActivePane> {
@@ -3017,6 +3069,11 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         file_show_hidden: p.file_manager.show_hidden,
+        file_drag_mode: match p.file_manager.drag_mode {
+            PrefsFileDragMode::Copy => "copy",
+            PrefsFileDragMode::Move => "move",
+        }
+        .into(),
         pane_accent_colors: p
             .appearance
             .pane_accent_colors
@@ -3027,6 +3084,15 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         config_dir: rsterm_data::config_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
+        shortcuts: p
+            .shortcuts
+            .overrides
+            .iter()
+            .map(|(action, chord)| ShortcutData {
+                action: action.clone(),
+                chord: chord.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -3058,6 +3124,11 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
             PrefsFilePaneLayout::Dual
         },
         show_hidden: d.file_show_hidden,
+        drag_mode: if d.file_drag_mode == "move" {
+            PrefsFileDragMode::Move
+        } else {
+            PrefsFileDragMode::Copy
+        },
     };
     p.appearance.pane_accent_colors = d
         .pane_accent_colors
@@ -3071,6 +3142,11 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
         })
         .collect();
     p.chrome.function_pane_width = d.function_pane_width.map(|v| v as f32);
+    p.shortcuts.overrides = d
+        .shortcuts
+        .iter()
+        .map(|s| (s.action.clone(), s.chord.clone()))
+        .collect();
 }
 
 fn connection_to_data(c: &SavedConnection) -> ConnectionData {

@@ -125,6 +125,9 @@ pub struct FilePaneState {
     pub filter_case_sensitive: bool,
     pub filter_regex: bool,
     pub filter_recursive: bool,
+    /// Directory mtime observed at the last listing, used for auto refresh.
+    pub dir_mtime: Option<std::time::SystemTime>,
+    pub last_poll: Option<std::time::Instant>,
 }
 
 /// Compatibility alias for the pre-phase-6 public file-manager path.
@@ -150,6 +153,8 @@ impl FilePaneState {
             filter_case_sensitive: false,
             filter_regex: false,
             filter_recursive: false,
+            dir_mtime: None,
+            last_poll: None,
         }
     }
 
