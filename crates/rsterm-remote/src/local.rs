@@ -144,14 +144,17 @@ fn read_loadavg(cpu_usage: Option<f64>) -> (f64, f64, f64) {
             return (l1, l5, l15);
         }
     }
-    let mut values = [0.0f64; 3];
-    let count = unsafe { libc::getloadavg(values.as_mut_ptr(), 3) };
-    if count >= 1 {
-        return (
-            values[0],
-            if count >= 2 { values[1] } else { 0.0 },
-            if count >= 3 { values[2] } else { 0.0 },
-        );
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut values = [0.0f64; 3];
+        let count = unsafe { libc::getloadavg(values.as_mut_ptr(), 3) };
+        if count >= 1 {
+            return (
+                values[0],
+                if count >= 2 { values[1] } else { 0.0 },
+                if count >= 3 { values[2] } else { 0.0 },
+            );
+        }
     }
     let _ = cpu_usage;
     (0.0, 0.0, 0.0)
