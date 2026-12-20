@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
+import '../../shared/scroll_behavior.dart';
 import '../../shared/widgets.dart';
 
 /// Slim single-line host metrics strip shown under terminal sessions.
@@ -20,6 +22,7 @@ class TerminalStatusBar extends StatefulWidget {
 }
 
 class _TerminalStatusBarState extends State<TerminalStatusBar> {
+  final ScrollController _scrollController = ScrollController();
   Timer? _timer;
   MonitorData _data = const MonitorData(available: false, history: []);
   int _revision = -1;
@@ -35,7 +38,25 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
   @override
   void dispose() {
     _timer?.cancel();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+      if (e is! PointerScrollEvent) return;
+      if (!_scrollController.hasClients) return;
+      final delta = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
+      if (delta == 0) return;
+      final pos = _scrollController.position;
+      final next = (pos.pixels + delta).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      );
+      if (next != pos.pixels) _scrollController.jumpTo(next);
+      e.respond(allowPlatformDefault: false);
+    });
   }
 
   void _poll() {
@@ -86,7 +107,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     void addSegment(String label, String value) {
       spans.add(
         TextSpan(
-          text: '  ·  ',
+          text: ' · ',
           style: TextStyle(color: scheme.outlineVariant),
         ),
       );
@@ -141,7 +162,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       if (status.uptimeSecs != null) {
         addSegment(
           l10n.t('statusbar_uptime'),
-          formatUptime(status.uptimeSecs!.toInt()),
+          formatUptime(status.uptimeSecs!.toInt()).replaceAll(' ', ''),
         );
       }
     } else if (session?.connType == 'local' || session?.connType == 'ssh') {
@@ -149,29 +170,44 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     }
 
     return Container(
-      height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      height: 19,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
         border: Border(
           top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .6)),
         ),
       ),
-      alignment: Alignment.centerLeft,
-      child: Text.rich(
-        TextSpan(
-          style: TextStyle(
-            fontSize: 10.5,
-            height: 1.0,
-            fontFamily: 'RsTerminalMono',
-            color: scheme.onSurfaceVariant.withValues(alpha: .9),
-            fontFeatures: const [FontFeature.tabularFigures()],
+      child: ScrollConfiguration(
+        behavior: const AppDragScrollBehavior(),
+        child: Listener(
+          onPointerSignal: _onPointerSignal,
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: SizedBox(
+              height: 19,
+              child: Center(
+                widthFactor: 1.0,
+                child: Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      fontSize: 10.0,
+                      height: 1.0,
+                      fontFamily: 'RsTerminalMono',
+                      color: scheme.onSurfaceVariant.withValues(alpha: .9),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    children: spans,
+                  ),
+                  maxLines: 1,
+                  softWrap: false,
+                ),
+              ),
+            ),
           ),
-          children: spans,
         ),
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.ellipsis,
       ),
     );
   }

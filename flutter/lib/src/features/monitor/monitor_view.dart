@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
+import '../../shared/scroll_behavior.dart';
 import '../../shared/widgets.dart';
 
 class MonitorView extends StatefulWidget {
@@ -14,6 +15,7 @@ class MonitorView extends StatefulWidget {
 }
 
 class _MonitorViewState extends State<MonitorView> {
+  final ScrollController _scrollController = ScrollController();
   Timer? _timer;
   MonitorData _data = const MonitorData(available: false, history: []);
   String? _sessionId;
@@ -30,6 +32,7 @@ class _MonitorViewState extends State<MonitorView> {
   @override
   void dispose() {
     _timer?.cancel();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -129,113 +132,123 @@ class _MonitorViewState extends State<MonitorView> {
     } else {
       disks = const [];
     }
-    return ListView(
-      padding: const EdgeInsets.all(4),
-      children: [
-        SectionCard(
-          padding: const EdgeInsets.all(8),
-          title: l10n.t('sidebar_tab_monitor'),
-          subtitle: status?.hostname ?? session.label,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (status != null) ...[
-                _MetricRow(
-                  label: l10n.t('sidebar_monitor_cpu'),
-                  value: status.cpuUsagePercent != null
-                      ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
-                      : status.cpuLoad1.toStringAsFixed(2),
-                  detail:
-                      'load ${status.cpuLoad1.toStringAsFixed(2)} / '
-                      '${status.cpuLoad5.toStringAsFixed(2)} / '
-                      '${status.cpuLoad15.toStringAsFixed(2)}',
-                  ratio: status.cpuUsagePercent != null
-                      ? status.cpuUsagePercent! / 100
-                      : status.cpuLoad1 / 8,
-                ),
-                const SizedBox(height: 6),
-                _MetricRow(
-                  label: l10n.t('sidebar_monitor_mem'),
-                  value:
-                      '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
-                  detail: status.memTotal == BigInt.zero
-                      ? ''
-                      : formatPercent(
-                          status.memUsed.toDouble() /
-                              status.memTotal.toDouble(),
+    return ScrollConfiguration(
+      behavior: const AppDragScrollBehavior(),
+      child: Scrollbar(
+        controller: _scrollController,
+        child: ListView(
+          controller: _scrollController,
+          padding: const EdgeInsets.all(4),
+          children: [
+            SectionCard(
+              padding: const EdgeInsets.all(8),
+              title: l10n.t('sidebar_tab_monitor'),
+              subtitle: status?.hostname ?? session.label,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (status != null) ...[
+                    _MetricRow(
+                      label: l10n.t('sidebar_monitor_cpu'),
+                      value: status.cpuUsagePercent != null
+                          ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
+                          : status.cpuLoad1.toStringAsFixed(2),
+                      detail:
+                          'load ${status.cpuLoad1.toStringAsFixed(2)} / '
+                          '${status.cpuLoad5.toStringAsFixed(2)} / '
+                          '${status.cpuLoad15.toStringAsFixed(2)}',
+                      ratio: status.cpuUsagePercent != null
+                          ? status.cpuUsagePercent! / 100
+                          : status.cpuLoad1 / 8,
+                    ),
+                    const SizedBox(height: 6),
+                    _MetricRow(
+                      label: l10n.t('sidebar_monitor_mem'),
+                      value:
+                          '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
+                      detail: status.memTotal == BigInt.zero
+                          ? ''
+                          : formatPercent(
+                              status.memUsed.toDouble() /
+                                  status.memTotal.toDouble(),
+                            ),
+                      ratio: status.memTotal == BigInt.zero
+                          ? 0
+                          : status.memUsed.toDouble() /
+                                status.memTotal.toDouble(),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.t('sidebar_monitor_uptime', {
+                              'time': formatUptime(status.uptimeSecs?.toInt()),
+                            }),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                  ratio: status.memTotal == BigInt.zero
-                      ? 0
-                      : status.memUsed.toDouble() / status.memTotal.toDouble(),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l10n.t('sidebar_monitor_uptime', {
-                          'time': formatUptime(status.uptimeSecs?.toInt()),
-                        }),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
+                      ],
                     ),
                   ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        SectionCard(
-          padding: const EdgeInsets.all(8),
-          title: l10n.t('sidebar_monitor_cpu'),
-          child: SizedBox(
-            height: 56,
-            child: _Sparkline(
-              values: history.map((p) => p.load1).toList(),
-              color: const Color(0xFF3B8EEA),
+                ],
+              ),
             ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        SectionCard(
-          padding: const EdgeInsets.all(8),
-          title: l10n.t('sidebar_monitor_mem'),
-          child: SizedBox(
-            height: 56,
-            child: _Sparkline(
-              values: history.map((p) => p.memUsedRatio).toList(),
-              color: const Color(0xFF3FB27F),
-              maxValue: 1,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        SectionCard(
-          padding: const EdgeInsets.all(8),
-          title: l10n.t('sidebar_monitor_disk'),
-          child: disks.isEmpty
-              ? Text(
-                  l10n.t('sidebar_monitor_waiting'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < disks.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 10),
-                      _DiskUsageRow(disk: disks[i]),
-                    ],
-                  ],
+            const SizedBox(height: 4),
+            SectionCard(
+              padding: const EdgeInsets.all(8),
+              title: l10n.t('sidebar_monitor_cpu'),
+              child: SizedBox(
+                height: 56,
+                child: _Sparkline(
+                  values: history.map((p) => p.load1).toList(),
+                  color: const Color(0xFF3B8EEA),
                 ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            SectionCard(
+              padding: const EdgeInsets.all(8),
+              title: l10n.t('sidebar_monitor_mem'),
+              child: SizedBox(
+                height: 56,
+                child: _Sparkline(
+                  values: history.map((p) => p.memUsedRatio).toList(),
+                  color: const Color(0xFF3FB27F),
+                  maxValue: 1,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            SectionCard(
+              padding: const EdgeInsets.all(8),
+              title: l10n.t('sidebar_monitor_disk'),
+              child: disks.isEmpty
+                  ? Text(
+                      l10n.t('sidebar_monitor_waiting'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < disks.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          _DiskUsageRow(disk: disks[i]),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

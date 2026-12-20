@@ -14,6 +14,7 @@ import '../features/monitor/monitor_view.dart';
 import '../features/settings/settings_page.dart';
 import '../features/terminal/terminal_page.dart';
 import '../shared/anchored_menu.dart';
+import '../shared/scroll_behavior.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';

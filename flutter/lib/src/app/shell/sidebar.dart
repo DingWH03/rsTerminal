@@ -20,7 +20,12 @@ class _Sidebar extends StatelessWidget {
         children: [
           _SidebarTabs(tab: tab, onChanged: onTabChanged),
           const Divider(height: 1),
-          Expanded(child: _sidebarBody(context, controller, tab, onTabChanged)),
+          Expanded(
+            child: ScrollConfiguration(
+              behavior: const AppDragScrollBehavior(),
+              child: _sidebarBody(context, controller, tab, onTabChanged),
+            ),
+          ),
         ],
       ),
     );
