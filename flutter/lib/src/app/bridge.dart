@@ -101,15 +101,13 @@ class Bridge {
       engine.terminalFilesUp(id: id);
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
       engine.terminalFilesInfo(id: id, name: name);
+  Future<BigInt> terminalFilesDirSize(String id, String name) async =>
+      engine.terminalFilesDirSize(id: id, name: name);
   Future<OpResult> terminalFilesSetPermissions(
     String id,
     String name,
     int mode,
-  ) async => engine.terminalFilesSetPermissions(
-    id: id,
-    name: name,
-    mode: mode,
-  );
+  ) async => engine.terminalFilesSetPermissions(id: id, name: name, mode: mode);
   Future<OpResult> terminalFilesSetOwner(
     String id,
     String name,
@@ -269,17 +267,15 @@ class Bridge {
   );
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
+  Future<BigInt> filesDirSize(String id, String pane, String name) async =>
+      engine.filesDirSize(id: id, pane: pane, name: name);
   Future<OpResult> filesSetPermissions(
     String id,
     String pane,
     String name,
     int mode,
-  ) async => engine.filesSetPermissions(
-    id: id,
-    pane: pane,
-    name: name,
-    mode: mode,
-  );
+  ) async =>
+      engine.filesSetPermissions(id: id, pane: pane, name: name, mode: mode);
   Future<OpResult> filesSetOwner(
     String id,
     String pane,

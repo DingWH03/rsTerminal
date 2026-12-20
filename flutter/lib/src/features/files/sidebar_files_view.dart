@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
@@ -250,33 +251,20 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         ),
       );
     } else {
-      final overlay =
-          Overlay.of(context).context.findRenderObject() as RenderBox?;
-      if (overlay == null) return;
-      final local = overlay.globalToLocal(globalPosition);
-      action = await showMenu<String>(
-        context: context,
-        position: RelativeRect.fromLTRB(
-          local.dx,
-          local.dy,
-          overlay.size.width - local.dx,
-          overlay.size.height - local.dy,
-        ),
-        items: [
+      final index = await showAnchoredMenuAt(
+        context,
+        globalPosition: globalPosition,
+        menuWidth: 180,
+        entries: [
           for (final entry in entries)
-            PopupMenuItem(
-              value: entry.$1,
-              height: 34,
-              child: Row(
-                children: [
-                  Icon(entry.$3, size: 16),
-                  const SizedBox(width: 8),
-                  Text(entry.$2, style: const TextStyle(fontSize: 12.5)),
-                ],
-              ),
+            AnchoredMenuItem(
+              label: entry.$2,
+              icon: entry.$3,
+              onSelected: () {},
             ),
         ],
       );
+      action = index == null ? null : entries[index].$1;
     }
     if (!mounted || action == null) return;
     if (action == 'open') {
@@ -313,6 +301,9 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         owner,
         group,
       ),
+      onLoadDirectorySize: info.kind == 'Folder'
+          ? () => controller.bridge.terminalFilesDirSize(sessionId, name)
+          : null,
     );
     if (mounted && saved) _poll();
   }
@@ -541,7 +532,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   },
                 ),
         ),
-        if (_asDouble(data.storageTotal) > 0) _storageFooter(context, data, l10n),
+        if (_asDouble(data.storageTotal) > 0)
+          _storageFooter(context, data, l10n),
       ],
     );
   }

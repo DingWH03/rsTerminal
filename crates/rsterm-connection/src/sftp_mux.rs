@@ -539,11 +539,9 @@ async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInf
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string());
     let is_dir = stat.is_dir();
-    let size = if is_dir {
-        remote_path_bytes(sftp, path).await?
-    } else {
-        stat.len()
-    };
+    // Keep stat responses fast; recursive directory sizes are fetched through
+    // the asynchronous PathBytes request.
+    let size = if is_dir { 0 } else { stat.len() };
     let mode = stat.permissions.unwrap_or(0);
     let ids = load_remote_ids(sftp).await;
     Ok(SftpStatInfo {

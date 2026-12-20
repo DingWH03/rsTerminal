@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import '../connections/connection_editor.dart';
 
@@ -364,21 +365,38 @@ class _ConnectionCard extends StatelessWidget {
                 SizedBox(
                   width: compact ? 26 : 40,
                   height: compact ? 26 : 40,
-                  child: PopupMenuButton<String>(
+                  child: AnchoredMenuButton(
                     tooltip: l10n.t('edit'),
-                    padding: EdgeInsets.zero,
-                    icon: Icon(Icons.more_vert, size: compact ? 16 : 18),
-                    onSelected: (v) async {
-                      switch (v) {
-                        case 'connect':
-                          await _connectAndClose(context);
-                        case 'files':
-                          await _openFilesAndClose(context);
-                        case 'edit':
-                          await editConnection(context, connection);
-                        case 'favorite':
-                          await controller.toggleFavorite(connection.id);
-                        case 'delete':
+                    menuWidth: 180,
+                    entries: [
+                      AnchoredMenuItem(
+                        label: l10n.t('connect'),
+                        icon: Icons.play_arrow_rounded,
+                        onSelected: () async => _connectAndClose(context),
+                      ),
+                      if (connection.connType == 'local' ||
+                          connection.connType == 'ssh')
+                        AnchoredMenuItem(
+                          label: l10n.t('home_file_manager'),
+                          icon: Icons.folder_open_outlined,
+                          onSelected: () async => _openFilesAndClose(context),
+                        ),
+                      AnchoredMenuItem(
+                        label: l10n.t('edit'),
+                        icon: Icons.edit_outlined,
+                        onSelected: () async =>
+                            editConnection(context, connection),
+                      ),
+                      AnchoredMenuItem(
+                        label: l10n.t('favorite'),
+                        icon: Icons.star_outline,
+                        onSelected: () async =>
+                            controller.toggleFavorite(connection.id),
+                      ),
+                      AnchoredMenuItem(
+                        label: l10n.t('delete'),
+                        icon: Icons.delete_outline,
+                        onSelected: () async {
                           final ok = await confirm(
                             context,
                             title: l10n.t('delete'),
@@ -389,29 +407,12 @@ class _ConnectionCard extends StatelessWidget {
                           if (ok) {
                             await controller.deleteConnection(connection.id);
                           }
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        value: 'connect',
-                        child: Text(l10n.t('connect')),
-                      ),
-                      if (connection.connType == 'local' ||
-                          connection.connType == 'ssh')
-                        PopupMenuItem(
-                          value: 'files',
-                          child: Text(l10n.t('home_file_manager')),
-                        ),
-                      PopupMenuItem(value: 'edit', child: Text(l10n.t('edit'))),
-                      PopupMenuItem(
-                        value: 'favorite',
-                        child: Text(l10n.t('favorite')),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(l10n.t('delete')),
+                        },
                       ),
                     ],
+                    child: Center(
+                      child: Icon(Icons.more_vert, size: compact ? 16 : 18),
+                    ),
                   ),
                 ),
               ],

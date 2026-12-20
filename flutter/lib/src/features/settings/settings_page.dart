@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';

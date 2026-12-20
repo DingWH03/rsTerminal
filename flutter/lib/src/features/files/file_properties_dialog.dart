@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
@@ -13,6 +15,7 @@ Future<bool> showFilePropertiesDialog(
   required EntryInfoData info,
   Future<OpResult> Function(int mode)? onSetPermissions,
   Future<OpResult> Function(String owner, String group)? onSetOwner,
+  Future<BigInt> Function()? onLoadDirectorySize,
 }) async {
   final l10n = AppScope.l10n(context);
   final saved = await showDialog<bool>(
@@ -22,6 +25,7 @@ Future<bool> showFilePropertiesDialog(
       l10n: l10n,
       onSetPermissions: onSetPermissions,
       onSetOwner: onSetOwner,
+      onLoadDirectorySize: onLoadDirectorySize,
     ),
   );
   return saved ?? false;
@@ -33,12 +37,14 @@ class _FilePropertiesDialog extends StatefulWidget {
     required this.l10n,
     this.onSetPermissions,
     this.onSetOwner,
+    this.onLoadDirectorySize,
   });
 
   final EntryInfoData info;
   final L10n l10n;
   final Future<OpResult> Function(int mode)? onSetPermissions;
   final Future<OpResult> Function(String owner, String group)? onSetOwner;
+  final Future<BigInt> Function()? onLoadDirectorySize;
 
   @override
   State<_FilePropertiesDialog> createState() => _FilePropertiesDialogState();
@@ -50,6 +56,8 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
   late final TextEditingController _owner;
   late final TextEditingController _group;
   bool _saving = false;
+  bool _loadingSize = false;
+  BigInt? _directorySize;
   String? _error;
 
   @override
@@ -59,6 +67,23 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
     _octal = TextEditingController(text: _formatOctal(_mode));
     _owner = TextEditingController(text: widget.info.owner);
     _group = TextEditingController(text: widget.info.group);
+    if (widget.info.kind == 'Folder' && widget.onLoadDirectorySize != null) {
+      _loadingSize = true;
+      unawaited(_loadDirectorySize());
+    }
+  }
+
+  Future<void> _loadDirectorySize() async {
+    try {
+      final size = await widget.onLoadDirectorySize!();
+      if (!mounted) return;
+      setState(() {
+        _directorySize = size;
+        _loadingSize = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingSize = false);
+    }
   }
 
   @override
@@ -128,7 +153,8 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
 
   Future<void> _save() async {
     final info = widget.info;
-    final permissionsChanged = info.mode != null && _mode != (info.mode! & 0xFFF);
+    final permissionsChanged =
+        info.mode != null && _mode != (info.mode! & 0xFFF);
     final ownerChanged =
         info.canChown &&
         (_owner.text.trim() != info.owner || _group.text.trim() != info.group);
@@ -196,7 +222,7 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
             children: [
               _infoRow(l10n.t('name'), info.name),
               _infoRow(l10n.t('dialog_type'), info.kind),
-              _infoRow(l10n.t('fm_col_size'), formatBytes(info.size)),
+              _sizeRow(info, l10n),
               _infoRow(l10n.t('fm_col_modified'), info.modified),
               _infoRow(l10n.t('path'), info.path),
               if (hasUnixMeta) ...[
@@ -381,7 +407,40 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
     );
   }
 
-  Widget _infoRow(String label, String value) => Padding(
+  Widget _sizeRow(EntryInfoData info, L10n l10n) {
+    if (info.kind == 'Folder' && widget.onLoadDirectorySize != null) {
+      if (_loadingSize) {
+        return _infoRowValue(
+          l10n.t('fm_col_size'),
+          Row(
+            children: [
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                l10n.t('calculating'),
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ],
+          ),
+        );
+      }
+      if (_directorySize != null) {
+        return _infoRow(l10n.t('fm_col_size'), formatBytes(_directorySize!));
+      }
+    }
+    return _infoRow(l10n.t('fm_col_size'), formatBytes(info.size));
+  }
+
+  Widget _infoRow(String label, String value) => _infoRowValue(
+    label,
+    SelectableText(value, style: const TextStyle(fontSize: 11.5)),
+  );
+
+  Widget _infoRowValue(String label, Widget value) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -393,9 +452,7 @@ class _FilePropertiesDialogState extends State<_FilePropertiesDialog> {
             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
           ),
         ),
-        Expanded(
-          child: SelectableText(value, style: const TextStyle(fontSize: 11.5)),
-        ),
+        Expanded(child: value),
       ],
     ),
   );

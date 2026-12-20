@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'connection_editor.dart';
 
@@ -234,20 +235,40 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                               SizedBox(
                                 width: 28,
                                 height: 28,
-                                child: PopupMenuButton<String>(
-                                  padding: EdgeInsets.zero,
-                                  icon: const Icon(Icons.more_vert, size: 16),
-                                  onSelected: (v) async {
-                                    switch (v) {
-                                      case 'connect':
-                                        await _connectAndClose(context, c.id);
-                                      case 'files':
-                                        await _openFilesAndClose(context, c.id);
-                                      case 'edit':
-                                        await editConnection(context, c);
-                                      case 'favorite':
-                                        await controller.toggleFavorite(c.id);
-                                      case 'delete':
+                                child: AnchoredMenuButton(
+                                  tooltip: l10n.t('edit'),
+                                  menuWidth: 180,
+                                  entries: [
+                                    AnchoredMenuItem(
+                                      label: l10n.t('connect'),
+                                      icon: Icons.play_arrow_rounded,
+                                      onSelected: () async =>
+                                          _connectAndClose(context, c.id),
+                                    ),
+                                    if (c.connType == 'local' ||
+                                        c.connType == 'ssh')
+                                      AnchoredMenuItem(
+                                        label: l10n.t('home_file_manager'),
+                                        icon: Icons.folder_open_outlined,
+                                        onSelected: () async =>
+                                            _openFilesAndClose(context, c.id),
+                                      ),
+                                    AnchoredMenuItem(
+                                      label: l10n.t('edit'),
+                                      icon: Icons.edit_outlined,
+                                      onSelected: () async =>
+                                          editConnection(context, c),
+                                    ),
+                                    AnchoredMenuItem(
+                                      label: l10n.t('favorite'),
+                                      icon: Icons.star_outline,
+                                      onSelected: () async =>
+                                          controller.toggleFavorite(c.id),
+                                    ),
+                                    AnchoredMenuItem(
+                                      label: l10n.t('delete'),
+                                      icon: Icons.delete_outline,
+                                      onSelected: () async {
                                         final ok = await confirm(
                                           context,
                                           title: l10n.t('delete'),
@@ -260,34 +281,12 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                                             c.id,
                                           );
                                         }
-                                    }
-                                  },
-                                  itemBuilder: (context) => [
-                                    PopupMenuItem(
-                                      value: 'connect',
-                                      child: Text(l10n.t('connect')),
-                                    ),
-                                    if (c.connType == 'local' ||
-                                        c.connType == 'ssh')
-                                      PopupMenuItem(
-                                        value: 'files',
-                                        child: Text(
-                                          l10n.t('home_file_manager'),
-                                        ),
-                                      ),
-                                    PopupMenuItem(
-                                      value: 'edit',
-                                      child: Text(l10n.t('edit')),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'favorite',
-                                      child: Text(l10n.t('favorite')),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Text(l10n.t('delete')),
+                                      },
                                     ),
                                   ],
+                                  child: const Center(
+                                    child: Icon(Icons.more_vert, size: 16),
+                                  ),
                                 ),
                               ),
                             ],

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -275,6 +277,179 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Imperative variant of the shared anchored menu for context menus opened at
+/// an arbitrary pointer position. Returns the selected entry index, or `null`
+/// when dismissed.
+Future<int?> showAnchoredMenuAt(
+  BuildContext context, {
+  required Offset globalPosition,
+  required List<AnchoredMenuEntry> entries,
+  double menuWidth = 200,
+}) {
+  final overlay = Overlay.of(context, rootOverlay: true);
+  final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+  if (overlayBox == null || entries.isEmpty) return Future.value(null);
+  final local = overlayBox.globalToLocal(globalPosition);
+  final width = menuWidth.clamp(160.0, overlayBox.size.width - 16).toDouble();
+  final completer = Completer<int?>();
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => _AnchoredMenuPopup(
+      position: local,
+      overlaySize: overlayBox.size,
+      width: width,
+      entries: entries,
+      onClosed: (index) {
+        if (entry.mounted) entry.remove();
+        if (!completer.isCompleted) completer.complete(index);
+      },
+    ),
+  );
+  overlay.insert(entry);
+  return completer.future;
+}
+
+double _estimateMenuHeight(List<AnchoredMenuEntry> entries) {
+  var height = 8.0;
+  for (final entry in entries) {
+    height += entry is AnchoredMenuDivider ? 9.0 : 31.0;
+  }
+  return height;
+}
+
+class _AnchoredMenuPopup extends StatefulWidget {
+  const _AnchoredMenuPopup({
+    required this.position,
+    required this.overlaySize,
+    required this.width,
+    required this.entries,
+    required this.onClosed,
+  });
+
+  final Offset position;
+  final Size overlaySize;
+  final double width;
+  final List<AnchoredMenuEntry> entries;
+  final ValueChanged<int?> onClosed;
+
+  @override
+  State<_AnchoredMenuPopup> createState() => _AnchoredMenuPopupState();
+}
+
+class _AnchoredMenuPopupState extends State<_AnchoredMenuPopup>
+    with SingleTickerProviderStateMixin {
+  final Object _tapGroup = Object();
+  late final AnimationController _controller;
+  late final CurvedAnimation _curve;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 140),
+      reverseDuration: const Duration(milliseconds: 100),
+    );
+    _curve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInQuad,
+    );
+    HardwareKeyboard.instance.addHandler(_handleKey);
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKey);
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool _handleKey(KeyEvent event) {
+    if (!_closing &&
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _close();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _close([int? selectIndex]) async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      await _controller.reverse();
+    } catch (_) {}
+    if (!mounted) return;
+    widget.onClosed(selectIndex);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const margin = 8.0;
+    final height = _estimateMenuHeight(widget.entries);
+    var left = widget.position.dx;
+    if (left + widget.width > widget.overlaySize.width - margin) {
+      left = widget.position.dx - widget.width;
+    }
+    left = left.clamp(
+      margin,
+      (widget.overlaySize.width - widget.width - margin).clamp(
+        margin,
+        double.infinity,
+      ),
+    );
+    var top = widget.position.dy;
+    if (top + height > widget.overlaySize.height - margin) {
+      top = widget.position.dy - height;
+    }
+    top = top.clamp(
+      margin,
+      (widget.overlaySize.height - height - margin).clamp(
+        margin,
+        double.infinity,
+      ),
+    );
+    final menu = AnimatedBuilder(
+      animation: _curve,
+      builder: (context, child) {
+        final t = _curve.value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: t,
+          child: Transform.scale(
+            scale: 0.86 + 0.14 * t,
+            alignment: Alignment.topLeft,
+            child: child,
+          ),
+        );
+      },
+      child: _AnchoredMenuSurface(
+        width: widget.width,
+        entries: widget.entries,
+        onSelected: (index) => _close(index),
+      ),
+    );
+    return Stack(
+      children: [
+        Positioned(
+          left: left,
+          top: top,
+          child: TapRegion(
+            groupId: _tapGroup,
+            behavior: HitTestBehavior.opaque,
+            onTapOutside: (_) => _close(),
+            child: menu,
+          ),
+        ),
+      ],
     );
   }
 }

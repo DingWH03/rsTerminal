@@ -1179,6 +1179,25 @@ impl Engine {
         }
     }
 
+    /// Compute a directory's recursive size on a worker thread so large
+    /// folders do not block the properties dialog or engine lock.
+    pub fn terminal_files_dir_size(&self, id: String, name: String) -> u64 {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return 0;
+            };
+            match resolve_terminal_file_source(term, &name) {
+                Ok(source) => source,
+                Err(_) => return 0,
+            }
+        };
+        match source {
+            FileSource::Local(path) => entry_info::dir_size(&path),
+            FileSource::Remote(client, remote_path) => client.path_bytes(&remote_path).unwrap_or(0),
+        }
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_set_owner(
         &self,
@@ -3060,6 +3079,27 @@ impl Engine {
             None => None,
         }?;
         Some(entry_info_data(info))
+    }
+
+    /// Compute a directory's recursive size off the main thread.
+    pub fn files_dir_size(&self, id: String, pane: String, name: String) -> u64 {
+        let source = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(&**f),
+                _ => None,
+            }) else {
+                return 0;
+            };
+            match resolve_file_source(fm, &pane, &name) {
+                Ok(source) => source,
+                Err(_) => return 0,
+            }
+        };
+        match source {
+            FileSource::Local(path) => entry_info::dir_size(&path),
+            FileSource::Remote(client, remote_path) => client.path_bytes(&remote_path).unwrap_or(0),
+        }
     }
 
     #[flutter_rust_bridge::frb(sync)]

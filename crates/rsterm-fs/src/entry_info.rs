@@ -26,7 +26,9 @@ pub fn local_entry_info(path: &Path) -> Result<EntryInfo, String> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
     let is_dir = meta.is_dir();
-    let size = if is_dir { dir_size(path) } else { meta.len() };
+    // Directory sizes can be expensive to compute; callers that need the
+    // recursive size request it asynchronously via the dedicated API.
+    let size = if is_dir { 0 } else { meta.len() };
     let (owner, group) = local_owner_group(&meta);
     let (can_chmod, can_chown) = local_modify_caps(&meta);
     Ok(EntryInfo {

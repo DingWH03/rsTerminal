@@ -11,6 +11,7 @@ import '../../app/app_shortcuts.dart';
 import '../../app/platform_services.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
+import '../../shared/anchored_menu.dart';
 import 'key_encoder.dart';
 import 'virtual_keyboard.dart';
 import 'terminal_fonts.dart';
@@ -987,34 +988,32 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   /// Workspace-scoped shortcuts. The central registry consumes mapped chords;
   /// everything else returns false and is encoded for the terminal.
   bool _handleWorkspaceShortcut(KeyEvent event, TerminalFrame f) {
-    return AppShortcutRegistry.instance.handle(
-      event,
-      ShortcutScope.terminal,
-      (action) {
-        switch (action) {
-          case 'terminal.copy':
-            widget.onCopy?.call();
-            return true;
-          case 'terminal.paste':
-            widget.onPaste?.call();
-            return true;
-          case 'terminal.selectAll':
-            _selectAll(f);
-            return true;
-          case 'terminal.zoomIn':
-            _setZoom(_zoom * 1.1);
-            return true;
-          case 'terminal.zoomOut':
-            _setZoom(_zoom / 1.1);
-            return true;
-          case 'terminal.zoomReset':
-            _setZoom(1.0);
-            return true;
-          default:
-            return false;
-        }
-      },
-    );
+    return AppShortcutRegistry.instance.handle(event, ShortcutScope.terminal, (
+      action,
+    ) {
+      switch (action) {
+        case 'terminal.copy':
+          widget.onCopy?.call();
+          return true;
+        case 'terminal.paste':
+          widget.onPaste?.call();
+          return true;
+        case 'terminal.selectAll':
+          _selectAll(f);
+          return true;
+        case 'terminal.zoomIn':
+          _setZoom(_zoom * 1.1);
+          return true;
+        case 'terminal.zoomOut':
+          _setZoom(_zoom / 1.1);
+          return true;
+        case 'terminal.zoomReset':
+          _setZoom(1.0);
+          return true;
+        default:
+          return false;
+      }
+    });
   }
 
   void _onKey(KeyEvent event, TerminalFrame f) {
@@ -1297,43 +1296,45 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   Future<void> _showContextMenu(Offset globalPosition) async {
     final hasSelection = _selectionRange != null;
     final l10n = _controller.l10n;
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final local = overlay.globalToLocal(globalPosition);
-    final result = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        local.dx,
-        local.dy,
-        overlay.size.width - local.dx,
-        overlay.size.height - local.dy,
-      ),
-      items: [
-        PopupMenuItem(
-          value: 'copy',
+    final result = await showAnchoredMenuAt(
+      context,
+      globalPosition: globalPosition,
+      menuWidth: 180,
+      entries: [
+        AnchoredMenuItem(
+          label: l10n.t('copy'),
+          icon: Icons.copy,
           enabled: hasSelection,
-          child: Text(l10n.t('copy')),
+          onSelected: () {},
         ),
-        PopupMenuItem(value: 'paste', child: Text(l10n.t('paste'))),
-        PopupMenuItem(value: 'select_all', child: Text(l10n.t('select_all'))),
-        PopupMenuItem(
-          value: 'clear',
+        AnchoredMenuItem(
+          label: l10n.t('paste'),
+          icon: Icons.content_paste,
+          onSelected: () {},
+        ),
+        AnchoredMenuItem(
+          label: l10n.t('select_all'),
+          icon: Icons.select_all,
+          onSelected: () {},
+        ),
+        AnchoredMenuItem(
+          label: l10n.t('clear_selection'),
+          icon: Icons.clear,
           enabled: hasSelection,
-          child: Text(l10n.t('clear_selection')),
+          onSelected: () {},
         ),
       ],
     );
     if (!mounted || result == null) return;
     switch (result) {
-      case 'copy':
+      case 0:
         widget.onCopy?.call();
-      case 'paste':
+      case 1:
         widget.onPaste?.call();
-      case 'select_all':
+      case 2:
         final f = _frame;
         if (f != null) _selectAll(f);
-      case 'clear':
+      case 3:
         _clearSelection();
     }
   }

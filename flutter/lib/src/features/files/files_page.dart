@@ -702,53 +702,44 @@ class _FilesPageState extends State<FilesPage> {
                   l10n.t('fm_search_clear'),
                   () => _clearSearch(pane, ui),
                 ),
-              PopupMenuButton<String>(
+              AnchoredMenuButton(
                 tooltip: l10n.t('fm_search_options'),
-                padding: EdgeInsets.zero,
-                iconSize: 17,
-                icon: Icon(
-                  Icons.tune,
-                  size: 16,
-                  color: ui.recursive || ui.regex || ui.caseSensitive
-                      ? scheme.primary
-                      : null,
-                ),
-                onSelected: (value) {
-                  setState(() {
-                    switch (value) {
-                      case 'recursive':
-                        ui.recursive = !ui.recursive;
-                      case 'regex':
-                        ui.regex = !ui.regex;
-                      case 'case':
-                        ui.caseSensitive = !ui.caseSensitive;
-                      case 'submit':
-                        unawaited(_runSearch(pane, ui));
-                    }
-                  });
-                },
-                itemBuilder: (context) => [
-                  CheckedPopupMenuItem(
-                    value: 'recursive',
+                menuWidth: 200,
+                entries: [
+                  AnchoredMenuItem(
+                    label: l10n.t('fm_search_recursive'),
                     checked: ui.recursive,
-                    child: Text(l10n.t('fm_search_recursive')),
+                    onSelected: () =>
+                        setState(() => ui.recursive = !ui.recursive),
                   ),
-                  CheckedPopupMenuItem(
-                    value: 'regex',
+                  AnchoredMenuItem(
+                    label: l10n.t('fm_search_regex'),
                     checked: ui.regex,
-                    child: Text(l10n.t('fm_search_regex')),
+                    onSelected: () => setState(() => ui.regex = !ui.regex),
                   ),
-                  CheckedPopupMenuItem(
-                    value: 'case',
+                  AnchoredMenuItem(
+                    label: l10n.t('fm_search_match_case'),
                     checked: ui.caseSensitive,
-                    child: Text(l10n.t('fm_search_match_case')),
+                    onSelected: () =>
+                        setState(() => ui.caseSensitive = !ui.caseSensitive),
                   ),
-                  const PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'submit',
-                    child: Text(l10n.t('fm_search_toggle')),
+                  const AnchoredMenuDivider(),
+                  AnchoredMenuItem(
+                    label: l10n.t('fm_search_toggle'),
+                    onSelected: () => unawaited(_runSearch(pane, ui)),
                   ),
                 ],
+                child: SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Icon(
+                    Icons.tune,
+                    size: 16,
+                    color: ui.recursive || ui.regex || ui.caseSensitive
+                        ? scheme.primary
+                        : null,
+                  ),
+                ),
               ),
             ],
           ),
@@ -2923,17 +2914,16 @@ class _FilesPageState extends State<FilesPage> {
         owner,
         group,
       ),
+      onLoadDirectorySize: info.kind == 'Folder'
+          ? () => _controller.bridge.filesDirSize(widget.sessionId, pane, name)
+          : null,
     );
     if (!mounted || !saved) return;
     _poll();
     _refreshExpanded(pane);
   }
 
-  Widget _storageUsage(
-    BuildContext context,
-    FilePaneData pane,
-    dynamic l10n,
-  ) {
+  Widget _storageUsage(BuildContext context, FilePaneData pane, dynamic l10n) {
     final total = _asDouble(pane.storageTotal);
     if (total <= 0) return const SizedBox.shrink();
     final avail = _asDouble(pane.storageAvail).clamp(0.0, total).toDouble();
@@ -3011,11 +3001,11 @@ class _FilesPageState extends State<FilesPage> {
         ('open', l10n.t('open'), Icons.open_in_new_outlined),
         ('open_with', l10n.t('open_with'), Icons.apps_outlined),
       ],
-      ('info', l10n.t('file_properties'), Icons.info_outline),
       ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
       ('copy', l10n.t('copy'), Icons.copy),
       ('cut', l10n.t('cut'), Icons.content_cut),
       ('delete', l10n.t('delete'), Icons.delete_outline),
+      ('info', l10n.t('file_properties'), Icons.info_outline),
     ];
     String? action;
     if (_touchInput || globalPosition == null) {
@@ -3047,33 +3037,20 @@ class _FilesPageState extends State<FilesPage> {
         ),
       );
     } else {
-      final overlay =
-          Overlay.of(context).context.findRenderObject() as RenderBox?;
-      if (overlay == null) return;
-      final local = overlay.globalToLocal(globalPosition);
-      action = await showMenu<String>(
-        context: context,
-        position: RelativeRect.fromLTRB(
-          local.dx,
-          local.dy,
-          overlay.size.width - local.dx,
-          overlay.size.height - local.dy,
-        ),
-        items: [
+      final index = await showAnchoredMenuAt(
+        context,
+        globalPosition: globalPosition,
+        menuWidth: 190,
+        entries: [
           for (final entry in entries)
-            PopupMenuItem(
-              value: entry.$1,
-              height: 34,
-              child: Row(
-                children: [
-                  Icon(entry.$3, size: 16),
-                  const SizedBox(width: 8),
-                  Text(entry.$2, style: const TextStyle(fontSize: 12.5)),
-                ],
-              ),
+            AnchoredMenuItem(
+              label: entry.$2,
+              icon: entry.$3,
+              onSelected: () {},
             ),
         ],
       );
+      action = index == null ? null : entries[index].$1;
     }
     if (!mounted || action == null) return;
     switch (action) {

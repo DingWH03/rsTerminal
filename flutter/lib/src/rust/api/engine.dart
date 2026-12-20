@@ -84,6 +84,13 @@ abstract class Engine implements RustOpaqueInterface {
     required List<String> names,
   });
 
+  /// Compute a directory's recursive size off the main thread.
+  Future<BigInt> filesDirSize({
+    required String id,
+    required String pane,
+    required String name,
+  });
+
   FileManagerFrame? filesFrame({required String id});
 
   /// Import local filesystem paths dropped from another application into a
@@ -327,6 +334,13 @@ abstract class Engine implements RustOpaqueInterface {
   void switchPort({required String id, required int port});
 
   SessionFilesData? terminalFiles({required String id});
+
+  /// Compute a directory's recursive size on a worker thread so large
+  /// folders do not block the properties dialog or engine lock.
+  Future<BigInt> terminalFilesDirSize({
+    required String id,
+    required String name,
+  });
 
   OpResult terminalFilesEnter({required String id, required String name});
 
