@@ -10,14 +10,29 @@ __rs_osc133_prompt() {
   printf '\033]133;D;%s\033\\' "$__rs_status"
   printf '\033]7;file://%s%s\033\\' "${HOSTNAME:-}" "$PWD"
   printf '\033]133;A\033\\'
+  return "$__rs_status"
 }
-case ";${PROMPT_COMMAND:-};" in
-  *";__rs_osc133_prompt;"*) ;;
-  *) PROMPT_COMMAND="__rs_osc133_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
-esac
+# PS0 is expanded by bash's prompt machinery. Use a command substitution
+# instead of embedding raw ESC+backslash: a trailing backslash would escape a
+# following command substitution (e.g. systemd's OSC 3008 PS0 hook) and break
+# the string terminator.
+__rs_osc133_ps0() {
+  printf '\033]133;C\033\\'
+}
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+  case " ${PROMPT_COMMAND[*]} " in
+    *" __rs_osc133_prompt "*) ;;
+    *) PROMPT_COMMAND=(__rs_osc133_prompt "${PROMPT_COMMAND[@]}") ;;
+  esac
+else
+  case ";${PROMPT_COMMAND:-};" in
+    *";__rs_osc133_prompt;"*) ;;
+    *) PROMPT_COMMAND="__rs_osc133_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+  esac
+fi
 case "${PS0:-}" in
-  *$'\033]133;C') ;;
-  *) PS0=$'\033]133;C\033\\'"${PS0:-}" ;;
+  *__rs_osc133_ps0*) ;;
+  *) PS0='$(__rs_osc133_ps0)'"${PS0:-}" ;;
 esac
 "#;
 
@@ -27,6 +42,7 @@ __rs_osc133_precmd() {
   printf '\033]133;D;%s\033\\' "$__rs_status"
   printf '\033]7;file://%s%s\033\\' "${HOSTNAME:-}" "$PWD"
   printf '\033]133;A\033\\'
+  return "$__rs_status"
 }
 __rs_osc133_preexec() {
   printf '\033]133;C\033\\'
@@ -68,5 +84,7 @@ mod tests {
         assert_eq!(script_for_shell("/bin/bash"), Some(BASH_INTEGRATION));
         assert_eq!(script_for_shell("zsh"), Some(ZSH_INTEGRATION));
         assert_eq!(script_for_shell("/usr/bin/fish"), None);
+        assert!(BASH_INTEGRATION.contains("__rs_osc133_ps0"));
+        assert!(!BASH_INTEGRATION.contains("PS0=$'"));
     }
 }

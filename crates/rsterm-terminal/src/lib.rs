@@ -235,6 +235,52 @@ mod tests {
     }
 
     #[test]
+    fn malformed_osc_does_not_swallow_tui_startup() {
+        let mut term = Terminal::new(24, 80);
+        term.write(b"\x1b]133;C\x1b$(__systemd_osc_context_ps0)\x1b[?1049h\x1b[2J\x1b[HOK");
+        assert!(
+            term.screen.in_alternate_screen(),
+            "malformed OSC must abort and allow following 1049h to run"
+        );
+        assert_eq!(term.screen.cells[0][0].ch, 'O');
+    }
+
+    #[test]
+    fn utf8_continuation_0x9c_inside_osc_is_not_st() {
+        let mut term = Terminal::new(4, 40);
+        term.write("\x1b]3008;ctx=\u{251c}\x1b\\".as_bytes());
+        term.write(b"B");
+        let row = row_plaintext(&term, 0);
+        assert_eq!(
+            row, "B",
+            "UTF-8 box-drawing char must not terminate the OSC early"
+        );
+    }
+
+    #[test]
+    fn alternate_screen_ignores_shell_line_heuristics() {
+        let mut term = Terminal::new(4, 20);
+        term.write(b"\x1b[?1049h\x1b[2J\x1b[H% hello\rworld");
+        let row = row_plaintext(&term, 0);
+        assert!(
+            row.starts_with("world"),
+            "CR on alternate screen must not clear a row starting with %: {row:?}"
+        );
+        assert!(
+            row.contains("lo"),
+            "CR on alternate screen overwrites in place without clearing tail: {row:?}"
+        );
+    }
+
+    #[test]
+    fn dec_special_graphics_designation_applies() {
+        let mut term = Terminal::new(2, 10);
+        term.write(b"\x1b(0q\x1b(Bq");
+        assert_eq!(term.screen.cells[0][0].ch, '─');
+        assert_eq!(term.screen.cells[0][1].ch, 'q');
+    }
+
+    #[test]
     fn csi_8_resize_window_is_ignored() {
         let mut term = Terminal::new(24, 80);
         term.write(b"\x1b[8;30;100t");

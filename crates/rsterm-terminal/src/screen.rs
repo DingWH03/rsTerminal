@@ -617,6 +617,10 @@ impl Screen {
     }
 
     fn mark_postdisplay_suggest_attrs(&mut self) {
+        if self.in_alternate_screen() {
+            self.postdisplay_leading_space = false;
+            return;
+        }
         let suggest_fg = match self.current_attrs.fg {
             Color::Indexed(8) => true,
             Color::Indexed(i) if (232..=255).contains(&i) => true,
@@ -889,6 +893,7 @@ impl Screen {
             self.pending_wrap = false;
             self.suppress_extra_crlf_newline = false;
             self.in_zsh_line_pad = false;
+            self.postdisplay_leading_space = false;
             return;
         }
         let snapshot = MainScreenState {
@@ -924,6 +929,7 @@ impl Screen {
         self.pending_wrap = false;
         self.suppress_extra_crlf_newline = false;
         self.in_zsh_line_pad = false;
+        self.postdisplay_leading_space = false;
     }
 
     fn leave_alternate_screen(&mut self, restore_cursor: bool) {
@@ -947,6 +953,7 @@ impl Screen {
         self.pending_double_cr = false;
         self.suppress_extra_crlf_newline = false;
         self.in_zsh_line_pad = false;
+        self.postdisplay_leading_space = false;
     }
 
     /// First row of the soft-wrapped logical line containing `y`.
@@ -993,7 +1000,9 @@ impl Screen {
                 self.pending_wrap = false;
                 return;
             }
-            if self.in_zsh_line_pad || self.row_is_zsh_clear_pad(self.cursor_y) {
+            if !self.in_alternate_screen()
+                && (self.in_zsh_line_pad || self.row_is_zsh_clear_pad(self.cursor_y))
+            {
                 self.clear_row(self.cursor_y);
                 self.in_zsh_line_pad = false;
             } else if clear_row_on_direct_print && !self.in_alternate_screen() {
@@ -1459,10 +1468,15 @@ impl Screen {
             return;
         }
 
-        if c == '%' && self.cursor_x == 0 {
+        let shell_heuristics = !self.in_alternate_screen();
+        if shell_heuristics && c == '%' && self.cursor_x == 0 {
             self.in_zsh_line_pad = true;
         }
-        if self.in_zsh_line_pad && c == ' ' && self.cursor_x >= self.cols.saturating_sub(1) {
+        if shell_heuristics
+            && self.in_zsh_line_pad
+            && c == ' '
+            && self.cursor_x >= self.cols.saturating_sub(1)
+        {
             // zsh pads the line to the right edge before a CR.  Do not let those
             // padding spaces consume the delayed-wrap state and scroll the screen.
             return;
@@ -1472,7 +1486,7 @@ impl Screen {
 
         let attrs = self.current_attrs;
 
-        if self.postdisplay_leading_space {
+        if shell_heuristics && self.postdisplay_leading_space {
             if c == ' ' && width == 1 {
                 self.postdisplay_leading_space = false;
                 if self.cursor_x >= self.cols {
@@ -1911,7 +1925,7 @@ impl TermHandler for Screen {
     fn print(&mut self, c: char) {
         self.flush_pending_cr(true);
         self.suppress_extra_crlf_newline = false;
-        if self.in_zsh_line_pad && c != ' ' {
+        if !self.in_alternate_screen() && self.in_zsh_line_pad && c != ' ' {
             self.in_zsh_line_pad = false;
         }
         let ch = match self.charset {
@@ -1984,6 +1998,22 @@ impl TermHandler for Screen {
                 _ => {}
             }
         }
+        // SCS designations arrive as ESC ( <final> / ESC ) <final>; the
+        // parenthesis is an intermediate, not the final byte.
+        if intermediates == *b"(" {
+            self.g0_charset = match final_byte {
+                b'0' => Charset::DecGraphics,
+                _ => Charset::UsAscii,
+            };
+            return;
+        }
+        if intermediates == *b")" {
+            self.g1_charset = match final_byte {
+                b'0' => Charset::DecGraphics,
+                _ => Charset::UsAscii,
+            };
+            return;
+        }
 
         match final_byte {
             b'D' => {
@@ -2031,26 +2061,6 @@ impl TermHandler for Screen {
             b'c' => {
                 // RIS - reset to initial state (drop alternate buffer snapshot)
                 *self = Self::new(self.rows, self.cols);
-            }
-            b'(' => {
-                // SCS G0
-                if let Some(&b) = intermediates.first() {
-                    self.g0_charset = match b {
-                        b'0' => Charset::DecGraphics,
-                        b'B' => Charset::UsAscii,
-                        _ => Charset::UsAscii,
-                    };
-                }
-            }
-            b')' => {
-                // SCS G1
-                if let Some(&b) = intermediates.first() {
-                    self.g1_charset = match b {
-                        b'0' => Charset::DecGraphics,
-                        b'B' => Charset::UsAscii,
-                        _ => Charset::UsAscii,
-                    };
-                }
             }
             _ => {}
         }
