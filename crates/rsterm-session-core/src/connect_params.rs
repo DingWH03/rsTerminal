@@ -82,6 +82,7 @@ mod tests {
             "ssh-ed25519 AAAA work",
             "PRIVATE",
             Some("pass"),
+            true,
             "SHA256:test",
         );
         let user = AuthUser::new("alice", "alice", Some("pw"), Some(&key.id));
@@ -114,6 +115,7 @@ mod tests {
             "ssh-ed25519 AAAA work",
             "PRIVATE",
             None,
+            false,
             "SHA256:test",
         );
         let user = AuthUser::new("alice", "alice", Some("pw"), Some("other-id"));

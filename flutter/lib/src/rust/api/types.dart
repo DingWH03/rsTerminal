@@ -60,6 +60,9 @@ class BootstrapData {
   final List<UserData> users;
   final List<SshKeyData> sshKeys;
 
+  /// Whether the local SQLite database is currently encrypted.
+  final bool dbEncrypted;
+
   const BootstrapData({
     required this.appVersion,
     required this.configDir,
@@ -72,6 +75,7 @@ class BootstrapData {
     required this.commands,
     required this.users,
     required this.sshKeys,
+    required this.dbEncrypted,
   });
 
   static Future<BootstrapData> default_() =>
@@ -89,7 +93,8 @@ class BootstrapData {
       connections.hashCode ^
       commands.hashCode ^
       users.hashCode ^
-      sshKeys.hashCode;
+      sshKeys.hashCode ^
+      dbEncrypted.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -106,7 +111,8 @@ class BootstrapData {
           connections == other.connections &&
           commands == other.commands &&
           users == other.users &&
-          sshKeys == other.sshKeys;
+          sshKeys == other.sshKeys &&
+          dbEncrypted == other.dbEncrypted;
 }
 
 class CommandCompletion {
@@ -1462,7 +1468,15 @@ class SshKeyData {
 
   /// OpenSSH authorized_keys line.
   final String publicKey;
-  final bool hasPassphrase;
+
+  /// True when the private key itself is encrypted with a passphrase.
+  final bool encrypted;
+
+  /// True when the passphrase is persisted in the local database.
+  final bool passphraseSaved;
+
+  /// True when the passphrase is saved or currently cached in memory.
+  final bool passphraseReady;
 
   const SshKeyData({
     required this.id,
@@ -1470,7 +1484,9 @@ class SshKeyData {
     required this.algorithm,
     required this.fingerprint,
     required this.publicKey,
-    required this.hasPassphrase,
+    required this.encrypted,
+    required this.passphraseSaved,
+    required this.passphraseReady,
   });
 
   static Future<SshKeyData> default_() =>
@@ -1483,7 +1499,9 @@ class SshKeyData {
       algorithm.hashCode ^
       fingerprint.hashCode ^
       publicKey.hashCode ^
-      hasPassphrase.hashCode;
+      encrypted.hashCode ^
+      passphraseSaved.hashCode ^
+      passphraseReady.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1495,7 +1513,9 @@ class SshKeyData {
           algorithm == other.algorithm &&
           fingerprint == other.fingerprint &&
           publicKey == other.publicKey &&
-          hasPassphrase == other.hasPassphrase;
+          encrypted == other.encrypted &&
+          passphraseSaved == other.passphraseSaved &&
+          passphraseReady == other.passphraseReady;
 }
 
 /// Candidate key pair discovered under the local `~/.ssh` directory.

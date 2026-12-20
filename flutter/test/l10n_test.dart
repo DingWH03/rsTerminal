@@ -16,5 +16,10 @@ void main() {
     expect(zh.t('ssh_key_delete_in_use'), contains('删除'));
     expect(en.t('ssh_key_export_overwrite_title'), isNotEmpty);
     expect(zh.t('ssh_key_export_overwrite_title'), isNotEmpty);
+    expect(en.t('settings_db_encryption_title'), 'Database encryption');
+    expect(zh.t('settings_db_encryption_title'), '数据库加密');
+    expect(en.t('temporary_credentials_title'), 'Temporary SSH Login');
+    expect(zh.t('temporary_credentials_title'), '临时 SSH 登录');
+    expect(zh.t('db_unlock_title'), isNotEmpty);
   });
 }

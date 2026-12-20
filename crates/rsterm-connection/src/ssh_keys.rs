@@ -294,6 +294,16 @@ pub fn list_system_key_candidates_in(dir: &Path) -> Vec<SystemKeyCandidate> {
     out
 }
 
+/// Verify that `passphrase` can decrypt the stored private key.
+pub fn verify_key_passphrase(private_key: &str, passphrase: &str) -> Result<(), String> {
+    if passphrase.is_empty() {
+        return Err("Key passphrase is required".to_string());
+    }
+    decode_secret_key(private_key, Some(passphrase))
+        .map(|_| ())
+        .map_err(|_| "Incorrect key passphrase".to_string())
+}
+
 /// POSIX-shell-safe, idempotent command that appends the public key to the
 /// remote user's `authorized_keys` with correct permissions.
 pub fn install_key_command(public_key: &str) -> String {
@@ -467,6 +477,17 @@ mod tests {
         assert!(import_key_material(&key.private_key, None, Some("wrong"), "").is_err());
         let ok = import_key_material(&key.private_key, None, Some("hunter2"), "").unwrap();
         assert_eq!(ok.fingerprint, key.fingerprint);
+    }
+
+    #[test]
+    fn verify_passphrase_checks_encrypted_private_key() {
+        let key = generate_key_pair("ed25519", "verify", Some("open-sesame")).unwrap();
+        assert!(verify_key_passphrase(&key.private_key, "open-sesame").is_ok());
+        assert!(verify_key_passphrase(&key.private_key, "wrong").is_err());
+        assert!(verify_key_passphrase(&key.private_key, "").is_err());
+
+        let plain = generate_key_pair("ed25519", "plain", None).unwrap();
+        assert!(verify_key_passphrase(&plain.private_key, "anything").is_ok());
     }
 
     #[test]

@@ -9,8 +9,17 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `migrate_legacy_auth_users`, `now_secs`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `split_text_pages`, `ssh_key_to_data`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `build_text_edit`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `entry_info_data`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `migrate_legacy_auth_users`, `now_secs`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `poll_external_opens`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `refresh_terminal_files`, `register_terminal_text_edit`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `resolve_terminal_file_source`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `sort_ssh_keys`, `split_path_input`, `split_text_pages`, `ssh_key_to_data`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `OpenedTerminal`, `SessionEntry`, `State`
+
+/// True when the encrypted database needs the user's password before
+/// `create_engine()` can open it.
+bool databaseNeedsUnlock() =>
+    RustLib.instance.api.crateApiEngineDatabaseNeedsUnlock();
+
+/// Unlock the encrypted database with the user's database password.
+Future<OpResult> unlockDatabase({required String password}) =>
+    RustLib.instance.api.crateApiEngineUnlockDatabase(password: password);
 
 /// Android: point persistence at the app's internal data directory before
 /// `create_engine()` opens SQLite. Desktop is a no-op.
@@ -23,9 +32,20 @@ Engine createEngine() => RustLib.instance.api.crateApiEngineCreateEngine();
 abstract class Engine implements RustOpaqueInterface {
   BootstrapData bootstrap();
 
+  Future<OpResult> changeDatabasePassword({
+    required String currentPassword,
+    required String newPassword,
+  });
+
+  /// Clear both the saved and in-memory passphrase for a key.
+  OpResult clearSshKeyPassphrase({required String id});
+
   OpResult closeSession({required String id});
 
   Future<OpResult> connect({required String connectionId});
+
+  /// Connect using ad-hoc parameters without saving a connection.
+  Future<OpResult> connectTemporary({required ConnectionData data});
 
   OpResult deleteCommand({required String id});
 
@@ -38,10 +58,14 @@ abstract class Engine implements RustOpaqueInterface {
 
   OpResult deleteUser({required String id});
 
+  Future<OpResult> disableDatabaseEncryption({required String password});
+
   /// Drain queued remote-agent debug events (currently logged, kept for parity).
   List<String> drainMetricsEvents({required String id});
 
   Future<OpResult> duplicateSession({required String id});
+
+  Future<OpResult> enableDatabaseEncryption({required String password});
 
   /// Export a key pair to `<path>` and `<path>.pub`.
   Future<OpResult> exportSshKey({
@@ -297,6 +321,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String name,
     required String algorithm,
     String? passphrase,
+    required bool savePassphrase,
   });
 
   /// Import a key pair from a private key file. A sibling `.pub` file is
@@ -305,6 +330,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String name,
     required String path,
     String? passphrase,
+    required bool savePassphrase,
   });
 
   /// Discover key pairs under the local `~/.ssh` directory.
@@ -413,4 +439,12 @@ abstract class Engine implements RustOpaqueInterface {
   Future<RuntimeDelta> tick();
 
   OpResult toggleConnectionFavorite({required String id});
+
+  /// Validate and cache a key passphrase in memory. When `save` is true the
+  /// passphrase is also persisted in the local database.
+  Future<OpResult> unlockSshKey({
+    required String id,
+    required String passphrase,
+    required bool save,
+  });
 }

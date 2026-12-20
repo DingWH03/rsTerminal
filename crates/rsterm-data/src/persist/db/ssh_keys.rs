@@ -7,7 +7,7 @@ use crate::persist::types::SshKey;
 pub fn list_all(conn: &Connection) -> rusqlite::Result<Vec<SshKey>> {
     let mut stmt = conn.prepare(
         r#"
-        SELECT id, name, algorithm, public_key, private_key, passphrase, fingerprint,
+        SELECT id, name, algorithm, public_key, private_key, passphrase, encrypted, fingerprint,
                created_at, updated_at
         FROM ssh_keys
         ORDER BY name COLLATE NOCASE ASC, created_at ASC
@@ -24,7 +24,7 @@ pub fn list_all(conn: &Connection) -> rusqlite::Result<Vec<SshKey>> {
 pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<SshKey>> {
     conn.query_row(
         r#"
-        SELECT id, name, algorithm, public_key, private_key, passphrase, fingerprint,
+        SELECT id, name, algorithm, public_key, private_key, passphrase, encrypted, fingerprint,
                created_at, updated_at
         FROM ssh_keys WHERE id = ?1
         "#,
@@ -38,15 +38,16 @@ pub fn upsert(conn: &Connection, key: &SshKey) -> rusqlite::Result<()> {
     conn.execute(
         r#"
         INSERT INTO ssh_keys (
-            id, name, algorithm, public_key, private_key, passphrase, fingerprint,
+            id, name, algorithm, public_key, private_key, passphrase, encrypted, fingerprint,
             created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
         ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
             algorithm = excluded.algorithm,
             public_key = excluded.public_key,
             private_key = excluded.private_key,
             passphrase = excluded.passphrase,
+            encrypted = excluded.encrypted,
             fingerprint = excluded.fingerprint,
             updated_at = excluded.updated_at
         "#,
@@ -57,6 +58,7 @@ pub fn upsert(conn: &Connection, key: &SshKey) -> rusqlite::Result<()> {
             key.public_key,
             key.private_key,
             key.passphrase,
+            key.encrypted as i64,
             key.fingerprint,
             key.created_at,
             key.updated_at,
@@ -86,8 +88,10 @@ fn row_to_key(row: &rusqlite::Row<'_>) -> rusqlite::Result<SshKey> {
         public_key: row.get(3)?,
         private_key: row.get(4)?,
         passphrase: row.get(5)?,
-        fingerprint: row.get(6)?,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
+        encrypted: row.get::<_, i64>(6)? != 0,
+        passphrase_saved: row.get::<_, Option<String>>(5)?.is_some(),
+        fingerprint: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }

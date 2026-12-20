@@ -36,22 +36,49 @@ class Bridge {
   Future<OpResult> saveUser(UserData data) async => engine.saveUser(data: data);
   Future<OpResult> deleteUser(String id) async => engine.deleteUser(id: id);
 
+  // ── database encryption ──
+  Future<OpResult> enableDatabaseEncryption(String password) async =>
+      engine.enableDatabaseEncryption(password: password);
+  Future<OpResult> changeDatabasePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async => engine.changeDatabasePassword(
+    currentPassword: currentPassword,
+    newPassword: newPassword,
+  );
+  Future<OpResult> disableDatabaseEncryption(String password) async =>
+      engine.disableDatabaseEncryption(password: password);
+
   // ── SSH keys ──
   Future<OpResult> generateSshKey({
     required String name,
     required String algorithm,
     String? passphrase,
+    bool savePassphrase = false,
   }) async => engine.generateSshKey(
     name: name,
     algorithm: algorithm,
     passphrase: passphrase,
+    savePassphrase: savePassphrase,
   );
   Future<OpResult> importSshKey({
     required String name,
     required String path,
     String? passphrase,
-  }) async =>
-      engine.importSshKey(name: name, path: path, passphrase: passphrase);
+    bool savePassphrase = false,
+  }) async => engine.importSshKey(
+    name: name,
+    path: path,
+    passphrase: passphrase,
+    savePassphrase: savePassphrase,
+  );
+  Future<OpResult> unlockSshKey(
+    String id,
+    String passphrase, {
+    required bool save,
+  }) async => engine.unlockSshKey(id: id, passphrase: passphrase, save: save);
+  Future<OpResult> clearSshKeyPassphrase(String id) async =>
+      engine.clearSshKeyPassphrase(id: id);
   Future<List<SystemSshKeyData>> listSystemSshKeys() async =>
       engine.listSystemSshKeys();
   Future<OpResult> renameSshKey(String id, String name) async =>
@@ -80,6 +107,8 @@ class Bridge {
   // ── sessions ──
   Future<OpResult> connect(String connectionId) async =>
       engine.connect(connectionId: connectionId);
+  Future<OpResult> connectTemporary(ConnectionData data) async =>
+      engine.connectTemporary(data: data);
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,

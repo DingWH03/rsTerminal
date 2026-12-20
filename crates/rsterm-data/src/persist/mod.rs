@@ -3,6 +3,7 @@
 //! Shell prefs live in [`crate::prefs`]. Do not open `app.db` outside this module.
 
 pub mod db;
+pub mod db_security;
 pub mod error;
 pub mod secret_backend;
 pub mod types;
@@ -10,10 +11,11 @@ pub mod types;
 pub use error::PersistError;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use log::info;
-use rusqlite::Connection;
+use rusqlite::{Connection, MAIN_DB};
 
 use crate::paths::config_dir;
 use crate::persist::db::schema;
@@ -23,46 +25,224 @@ use crate::persist::types::{
 };
 use crate::prefs::io;
 
+pub use db_security::{database_needs_unlock, unlock_database_with_password};
+
+struct DbCryptoState {
+    enabled: bool,
+    key: Option<[u8; 32]>,
+    write_blocked: bool,
+}
+
 pub struct Persist {
     db: Mutex<Connection>,
+    crypto: Mutex<DbCryptoState>,
+    path: Option<PathBuf>,
 }
 
 impl Persist {
     pub fn open() -> Self {
-        let conn = match config_dir() {
-            Some(dir) => {
-                let _ = std::fs::create_dir_all(&dir);
-                let path = dir.join("app.db");
-                match Connection::open(&path) {
-                    Ok(c) => {
-                        if let Err(e) = schema::migrate(&c) {
-                            info!("persist schema migrate failed: {e}");
+        let dir = config_dir();
+        if let Some(dir) = &dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let path = dir.as_ref().map(|d| d.join("app.db"));
+        let meta = dir
+            .as_ref()
+            .and_then(|d| db_security::load_meta(d).ok().flatten());
+        let enabled = meta.is_some();
+        let key = if enabled {
+            dir.as_ref()
+                .and_then(|d| db_security::load_auto_key(d).ok().flatten())
+        } else {
+            None
+        };
+        let mut write_blocked = false;
+        let mut conn = Connection::open_in_memory().expect("in-memory sqlite");
+        if let Some(dir) = &dir
+            && let Some(bytes) = db_security::read_database_file(dir)
+        {
+            let plaintext = if db_security::is_encrypted_db(&bytes) {
+                match key.as_ref() {
+                    Some(key) => match db_security::decrypt_database(&bytes, key) {
+                        Ok(plain) => Some(plain),
+                        Err(e) => {
+                            info!("encrypted database could not be unlocked: {e}");
+                            write_blocked = true;
+                            None
                         }
-                        info!("Opened persist db at {}", path.display());
-                        c
-                    }
-                    Err(e) => {
-                        info!("Failed to open app.db ({e}); using in-memory db");
-                        let c = Connection::open_in_memory().expect("in-memory sqlite");
-                        let _ = schema::migrate(&c);
-                        c
+                    },
+                    None => {
+                        info!("encrypted database is locked; waiting for password unlock");
+                        write_blocked = true;
+                        None
                     }
                 }
+            } else {
+                Some(bytes)
+            };
+            if let Some(plaintext) = plaintext
+                && !plaintext.is_empty()
+                && let Err(e) = conn.deserialize_read_exact(
+                    MAIN_DB,
+                    &mut &plaintext[..],
+                    plaintext.len(),
+                    false,
+                )
+            {
+                info!("failed to load app.db into memory: {e}");
             }
-            None => {
-                info!("No config dir; using in-memory persist db");
-                let c = Connection::open_in_memory().expect("in-memory sqlite");
-                let _ = schema::migrate(&c);
-                c
-            }
-        };
+        }
+        if !write_blocked && let Err(e) = schema::migrate(&conn) {
+            info!("persist schema migrate failed: {e}");
+        }
         let persist = Self {
             db: Mutex::new(conn),
+            crypto: Mutex::new(DbCryptoState {
+                enabled,
+                key,
+                write_blocked,
+            }),
+            path: path.clone(),
         };
-        if let Err(e) = persist.migrate_legacy_data() {
-            info!("legacy data migrate: {e}");
+        if !write_blocked {
+            if let Err(e) = persist.migrate_legacy_data() {
+                info!("legacy data migrate: {e}");
+            }
+            if let Err(e) = persist.flush() {
+                info!("persist initial flush failed: {e}");
+            }
         }
+        info!(
+            "Opened persist db at {} (encrypted={enabled})",
+            path.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "memory".to_string())
+        );
         persist
+    }
+
+    fn save_locked(&self, conn: &mut Connection) -> Result<(), String> {
+        let Some(path) = self.path.as_ref() else {
+            return Ok(());
+        };
+        let crypto = self.crypto.lock().unwrap();
+        if crypto.write_blocked {
+            return Err("Database is locked".to_string());
+        }
+        let data = conn.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
+        let bytes = if crypto.enabled {
+            let key = crypto
+                .key
+                .as_ref()
+                .ok_or_else(|| "Database encryption key is unavailable".to_string())?;
+            db_security::encrypt_database(&data, key)?
+        } else {
+            data
+        };
+        let dir = path
+            .parent()
+            .ok_or_else(|| "Invalid database path".to_string())?;
+        db_security::write_database_file(dir, &bytes)
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        let mut db = self.db.lock().unwrap();
+        self.save_locked(&mut db)
+    }
+
+    pub fn encryption_enabled(&self) -> bool {
+        self.crypto.lock().unwrap().enabled
+    }
+
+    pub fn enable_encryption(&self, password: &str) -> Result<(), String> {
+        if password.is_empty() {
+            return Err("Database password is required".to_string());
+        }
+        let Some(dir) = self
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+        else {
+            return Err("No writable config directory".to_string());
+        };
+        let mut db = self.db.lock().unwrap();
+        let mut crypto = self.crypto.lock().unwrap();
+        if crypto.write_blocked {
+            return Err("Database is locked".to_string());
+        }
+        if crypto.enabled {
+            return Err("Database encryption is already enabled".to_string());
+        }
+        let key = db_security::generate_data_key();
+        let meta = db_security::new_meta(&key, password)?;
+        let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
+        let encrypted = db_security::encrypt_database(&plaintext, &key)?;
+        db_security::write_database_file(&dir, &encrypted)?;
+        if let Err(e) = db_security::save_meta(&dir, &meta)
+            .and_then(|()| db_security::save_auto_key(&dir, &key))
+        {
+            let _ = db_security::write_database_file(&dir, &plaintext);
+            let _ = db_security::remove_security_files(&dir);
+            return Err(e);
+        }
+        crypto.enabled = true;
+        crypto.key = Some(key);
+        Ok(())
+    }
+
+    pub fn change_encryption_password(
+        &self,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), String> {
+        if new_password.is_empty() {
+            return Err("New database password is required".to_string());
+        }
+        let Some(dir) = self
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+        else {
+            return Err("No writable config directory".to_string());
+        };
+        let crypto = self.crypto.lock().unwrap();
+        if !crypto.enabled {
+            return Err("Database encryption is not enabled".to_string());
+        }
+        let meta = db_security::load_meta(&dir)?
+            .ok_or_else(|| "Database encryption metadata is missing".to_string())?;
+        let key = db_security::unwrap(&meta, current_password)?;
+        let new_meta = db_security::new_meta(&key, new_password)?;
+        db_security::save_meta(&dir, &new_meta)?;
+        db_security::save_auto_key(&dir, &key)?;
+        Ok(())
+    }
+
+    pub fn disable_encryption(&self, current_password: &str) -> Result<(), String> {
+        let Some(dir) = self
+            .path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+        else {
+            return Err("No writable config directory".to_string());
+        };
+        let mut db = self.db.lock().unwrap();
+        let mut crypto = self.crypto.lock().unwrap();
+        if !crypto.enabled {
+            return Err("Database encryption is not enabled".to_string());
+        }
+        let meta = db_security::load_meta(&dir)?
+            .ok_or_else(|| "Database encryption metadata is missing".to_string())?;
+        let _key = db_security::unwrap(&meta, current_password)?;
+        let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
+        db_security::write_database_file(&dir, &plaintext)?;
+        db_security::remove_security_files(&dir)?;
+        crypto.enabled = false;
+        crypto.key = None;
+        Ok(())
     }
 
     /// Import profiles / env from legacy settings.json; seed default profile; map connections.
@@ -197,13 +377,15 @@ impl Persist {
     }
 
     pub fn upsert_connection(&self, conn: &SavedConnection) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::connections::upsert(&db, conn).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::connections::upsert(&db, conn).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn delete_connection(&self, id: &str) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::connections::delete(&db, id).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::connections::delete(&db, id).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_profiles(&self) -> Vec<TerminalProfile> {
@@ -212,22 +394,25 @@ impl Persist {
     }
 
     pub fn upsert_profile(&self, profile: &TerminalProfile) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::profiles::upsert(&db, profile).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::profiles::upsert(&db, profile).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn delete_profile(&self, id: &str) -> Result<(), PersistError> {
-        let db = self.db.lock().unwrap();
+        let mut db = self.db.lock().unwrap();
         let n = db::connections::count_using_profile(&db, id).unwrap_or(0);
         if n > 0 {
             return Err(PersistError::ProfileInUse { count: n });
         }
-        db::profiles::delete(&db, id).map_err(|e| PersistError::other(e.to_string()))
+        db::profiles::delete(&db, id).map_err(|e| PersistError::other(e.to_string()))?;
+        self.save_locked(&mut db).map_err(PersistError::other)
     }
 
     pub fn set_default_profile(&self, id: &str) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::profiles::set_default(&db, id).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::profiles::set_default(&db, id).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_commands(&self) -> Vec<FavoriteCommand> {
@@ -236,13 +421,15 @@ impl Persist {
     }
 
     pub fn upsert_command(&self, cmd: &FavoriteCommand) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::commands::upsert(&db, cmd).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::commands::upsert(&db, cmd).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn delete_command(&self, id: &str) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::commands::delete(&db, id).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::commands::delete(&db, id).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_secrets(&self) -> Vec<SecretRecord> {
@@ -251,13 +438,15 @@ impl Persist {
     }
 
     pub fn upsert_secret(&self, secret: &SecretRecord) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::secrets::upsert(&db, secret).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::secrets::upsert(&db, secret).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn delete_secret(&self, id: &str) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::secrets::delete(&db, id).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::secrets::delete(&db, id).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_auth_users(&self) -> Vec<AuthUser> {
@@ -266,8 +455,9 @@ impl Persist {
     }
 
     pub fn upsert_auth_user(&self, user: &AuthUser) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::auth_users::upsert(&db, user).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::auth_users::upsert(&db, user).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_legacy_auth_user_keys(&self) -> Vec<LegacyAuthUserKey> {
@@ -276,9 +466,10 @@ impl Persist {
     }
 
     pub fn link_legacy_auth_user_key(&self, user_id: &str, key: &SshKey) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::ssh_keys::upsert(&db, key).map_err(|e| e.to_string())?;
-        db::auth_users::link_legacy_key(&db, user_id, &key.id).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::ssh_keys::upsert(&db, &stored_key(key)).map_err(|e| e.to_string())?;
+        db::auth_users::link_legacy_key(&db, user_id, &key.id).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn list_ssh_keys(&self) -> Vec<SshKey> {
@@ -292,12 +483,13 @@ impl Persist {
     }
 
     pub fn upsert_ssh_key(&self, key: &SshKey) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
-        db::ssh_keys::upsert(&db, key).map_err(|e| e.to_string())
+        let mut db = self.db.lock().unwrap();
+        db::ssh_keys::upsert(&db, &stored_key(key)).map_err(|e| e.to_string())?;
+        self.save_locked(&mut db)
     }
 
     pub fn delete_ssh_key(&self, id: &str) -> Result<(), PersistError> {
-        let db = self.db.lock().unwrap();
+        let mut db = self.db.lock().unwrap();
         let count = db::ssh_keys::count_using(&db, id).unwrap_or(0);
         if count > 0 {
             return Err(PersistError::SshKeyInUse { count });
@@ -311,17 +503,18 @@ impl Persist {
             } else {
                 PersistError::other(msg)
             }
-        })
+        })?;
+        self.save_locked(&mut db).map_err(PersistError::other)
     }
 
     pub fn delete_auth_user(&self, id: &str) -> Result<(), PersistError> {
-        let db = self.db.lock().unwrap();
+        let mut db = self.db.lock().unwrap();
         let n = db::connections::count_using_auth_user(&db, id).unwrap_or(0);
         if n > 0 {
             return Err(PersistError::AuthUserInUse { count: n });
         }
         match db::auth_users::delete(&db, id) {
-            Ok(()) => Ok(()),
+            Ok(()) => self.save_locked(&mut db).map_err(PersistError::other),
             Err(e) => {
                 let msg = e.to_string();
                 if msg.contains("FOREIGN KEY") || msg.contains("constraint") {
@@ -332,6 +525,14 @@ impl Persist {
             }
         }
     }
+}
+
+fn stored_key(key: &SshKey) -> SshKey {
+    let mut stored = key.clone();
+    if !key.passphrase_saved {
+        stored.passphrase = None;
+    }
+    stored
 }
 
 impl Default for Persist {
@@ -349,6 +550,12 @@ mod tests {
         schema::migrate(&conn).expect("migrate in-memory database");
         Persist {
             db: Mutex::new(conn),
+            crypto: Mutex::new(DbCryptoState {
+                enabled: false,
+                key: None,
+                write_blocked: false,
+            }),
+            path: None,
         }
     }
 
@@ -361,6 +568,7 @@ mod tests {
             "ssh-ed25519 AAAA test",
             "PRIVATE",
             Some("pass"),
+            true,
             "SHA256:test",
         );
         let key_id = key.id.clone();
@@ -392,6 +600,93 @@ mod tests {
         persist.upsert_auth_user(&user).expect("update user");
         let legacy = persist.list_legacy_auth_user_keys();
         assert!(legacy.is_empty());
+    }
+
+    #[test]
+    fn passphrase_is_only_persisted_when_marked_saved() {
+        let persist = in_memory_persist();
+        let mut key = SshKey::new(
+            "encrypted",
+            "ed25519",
+            "ssh-ed25519 AAAA test",
+            "ENCRYPTED",
+            None,
+            true,
+            "SHA256:test",
+        );
+        let id = key.id.clone();
+        persist.upsert_ssh_key(&key).unwrap();
+        key.passphrase = Some("session-only".into());
+        key.passphrase_saved = false;
+        persist.upsert_ssh_key(&key).unwrap();
+        let loaded = persist.get_ssh_key(&id).unwrap();
+        assert!(loaded.encrypted);
+        assert!(loaded.passphrase.is_none());
+        assert!(!loaded.passphrase_saved);
+
+        key.passphrase_saved = true;
+        persist.upsert_ssh_key(&key).unwrap();
+        let loaded = persist.get_ssh_key(&id).unwrap();
+        assert_eq!(loaded.passphrase.as_deref(), Some("session-only"));
+        assert!(loaded.passphrase_saved);
+    }
+
+    #[test]
+    fn database_file_encryption_enable_change_and_disable() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-db-enc-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        schema::migrate(&conn).unwrap();
+        let persist = Persist {
+            db: Mutex::new(conn),
+            crypto: Mutex::new(DbCryptoState {
+                enabled: false,
+                key: None,
+                write_blocked: false,
+            }),
+            path: Some(dir.join("app.db")),
+        };
+        let conn_item = SavedConnection::new_local("Plain first", Some("/bin/sh"));
+        persist.upsert_connection(&conn_item).unwrap();
+        let plain = std::fs::read(dir.join("app.db")).unwrap();
+        assert!(!db_security::is_encrypted_db(&plain));
+        assert!(plain.windows(11).any(|w| w == b"Plain first"));
+
+        persist.enable_encryption("secret").unwrap();
+        assert!(persist.encryption_enabled());
+        let encrypted = std::fs::read(dir.join("app.db")).unwrap();
+        assert!(db_security::is_encrypted_db(&encrypted));
+        assert!(!encrypted.windows(11).any(|w| w == b"Plain first"));
+        let meta = db_security::load_meta(&dir).unwrap().unwrap();
+        let unwrapped = db_security::unwrap(&meta, "secret").unwrap();
+        let decrypted = db_security::decrypt_database(&encrypted, &unwrapped).unwrap();
+        assert!(decrypted.windows(11).any(|w| w == b"Plain first"));
+        assert!(db_security::load_auto_key(&dir).unwrap().is_some());
+
+        let mut updated = conn_item.clone();
+        updated.name = "Encrypted update".into();
+        persist.upsert_connection(&updated).unwrap();
+        let encrypted = std::fs::read(dir.join("app.db")).unwrap();
+        assert!(db_security::is_encrypted_db(&encrypted));
+        assert!(!encrypted.windows(16).any(|w| w == b"Encrypted update"));
+
+        assert!(persist.change_encryption_password("wrong", "new").is_err());
+        persist.change_encryption_password("secret", "new").unwrap();
+        let meta = db_security::load_meta(&dir).unwrap().unwrap();
+        assert!(db_security::unwrap(&meta, "secret").is_err());
+        assert!(db_security::unwrap(&meta, "new").is_ok());
+
+        assert!(persist.disable_encryption("secret").is_err());
+        persist.disable_encryption("new").unwrap();
+        assert!(!persist.encryption_enabled());
+        let plain = std::fs::read(dir.join("app.db")).unwrap();
+        assert!(!db_security::is_encrypted_db(&plain));
+        assert!(db_security::load_meta(&dir).unwrap().is_none());
+        assert!(db_security::load_auto_key(&dir).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

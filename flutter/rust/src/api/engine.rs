@@ -20,7 +20,7 @@ use rsterm_connection::{
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
     AuthUser, ConnectionType, FavoriteCommand, SavedConnection, SshKey, TerminalProfile,
-    resolve_profile,
+    default_local_env_vars, default_ssh_env_vars, resolve_profile,
 };
 use rsterm_data::prefs::{
     FileManagerPrefs, InputInteractionMode, PrefsFileDragMode, PrefsFilePaneLayout,
@@ -93,6 +93,21 @@ pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
 }
 
+/// True when the encrypted database needs the user's password before
+/// `create_engine()` can open it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn database_needs_unlock() -> bool {
+    rsterm_data::persist::database_needs_unlock()
+}
+
+/// Unlock the encrypted database with the user's database password.
+pub fn unlock_database(password: String) -> OpResult {
+    match rsterm_data::persist::unlock_database_with_password(&password) {
+        Ok(()) => ok_result(),
+        Err(e) => err_result(e),
+    }
+}
+
 /// Android: point persistence at the app's internal data directory before
 /// `create_engine()` opens SQLite. Desktop is a no-op.
 #[flutter_rust_bridge::frb(sync)]
@@ -161,6 +176,7 @@ impl Engine {
             commands: st.commands.iter().map(command_to_data).collect(),
             users: st.users.iter().map(user_to_data).collect(),
             ssh_keys: st.ssh_keys.iter().map(ssh_key_to_data).collect(),
+            db_encrypted: st.persist.encryption_enabled(),
         }
     }
 
@@ -176,6 +192,39 @@ impl Engine {
             ok: true,
             message: None,
             id: None,
+        }
+    }
+
+    // ───────────────────────── database encryption ─────────────────────────
+
+    pub fn enable_database_encryption(&self, password: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        match st.persist.enable_encryption(&password) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    pub fn change_database_password(
+        &self,
+        current_password: String,
+        new_password: String,
+    ) -> OpResult {
+        let st = self.state.lock().unwrap();
+        match st
+            .persist
+            .change_encryption_password(&current_password, &new_password)
+        {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    pub fn disable_database_encryption(&self, password: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        match st.persist.disable_encryption(&password) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
         }
     }
 
@@ -292,6 +341,7 @@ impl Engine {
         name: String,
         algorithm: String,
         passphrase: Option<String>,
+        save_passphrase: bool,
     ) -> OpResult {
         let name = name.trim().to_string();
         if name.is_empty() {
@@ -302,12 +352,19 @@ impl Engine {
             Ok(material) => material,
             Err(e) => return err_result(e),
         };
+        let encrypted = material.passphrase.is_some();
+        let stored_pass = if save_passphrase {
+            material.passphrase.as_deref()
+        } else {
+            None
+        };
         let key = SshKey::new(
             &name,
             &material.algorithm,
             &material.public_key,
             &material.private_key,
-            material.passphrase.as_deref(),
+            stored_pass,
+            encrypted,
             &material.fingerprint,
         );
         let id = key.id.clone();
@@ -315,7 +372,8 @@ impl Engine {
         if let Err(e) = st.persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
-        st.ssh_keys = st.persist.list_ssh_keys();
+        st.ssh_keys.push(key);
+        sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
             ok: true,
             message: None,
@@ -330,6 +388,7 @@ impl Engine {
         name: String,
         path: String,
         passphrase: Option<String>,
+        save_passphrase: bool,
     ) -> OpResult {
         let path_text = path.trim();
         if path_text.is_empty() {
@@ -352,12 +411,19 @@ impl Engine {
                 Ok(material) => material,
                 Err(e) => return err_result(e),
             };
+        let encrypted = material.passphrase.is_some();
+        let stored_pass = if save_passphrase {
+            material.passphrase.as_deref()
+        } else {
+            None
+        };
         let key = SshKey::new(
             &fallback_name,
             &material.algorithm,
             &material.public_key,
             &material.private_key,
-            material.passphrase.as_deref(),
+            stored_pass,
+            encrypted,
             &material.fingerprint,
         );
         let id = key.id.clone();
@@ -365,7 +431,8 @@ impl Engine {
         if let Err(e) = st.persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
-        st.ssh_keys = st.persist.list_ssh_keys();
+        st.ssh_keys.push(key);
+        sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
             ok: true,
             message: None,
@@ -388,6 +455,44 @@ impl Engine {
             .collect()
     }
 
+    /// Validate and cache a key passphrase in memory. When `save` is true the
+    /// passphrase is also persisted in the local database.
+    pub fn unlock_ssh_key(&self, id: String, passphrase: String, save: bool) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) else {
+            return err_result("SSH key not found");
+        };
+        if let Err(e) = ssh_keys::verify_key_passphrase(&key.private_key, &passphrase) {
+            return err_result(e);
+        }
+        let persist_saved = save || key.passphrase_saved;
+        key.passphrase = Some(passphrase);
+        key.passphrase_saved = persist_saved;
+        if persist_saved {
+            let stored = key.clone();
+            if let Err(e) = st.persist.upsert_ssh_key(&stored) {
+                return err_result(e);
+            }
+        }
+        ok_result()
+    }
+
+    /// Clear both the saved and in-memory passphrase for a key.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn clear_ssh_key_passphrase(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) else {
+            return err_result("SSH key not found");
+        };
+        key.passphrase = None;
+        key.passphrase_saved = false;
+        let stored = key.clone();
+        if let Err(e) = st.persist.upsert_ssh_key(&stored) {
+            return err_result(e);
+        }
+        ok_result()
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn rename_ssh_key(&self, id: String, name: String) -> OpResult {
         let name = name.trim().to_string();
@@ -402,7 +507,10 @@ impl Engine {
         key.updated_at = now_secs();
         match st.persist.upsert_ssh_key(&key) {
             Ok(()) => {
-                st.ssh_keys = st.persist.list_ssh_keys();
+                if let Some(pos) = st.ssh_keys.iter().position(|item| item.id == id) {
+                    st.ssh_keys[pos] = key;
+                    sort_ssh_keys(&mut st.ssh_keys);
+                }
                 ok_result()
             }
             Err(e) => err_result(e),
@@ -415,7 +523,7 @@ impl Engine {
         let mut st = self.state.lock().unwrap();
         match st.persist.delete_ssh_key(&id) {
             Ok(()) => {
-                st.ssh_keys = st.persist.list_ssh_keys();
+                st.ssh_keys.retain(|key| key.id != id);
                 ok_result()
             }
             Err(e) => err_result(e.to_string()),
@@ -578,6 +686,78 @@ impl Engine {
         match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
             Ok(opened) => {
                 let active = build_active_session(opened, &config, &profile);
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                st.sessions_dirty = true;
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Connect using ad-hoc parameters without saving a connection.
+    pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
+        let (config, profile, auth_user, ssh_key) = {
+            let st = self.state.lock().unwrap();
+            let mut config = connection_from_data(&data);
+            if config.conn_type == ConnectionType::Ssh
+                && data.auth_user_id.is_none()
+                && config
+                    .ssh_user
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
+                return err_result("SSH username is required");
+            }
+            config.id = uuid::Uuid::new_v4().to_string();
+            if config.name.trim().is_empty() {
+                config.name = match config.conn_type {
+                    ConnectionType::Ssh => config
+                        .ssh_host
+                        .clone()
+                        .filter(|host| !host.trim().is_empty())
+                        .unwrap_or_else(|| "SSH".to_string()),
+                    ConnectionType::Local => "Local Terminal".to_string(),
+                    ConnectionType::Serial => config
+                        .serial_port
+                        .clone()
+                        .unwrap_or_else(|| "Serial".to_string()),
+                    ConnectionType::Ble => config
+                        .ble_device
+                        .clone()
+                        .unwrap_or_else(|| "BLE".to_string()),
+                };
+            }
+            if config.env_vars.is_empty() {
+                config.env_vars = match config.conn_type {
+                    ConnectionType::Local => default_local_env_vars(),
+                    ConnectionType::Ssh => default_ssh_env_vars(),
+                    _ => HashMap::new(),
+                };
+            }
+            let profile = resolve_profile_or_default(&st.profiles, config.profile_id.as_deref());
+            let auth_user = config
+                .auth_user_id
+                .as_ref()
+                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned());
+            let ssh_key = auth_user
+                .as_ref()
+                .and_then(|user| user.ssh_key_id.as_ref())
+                .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
+            (config, profile, auth_user, ssh_key)
+        };
+        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+            Ok(opened) => {
+                let mut active = build_active_session(opened, &config, &profile);
+                active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
                 let mut st = self.state.lock().unwrap();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
@@ -5191,11 +5371,19 @@ fn ssh_key_to_data(key: &SshKey) -> SshKeyData {
         algorithm: key.algorithm.clone(),
         fingerprint: key.fingerprint.clone(),
         public_key: key.public_key.clone(),
-        has_passphrase: key
-            .passphrase
-            .as_deref()
-            .is_some_and(|passphrase| !passphrase.is_empty()),
+        encrypted: key.encrypted,
+        passphrase_saved: key.passphrase_saved,
+        passphrase_ready: !key.encrypted || key.passphrase.is_some(),
     }
+}
+
+fn sort_ssh_keys(keys: &mut [SshKey]) {
+    keys.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.created_at.cmp(&b.created_at))
+    });
 }
 
 fn migrate_legacy_auth_users(persist: &Persist) {
@@ -5216,12 +5404,14 @@ fn migrate_legacy_auth_users(persist: &Persist) {
                 continue;
             }
         };
+        let encrypted = material.passphrase.is_some();
         let key = SshKey::new(
             &name,
             &material.algorithm,
             &material.public_key,
             &material.private_key,
             material.passphrase.as_deref(),
+            encrypted,
             &material.fingerprint,
         );
         if let Err(e) = persist.link_legacy_auth_user_key(&legacy.user_id, &key) {

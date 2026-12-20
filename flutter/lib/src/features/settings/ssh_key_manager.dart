@@ -97,6 +97,15 @@ class _SshKeyCard extends StatelessWidget {
         onSelected: () =>
             unawaited(showExportSshKeyDialog(context, sshKey, toSystem: true)),
       ),
+      if (sshKey.encrypted &&
+          (sshKey.passphraseSaved || sshKey.passphraseReady)) ...[
+        const AnchoredMenuDivider(),
+        AnchoredMenuItem(
+          label: l10n.t('ssh_key_clear_passphrase'),
+          icon: Icons.lock_open_outlined,
+          onSelected: () => unawaited(_clearPassphrase(context)),
+        ),
+      ],
       const AnchoredMenuDivider(),
       AnchoredMenuItem(
         label: inUse ? l10n.t('ssh_key_delete_in_use') : l10n.t('delete'),
@@ -113,6 +122,17 @@ class _SshKeyCard extends StatelessWidget {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(content: Text(controller.l10n.t('ssh_key_public_copied'))),
     );
+  }
+
+  Future<void> _clearPassphrase(BuildContext context) async {
+    final l10n = controller.l10n;
+    final ok = await confirm(
+      context,
+      title: l10n.t('ssh_key_clear_passphrase'),
+      message: l10n.t('ssh_key_clear_passphrase_confirm'),
+      confirmLabel: l10n.t('ssh_key_clear_passphrase'),
+    );
+    if (ok) await controller.clearSshKeyPassphrase(sshKey.id);
   }
 
   Future<void> _delete(BuildContext context) async {
@@ -183,7 +203,7 @@ class _SshKeyCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (sshKey.hasPassphrase) ...[
+                          if (sshKey.encrypted) ...[
                             const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -191,14 +211,22 @@ class _SshKeyCard extends StatelessWidget {
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: scheme.tertiaryContainer,
+                                color: sshKey.passphraseSaved
+                                    ? scheme.tertiaryContainer
+                                    : scheme.errorContainer,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                l10n.t('ssh_key_passphrase_badge'),
+                                l10n.t(
+                                  sshKey.passphraseSaved
+                                      ? 'ssh_key_passphrase_saved_badge'
+                                      : 'ssh_key_passphrase_unsaved_badge',
+                                ),
                                 style: TextStyle(
                                   fontSize: 9.5,
-                                  color: scheme.onTertiaryContainer,
+                                  color: sshKey.passphraseSaved
+                                      ? scheme.onTertiaryContainer
+                                      : scheme.onErrorContainer,
                                 ),
                               ),
                             ),
@@ -304,6 +332,7 @@ class _GenerateSshKeyDialogState extends State<_GenerateSshKeyDialog> {
   final _confirm = TextEditingController();
   String _algorithm = 'ed25519';
   bool _usePassphrase = false;
+  bool _savePassphrase = false;
   bool _busy = false;
   String? _error;
 
@@ -342,6 +371,7 @@ class _GenerateSshKeyDialogState extends State<_GenerateSshKeyDialog> {
       name: name,
       algorithm: _algorithm,
       passphrase: passphrase,
+      savePassphrase: _usePassphrase && _savePassphrase,
     );
     if (!mounted) return;
     if (ok) {
@@ -413,6 +443,20 @@ class _GenerateSshKeyDialogState extends State<_GenerateSshKeyDialog> {
                   label: l10n.t('ssh_key_passphrase_confirm'),
                   child: TextField(controller: _confirm, obscureText: true),
                 ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _savePassphrase,
+                  onChanged: _busy
+                      ? null
+                      : (value) =>
+                            setState(() => _savePassphrase = value ?? false),
+                  title: Text(
+                    l10n.t('ssh_key_save_passphrase'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
               ],
               if (_error != null)
                 Padding(
@@ -468,6 +512,7 @@ class _ImportSshKeyDialogState extends State<_ImportSshKeyDialog> {
   final _name = TextEditingController();
   final _path = TextEditingController();
   final _passphrase = TextEditingController();
+  bool _savePassphrase = false;
   bool _busy = false;
   String? _error;
 
@@ -494,6 +539,7 @@ class _ImportSshKeyDialogState extends State<_ImportSshKeyDialog> {
       name: _name.text.trim(),
       path: path,
       passphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
+      savePassphrase: _passphrase.text.isNotEmpty && _savePassphrase,
     );
     if (!mounted) return;
     if (ok) {
@@ -541,6 +587,21 @@ class _ImportSshKeyDialogState extends State<_ImportSshKeyDialog> {
                 label: l10n.t('ssh_key_passphrase'),
                 hint: l10n.t('ssh_key_import_passphrase_hint'),
                 child: TextField(controller: _passphrase, obscureText: true),
+              ),
+
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _savePassphrase,
+                onChanged: _busy
+                    ? null
+                    : (value) =>
+                          setState(() => _savePassphrase = value ?? false),
+                title: Text(
+                  l10n.t('ssh_key_save_passphrase'),
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
               if (_error != null)
                 Padding(
@@ -598,6 +659,7 @@ class _ImportSystemSshKeyDialogState extends State<_ImportSystemSshKeyDialog> {
   final _name = TextEditingController();
   final _passphrase = TextEditingController();
   SystemSshKeyData? _selected;
+  bool _savePassphrase = false;
   bool _busy = false;
   String? _error;
 
@@ -626,6 +688,7 @@ class _ImportSystemSshKeyDialogState extends State<_ImportSystemSshKeyDialog> {
       name: _name.text.trim(),
       path: selected.path,
       passphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
+      savePassphrase: _passphrase.text.isNotEmpty && _savePassphrase,
     );
     if (!mounted) return;
     if (ok) {
@@ -742,6 +805,21 @@ class _ImportSystemSshKeyDialogState extends State<_ImportSystemSshKeyDialog> {
                 label: l10n.t('ssh_key_passphrase'),
                 hint: l10n.t('ssh_key_import_passphrase_hint'),
                 child: TextField(controller: _passphrase, obscureText: true),
+              ),
+
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _savePassphrase,
+                onChanged: _busy
+                    ? null
+                    : (value) =>
+                          setState(() => _savePassphrase = value ?? false),
+                title: Text(
+                  l10n.t('ssh_key_save_passphrase'),
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
               if (_error != null)
                 Padding(
@@ -1055,6 +1133,164 @@ class _ExportSshKeyDialogState extends State<_ExportSshKeyDialog> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Text(l10n.t('export')),
+        ),
+      ],
+    );
+  }
+}
+
+/// Prompt for an encrypted SSH key passphrase before connecting.
+///
+/// Returns `true` when the key is unlocked or the user explicitly chose to
+/// continue with password login; returns `false` when cancelled.
+Future<bool> promptSshKeyPassphrase(
+  BuildContext context,
+  SshKeyData key, {
+  required bool allowPasswordFallback,
+}) async {
+  final controller = AppScope.of(context);
+  final result = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => _SshKeyPassphraseDialog(
+      controller: controller,
+      sshKey: key,
+      allowPasswordFallback: allowPasswordFallback,
+    ),
+  );
+  return result ?? false;
+}
+
+class _SshKeyPassphraseDialog extends StatefulWidget {
+  const _SshKeyPassphraseDialog({
+    required this.controller,
+    required this.sshKey,
+    required this.allowPasswordFallback,
+  });
+
+  final AppController controller;
+  final SshKeyData sshKey;
+  final bool allowPasswordFallback;
+
+  @override
+  State<_SshKeyPassphraseDialog> createState() =>
+      _SshKeyPassphraseDialogState();
+}
+
+class _SshKeyPassphraseDialogState extends State<_SshKeyPassphraseDialog> {
+  final _passphrase = TextEditingController();
+  bool _save = false;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passphrase.dispose();
+    super.dispose();
+  }
+
+  Future<void> _unlock() async {
+    final l10n = widget.controller.l10n;
+    if (_passphrase.text.isEmpty) {
+      setState(() => _error = l10n.t('ssh_key_passphrase_prompt_required'));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final ok = await widget.controller.unlockSshKey(
+      widget.sshKey.id,
+      _passphrase.text,
+      save: _save,
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop(true);
+    } else {
+      final raw = widget.controller.lastError ?? '';
+      setState(() {
+        _busy = false;
+        _error =
+            raw.toLowerCase().contains('passphrase') ||
+                raw.toLowerCase().contains('decrypt')
+            ? l10n.t('ssh_key_passphrase_incorrect')
+            : (raw.isEmpty ? l10n.t('ssh_key_passphrase_incorrect') : raw);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(l10n.t('ssh_key_passphrase_prompt_title')),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n.t('ssh_key_passphrase_prompt_hint', {
+                'name': widget.sshKey.name,
+              }),
+              style: const TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            LabeledField(
+              label: l10n.t('ssh_key_passphrase'),
+              child: TextField(
+                controller: _passphrase,
+                autofocus: true,
+                obscureText: true,
+                enabled: !_busy,
+                onSubmitted: (_) {
+                  if (!_busy) _unlock();
+                },
+              ),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _save,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _save = value ?? false),
+              title: Text(
+                l10n.t('ssh_key_save_passphrase'),
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: scheme.error, fontSize: 12),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: Text(l10n.t('cancel')),
+        ),
+        if (widget.allowPasswordFallback)
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(true),
+            child: Text(l10n.t('ssh_key_passphrase_use_password')),
+          ),
+        FilledButton(
+          onPressed: _busy ? null : _unlock,
+          child: _busy
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(l10n.t('ok')),
         ),
       ],
     );

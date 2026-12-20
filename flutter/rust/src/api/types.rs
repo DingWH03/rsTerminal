@@ -27,6 +27,8 @@ pub struct BootstrapData {
     pub commands: Vec<CommandData>,
     pub users: Vec<UserData>,
     pub ssh_keys: Vec<SshKeyData>,
+    /// Whether the local SQLite database is currently encrypted.
+    pub db_encrypted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -161,7 +163,12 @@ pub struct SshKeyData {
     pub fingerprint: String,
     /// OpenSSH authorized_keys line.
     pub public_key: String,
-    pub has_passphrase: bool,
+    /// True when the private key itself is encrypted with a passphrase.
+    pub encrypted: bool,
+    /// True when the passphrase is persisted in the local database.
+    pub passphrase_saved: bool,
+    /// True when the passphrase is saved or currently cached in memory.
+    pub passphrase_ready: bool,
 }
 
 /// Candidate key pair discovered under the local `~/.ssh` directory.

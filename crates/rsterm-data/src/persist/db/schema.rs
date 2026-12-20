@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
@@ -90,6 +90,12 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 5 {
         migrate_v5(conn)?;
+        conn.pragma_update(None, "user_version", 5)?;
+    }
+
+    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 6 {
+        migrate_v6(conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -290,6 +296,20 @@ fn migrate_v4(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn migrate_v6(conn: &Connection) -> rusqlite::Result<()> {
+    if !column_exists(conn, "ssh_keys", "encrypted")? {
+        conn.execute(
+            "ALTER TABLE ssh_keys ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE ssh_keys SET encrypted = 1 WHERE passphrase IS NOT NULL AND passphrase <> ''",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 fn migrate_v5(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         r#"
@@ -339,6 +359,7 @@ mod tests {
         assert!(column_exists(&conn, "connections", "env_vars").unwrap());
         assert!(!column_exists(&conn, "connections", "profile_name").unwrap());
         assert!(column_exists(&conn, "ssh_keys", "id").unwrap());
+        assert!(column_exists(&conn, "ssh_keys", "encrypted").unwrap());
         assert!(column_exists(&conn, "auth_users", "ssh_key_id").unwrap());
     }
 

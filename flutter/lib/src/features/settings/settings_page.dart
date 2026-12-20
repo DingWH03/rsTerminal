@@ -13,6 +13,7 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
+import 'database_encryption.dart';
 import 'ssh_key_manager.dart';
 import 'user_editor.dart';
 

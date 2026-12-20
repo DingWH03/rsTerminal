@@ -373,9 +373,14 @@ pub struct SshKey {
     pub algorithm: String,
     /// OpenSSH `authorized_keys` public key line.
     pub public_key: String,
-    /// OpenSSH/PEM private key text (encrypted when `passphrase` is set).
+    /// OpenSSH/PEM private key text (encrypted when `encrypted` is true).
     pub private_key: String,
+    /// Passphrase available in memory. Only persisted when `passphrase_saved`.
     pub passphrase: Option<String>,
+    /// Whether the key pair itself is encrypted with a passphrase.
+    pub encrypted: bool,
+    /// Whether `passphrase` may be written to the local database.
+    pub passphrase_saved: bool,
     /// SHA-256 fingerprint, e.g. `SHA256:...`.
     pub fingerprint: String,
     pub created_at: i64,
@@ -389,16 +394,20 @@ impl SshKey {
         public_key: &str,
         private_key: &str,
         passphrase: Option<&str>,
+        encrypted: bool,
         fingerprint: &str,
     ) -> Self {
         let now = now_secs();
+        let saved = passphrase.filter(|p| !p.is_empty()).map(str::to_string);
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
             algorithm: algorithm.to_string(),
             public_key: public_key.to_string(),
             private_key: private_key.to_string(),
-            passphrase: passphrase.filter(|p| !p.is_empty()).map(str::to_string),
+            passphrase_saved: saved.is_some(),
+            passphrase: saved,
+            encrypted,
             fingerprint: fingerprint.to_string(),
             created_at: now,
             updated_at: now,

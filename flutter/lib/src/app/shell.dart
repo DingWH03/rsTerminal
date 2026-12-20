@@ -12,6 +12,7 @@ import '../features/files/sidebar_files_view.dart';
 import '../features/home/home_page.dart';
 import '../features/monitor/monitor_view.dart';
 import '../features/settings/settings_page.dart';
+import '../features/settings/ssh_key_manager.dart';
 import '../features/terminal/terminal_page.dart';
 import '../shared/anchored_menu.dart';
 import '../shared/disconnected_overlay.dart';
@@ -71,6 +72,14 @@ class _RootShellState extends State<RootShell> {
     if (_controller != controller) {
       _controller?.removeListener(_onControllerChanged);
       _controller = controller;
+      controller.onRequestSshKeyPassphrase = (key, allowPasswordFallback) {
+        if (!mounted) return Future.value(false);
+        return promptSshKeyPassphrase(
+          context,
+          key,
+          allowPasswordFallback: allowPasswordFallback,
+        );
+      };
       _controller!.addListener(_onControllerChanged);
       _registerGlobalShortcuts();
     }
