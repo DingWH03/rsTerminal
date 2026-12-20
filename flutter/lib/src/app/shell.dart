@@ -16,6 +16,7 @@ import '../features/terminal/terminal_page.dart';
 import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';
+import 'app_shortcuts.dart';
 import '../rust/api/types.dart';
 import 'window_chrome.dart';
 
@@ -53,11 +54,53 @@ class _RootShellState extends State<RootShell> {
       _controller?.removeListener(_onControllerChanged);
       _controller = controller;
       _controller!.addListener(_onControllerChanged);
+      _registerGlobalShortcuts();
+    }
+  }
+
+  void _registerGlobalShortcuts() {
+    AppShortcutRegistry.instance.setGlobalHandlers(this, {
+      'app.openSettings': () {
+        if (mounted) unawaited(openSettings(context));
+      },
+      'app.newLocalTerminal': () {
+        final controller = _controller;
+        if (controller != null) unawaited(controller.openLocalTerminal());
+      },
+      'app.nextSession': () => _switchSession(1),
+      'app.prevSession': () => _switchSession(-1),
+      'app.toggleSidebar': _toggleSidebarShortcut,
+    });
+  }
+
+  void _switchSession(int delta) {
+    final controller = _controller;
+    if (controller == null || controller.sessions.isEmpty) return;
+    final sessions = controller.sessions;
+    final activeId = controller.activeSessionId;
+    var index = sessions.indexWhere((s) => s.id == activeId);
+    if (index < 0) index = 0;
+    final next = (index + delta + sessions.length) % sessions.length;
+    unawaited(controller.focusSession(sessions[next].id));
+  }
+
+  void _toggleSidebarShortcut() {
+    if (!mounted) return;
+    if (MediaQuery.sizeOf(context).width >= 980) {
+      setState(() => _sidebarVisible = !_sidebarVisible);
+    } else {
+      final scaffold = _scaffoldKey.currentState;
+      if (scaffold?.isDrawerOpen == true) {
+        scaffold?.closeDrawer();
+      } else {
+        scaffold?.openDrawer();
+      }
     }
   }
 
   @override
   void dispose() {
+    AppShortcutRegistry.instance.clearGlobalHandlers(this);
     _controller?.removeListener(_onControllerChanged);
     super.dispose();
   }
@@ -199,19 +242,33 @@ class _RootShellState extends State<RootShell> {
       );
     }
 
-    return PopScope(
-      canPop: controller.sessions.isEmpty,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        if (_taskSwitcherOpen) {
-          _switcherKey.currentState?.dismiss();
-          return;
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
         }
-        if (await _confirmQuit(controller) && mounted) {
-          SystemNavigator.pop();
-        }
+        final handled = AppShortcutRegistry.instance.handle(
+          event,
+          ShortcutScope.global,
+          (_) => false,
+        );
+        return handled ? KeyEventResult.handled : KeyEventResult.ignored;
       },
-      child: scaffold,
+      child: PopScope(
+        canPop: controller.sessions.isEmpty,
+        onPopInvokedWithResult: (didPop, result) async {
+          if (didPop) return;
+          if (_taskSwitcherOpen) {
+            _switcherKey.currentState?.dismiss();
+            return;
+          }
+          if (await _confirmQuit(controller) && mounted) {
+            SystemNavigator.pop();
+          }
+        },
+        child: scaffold,
+      ),
     );
   }
 

@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../app/app_shortcuts.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
 import 'file_entry_tile.dart';
@@ -103,6 +105,7 @@ class _FilesPageState extends State<FilesPage> {
   final Set<String> _tempDirs = {};
   final Map<String, String> _dropHover = {};
   final FocusNode _pageFocus = FocusNode(debugLabel: 'files-page');
+  int _tileLevel = 1;
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
 
@@ -174,6 +177,9 @@ class _FilesPageState extends State<FilesPage> {
       _activePane = panes.any((p) => p.pane == frame.activePane)
           ? frame.activePane
           : panes.first.pane;
+    }
+    if (_controller.prefs.filePaneLayout == 'single' && panes.isNotEmpty) {
+      _activePane = _primaryPane(panes).pane;
     }
     final refreshPanes = <String>[];
     for (final pane in frame.panes) {
@@ -260,17 +266,21 @@ class _FilesPageState extends State<FilesPage> {
     return all;
   }
 
+  FilePaneData _primaryPane(List<FilePaneData> panes) => panes.firstWhere(
+    (p) => p.pane == 'remote',
+    orElse: () => panes.first,
+  );
+
   FilePaneData _activePaneData(List<FilePaneData> panes) =>
       panes.firstWhere(
         (p) => p.pane == _activePane,
         orElse: () => panes.first,
       );
 
-  String _paneLabel(dynamic l10n, String pane) => switch (pane) {
-    'remote' => l10n.t('home_remote_files'),
-    'left' => l10n.t('fm_pane_left'),
-    _ => l10n.t('fm_pane_right'),
-  };
+  FilePaneData _effectiveActive(List<FilePaneData> panes) =>
+      _controller.prefs.filePaneLayout == 'single'
+      ? _primaryPane(panes)
+      : _activePaneData(panes);
 
   @override
   Widget build(BuildContext context) {
@@ -281,41 +291,25 @@ class _FilesPageState extends State<FilesPage> {
       return const Center(child: CircularProgressIndicator());
     }
     final panes = _allPanes(frame);
-    final active = _activePaneData(panes);
+    final singlePref = controller.prefs.filePaneLayout == 'single';
+    final active = singlePref ? _primaryPane(panes) : _activePaneData(panes);
+    final showBoth = !singlePref && panes.length > 1;
+    final visiblePanes = showBoth ? panes : [active];
     final selected = _selectedFor(active.pane);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 760;
-        final singlePref = controller.prefs.filePaneLayout == 'single';
-        final showBoth = wide && !singlePref && panes.length > 1;
-        final visiblePanes = showBoth ? panes : [active];
         return Focus(
           focusNode: _pageFocus,
           autofocus: true,
           onKeyEvent: _onPageKey,
-          child: Column(
+          child: Listener(
+            onPointerSignal: _onFilePointerSignal,
+            child: Column(
             children: [
               _toolbar(context, frame, active, l10n, constraints.maxWidth),
               if (frame.transfer.active || frame.transfer.failed)
                 _transferBar(context, frame, l10n),
               const Divider(height: 1),
-              if (!showBoth && panes.length > 1)
-                Container(
-                  padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 4,
-                    children: [
-                      for (final p in panes)
-                        ChoiceChip(
-                          label: Text(_paneLabel(l10n, p.pane)),
-                          selected: p.pane == _activePane,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => _setActivePane(p.pane),
-                        ),
-                    ],
-                  ),
-                ),
               Expanded(
                 child: showBoth
                     ? Row(
@@ -342,6 +336,7 @@ class _FilesPageState extends State<FilesPage> {
                 _selectionBar(context, active, selected, l10n),
             ],
           ),
+          ),
         );
       },
     );
@@ -355,9 +350,8 @@ class _FilesPageState extends State<FilesPage> {
     if (frame == null) return KeyEventResult.ignored;
     final panes = _allPanes(frame);
     if (panes.isEmpty) return KeyEventResult.ignored;
-    final active = _activePaneData(panes);
+    final active = _effectiveActive(panes);
     final ui = _paneUi(active.pane);
-    final selected = _selectedFor(active.pane);
     final editingText = ui.pathFocus.hasFocus || ui.searchFocus.hasFocus;
     if (editingText) {
       if (event is KeyDownEvent &&
@@ -375,23 +369,33 @@ class _FilesPageState extends State<FilesPage> {
       }
       return KeyEventResult.ignored;
     }
-    final keyboard = HardwareKeyboard.instance;
-    final ctrl = keyboard.isControlPressed || keyboard.isMetaPressed;
-    final key = event.logicalKey;
-    if (ctrl && event is KeyDownEvent) {
-      if (key == LogicalKeyboardKey.keyC && selected.isNotEmpty) {
+    final handled = AppShortcutRegistry.instance.handle(
+      event,
+      ShortcutScope.files,
+      _invokeFileShortcut,
+    );
+    return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  bool _invokeFileShortcut(String action) {
+    final frame = _frame;
+    if (frame == null) return false;
+    final panes = _allPanes(frame);
+    if (panes.isEmpty) return false;
+    final active = _effectiveActive(panes);
+    final ui = _paneUi(active.pane);
+    final selected = _selectedFor(active.pane);
+    switch (action) {
+      case 'files.copy':
         unawaited(_setClipboard(active.pane, selected, false));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyX && selected.isNotEmpty) {
+        return true;
+      case 'files.cut':
         unawaited(_setClipboard(active.pane, selected, true));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyV && frame.clipboardCount > 0) {
-        unawaited(_paste());
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyA) {
+        return true;
+      case 'files.paste':
+        if (frame.clipboardCount > 0) unawaited(_paste());
+        return true;
+      case 'files.selectAll':
         final rows = ui.searchResults != null
             ? ui.searchResults!
                   .map((r) => r.relativePath)
@@ -405,48 +409,99 @@ class _FilesPageState extends State<FilesPage> {
             ..clear()
             ..addAll(rows);
         });
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyF) {
+        return true;
+      case 'files.search':
         ui.searchFocus.requestFocus();
-        return KeyEventResult.handled;
-      }
-    }
-    if (event is KeyDownEvent) {
-      if (key == LogicalKeyboardKey.f2 && selected.length == 1) {
-        unawaited(_rename(active.pane, selected.first));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.delete && selected.isNotEmpty) {
-        unawaited(_delete(active.pane, selected.toList()));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.f5) {
-        unawaited(_refresh());
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.backspace ||
-          (key == LogicalKeyboardKey.arrowUp && keyboard.isAltPressed)) {
-        unawaited(_navigateUp(active.pane));
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.enter && selected.length == 1) {
-        final rel = selected.first;
-        final entry = active.entries.where((e) => e.name == rel).firstOrNull;
-        if (entry != null) {
-          _openEntry(active, rel, entry.isDir);
-          return KeyEventResult.handled;
+        return true;
+      case 'files.editPath':
+        setState(() => ui.editingPath = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ui.pathFocus.requestFocus();
+        });
+        return true;
+      case 'files.hidden':
+        unawaited(_handleViewAction('hidden', active));
+        return true;
+      case 'files.newFolder':
+        unawaited(_createFolder());
+        return true;
+      case 'files.rename':
+        if (selected.length == 1) {
+          unawaited(_rename(active.pane, selected.first));
         }
-      }
-      if (key == LogicalKeyboardKey.escape) {
+        return true;
+      case 'files.delete':
+        if (selected.isNotEmpty) {
+          unawaited(_delete(active.pane, selected.toList()));
+        }
+        return true;
+      case 'files.refresh':
+        unawaited(_refresh());
+        return true;
+      case 'files.parent':
+        unawaited(_navigateUp(active.pane));
+        return true;
+      case 'files.open':
+        if (selected.length == 1) {
+          final rel = selected.first;
+          if (ui.searchResults != null) {
+            final result = ui.searchResults!
+                .where((r) => r.relativePath == rel)
+                .firstOrNull;
+            if (result != null) _revealSearchResult(active, ui, result);
+          } else {
+            final row = _visibleRows(active, ui)
+                .where((r) => r.relativePath == rel && r.entry != null)
+                .firstOrNull;
+            if (row != null) _openEntry(active, rel, row.entry!.isDir);
+          }
+        }
+        return true;
+      case 'files.escape':
         if (ui.search.text.isNotEmpty || ui.searchResults != null) {
           _clearSearch(active, ui);
         }
         setState(() => selected.clear());
-        return KeyEventResult.handled;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  void _onFilePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    if (!HardwareKeyboard.instance.isControlPressed) return;
+    if (event.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+      if (e is PointerScrollEvent) {
+        _applyCtrlWheelZoom(e.scrollDelta.dy);
+        e.respond(allowPlatformDefault: false);
+      }
+    });
+  }
+
+  int _currentViewStep() {
+    final mode = _controller.prefs.fileViewMode;
+    if (_isDetails(mode)) return 0;
+    if (_isGrid(mode)) return 2 + _tileLevel.clamp(0, 2);
+    return 1;
+  }
+
+  void _applyCtrlWheelZoom(double dy) {
+    final step = _currentViewStep();
+    final next = (step + (dy < 0 ? 1 : -1)).clamp(0, 4);
+    if (next == step) return;
+    if (next == 0) {
+      unawaited(_controller.setFileViewMode('details'));
+    } else if (next == 1) {
+      unawaited(_controller.setFileViewMode('list'));
+    } else {
+      final mode = _controller.prefs.fileViewMode;
+      setState(() => _tileLevel = next - 2);
+      if (!_isGrid(mode)) {
+        unawaited(_controller.setFileViewMode('grid'));
       }
     }
-    return KeyEventResult.ignored;
   }
 
   void _setActivePane(String pane) {
@@ -743,69 +798,76 @@ class _FilesPageState extends State<FilesPage> {
     final ui = _paneUi(active.pane);
     final prefs = _controller.prefs;
     final grid = _isGrid(prefs.fileViewMode);
+    final details = _isDetails(prefs.fileViewMode);
+    final list = !grid && !details;
     final single = prefs.filePaneLayout == 'single';
-    return PopupMenuButton<String>(
-      tooltip: l10n.t('fm_view_options'),
-      padding: EdgeInsets.zero,
-      position: PopupMenuPosition.under,
-      icon: const Icon(Icons.tune, size: 18),
-      constraints: const BoxConstraints.tightFor(width: 34, height: 32),
-      style: IconButton.styleFrom(
-        minimumSize: const Size(32, 32),
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: PopupMenuButton<String>(
+        tooltip: l10n.t('fm_view_options'),
         padding: EdgeInsets.zero,
-      ),
-      onSelected: (value) => unawaited(_handleViewAction(value, active)),
-      itemBuilder: (context) => [
-        CheckedPopupMenuItem(
-          value: 'sort_name',
-          checked: ui.sortKey == 'name',
-          child: Text(l10n.t('fm_col_name')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'sort_size',
-          checked: ui.sortKey == 'size',
-          child: Text(l10n.t('fm_col_size')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'sort_modified',
-          checked: ui.sortKey == 'modified',
-          child: Text(l10n.t('fm_col_modified')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'sort_order',
-          checked: ui.sortAsc,
-          child: Text(
-            '${l10n.t('fm_sort_by')} ${ui.sortAsc ? l10n.t('fm_sort_asc') : l10n.t('fm_sort_desc')}',
+        position: PopupMenuPosition.under,
+        child: const Center(child: Icon(Icons.tune, size: 18)),
+        onSelected: (value) => unawaited(_handleViewAction(value, active)),
+        itemBuilder: (context) => [
+          CheckedPopupMenuItem(
+            value: 'sort_name',
+            checked: ui.sortKey == 'name',
+            child: Text(l10n.t('fm_col_name')),
           ),
-        ),
-        const PopupMenuDivider(),
-        CheckedPopupMenuItem(
-          value: 'hidden',
-          checked: ui.showHidden,
-          child: Text(l10n.t('fm_show_hidden')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'view_list',
-          checked: !grid,
-          child: Text(l10n.t('fm_view_list')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'view_grid',
-          checked: grid,
-          child: Text(l10n.t('fm_view_grid')),
-        ),
-        const PopupMenuDivider(),
-        CheckedPopupMenuItem(
-          value: 'layout_single',
-          checked: single,
-          child: Text(l10n.t('fm_layout_single')),
-        ),
-        CheckedPopupMenuItem(
-          value: 'layout_dual',
-          checked: !single,
-          child: Text(l10n.t('fm_layout_dual')),
-        ),
-      ],
+          CheckedPopupMenuItem(
+            value: 'sort_size',
+            checked: ui.sortKey == 'size',
+            child: Text(l10n.t('fm_col_size')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'sort_modified',
+            checked: ui.sortKey == 'modified',
+            child: Text(l10n.t('fm_col_modified')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'sort_order',
+            checked: ui.sortAsc,
+            child: Text(
+              '${l10n.t('fm_sort_by')} ${ui.sortAsc ? l10n.t('fm_sort_asc') : l10n.t('fm_sort_desc')}',
+            ),
+          ),
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem(
+            value: 'hidden',
+            checked: ui.showHidden,
+            child: Text(l10n.t('fm_show_hidden')),
+          ),
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem(
+            value: 'view_list',
+            checked: list,
+            child: Text(l10n.t('fm_view_list')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'view_grid',
+            checked: grid,
+            child: Text(l10n.t('fm_view_grid')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'view_details',
+            checked: details,
+            child: Text(l10n.t('fm_view_details')),
+          ),
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem(
+            value: 'layout_single',
+            checked: single,
+            child: Text(l10n.t('fm_layout_single')),
+          ),
+          CheckedPopupMenuItem(
+            value: 'layout_dual',
+            checked: !single,
+            child: Text(l10n.t('fm_layout_dual')),
+          ),
+        ],
+      ),
     );
   }
 
@@ -834,8 +896,18 @@ class _FilesPageState extends State<FilesPage> {
       case 'view_list':
         await _controller.setFileViewMode('list');
       case 'view_grid':
+        _tileLevel = 1;
         await _controller.setFileViewMode('grid');
+      case 'view_details':
+        await _controller.setFileViewMode('details');
       case 'layout_single':
+        final frame = _frame;
+        if (frame != null) {
+          final panes = _allPanes(frame);
+          if (panes.isNotEmpty) {
+            _activePane = _primaryPane(panes).pane;
+          }
+        }
         await _controller.setFilePaneLayout('single');
       case 'layout_dual':
         await _controller.setFilePaneLayout('dual');
@@ -876,6 +948,8 @@ class _FilesPageState extends State<FilesPage> {
 
   bool _isGrid(String mode) =>
       mode == 'grid' || mode == 'icons_small' || mode == 'icons_large';
+
+  bool _isDetails(String mode) => mode == 'details';
 
   Widget _transferBar(
     BuildContext context,
@@ -1264,9 +1338,10 @@ class _FilesPageState extends State<FilesPage> {
     final frame = _frame;
     if (frame == null) return;
     final panes = _allPanes(frame);
+    final fallback = _effectiveActive(panes);
     final pane = panes.firstWhere(
-      (p) => p.pane == (paneName ?? _activePane),
-      orElse: () => panes.first,
+      (p) => p.pane == (paneName ?? fallback.pane),
+      orElse: () => fallback,
     );
     final parent = _parentPath(pane);
     if (parent != null) await _navigate(pane.pane, parent);
@@ -1371,6 +1446,8 @@ class _FilesPageState extends State<FilesPage> {
         ? EmptyState(icon: Icons.folder_open, title: l10n.t('empty_folder'))
         : _isGrid(_controller.prefs.fileViewMode)
         ? _entriesGrid(context, pane, ui, selected, l10n, touch)
+        : _isDetails(_controller.prefs.fileViewMode)
+        ? _entriesDetails(context, pane, ui, selected, l10n, touch)
         : _entriesList(context, pane, ui, selected, l10n, touch);
     return _paneDropRegion(pane, ui, content);
   }
@@ -1422,6 +1499,7 @@ class _FilesPageState extends State<FilesPage> {
     final rows = _visibleRows(pane, ui);
     final l10nZh = l10n.isZh == true;
     return ListView.builder(
+      physics: _fileScrollPhysics,
       padding: const EdgeInsets.symmetric(vertical: 2),
       itemCount: rows.length,
       itemBuilder: (context, index) {
@@ -1498,6 +1576,124 @@ class _FilesPageState extends State<FilesPage> {
     return tile;
   }
 
+  Widget _entriesDetails(
+    BuildContext context,
+    FilePaneData pane,
+    _PaneUi ui,
+    Set<String> selected,
+    dynamic l10n,
+    bool touch,
+  ) {
+    final rows = _visibleRows(pane, ui);
+    final l10nZh = l10n.isZh == true;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Container(
+          height: 26,
+          padding: const EdgeInsets.only(left: 4, right: 8),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+          ),
+          child: Row(
+            children: [
+              const SizedBox(width: 22),
+              const SizedBox(width: 16),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  l10n.t('fm_col_name'),
+                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 128,
+                child: Text(
+                  l10n.t('fm_col_modified'),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 76,
+                child: Text(
+                  l10n.t('fm_col_size'),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            physics: _fileScrollPhysics,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              if (row.loading) return FileLoadingRow(depth: row.depth);
+              if (row.error != null) {
+                return Padding(
+                  padding: EdgeInsets.only(
+                    left: 30 + row.depth * 16.0,
+                    top: 4,
+                    bottom: 4,
+                  ),
+                  child: Text(
+                    '${l10n.t('fm_children_load_failed')}: ${row.error}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.error,
+                    ),
+                  ),
+                );
+              }
+              final e = row.entry!;
+              final rel = row.relativePath;
+              final isSelected = selected.contains(rel);
+              final rowWidget = FileDetailRow(
+                name: e.name,
+                isDir: e.isDir,
+                modifiedLabel: formatFileTime(e.modified, l10nZh),
+                modifiedTooltip: formatFileFullTime(e.modified),
+                sizeLabel: _metaRight(l10n, ui, rel, e),
+                depth: row.depth,
+                expanded: row.expanded,
+                loadingChildren: ui.loadingChildren.contains(rel),
+                selected: isSelected,
+                dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
+                onTap: () => _tapEntry(pane, rel, e.isDir, selected, rows),
+                onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
+                onLongPress: () =>
+                    _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
+                onSecondaryTapDown: (details) => _showEntryMenu(
+                  pane,
+                  rel,
+                  e.isDir,
+                  e.name,
+                  selected,
+                  details.globalPosition,
+                ),
+                onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
+              );
+              final draggable = _wrapDraggable(
+                rowWidget,
+                pane,
+                _dragNames(rel, selected),
+              );
+              if (!e.isDir) return draggable;
+              return _folderDropRegion(pane, ui, rel, draggable);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _entriesGrid(
     BuildContext context,
     FilePaneData pane,
@@ -1509,11 +1705,17 @@ class _FilesPageState extends State<FilesPage> {
     final l10nZh = l10n.isZh == true;
     final entries = pane.entries;
     _schedulePreviewPrefetch(pane, ui, entries);
+    final (maxExtent, mainExtent) = switch (_tileLevel.clamp(0, 2)) {
+      0 => (112.0, 90.0),
+      2 => (190.0, 146.0),
+      _ => (144.0, 112.0),
+    };
     return GridView.builder(
+      physics: _fileScrollPhysics,
       padding: const EdgeInsets.all(6),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 144,
-        mainAxisExtent: 112,
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: maxExtent,
+        mainAxisExtent: mainExtent,
         mainAxisSpacing: 6,
         crossAxisSpacing: 6,
       ),
@@ -1610,6 +1812,7 @@ class _FilesPageState extends State<FilesPage> {
                   title: l10n.t('fm_search_no_results'),
                 )
               : ListView.builder(
+                  physics: _fileScrollPhysics,
                   padding: const EdgeInsets.symmetric(vertical: 2),
                   itemCount: results.length,
                   itemBuilder: (context, index) {
@@ -2277,11 +2480,12 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   Future<void> _paste() async {
-    final pane = _activePane;
     final frame = _frame;
     if (frame == null) return;
-    final paneData = frame.panes.where((p) => p.pane == pane).firstOrNull;
-    if (paneData == null) return;
+    final panes = _allPanes(frame);
+    if (panes.isEmpty) return;
+    final paneData = _effectiveActive(panes);
+    final pane = paneData.pane;
     final conflicts = await _controller.bridge.filesCheckClipboardConflicts(
       widget.sessionId,
       pane,
@@ -2327,9 +2531,14 @@ class _FilesPageState extends State<FilesPage> {
       label: l10n.t('name'),
     );
     if (name == null || name.trim().isEmpty) return;
+    final frame = _frame;
+    if (frame == null) return;
+    final panes = _allPanes(frame);
+    if (panes.isEmpty) return;
+    final pane = _effectiveActive(panes).pane;
     final res = await _controller.bridge.filesCreateDir(
       widget.sessionId,
-      _activePane,
+      pane,
       name.trim(),
     );
     if (!res.ok) _error(res.message);
@@ -2728,6 +2937,23 @@ class _ToolbarButton extends StatelessWidget {
     );
   }
 }
+
+class _CtrlWheelScrollPhysics extends ClampingScrollPhysics {
+  const _CtrlWheelScrollPhysics({super.parent});
+
+  @override
+  _CtrlWheelScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _CtrlWheelScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) {
+    if (HardwareKeyboard.instance.isControlPressed) return false;
+    return super.shouldAcceptUserOffset(position);
+  }
+}
+
+const _fileScrollPhysics = _CtrlWheelScrollPhysics();
 
 String _baseName(String path) {
   final idx = path.lastIndexOf(RegExp(r'[/\\]'));

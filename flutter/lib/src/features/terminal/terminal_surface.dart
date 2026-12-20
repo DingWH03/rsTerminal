@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../app/app_shortcuts.dart';
 import '../../app/platform_services.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import 'key_encoder.dart';
+import 'virtual_keyboard.dart';
 import 'terminal_fonts.dart';
 
 part 'terminal_surface_widgets.dart';
@@ -99,6 +101,7 @@ class TerminalSurface extends StatefulWidget {
     this.onCopy,
     this.onPaste,
     this.onSelectAll,
+    this.modifiers,
   });
 
   final String sessionId;
@@ -106,6 +109,7 @@ class TerminalSurface extends StatefulWidget {
   final VoidCallback? onCopy;
   final VoidCallback? onPaste;
   final VoidCallback? onSelectAll;
+  final TerminalModifierState? modifiers;
 
   @override
   State<TerminalSurface> createState() => _TerminalSurfaceState();
@@ -463,7 +467,20 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       final normalized = inserted
           .replaceAll('\r\n', '\r')
           .replaceAll('\n', '\r');
-      _controller.bridge.sendText(widget.sessionId, normalized);
+      final mods = widget.modifiers;
+      if (mods != null && (mods.ctrl || mods.alt || mods.shift)) {
+        final bytes = encodeTerminalText(
+          normalized,
+          ctrl: mods.ctrl,
+          alt: mods.alt,
+          shift: mods.shift,
+        );
+        if (bytes != null) {
+          _controller.bridge.sendBytes(widget.sessionId, bytes);
+        }
+      } else {
+        _controller.bridge.sendText(widget.sessionId, normalized);
+      }
     }
     _syncedImeText = next;
     if (next.contains('\n') || next.contains('\r')) {
@@ -959,38 +976,45 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     return b;
   }
 
-  /// Workspace-scoped shortcuts. Keep all terminal key handling in this focus
-  /// scope so global shortcuts/focus traversal never steal keys from a session.
+  void _setZoom(double next) {
+    setState(() {
+      _zoom = next.clamp(_minZoom, _maxZoom);
+      _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
+    });
+    _scheduleLabelClear();
+  }
+
+  /// Workspace-scoped shortcuts. The central registry consumes mapped chords;
+  /// everything else returns false and is encoded for the terminal.
   bool _handleWorkspaceShortcut(KeyEvent event, TerminalFrame f) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
-    final keyboard = HardwareKeyboard.instance;
-    final ctrl = keyboard.isControlPressed;
-    final shift = keyboard.isShiftPressed;
-    if (event is KeyDownEvent && ctrl && shift) {
-      if (event.logicalKey == LogicalKeyboardKey.keyC) {
-        widget.onCopy?.call();
-        return true;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.keyV) {
-        widget.onPaste?.call();
-        return true;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.keyA) {
-        _selectAll(f);
-        return true;
-      }
-    }
-    if (event is KeyDownEvent &&
-        ctrl &&
-        event.logicalKey == LogicalKeyboardKey.digit0) {
-      setState(() {
-        _zoom = 1.0;
-        _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
-      });
-      _scheduleLabelClear();
-      return true;
-    }
-    return false;
+    return AppShortcutRegistry.instance.handle(
+      event,
+      ShortcutScope.terminal,
+      (action) {
+        switch (action) {
+          case 'terminal.copy':
+            widget.onCopy?.call();
+            return true;
+          case 'terminal.paste':
+            widget.onPaste?.call();
+            return true;
+          case 'terminal.selectAll':
+            _selectAll(f);
+            return true;
+          case 'terminal.zoomIn':
+            _setZoom(_zoom * 1.1);
+            return true;
+          case 'terminal.zoomOut':
+            _setZoom(_zoom / 1.1);
+            return true;
+          case 'terminal.zoomReset':
+            _setZoom(1.0);
+            return true;
+          default:
+            return false;
+        }
+      },
+    );
   }
 
   void _onKey(KeyEvent event, TerminalFrame f) {

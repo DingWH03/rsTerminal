@@ -3004,7 +3004,8 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         file_view_mode: match p.file_manager.view_mode {
-            PrefsFileViewMode::List | PrefsFileViewMode::Details => "list",
+            PrefsFileViewMode::List => "list",
+            PrefsFileViewMode::Details => "details",
             PrefsFileViewMode::Grid
             | PrefsFileViewMode::IconsSmall
             | PrefsFileViewMode::IconsLarge => "grid",
@@ -3047,7 +3048,8 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     };
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
-            "grid" | "details" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
+            "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
+            "details" => PrefsFileViewMode::Details,
             _ => PrefsFileViewMode::List,
         },
         pane_layout: if d.file_pane_layout == "single" {

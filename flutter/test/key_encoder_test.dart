@@ -44,4 +44,12 @@ void main() {
     );
     expect(bytes, [0x1b, 0x4f, 0x41]);
   });
+
+  test('text encoding applies sticky modifiers', () {
+    expect(encodeTerminalText('c', ctrl: true), [3]);
+    expect(encodeTerminalText('a', alt: true), [0x1b, 0x61]);
+    expect(encodeTerminalText('a', shift: true), [0x41]);
+    expect(encodeTerminalText('!', shift: true), [0x21]);
+    expect(encodeTerminalText('c', ctrl: true, alt: true), [0x1b, 3]);
+  });
 }

@@ -59,6 +59,10 @@ class _AppearanceSettings extends StatelessWidget {
                       value: 'grid',
                       child: Text(l10n.t('fm_view_grid')),
                     ),
+                    DropdownMenuItem(
+                      value: 'details',
+                      child: Text(l10n.t('fm_view_details')),
+                    ),
                   ],
                   onChanged: (v) {
                     if (v != null) controller.setFileViewMode(v);

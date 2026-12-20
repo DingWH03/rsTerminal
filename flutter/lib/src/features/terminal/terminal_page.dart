@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import 'key_encoder.dart';
 import 'terminal_surface.dart';
 import 'virtual_keyboard.dart';
 
@@ -17,6 +18,7 @@ class TerminalPage extends StatefulWidget {
 
 class _TerminalPageState extends State<TerminalPage> {
   late final TerminalSurfaceController _surface = TerminalSurfaceController();
+  final TerminalModifierState _modifiers = TerminalModifierState();
 
   @override
   void dispose() {
@@ -48,7 +50,21 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   void _sendText(String text) {
-    _controller.bridge.sendText(widget.sessionId, text);
+    final hasModifiers =
+        _modifiers.ctrl || _modifiers.alt || _modifiers.shift;
+    if (hasModifiers) {
+      final bytes = encodeTerminalText(
+        text,
+        ctrl: _modifiers.ctrl,
+        alt: _modifiers.alt,
+        shift: _modifiers.shift,
+      );
+      if (bytes != null) {
+        _controller.bridge.sendBytes(widget.sessionId, bytes);
+      }
+    } else {
+      _controller.bridge.sendText(widget.sessionId, text);
+    }
     _surface.requestFocus();
   }
 
@@ -87,6 +103,7 @@ class _TerminalPageState extends State<TerminalPage> {
             surfaceController: _surface,
             onCopy: _copy,
             onPaste: _paste,
+            modifiers: _modifiers,
           ),
         ),
         if (keyboardVisible)
@@ -99,6 +116,7 @@ class _TerminalPageState extends State<TerminalPage> {
               ),
               child: VirtualKeyboardPanel(
                 keyboardMode: profile?.keyboardMode ?? 'full',
+                modifiers: _modifiers,
                 onBytes: _send,
                 onText: _sendText,
                 onHide: () {

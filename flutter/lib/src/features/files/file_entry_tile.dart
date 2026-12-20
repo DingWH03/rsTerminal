@@ -368,21 +368,23 @@ class FileGridTile extends StatelessWidget {
               const SizedBox(height: 1),
               Row(
                 children: [
-                  Tooltip(
-                    message: modifiedTooltip,
-                    waitDuration: const Duration(milliseconds: 500),
-                    child: Text(
-                      modifiedLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9.3,
-                        height: 1.1,
-                        color: scheme.onSurfaceVariant,
+                  Expanded(
+                    child: Tooltip(
+                      message: modifiedTooltip,
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: Text(
+                        modifiedLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.3,
+                          height: 1.1,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 4),
                   Text(
                     sizeLabel,
                     maxLines: 1,
@@ -401,5 +403,180 @@ class FileGridTile extends StatelessWidget {
     );
     if (dragging) return Opacity(opacity: .45, child: tile);
     return tile;
+  }
+}
+
+
+class FileDetailRow extends StatelessWidget {
+  const FileDetailRow({
+    super.key,
+    required this.name,
+    required this.isDir,
+    required this.modifiedLabel,
+    required this.modifiedTooltip,
+    required this.sizeLabel,
+    this.depth = 0,
+    this.expanded = false,
+    this.loadingChildren = false,
+    this.selected = false,
+    this.dropHover = false,
+    this.dragging = false,
+    this.pathHint,
+    this.onTap,
+    this.onDoubleTap,
+    this.onLongPress,
+    this.onSecondaryTapDown,
+    this.onToggleExpand,
+  });
+
+  final String name;
+  final bool isDir;
+  final String modifiedLabel;
+  final String modifiedTooltip;
+  final String sizeLabel;
+  final int depth;
+  final bool expanded;
+  final bool loadingChildren;
+  final bool selected;
+  final bool dropHover;
+  final bool dragging;
+  final String? pathHint;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onToggleExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = dropHover
+        ? scheme.primary.withValues(alpha: .18)
+        : selected
+        ? scheme.secondaryContainer.withValues(alpha: .55)
+        : Colors.transparent;
+    final row = Material(
+      color: bg,
+      shape: dropHover
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(5),
+              side: BorderSide(color: scheme.primary.withValues(alpha: .6)),
+            )
+          : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(5),
+        onTap: onTap,
+        onDoubleTap: onDoubleTap,
+        onLongPress: onLongPress,
+        onSecondaryTapDown: onSecondaryTapDown,
+        hoverColor: scheme.onSurface.withValues(alpha: .06),
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 4 + depth * 16.0,
+              right: 8,
+            ),
+            child: Row(
+              children: [
+                if (isDir)
+                  SizedBox(
+                    width: 22,
+                    height: 30,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(4),
+                      onTap: onToggleExpand,
+                      child: Icon(
+                        expanded ? Icons.expand_more : Icons.chevron_right,
+                        size: 17,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  const SizedBox(width: 22),
+                Icon(
+                  isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+                  size: 16,
+                  color: isDir
+                      ? const Color(0xFFD99A2B)
+                      : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (pathHint != null && pathHint!.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 170),
+                          child: Text(
+                            pathHint!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: .78,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 128,
+                  child: Tooltip(
+                    message: modifiedTooltip,
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: Text(
+                      modifiedLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 76,
+                  child: Text(
+                    sizeLabel,
+                    maxLines: 1,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (dragging) return Opacity(opacity: .45, child: row);
+    return row;
   }
 }
