@@ -9,6 +9,7 @@ pub use serial::SerialDevice;
 
 pub(crate) mod ble;
 pub mod dnd;
+pub mod open;
 pub(crate) mod process;
 pub(crate) mod serial;
 pub(crate) mod shell;

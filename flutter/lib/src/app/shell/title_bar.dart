@@ -255,7 +255,7 @@ class _DesktopTitleBar extends StatelessWidget {
               ),
             _CompactIconButton(
               icon: Icons.terminal_rounded,
-              tooltip: 'rsTerminal',
+              tooltip: 'RsTerminal',
               onPressed: onHome,
               iconSize: 18,
               buttonSize: 28,
@@ -267,6 +267,9 @@ class _DesktopTitleBar extends StatelessWidget {
                 onHome: onHome,
                 sidebarVisible: sidebarVisible,
                 onToggleSidebar: onToggleSidebar,
+                terminalStatusBar: controller.prefs.terminalStatusBar,
+                onToggleTerminalStatusBar: () => controller
+                    .setTerminalStatusBar(!controller.prefs.terminalStatusBar),
               ),
             Expanded(
               child: Stack(

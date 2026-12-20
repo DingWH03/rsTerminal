@@ -9,7 +9,7 @@ class NativePlatform {
   NativePlatform._();
 
   static final NativePlatform instance = NativePlatform._();
-  static const MethodChannel _channel = MethodChannel('io.rsterm/platform');
+  static const MethodChannel _channel = MethodChannel('com.dingvero.rsterminal/platform');
 
   bool _initialized = false;
   VoidCallback? onNotificationExit;
@@ -90,7 +90,7 @@ class NativePlatform {
     if (isLinux) {
       try {
         await Process.run('notify-send', [
-          '--app-name=rsTerminal',
+          '--app-name=RsTerminal',
           title,
           body,
         ]);

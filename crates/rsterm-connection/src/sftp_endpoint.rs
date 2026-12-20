@@ -17,7 +17,12 @@ pub struct SftpDirEntry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub permissions: Option<u32>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
 }
+
+pub type DiskUsageResult = Result<(u64, u64), String>;
 
 impl SftpDirEntry {
     pub fn sort_key(&self) -> (u8, String) {
@@ -32,6 +37,9 @@ pub struct SftpStatInfo {
     pub kind: String,
     pub size: u64,
     pub permissions: String,
+    pub owner: String,
+    pub group: String,
+    pub mode: Option<u32>,
     pub modified: String,
 }
 
@@ -60,6 +68,11 @@ pub enum SftpRequest {
         label: String,
         reply: mpsc::SyncSender<Result<(), String>>,
     },
+    ReadBytes {
+        path: String,
+        max_bytes: u64,
+        reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
     Stat {
         path: String,
         reply: mpsc::SyncSender<Result<SftpStatInfo, String>>,
@@ -84,6 +97,19 @@ pub enum SftpRequest {
     },
     Home {
         reply: mpsc::SyncSender<Result<String, String>>,
+    },
+    /// Update Unix permission bits and/or owner/group on a remote entry.
+    SetMetadata {
+        path: String,
+        permissions: Option<u32>,
+        owner: Option<String>,
+        group: Option<String>,
+        reply: mpsc::SyncSender<Result<(), String>>,
+    },
+    /// Filesystem total/available bytes for the volume containing `path`.
+    DiskUsage {
+        path: String,
+        reply: mpsc::SyncSender<DiskUsageResult>,
     },
     /// Write raw bytes (agent script deploy on a shared session).
     #[allow(dead_code)]
@@ -139,13 +165,20 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         | SftpRequest::Remove { reply, .. }
         | SftpRequest::Mkdir { reply, .. }
         | SftpRequest::Rename { reply, .. }
+        | SftpRequest::SetMetadata { reply, .. }
         | SftpRequest::WriteBytes { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
+        SftpRequest::ReadBytes { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Stat { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::PathBytes { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
+        SftpRequest::DiskUsage { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Home { reply } => {

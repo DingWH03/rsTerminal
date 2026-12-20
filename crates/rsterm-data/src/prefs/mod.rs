@@ -8,13 +8,17 @@ mod file_manager;
 mod general;
 mod input_mode;
 pub(crate) mod io;
+mod shortcuts;
 mod ui_state;
 
 pub use appearance::AppearancePrefs;
 pub use chrome::ChromePrefs;
-pub use file_manager::{FileManagerPrefs, PrefsFilePaneLayout, PrefsFileViewMode};
+pub use file_manager::{
+    FileManagerPrefs, PrefsFileDragMode, PrefsFilePaneLayout, PrefsFileViewMode,
+};
 pub use general::GeneralPrefs;
 pub use input_mode::{InputInteractionMode, default_input_mode};
+pub use shortcuts::ShortcutPrefs;
 pub use ui_state::{FileManagerUiState, UiStatePrefs};
 
 use serde::ser::SerializeStruct;
@@ -29,6 +33,7 @@ pub struct Prefs {
     pub file_manager: FileManagerPrefs,
     /// Silent persistence (no Settings UI): column widths, etc.
     pub ui_state: UiStatePrefs,
+    pub shortcuts: ShortcutPrefs,
 }
 
 impl Prefs {
@@ -51,12 +56,13 @@ impl Prefs {
 
 impl Serialize for Prefs {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("Prefs", 5)?;
+        let mut state = serializer.serialize_struct("Prefs", 6)?;
         state.serialize_field("general", &self.general)?;
         state.serialize_field("appearance", &self.appearance)?;
         state.serialize_field("chrome", &self.chrome)?;
         state.serialize_field("file_manager", &self.file_manager)?;
         state.serialize_field("ui_state", &self.ui_state)?;
+        state.serialize_field("shortcuts", &self.shortcuts)?;
         state.end()
     }
 }
@@ -81,6 +87,8 @@ impl<'de> Deserialize<'de> for Prefs {
             file_manager: FileManagerPrefs,
             #[serde(default)]
             ui_state: UiStatePrefs,
+            #[serde(default)]
+            shortcuts: ShortcutPrefs,
         }
 
         let raw = Raw::deserialize(deserializer)?;
@@ -91,6 +99,7 @@ impl<'de> Deserialize<'de> for Prefs {
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,
             default_local_connection_id: raw.default_local_connection_id,
+            terminal_status_bar: true,
         });
         Ok(Self {
             general,
@@ -98,6 +107,7 @@ impl<'de> Deserialize<'de> for Prefs {
             chrome,
             file_manager: raw.file_manager,
             ui_state: raw.ui_state,
+            shortcuts: raw.shortcuts,
         })
     }
 }
@@ -108,4 +118,65 @@ pub fn load_prefs() -> Prefs {
 
 pub fn save_prefs(prefs: &Prefs) {
     io::save_prefs(prefs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_status_bar_defaults_to_enabled() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.chrome.terminal_status_bar);
+        let mut prefs = Prefs::default();
+        assert!(prefs.chrome.terminal_status_bar);
+        prefs.chrome.terminal_status_bar = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.chrome.terminal_status_bar);
+    }
+
+    #[test]
+    fn drag_mode_defaults_to_copy_and_roundtrips() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.file_manager.drag_mode, PrefsFileDragMode::Copy);
+
+        let mut prefs = Prefs::default();
+        prefs.file_manager.drag_mode = PrefsFileDragMode::Move;
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains("\"drag_mode\":\"move\""));
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.file_manager.drag_mode, PrefsFileDragMode::Move);
+    }
+
+    #[test]
+    fn shortcut_overrides_serialize_roundtrip() {
+        let mut prefs = Prefs::default();
+        prefs
+            .shortcuts
+            .overrides
+            .insert("terminal.copy".into(), "Alt+C".into());
+        prefs
+            .shortcuts
+            .overrides
+            .insert("files.delete".into(), String::new());
+        let json = serde_json::to_string(&prefs).unwrap();
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed
+                .shortcuts
+                .overrides
+                .get("terminal.copy")
+                .map(String::as_str),
+            Some("Alt+C")
+        );
+        assert_eq!(
+            parsed
+                .shortcuts
+                .overrides
+                .get("files.delete")
+                .map(String::as_str),
+            Some("")
+        );
+    }
 }

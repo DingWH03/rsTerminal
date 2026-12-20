@@ -97,6 +97,57 @@ read_disk_kib() {
     printf '%s %s %s' "$MOUNT" "$TOTAL_K" "$AVAIL_K"
 }
 
+# Emit repeated `d=mount,total_kib,avail_kib` tokens for meaningful mounts.
+read_disks() {
+    if [ -n "${RSTERM_DISK_MOUNT:-}" ]; then
+        set -- $(read_disk_kib "$RSTERM_DISK_MOUNT")
+        M=$1 T=$2 A=$3
+        if [ "$T" -gt 0 ] 2>/dev/null; then
+            printf 'd=%s,%s,%s' "$M" "$T" "$A"
+        fi
+        return
+    fi
+    TOKENS=
+    if [ -r /proc/mounts ]; then
+        TOKENS=$(awk '
+          function keep(mnt, fs, opts) {
+            if (mnt == "") return 0
+            if (mnt ~ /[ \t]/) return 0
+            if (mnt != "/" && mnt !~ /^\/(home|data|mnt|media|run\/media|storage|sdcard)(\/|$)/) return 0
+            if (opts ~ /(^|,)ro(,|$)/) return 0
+            if (mnt != "/" && fs ~ /^(proc|sysfs|tmpfs|devtmpfs|devpts|cgroup|cgroup2|debugfs|tracefs|securityfs|pstore|bpf|mqueue|fusectl|configfs|autofs|hugetlbfs|selinuxfs|functionfs|nsfs|overlay|squashfs|ramfs)$/) return 0
+            return 1
+          }
+          {
+            mnt=$2; fs=$3; opts=$4;
+            if (!keep(mnt, fs, opts)) next
+            if (seen[mnt]++) next
+            print mnt
+          }' /proc/mounts | while IFS= read -r mnt; do
+            INFO=$(df -Pk "$mnt" 2>/dev/null | awk 'NR==2 {print $1" "$2" "$4; exit}')
+            DEV=$(printf '%s\n' "$INFO" | awk '{print $1}')
+            TK=$(printf '%s\n' "$INFO" | awk '{print $2}')
+            AK=$(printf '%s\n' "$INFO" | awk '{print $3}')
+            TK=$(to_u "$TK"); AK=$(to_u "$AK")
+            [ "$TK" -gt 0 ] 2>/dev/null || continue
+            case " $SEEN_DEV " in *" $DEV "*) continue ;; esac
+            SEEN_DEV="$SEEN_DEV $DEV"
+            printf 'd=%s,%s,%s ' "$mnt" "$TK" "$AK"
+            EMITTED=$((EMITTED + 1))
+            [ "$EMITTED" -lt 5 ] || break
+        done)
+    fi
+    if [ -n "$TOKENS" ]; then
+        printf '%s' "$TOKENS"
+        return
+    fi
+    set -- $(read_disk_kib "${DISK_MOUNT:-/}")
+    M=$1 T=$2 A=$3
+    if [ "$T" -gt 0 ] 2>/dev/null; then
+        printf 'd=%s,%s,%s' "$M" "$T" "$A"
+    fi
+}
+
 read_cwd() {
     pid=$(resolve_shell_pid)
     if [ -n "$pid" ] && [ -r "/proc/${pid}/cwd" ]; then
@@ -182,36 +233,17 @@ emit_status() {
     MT=$1 MA=$2 MU=$3
     set -- $(read_cpu)
     L1=$1 L5=$2 L15=$3
-    set -- $(read_disk_kib "$DISK_MOUNT")
-    DMOUNT=$1 DT=$2 DA=$3
+    DISK_TOKENS=$(read_disks | tr -d '\n')
 
     # Always send volatile tags; stable tags only on change.
     out="S t=${TS} m=${MT},${MA},${MU} c=${L1},${L5},${L15}"
+    if [ -n "$DISK_TOKENS" ]; then
+        out="${out} ${DISK_TOKENS}"
+    fi
 
     if [ "$HOST" != "$PREV_H" ]; then
         out="${out} h=${HOST}"
         PREV_H=$HOST
-    fi
-    if [ "$DMOUNT" != "$PREV_MOUNT" ] || [ "$DT" != "$PREV_DT" ]; then
-        out="${out} d=${DMOUNT},${DT},${DA}"
-        PREV_MOUNT=$DMOUNT
-        PREV_DT=$DT
-        PREV_DA=$DA
-    elif [ -z "$PREV_DA" ]; then
-        out="${out} d=${DMOUNT},${DT},${DA}"
-        PREV_MOUNT=$DMOUNT
-        PREV_DT=$DT
-        PREV_DA=$DA
-    else
-        # Only re-emit disk when free space moves by ≥1 MiB.
-        diff=$((DA - PREV_DA))
-        if [ "$diff" -lt 0 ] 2>/dev/null; then
-            diff=$((0 - diff))
-        fi
-        if [ "$diff" -ge 1024 ] 2>/dev/null; then
-            out="${out} d=${DMOUNT},${DT},${DA}"
-            PREV_DA=$DA
-        fi
     fi
     # Uptime: first sample + about once per minute thereafter.
     if [ -z "$PREV_U" ] || [ $((UP - PREV_U)) -ge 60 ] 2>/dev/null || [ $((PREV_U - UP)) -ge 60 ] 2>/dev/null; then

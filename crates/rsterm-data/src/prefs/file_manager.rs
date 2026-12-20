@@ -8,6 +8,7 @@ pub enum PrefsFileViewMode {
     #[default]
     List,
     Details,
+    Grid,
     IconsSmall,
     IconsLarge,
 }
@@ -20,6 +21,14 @@ pub enum PrefsFilePaneLayout {
     Dual,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefsFileDragMode {
+    #[default]
+    Copy,
+    Move,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FileManagerPrefs {
     #[serde(default)]
@@ -28,4 +37,6 @@ pub struct FileManagerPrefs {
     pub pane_layout: PrefsFilePaneLayout,
     #[serde(default)]
     pub show_hidden: bool,
+    #[serde(default)]
+    pub drag_mode: PrefsFileDragMode,
 }

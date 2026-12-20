@@ -1,4 +1,4 @@
-package com.example.rsterm
+package com.dingvero.rsterminal
 
 import android.Manifest
 import android.app.NotificationManager
@@ -16,7 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     companion object {
-        const val CHANNEL = "io.rsterm/platform"
+        const val CHANNEL = "com.dingvero.rsterminal/platform"
         private const val REQ_RUNTIME_PERMISSIONS = 4201
         private const val REQ_SETTINGS = 4202
 
@@ -51,7 +51,7 @@ class MainActivity : FlutterActivity() {
                 "syncBackground" -> {
                     val background = call.argument<Boolean>("background") ?: false
                     val count = call.argument<Int>("sessionCount") ?: 0
-                    val title = call.argument<String>("title") ?: "rsTerminal"
+                    val title = call.argument<String>("title") ?: "RsTerminal"
                     val body = call.argument<String>("body") ?: ""
                     val exitLabel = call.argument<String>("exitLabel") ?: "Exit"
                     val intent = Intent(this, RsTermBackgroundService::class.java).apply {
@@ -81,7 +81,7 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "showCommandNotification" -> {
-                    val title = call.argument<String>("title") ?: "rsTerminal"
+                    val title = call.argument<String>("title") ?: "RsTerminal"
                     val body = call.argument<String>("body") ?: ""
                     RsTermBackgroundService.showCommandNotification(this, title, body)
                     result.success(null)

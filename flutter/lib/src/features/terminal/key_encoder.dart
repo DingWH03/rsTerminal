@@ -112,3 +112,55 @@ class TerminalKeyEncoder {
     return [0x1b, 0x5b, ...('${n + 12}~').codeUnits];
   }
 }
+
+/// Encodes committed text (IME / on-screen keyboard) while applying the
+/// virtual keyboard's sticky modifiers. This deliberately bypasses the
+/// application shortcut registry: screen-keyboard input always goes to the
+/// terminal.
+Uint8List? encodeTerminalText(
+  String text, {
+  bool ctrl = false,
+  bool alt = false,
+  bool shift = false,
+}) {
+  if (text.isEmpty) return null;
+  final out = <int>[];
+  for (final rune in text.runes) {
+    var ch = String.fromCharCode(rune);
+    if (shift && ch.length == 1) {
+      final code = ch.codeUnitAt(0);
+      if (code >= 0x61 && code <= 0x7a) {
+        ch = ch.toUpperCase();
+      }
+    }
+    if (ctrl) {
+      final mapped = _ctrlByte(ch);
+      if (mapped != null) {
+        if (alt) out.add(0x1b);
+        out.add(mapped);
+        continue;
+      }
+      // Keep un-mappable characters out of control sequences.
+      continue;
+    }
+    if (alt) out.add(0x1b);
+    out.addAll(utf8.encode(ch));
+  }
+  return out.isEmpty ? null : Uint8List.fromList(out);
+}
+
+int? _ctrlByte(String ch) {
+  if (ch.length != 1) return null;
+  final lower = ch.toLowerCase();
+  final code = lower.codeUnitAt(0);
+  if (code >= 0x61 && code <= 0x7a) return code - 0x60;
+  if (code == 0x20 || code == 0x40) return 0;
+  return switch (code) {
+    0x5b => 27,
+    0x5c => 28,
+    0x5d => 29,
+    0x5e => 30,
+    0x5f => 31,
+    _ => null,
+  };
+}

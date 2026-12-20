@@ -30,7 +30,7 @@
         android:maxSdkVersion="30" />
 
     <application
-        android:label="rsterm"
+        android:label="RsTerminal"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:requestLegacyExternalStorage="true">
@@ -56,6 +56,11 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <provider
+            android:name="com.superlist.super_native_extensions.DataProvider"
+            android:authorities="com.dingvero.rsterminal.SuperClipboardDataProvider"
+            android:exported="true"
+            android:grantUriPermissions="true" />
         <service
             android:name=".RsTermBackgroundService"
             android:exported="false"

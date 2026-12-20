@@ -1,5 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Sticky modifiers shared between the on-screen keyboard and the Android IME.
+/// Screen-keyboard input bypasses application shortcuts and is encoded for the
+/// terminal only.
+class TerminalModifierState {
+  bool ctrl = false;
+  bool alt = false;
+  bool shift = false;
+}
+
 /// On-screen terminal keyboard with Special / Full layouts.
 ///
 /// This is the Flutter-native replacement for the egui virtual keyboard:
@@ -9,12 +18,14 @@ class VirtualKeyboardPanel extends StatefulWidget {
     super.key,
     required this.onBytes,
     required this.onText,
+    required this.modifiers,
     this.onHide,
     this.keyboardMode = 'full',
   });
 
   final ValueChanged<List<int>> onBytes;
   final ValueChanged<String> onText;
+  final TerminalModifierState modifiers;
   final VoidCallback? onHide;
   final String keyboardMode;
 
@@ -29,9 +40,11 @@ enum _Layer { alpha, symbols }
 class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   late _Mode _mode = _modeFor(widget.keyboardMode);
   _Layer _layer = _Layer.alpha;
-  bool _shift = false;
-  bool _ctrl = false;
   bool _showFn = false;
+
+  bool get _shift => widget.modifiers.shift;
+  bool get _ctrl => widget.modifiers.ctrl;
+  bool get _alt => widget.modifiers.alt;
 
   static _Mode _modeFor(String mode) =>
       mode == 'special' ? _Mode.special : _Mode.full;
@@ -47,17 +60,9 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   void _bytes(List<int> bytes) => widget.onBytes(bytes);
 
   void _text(String value) {
-    if (_ctrl && value.length == 1) {
-      final code = value.toLowerCase().codeUnitAt(0);
-      if (code >= 0x61 && code <= 0x7a) {
-        _bytes([code - 0x60]);
-      } else if (code == 0x20) {
-        _bytes([0]);
-      } else {
-        widget.onText(_shift ? value.toUpperCase() : value);
-      }
-      return;
-    }
+    // Modifiers (including Ctrl/Alt combined with the Android IME) are applied
+    // by TerminalPage/TerminalSurface; screen-keyboard input never triggers app
+    // shortcuts.
     widget.onText(_shift ? value.toUpperCase() : value);
   }
 
@@ -93,9 +98,23 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                 setState(() => _mode = _Mode.full);
               }),
               const Spacer(),
-              _tool('Ctrl', _ctrl, () => setState(() => _ctrl = !_ctrl)),
+              _tool(
+                'Ctrl',
+                _ctrl,
+                () => setState(() => widget.modifiers.ctrl = !_ctrl),
+              ),
               const SizedBox(width: 4),
-              _tool('⇧', _shift, () => setState(() => _shift = !_shift)),
+              _tool(
+                'Alt',
+                _alt,
+                () => setState(() => widget.modifiers.alt = !_alt),
+              ),
+              const SizedBox(width: 4),
+              _tool(
+                '⇧',
+                _shift,
+                () => setState(() => widget.modifiers.shift = !_shift),
+              ),
               const SizedBox(width: 4),
               _tool('Fn', _showFn, () => setState(() => _showFn = !_showFn)),
               if (widget.onHide != null) ...[
@@ -156,7 +175,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => _shift = !_shift), active: _shift),
+                _k('⇧', () => setState(() => widget.modifiers.shift = !_shift), active: _shift),
                 for (final c in 'zxcvbnm'.split(''))
                   _k(_shift ? c.toUpperCase() : c, () => _text(c)),
                 _k('⌫', () => _bytes([0x7f]), flex: 2),
@@ -167,7 +186,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => _shift = !_shift), active: _shift),
+                _k('⇧', () => setState(() => widget.modifiers.shift = !_shift), active: _shift),
                 for (final c in r'~|{}<>?"+'.split('')) _k(c, () => _text(c)),
                 _k('⌫', () => _bytes([0x7f]), flex: 2),
               ]),
@@ -180,7 +199,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                   _layer = _layer == _Layer.alpha
                       ? _Layer.symbols
                       : _Layer.alpha;
-                  _shift = false;
+                  widget.modifiers.shift = false;
                 });
               }, flex: 2),
               for (final c

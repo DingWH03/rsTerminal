@@ -1,0 +1,564 @@
+//! Local-machine status sampling for local terminal sessions.
+//!
+//! Produces the same [`RemoteStatus`] shape as the SSH status agent so the
+//! Monitor sidebar and terminal status bar can consume local and remote
+//! sessions through one code path.
+
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::status::{CpuInfo, DiskInfo, MemInfo, RemoteStatus};
+
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
+
+#[derive(Clone, Copy)]
+struct CpuTimes {
+    total: u64,
+    idle: u64,
+}
+
+#[derive(Default)]
+struct LocalSampler {
+    last_sample: Option<Instant>,
+    prev_cpu: Option<CpuTimes>,
+}
+
+static SAMPLER: OnceLock<Mutex<LocalSampler>> = OnceLock::new();
+
+/// Sample local host metrics at most about once per second.
+///
+/// Returns `None` when called again before the sampling interval elapsed.
+pub fn sample_local_status() -> Option<RemoteStatus> {
+    let mut sampler = SAMPLER
+        .get_or_init(|| Mutex::new(LocalSampler::default()))
+        .lock()
+        .ok()?;
+    let now = Instant::now();
+    if sampler
+        .last_sample
+        .is_some_and(|last| now.duration_since(last) < SAMPLE_INTERVAL)
+    {
+        return None;
+    }
+    sampler.last_sample = Some(now);
+
+    let (cpu_times, usage) = read_cpu(sampler.prev_cpu);
+    if cpu_times.is_some() {
+        sampler.prev_cpu = cpu_times;
+    }
+    let (load1, load5, load15) = read_loadavg(usage);
+
+    Some(RemoteStatus {
+        schema: 1,
+        ts_ms: now_ms(),
+        cwd: None,
+        hostname: read_hostname(),
+        mem: read_mem(),
+        disk: read_disk(),
+        cpu: Some(CpuInfo {
+            load1,
+            load5,
+            load15,
+            usage_percent: usage,
+        }),
+        uptime_secs: read_uptime(),
+        ext: serde_json::Value::Null,
+    })
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn read_hostname() -> Option<String> {
+    let mut buf = [0u8; 256];
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+    if rc != 0 {
+        return std::env::var("HOSTNAME").ok();
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let name = String::from_utf8_lossy(&buf[..end]).trim().to_string();
+    if name.is_empty() {
+        std::env::var("HOSTNAME").ok()
+    } else {
+        Some(name)
+    }
+}
+
+#[cfg(windows)]
+fn read_hostname() -> Option<String> {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_hostname() -> Option<String> {
+    std::env::var("HOSTNAME").ok()
+}
+
+#[cfg(unix)]
+fn read_uptime() -> Option<u64> {
+    if let Ok(s) = std::fs::read_to_string("/proc/uptime")
+        && let Some(v) = s
+            .split_whitespace()
+            .next()
+            .and_then(|x| x.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        return Some(v as u64);
+    }
+    let mut ts = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, ts.as_mut_ptr()) };
+    if rc == 0 {
+        let ts = unsafe { ts.assume_init() };
+        Some(ts.tv_sec.max(0) as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_uptime() -> Option<u64> {
+    let ms = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    Some(ms / 1000)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_uptime() -> Option<u64> {
+    None
+}
+
+#[cfg(unix)]
+fn read_loadavg(cpu_usage: Option<f64>) -> (f64, f64, f64) {
+    if let Ok(s) = std::fs::read_to_string("/proc/loadavg") {
+        let mut parts = s.split_whitespace();
+        let l1 = parts.next().and_then(|x| x.parse::<f64>().ok());
+        let l5 = parts.next().and_then(|x| x.parse::<f64>().ok());
+        let l15 = parts.next().and_then(|x| x.parse::<f64>().ok());
+        if let (Some(l1), Some(l5), Some(l15)) = (l1, l5, l15) {
+            return (l1, l5, l15);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut values = [0.0f64; 3];
+        let count = unsafe { libc::getloadavg(values.as_mut_ptr(), 3) };
+        if count >= 1 {
+            return (
+                values[0],
+                if count >= 2 { values[1] } else { 0.0 },
+                if count >= 3 { values[2] } else { 0.0 },
+            );
+        }
+    }
+    let _ = cpu_usage;
+    (0.0, 0.0, 0.0)
+}
+
+#[cfg(windows)]
+fn read_loadavg(cpu_usage: Option<f64>) -> (f64, f64, f64) {
+    // Windows has no load average; scale CPU usage by logical core count for a
+    // comparable trend value.
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1) as f64;
+    let load = cpu_usage.unwrap_or(0.0) / 100.0 * cores;
+    (load, load, load)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_loadavg(_cpu_usage: Option<f64>) -> (f64, f64, f64) {
+    (0.0, 0.0, 0.0)
+}
+
+#[cfg(unix)]
+fn read_cpu(prev: Option<CpuTimes>) -> (Option<CpuTimes>, Option<f64>) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let Ok(raw) = std::fs::read_to_string("/proc/stat") else {
+            return (None, None);
+        };
+        let Some(line) = raw.lines().next() else {
+            return (None, None);
+        };
+        if !line.starts_with("cpu ") {
+            return (None, None);
+        }
+        let vals: Vec<u64> = line
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|x| x.parse::<u64>().ok())
+            .collect();
+        if vals.len() < 4 {
+            return (None, None);
+        }
+        // user nice system idle iowait irq softirq steal ...
+        let idle = vals[3].saturating_add(vals.get(4).copied().unwrap_or(0));
+        let total = vals.iter().copied().fold(0u64, u64::saturating_add);
+        let current = CpuTimes { total, idle };
+        (Some(current), usage_from_delta(prev, current))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        let _ = prev;
+        (None, None)
+    }
+}
+
+#[cfg(windows)]
+fn read_cpu(prev: Option<CpuTimes>) -> (Option<CpuTimes>, Option<f64>) {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
+    let mut idle = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut kernel = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut user = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+        return (None, None);
+    }
+    let to_u64 = |ft: FILETIME| ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+    let idle = to_u64(idle);
+    let total = to_u64(kernel).saturating_add(to_u64(user));
+    let current = CpuTimes { total, idle };
+    (Some(current), usage_from_delta(prev, current))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_cpu(_prev: Option<CpuTimes>) -> (Option<CpuTimes>, Option<f64>) {
+    (None, None)
+}
+
+fn usage_from_delta(prev: Option<CpuTimes>, current: CpuTimes) -> Option<f64> {
+    let prev = prev?;
+    let total_delta = current.total.saturating_sub(prev.total);
+    if total_delta == 0 {
+        return None;
+    }
+    let idle_delta = current.idle.saturating_sub(prev.idle);
+    Some(
+        ((total_delta.saturating_sub(idle_delta)) as f64 / total_delta as f64 * 100.0)
+            .clamp(0.0, 100.0),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_mem() -> Option<MemInfo> {
+    let raw = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let mut total = 0u64;
+    let mut available = None;
+    let mut free = 0u64;
+    let mut buffers = 0u64;
+    let mut cached = 0u64;
+    for line in raw.lines() {
+        let Some((key, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(kib) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|x| x.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let bytes = kib.saturating_mul(1024);
+        match key {
+            "MemTotal" => total = bytes,
+            "MemAvailable" => available = Some(bytes),
+            "MemFree" => free = bytes,
+            "Buffers" => buffers = bytes,
+            "Cached" => cached = bytes,
+            _ => {}
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    let avail = available.unwrap_or_else(|| free.saturating_add(buffers).saturating_add(cached));
+    let avail = avail.min(total);
+    Some(MemInfo {
+        total,
+        avail,
+        used: total.saturating_sub(avail),
+    })
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+fn read_mem() -> Option<MemInfo> {
+    let pages = unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) };
+    let avail_pages = unsafe { libc::sysconf(libc::_SC_AVPHYS_PAGES) };
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if pages <= 0 || avail_pages <= 0 || page_size <= 0 {
+        return None;
+    }
+    let total = (pages as u64).saturating_mul(page_size as u64);
+    let avail = (avail_pages as u64)
+        .saturating_mul(page_size as u64)
+        .min(total);
+    Some(MemInfo {
+        total,
+        avail,
+        used: total.saturating_sub(avail),
+    })
+}
+
+#[cfg(windows)]
+fn read_mem() -> Option<MemInfo> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        dwMemoryLoad: 0,
+        ullTotalPhys: 0,
+        ullAvailPhys: 0,
+        ullTotalPageFile: 0,
+        ullAvailPageFile: 0,
+        ullTotalVirtual: 0,
+        ullAvailVirtual: 0,
+        ullAvailExtendedVirtual: 0,
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return None;
+    }
+    let total = status.ullTotalPhys;
+    let avail = status.ullAvailPhys.min(total);
+    Some(MemInfo {
+        total,
+        avail,
+        used: total.saturating_sub(avail),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_mem() -> Option<MemInfo> {
+    None
+}
+
+#[cfg(unix)]
+fn is_meaningful_mount(mount: &str, fs: &str, opts: &str) -> bool {
+    if mount.is_empty() || mount.contains(' ') || mount.contains('\\') {
+        return false;
+    }
+    if opts.split(',').any(|o| o == "ro") {
+        return false;
+    }
+    let selected = mount == "/"
+        || mount == "/home"
+        || mount == "/data"
+        || mount == "/storage"
+        || mount == "/sdcard"
+        || mount.starts_with("/mnt/")
+        || mount.starts_with("/media/")
+        || mount.starts_with("/run/media/")
+        || mount.starts_with("/storage/")
+        || mount.starts_with("/Volumes/");
+    if !selected {
+        return false;
+    }
+    if mount != "/"
+        && matches!(
+            fs,
+            "proc"
+                | "sysfs"
+                | "tmpfs"
+                | "devtmpfs"
+                | "devpts"
+                | "cgroup"
+                | "cgroup2"
+                | "debugfs"
+                | "tracefs"
+                | "securityfs"
+                | "pstore"
+                | "bpf"
+                | "mqueue"
+                | "fusectl"
+                | "configfs"
+                | "autofs"
+                | "hugetlbfs"
+                | "selinuxfs"
+                | "functionfs"
+                | "nsfs"
+                | "overlay"
+                | "squashfs"
+                | "ramfs"
+        )
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)]
+fn read_disk() -> Vec<DiskInfo> {
+    use std::ffi::CString;
+    use std::os::unix::fs::MetadataExt;
+
+    let mut mounts: Vec<String> = Vec::new();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/mounts") {
+            for line in raw.lines() {
+                let mut parts = line.split_whitespace();
+                let Some(_spec) = parts.next() else {
+                    continue;
+                };
+                let Some(mount) = parts.next() else {
+                    continue;
+                };
+                let Some(fs) = parts.next() else {
+                    continue;
+                };
+                let opts = parts.next().unwrap_or("");
+                if is_meaningful_mount(mount, fs, opts) && !mounts.iter().any(|m| m == mount) {
+                    mounts.push(mount.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mounts.push("/".into());
+        if let Ok(entries) = std::fs::read_dir("/Volumes") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir()
+                    && let Some(name) = path.to_str()
+                    && !name.starts_with("/Volumes/.")
+                {
+                    mounts.push(name.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    {
+        mounts.push("/".into());
+    }
+    if !mounts.iter().any(|m| m == "/") {
+        mounts.insert(0, "/".into());
+    }
+
+    let mut out = Vec::new();
+    let mut seen_devs = std::collections::HashSet::new();
+    for mount in mounts {
+        if out.len() >= 5 {
+            break;
+        }
+        let Ok(c_path) = CString::new(mount.as_str()) else {
+            continue;
+        };
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+            continue;
+        }
+        let stat = unsafe { stat.assume_init() };
+        let frsize = if stat.f_frsize > 0 {
+            stat.f_frsize as u64
+        } else {
+            stat.f_bsize as u64
+        };
+        let total = (stat.f_blocks as u64).saturating_mul(frsize);
+        let avail = (stat.f_bavail as u64).saturating_mul(frsize).min(total);
+        if total == 0 {
+            continue;
+        }
+        let dev = std::fs::metadata(&mount).map(|m| m.dev()).unwrap_or(0);
+        if dev != 0 && !seen_devs.insert(dev) {
+            continue;
+        }
+        out.push(DiskInfo {
+            mount,
+            total,
+            avail,
+        });
+    }
+    out
+}
+
+#[cfg(windows)]
+#[allow(clippy::unnecessary_cast)]
+fn read_disk() -> Vec<DiskInfo> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for index in 0..26u32 {
+        if mask & (1 << index) == 0 {
+            continue;
+        }
+        let letter = (b'A' + index as u8) as char;
+        let root = format!("{letter}:\\");
+        let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
+        // DRIVE_REMOVABLE = 2, DRIVE_FIXED = 3.
+        if drive_type != 2 && drive_type != 3 {
+            continue;
+        }
+        let mut avail = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
+            continue;
+        }
+        let _ = free;
+        if total == 0 {
+            continue;
+        }
+        out.push(DiskInfo {
+            mount: root,
+            total,
+            avail,
+        });
+        if out.len() >= 6 {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_disk() -> Vec<DiskInfo> {
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_sample_reports_host_memory_and_disk() {
+        // Reset throttle so this test always gets a fresh sample.
+        if let Ok(mut sampler) = SAMPLER
+            .get_or_init(|| Mutex::new(LocalSampler::default()))
+            .lock()
+        {
+            sampler.last_sample = None;
+        }
+        let status = sample_local_status().expect("first sample should be available");
+        assert!(status.hostname.is_some());
+        assert!(status.cpu.is_some());
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            assert!(status.mem.as_ref().is_some_and(|m| m.total > 0));
+            assert!(!status.disk.is_empty());
+        }
+        let _ = (status.ts_ms, status.uptime_secs);
+    }
+}

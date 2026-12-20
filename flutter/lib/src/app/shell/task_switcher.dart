@@ -340,8 +340,13 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   void _requestClose(String id) {
-    if (!widget.controller.canCloseSession) return;
-    unawaited(widget.controller.closeSession(id));
+    unawaited(_closeSession(id));
+  }
+
+  Future<void> _closeSession(String id) async {
+    await widget.controller.closeSession(id);
+    if (!mounted) return;
+    if (widget.controller.sessions.isEmpty) dismiss();
   }
 
   Widget _previewFor(SessionInfo session, AppController controller) {

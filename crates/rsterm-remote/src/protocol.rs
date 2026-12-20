@@ -237,7 +237,15 @@ fn parse_status_tags(rest: &str) -> Result<AgentToClient, String> {
         None => None,
     };
     let (disk, disk_present) = match tags.get("d") {
-        Some(v) => (vec![parse_disk_kib(v)?], true),
+        Some(v) => {
+            let mut disks = Vec::new();
+            for part in v.split('\n') {
+                if !part.is_empty() {
+                    disks.push(parse_disk_kib(part)?);
+                }
+            }
+            (disks, true)
+        }
         None => (Vec::new(), false),
     };
     let cpu = match tags.get("c") {
@@ -288,6 +296,14 @@ fn parse_tags(
         }
         // Prefer first `w=` handled above; ignore duplicate short tokens.
         if k == "w" && tags.contains_key("w") {
+            continue;
+        }
+        // Repeated `d=` tokens represent multiple filesystem mounts.
+        if k == "d" && tags.contains_key("d") {
+            if let Some(existing) = tags.get_mut("d") {
+                existing.push('\n');
+                existing.push_str(v);
+            }
             continue;
         }
         tags.insert(k.to_string(), v.to_string());
@@ -402,6 +418,17 @@ mod tests {
         assert_eq!(st.hostname.as_deref(), Some("box"));
         assert_eq!(st.mem.unwrap().total, 100 * 1024);
         assert_eq!(st.disk[0].mount, "/");
+        let msg = parse_agent_line(
+            "S t=1710000000 m=100,40,60 d=/,500,100 d=/home,900,200 c=0.5,0.4,0.3",
+        )
+        .unwrap()
+        .unwrap();
+        let AgentToClient::Status { disk, .. } = msg else {
+            panic!("expected status");
+        };
+        assert_eq!(disk.len(), 2);
+        assert_eq!(disk[1].mount, "/home");
+        assert_eq!(disk[1].avail, 200 * 1024);
         assert_eq!(st.disk[0].total, 500 * 1024);
         assert!((st.cpu.unwrap().load1 - 0.5).abs() < f64::EPSILON);
     }

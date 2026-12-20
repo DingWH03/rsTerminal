@@ -78,15 +78,10 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
         .unwrap_or(shell)
         .to_ascii_lowercase();
     let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-    let home = std::env::var("HOME").unwrap_or_else(|_| "~".to_string());
     if base == "bash" || base.ends_with("-bash") {
         let path =
             std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-        let content = format!(
-            "[ -f /etc/profile ] && . /etc/profile\n             if [ -f \"$HOME/.bash_profile\" ]; then . \"$HOME/.bash_profile\"; \
-             elif [ -f \"$HOME/.bash_login\" ]; then . \"$HOME/.bash_login\"; \
-             elif [ -f \"$HOME/.profile\" ]; then . \"$HOME/.profile\"; fi\n             [ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\n{script}"
-        );
+        let content = crate::shell_integration::bash_rcfile(script);
         if std::fs::write(&path, content).is_ok() {
             cmd.arg("--rcfile");
             cmd.arg(path.to_string_lossy().as_ref());
@@ -100,18 +95,12 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
     // normal startup files and then installs precmd/preexec hooks.
     let dir = std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(
-            dir.join(".zshenv"),
-            format!("[ -f \"{home}/.zshenv\" ] && . \"{home}/.zshenv\"\n"),
-        );
+        let _ = std::fs::write(dir.join(".zshenv"), crate::shell_integration::zsh_env_rc());
         let _ = std::fs::write(
             dir.join(".zprofile"),
-            format!("[ -f \"{home}/.zprofile\" ] && . \"{home}/.zprofile\"\n"),
+            crate::shell_integration::zsh_profile_rc(),
         );
-        let _ = std::fs::write(
-            dir.join(".zshrc"),
-            format!("[ -f \"{home}/.zshrc\" ] && . \"{home}/.zshrc\"\n{script}"),
-        );
+        let _ = std::fs::write(dir.join(".zshrc"), crate::shell_integration::zsh_rc(script));
         cmd.env("ZDOTDIR", dir.to_string_lossy().as_ref());
         cmd.arg("-l");
         return;
@@ -154,6 +143,22 @@ pub fn connect_local(
     // Override with per-connection environment.
     for (key, value) in &params.env_vars {
         cmd.env(key, value);
+    }
+    // A GUI-launched app may inherit TERM=dumb; force a usable emulator
+    // environment for local PTYs (htop/btop/clear rely on TERM/COLORTERM).
+    let term_ok = params
+        .env_vars
+        .get("TERM")
+        .is_some_and(|v| !v.is_empty() && v != "dumb" && v != "unknown");
+    if !term_ok {
+        cmd.env("TERM", "xterm-256color");
+    }
+    if params
+        .env_vars
+        .get("COLORTERM")
+        .is_none_or(|v| v.is_empty())
+    {
+        cmd.env("COLORTERM", "truecolor");
     }
 
     let working_dir = params.working_dir.as_deref().and_then(|dir| {

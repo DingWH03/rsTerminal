@@ -6,9 +6,11 @@
 //! Future status bar / Info tab should **only** read [`SessionMetrics::snapshot`] /
 //! [`SessionMetrics::status_bar_line`] — do not open a second collector.
 
+pub mod local;
 pub mod protocol;
 pub mod status;
 
+pub use local::sample_local_status;
 pub use protocol::{
     AgentToClient, ClientToAgent, MAX_FRAME_BYTES, PROTOCOL_VERSION, parse_agent_line, push_bytes,
 };

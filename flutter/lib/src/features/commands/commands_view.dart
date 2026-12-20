@@ -4,6 +4,7 @@ import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/models.dart';
 import '../../rust/api/types.dart';
+import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 
 Future<void> editCommand(BuildContext context, CommandData? existing) async {
@@ -152,37 +153,38 @@ class CommandsView extends StatelessWidget {
                                 SizedBox(
                                   width: 28,
                                   height: 28,
-                                  child: PopupMenuButton<String>(
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(Icons.more_vert, size: 16),
-                                    onSelected: (v) async {
-                                      if (v == 'edit') {
-                                        await editCommand(context, cmd);
-                                      } else if (v == 'delete') {
-                                        final ok = await confirm(
-                                          context,
-                                          title: l10n.t('delete'),
-                                          message: cmd.name,
-                                          danger: true,
-                                          confirmLabel: l10n.t('delete'),
-                                        );
-                                        if (ok) {
-                                          await controller.deleteCommand(
-                                            cmd.id,
-                                          );
-                                        }
-                                      }
-                                    },
-                                    itemBuilder: (context) => [
-                                      PopupMenuItem(
-                                        value: 'edit',
-                                        child: Text(l10n.t('edit')),
+                                  child: AnchoredMenuButton(
+                                    tooltip: l10n.t('edit'),
+                                    menuWidth: 170,
+                                    entries: [
+                                      AnchoredMenuItem(
+                                        label: l10n.t('edit'),
+                                        icon: Icons.edit_outlined,
+                                        onSelected: () async =>
+                                            editCommand(context, cmd),
                                       ),
-                                      PopupMenuItem(
-                                        value: 'delete',
-                                        child: Text(l10n.t('delete')),
+                                      AnchoredMenuItem(
+                                        label: l10n.t('delete'),
+                                        icon: Icons.delete_outline,
+                                        onSelected: () async {
+                                          final ok = await confirm(
+                                            context,
+                                            title: l10n.t('delete'),
+                                            message: cmd.name,
+                                            danger: true,
+                                            confirmLabel: l10n.t('delete'),
+                                          );
+                                          if (ok) {
+                                            await controller.deleteCommand(
+                                              cmd.id,
+                                            );
+                                          }
+                                        },
                                       ),
                                     ],
+                                    child: const Center(
+                                      child: Icon(Icons.more_vert, size: 16),
+                                    ),
                                   ),
                                 ),
                               ],

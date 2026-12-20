@@ -17,15 +17,32 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
         if name == "." || name == ".." {
             continue;
         }
+        let (owner, group) = crate::entry_info::local_owner_group(&meta);
         entries.push(FileEntry {
             name,
             is_dir: meta.is_dir(),
             size: meta.len(),
             modified: meta.modified().ok(),
+            permissions: entry_permissions(&meta),
+            owner,
+            group,
         });
     }
     entries.sort_by_key(|e| e.sort_key());
     Ok(entries)
+}
+
+#[cfg(unix)]
+fn entry_permissions(meta: &fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(crate::entry_info::format_unix_permissions(
+        meta.permissions().mode(),
+    ))
+}
+
+#[cfg(not(unix))]
+fn entry_permissions(_meta: &fs::Metadata) -> Option<String> {
+    None
 }
 
 pub fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {

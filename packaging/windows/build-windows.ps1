@@ -108,7 +108,7 @@ if (-not (Test-Path -LiteralPath $sfxModule)) {
 
 $sfxConfig = @"
 ;!@Install@!UTF-8!
-Title="rsTerminal Portable"
+Title="RsTerminal Portable"
 RunProgram="rsterm.exe"
 ;!@InstallEnd@!
 "@

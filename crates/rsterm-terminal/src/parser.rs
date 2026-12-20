@@ -351,12 +351,9 @@ impl Parser {
                 self.state = State::Ground;
                 self.osc_buf.clear();
             }
-            0x9C => {
-                // ST terminator
-                let s = String::from_utf8_lossy(&self.osc_buf).to_string();
-                handler.osc_dispatch(&s);
-                self.state = State::Ground;
-            }
+            // NOTE: 0x9C is a common UTF-8 continuation byte (for example
+            // box-drawing `├` is E2 94 9C). Treating raw 0x9C as 8-bit ST
+            // truncates OSC payloads and corrupts modern UTF-8 TUIs.
             0x7F => handler.execute(byte),
             _ => {
                 self.osc_buf.push(byte);
@@ -371,9 +368,14 @@ impl Parser {
             self.osc_buf.clear();
             self.state = State::Ground;
         } else {
-            self.osc_buf.push(0x1B);
-            self.osc_buf.push(byte);
-            self.state = State::OscString;
+            // Malformed OSC: an ESC not followed by ST aborts the OSC and starts
+            // a fresh escape sequence. Swallowing all bytes until the next BEL/ST
+            // would otherwise hide the rest of a TUI's output.
+            self.osc_buf.clear();
+            self.params.clear();
+            self.current_param = 0;
+            self.state = State::Escape;
+            self.escape(byte, handler);
         }
     }
 
@@ -458,7 +460,6 @@ impl Parser {
                 self.intermediates.clear();
                 self.state = State::Ground;
             }
-            0x9C => self.finish_dcs(handler),
             0x07 => {
                 self.dcs_buf.clear();
                 self.intermediates.clear();
@@ -483,11 +484,6 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x1B => self.state = State::DcsEsc,
-            0x9C => {
-                self.dcs_buf.clear();
-                self.intermediates.clear();
-                self.state = State::Ground;
-            }
             0x18 | 0x1A => {
                 handler.execute(byte);
                 self.dcs_buf.clear();
@@ -503,7 +499,6 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x1B => self.state = State::Escape,
-            0x9C => self.state = State::Ground,
             0x18 | 0x1A => {
                 handler.execute(byte);
                 self.state = State::Ground;

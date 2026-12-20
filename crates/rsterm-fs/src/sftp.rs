@@ -13,6 +13,7 @@ use crate::FileEntry;
 use crate::entry_info::EntryInfo;
 use crate::transfer_progress::ByteProgress;
 use rsterm_connection::RepaintNotifier;
+pub use rsterm_connection::sftp_endpoint::DiskUsageResult;
 use rsterm_connection::sftp_endpoint::{
     SftpDirEntry, SftpEndpoint, SftpProgress, SftpRequest, SftpStatInfo, SftpStatus,
     mark_connected, mark_error,
@@ -63,6 +64,11 @@ fn file_entry_from(e: SftpDirEntry) -> FileEntry {
         is_dir: e.is_dir,
         size: e.size,
         modified: e.modified,
+        permissions: e
+            .permissions
+            .map(crate::entry_info::format_unix_permissions),
+        owner: e.owner,
+        group: e.group,
     }
 }
 
@@ -73,6 +79,11 @@ fn entry_info_from(s: SftpStatInfo) -> EntryInfo {
         kind: s.kind,
         size: s.size,
         permissions: s.permissions,
+        owner: s.owner,
+        group: s.group,
+        can_chmod: s.mode.is_some(),
+        can_chown: s.mode.is_some(),
+        mode: s.mode,
         modified: s.modified,
     }
 }
@@ -252,6 +263,29 @@ impl SftpClient {
         })
     }
 
+    pub fn read_bytes(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::ReadBytes {
+                path: path.to_string(),
+                max_bytes,
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP operation timed out".to_string()),
+        }
+    }
+
+    pub fn write_bytes(&self, path: &str, data: &[u8]) -> Result<(), String> {
+        self.call_unit(|reply| SftpRequest::WriteBytes {
+            remote: path.to_string(),
+            data: data.to_vec(),
+            reply,
+        })
+    }
+
     pub fn entry_info(&self, path: &str) -> Result<EntryInfo, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.req_tx
@@ -302,6 +336,41 @@ impl SftpClient {
             to: to.to_string(),
             reply,
         })
+    }
+
+    pub fn set_metadata(
+        &self,
+        path: &str,
+        permissions: Option<u32>,
+        owner: Option<String>,
+        group: Option<String>,
+    ) -> Result<(), String> {
+        self.call_unit(|reply| SftpRequest::SetMetadata {
+            path: path.to_string(),
+            permissions,
+            owner,
+            group,
+            reply,
+        })
+    }
+
+    pub fn begin_disk_usage(&self, path: &str) -> Result<mpsc::Receiver<DiskUsageResult>, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::DiskUsage {
+                path: path.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        Ok(rx)
+    }
+
+    pub fn disk_usage(&self, path: &str) -> Result<(u64, u64), String> {
+        let rx = self.begin_disk_usage(path)?;
+        match rx.recv_timeout(Duration::from_secs(30)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP disk usage timed out".to_string()),
+        }
     }
 }
 
@@ -518,13 +587,20 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
             | SftpRequest::Remove { reply, .. }
             | SftpRequest::Mkdir { reply, .. }
             | SftpRequest::Rename { reply, .. }
+            | SftpRequest::SetMetadata { reply, .. }
             | SftpRequest::WriteBytes { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::ReadBytes { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Stat { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::PathBytes { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::DiskUsage { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Home { reply } => {
