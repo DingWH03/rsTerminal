@@ -222,6 +222,7 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
             is_dir,
             size: meta.len(),
             modified: metadata_mtime(&meta),
+            permissions: meta.permissions,
         });
     }
     entries.sort_by_key(|e| e.sort_key());

@@ -17,6 +17,7 @@ pub struct SftpDirEntry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub permissions: Option<u32>,
 }
 
 impl SftpDirEntry {

@@ -78,7 +78,7 @@ class AppController extends ChangeNotifier {
     return sessions.isEmpty ? null : sessions.first.id;
   }
 
-  bool get canCloseSession => sessions.length > 1;
+  bool get canCloseSession => sessions.isNotEmpty;
 
   void toggleVirtualKeyboard() {
     virtualKeyboardVisible = !virtualKeyboardVisible;
@@ -345,7 +345,6 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> closeSession(String id) async {
-    if (!canCloseSession) return;
     await _closeSessionInternal(id);
   }
 

@@ -70,7 +70,7 @@ fn format_mode(_meta: &fs::Metadata) -> String {
     "—".into()
 }
 
-pub fn format_unix_mode(mode: u32) -> String {
+pub fn format_unix_permissions(mode: u32) -> String {
     const BITS: [(u32, char); 9] = [
         (0o400, 'r'),
         (0o200, 'w'),
@@ -86,7 +86,11 @@ pub fn format_unix_mode(mode: u32) -> String {
     for (bit, ch) in BITS {
         s.push(if mode & bit != 0 { ch } else { '-' });
     }
-    format!("{s} ({mode:o})")
+    s
+}
+
+pub fn format_unix_mode(mode: u32) -> String {
+    format!("{} ({mode:o})", format_unix_permissions(mode))
 }
 
 pub fn format_time(t: Option<SystemTime>) -> String {

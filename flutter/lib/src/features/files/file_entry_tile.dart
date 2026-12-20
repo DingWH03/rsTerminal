@@ -100,6 +100,7 @@ class FileEntryTile extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.permissions,
     this.depth = 0,
     this.expanded = false,
     this.showChevron = false,
@@ -119,6 +120,7 @@ class FileEntryTile extends StatelessWidget {
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
+  final String? permissions;
   final int depth;
   final bool expanded;
   final bool showChevron;
@@ -250,6 +252,26 @@ class FileEntryTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (permissions != null && permissions!.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: permissions!,
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: Text(
+                              permissions!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                height: 1.1,
+                                fontFamily: 'RsTerminalMono',
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: .85,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                         const Spacer(),
                         Padding(
                           padding: const EdgeInsets.only(left: 8),
@@ -469,6 +491,7 @@ class FileDetailRow extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.permissions,
     this.depth = 0,
     this.expanded = false,
     this.loadingChildren = false,
@@ -487,6 +510,7 @@ class FileDetailRow extends StatelessWidget {
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
+  final String? permissions;
   final int depth;
   final bool expanded;
   final bool loadingChildren;
@@ -585,6 +609,26 @@ class FileDetailRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (permissions != null && permissions!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 84,
+                  child: Tooltip(
+                    message: permissions!,
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: Text(
+                      permissions!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontFamily: 'RsTerminalMono',
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               SizedBox(
                 width: 128,

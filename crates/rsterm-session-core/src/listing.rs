@@ -108,18 +108,21 @@ mod tests {
                 is_dir: false,
                 size: 2,
                 modified: None,
+                permissions: None,
             },
             FileEntry {
                 name: "a".into(),
                 is_dir: true,
                 size: 0,
                 modified: None,
+                permissions: None,
             },
             FileEntry {
                 name: ".h".into(),
                 is_dir: false,
                 size: 1,
                 modified: None,
+                permissions: None,
             },
         ];
         let filter = ListingFilter::from_legacy("", false);

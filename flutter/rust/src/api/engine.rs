@@ -4193,6 +4193,7 @@ fn file_entry_data_named(name: &str, e: &rsterm_fs::FileEntry) -> FileEntryData 
                 .ok()
                 .map(|d| d.as_secs() as i64)
         }),
+        permissions: e.permissions.clone(),
     }
 }
 

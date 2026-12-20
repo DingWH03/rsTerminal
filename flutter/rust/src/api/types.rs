@@ -268,6 +268,8 @@ pub struct FileEntryData {
     pub size: u64,
     /// Unix epoch seconds when available.
     pub modified: Option<i64>,
+    /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
+    pub permissions: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

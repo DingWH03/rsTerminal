@@ -63,6 +63,9 @@ fn file_entry_from(e: SftpDirEntry) -> FileEntry {
         is_dir: e.is_dir,
         size: e.size,
         modified: e.modified,
+        permissions: e
+            .permissions
+            .map(crate::entry_info::format_unix_permissions),
     }
 }
 

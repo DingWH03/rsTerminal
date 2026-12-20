@@ -14,6 +14,8 @@ pub struct FileEntry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
+    pub permissions: Option<String>,
 }
 
 impl FileEntry {

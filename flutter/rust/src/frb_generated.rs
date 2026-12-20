@@ -5512,11 +5512,13 @@ impl SseDecode for crate::api::types::FileEntryData {
         let mut var_isDir = <bool>::sse_decode(deserializer);
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_modified = <Option<i64>>::sse_decode(deserializer);
+        let mut var_permissions = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::FileEntryData {
             name: var_name,
             is_dir: var_isDir,
             size: var_size,
             modified: var_modified,
+            permissions: var_permissions,
         };
     }
 }
@@ -7237,6 +7239,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::FileEntryData {
             self.is_dir.into_into_dart().into_dart(),
             self.size.into_into_dart().into_dart(),
             self.modified.into_into_dart().into_dart(),
+            self.permissions.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8131,6 +8134,7 @@ impl SseEncode for crate::api::types::FileEntryData {
         <bool>::sse_encode(self.is_dir, serializer);
         <u64>::sse_encode(self.size, serializer);
         <Option<i64>>::sse_encode(self.modified, serializer);
+        <Option<String>>::sse_encode(self.permissions, serializer);
     }
 }
 

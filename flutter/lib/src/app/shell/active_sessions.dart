@@ -18,101 +18,174 @@ class ActiveSessionsView extends StatelessWidget {
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
       itemCount: controller.sessions.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 2),
+      separatorBuilder: (_, _) => const SizedBox(height: 1),
       itemBuilder: (context, index) {
         final s = controller.sessions[index];
         final active = s.id == controller.activeSessionId;
+        final scheme = Theme.of(context).colorScheme;
         final color = s.state == 'connected'
             ? const Color(0xFF3FB27F)
             : s.state == 'error' || s.state == 'lost'
-            ? Theme.of(context).colorScheme.error
+            ? scheme.error
             : const Color(0xFFD99A2B);
-        return ListTile(
-          selected: active,
-          leading: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Icon(
-                s.kind == 'files'
-                    ? Icons.folder_outlined
-                    : connectionIcon(s.connType),
-              ),
-              Positioned(
-                right: -1,
-                bottom: -1,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.surface,
-                      width: 1.5,
+        final subtitle = s.state == 'connected'
+            ? (s.cwd ?? s.connType)
+            : l10n.t(
+                s.state == 'connecting'
+                    ? 'connecting'
+                    : s.state == 'lost' || s.state == 'error'
+                    ? 'disconnected'
+                    : 'disconnected',
+              );
+        return Material(
+          color: active
+              ? scheme.secondaryContainer.withValues(alpha: .55)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: () {
+              onSessionSelected?.call();
+              controller.focusSession(s.id);
+              Scaffold.maybeOf(context)?.closeDrawer();
+            },
+            child: SizedBox(
+              height: 38,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 1, right: 2),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 24,
+                          height: 24,
+                        ),
+                        tooltip: l10n.t('close'),
+                        onPressed: () =>
+                            unawaited(controller.closeSession(s.id)),
+                        icon: Icon(
+                          Icons.close,
+                          size: 14,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 2),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(
+                          s.kind == 'files'
+                              ? Icons.folder_outlined
+                              : connectionIcon(s.connType),
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        Positioned(
+                          right: -1,
+                          bottom: -1,
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: active
+                                    ? scheme.secondaryContainer
+                                    : scheme.surface,
+                                width: 1.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            s.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              height: 1.15,
+                            ),
+                          ),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: scheme.onSurfaceVariant,
+                              height: 1.15,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (s.unread > 0)
+                      Container(
+                        margin: const EdgeInsets.only(left: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${s.unread}',
+                          style: TextStyle(
+                            fontSize: 9,
+                            color: scheme.onPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    AnchoredMenuButton(
+                      tooltip: l10n.t('menu_view'),
+                      menuWidth: 170,
+                      entries: [
+                        AnchoredMenuItem(
+                          label: l10n.t('duplicate'),
+                          icon: Icons.copy_outlined,
+                          onSelected: () => controller.duplicateSession(s.id),
+                        ),
+                        AnchoredMenuItem(
+                          label: l10n.t('reconnect'),
+                          icon: Icons.refresh,
+                          onSelected: () => controller.reconnect(s.id),
+                        ),
+                      ],
+                      child: SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: Icon(
+                          Icons.more_horiz,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-          title: Text(s.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            s.state == 'connected'
-                ? (s.cwd ?? s.connType)
-                : l10n.t(
-                    s.state == 'connecting'
-                        ? 'connecting'
-                        : s.state == 'lost' || s.state == 'error'
-                        ? 'disconnected'
-                        : 'disconnected',
-                  ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (s.unread > 0) Badge(label: Text('${s.unread}')),
-              AnchoredMenuButton(
-                tooltip: l10n.t('menu_view'),
-                menuWidth: 180,
-                entries: [
-                  AnchoredMenuItem(
-                    label: l10n.t('duplicate'),
-                    icon: Icons.copy_outlined,
-                    onSelected: () => controller.duplicateSession(s.id),
-                  ),
-                  AnchoredMenuItem(
-                    label: l10n.t('reconnect'),
-                    icon: Icons.refresh,
-                    onSelected: () => controller.reconnect(s.id),
-                  ),
-                  if (controller.canCloseSession)
-                    AnchoredMenuItem(
-                      label: l10n.t('delete'),
-                      icon: Icons.close,
-                      onSelected: () => controller.closeSession(s.id),
-                    ),
-                ],
-                child: SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Icon(
-                    Icons.more_horiz,
-                    size: 18,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          onTap: () {
-            onSessionSelected?.call();
-            controller.focusSession(s.id);
-            Scaffold.maybeOf(context)?.closeDrawer();
-          },
         );
       },
     );

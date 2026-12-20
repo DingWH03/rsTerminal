@@ -441,11 +441,15 @@ class FileEntryData {
   /// Unix epoch seconds when available.
   final PlatformInt64? modified;
 
+  /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.
+  final String? permissions;
+
   const FileEntryData({
     required this.name,
     required this.isDir,
     required this.size,
     this.modified,
+    this.permissions,
   });
 
   static Future<FileEntryData> default_() =>
@@ -453,7 +457,11 @@ class FileEntryData {
 
   @override
   int get hashCode =>
-      name.hashCode ^ isDir.hashCode ^ size.hashCode ^ modified.hashCode;
+      name.hashCode ^
+      isDir.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      permissions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -463,7 +471,8 @@ class FileEntryData {
           name == other.name &&
           isDir == other.isDir &&
           size == other.size &&
-          modified == other.modified;
+          modified == other.modified &&
+          permissions == other.permissions;
 }
 
 class FileManagerFrame {

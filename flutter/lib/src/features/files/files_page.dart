@@ -1583,6 +1583,7 @@ class _FilesPageState extends State<FilesPage> {
           modifiedLabel: formatFileTime(e.modified, l10nZh),
           modifiedTooltip: formatFileFullTime(e.modified),
           sizeLabel: _metaRight(l10n, ui, rel, e),
+          permissions: e.permissions,
           depth: row.depth,
           expanded: row.expanded,
           showChevron: e.isDir,
@@ -1644,6 +1645,9 @@ class _FilesPageState extends State<FilesPage> {
     final rows = _visibleRows(pane, ui);
     final l10nZh = l10n.isZh == true;
     final scheme = Theme.of(context).colorScheme;
+    final showPermissions = pane.entries.any(
+      (e) => e.permissions != null && e.permissions!.isNotEmpty,
+    );
     Widget headerCell(
       String label,
       String key, {
@@ -1697,6 +1701,24 @@ class _FilesPageState extends State<FilesPage> {
                   alignment: Alignment.centerLeft,
                 ),
               ),
+              if (showPermissions) ...[
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 84,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      l10n.t('fm_col_permissions'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               SizedBox(
                 width: 128,
@@ -1748,6 +1770,7 @@ class _FilesPageState extends State<FilesPage> {
                 modifiedLabel: formatFileTime(e.modified, l10nZh),
                 modifiedTooltip: formatFileFullTime(e.modified),
                 sizeLabel: _metaRight(l10n, ui, rel, e),
+                permissions: showPermissions ? (e.permissions ?? '—') : null,
                 depth: row.depth,
                 expanded: row.expanded,
                 loadingChildren: ui.loadingChildren.contains(rel),
@@ -2879,7 +2902,7 @@ class _FilesPageState extends State<FilesPage> {
             _infoRow(l10n.t('name'), info.name),
             _infoRow(l10n.t('dialog_type'), info.kind),
             _infoRow(l10n.t('fm_col_size'), formatBytes(info.size)),
-            _infoRow('Permissions', info.permissions),
+            _infoRow(l10n.t('fm_col_permissions'), info.permissions),
             _infoRow(l10n.t('fm_col_modified'), info.modified),
             _infoRow('Path', info.path),
           ],

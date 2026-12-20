@@ -155,6 +155,22 @@ pub fn connect_local(
     for (key, value) in &params.env_vars {
         cmd.env(key, value);
     }
+    // A GUI-launched app may inherit TERM=dumb; force a usable emulator
+    // environment for local PTYs (htop/btop/clear rely on TERM/COLORTERM).
+    let term_ok = params
+        .env_vars
+        .get("TERM")
+        .is_some_and(|v| !v.is_empty() && v != "dumb" && v != "unknown");
+    if !term_ok {
+        cmd.env("TERM", "xterm-256color");
+    }
+    if params
+        .env_vars
+        .get("COLORTERM")
+        .is_none_or(|v| v.is_empty())
+    {
+        cmd.env("COLORTERM", "truecolor");
+    }
 
     let working_dir = params.working_dir.as_deref().and_then(|dir| {
         let path = std::path::Path::new(dir);

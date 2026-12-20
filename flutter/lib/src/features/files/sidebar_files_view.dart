@@ -408,6 +408,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                       modifiedLabel: formatFileTime(e.modified, l10n.isZh),
                       modifiedTooltip: formatFileFullTime(e.modified),
                       sizeLabel: e.isDir ? '—' : formatBytes(e.size),
+                      permissions: e.permissions,
                       onTap: sessionId == null
                           ? null
                           : e.isDir

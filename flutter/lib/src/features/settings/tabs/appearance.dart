@@ -111,6 +111,17 @@ class _AppearanceSettings extends StatelessWidget {
                 value: controller.prefs.fileShowHidden,
                 onChanged: controller.setShowHidden,
               ),
+              const Divider(height: 16),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(l10n.t('settings_terminal_monitor_bar')),
+                subtitle: Text(
+                  l10n.t('settings_terminal_monitor_bar_hint'),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                value: controller.prefs.terminalStatusBar,
+                onChanged: controller.setTerminalStatusBar,
+              ),
             ],
           ),
         ),
