@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `rgba_to_argb`, `save_error`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
+// These functions are ignored because they are not marked as `pub`: `apply_prefs_data`, `argb_to_rgba`, `bell_from_str`, `bell_str`, `build_active_session`, `build_file_frame`, `build_frame`, `clone_text_edit`, `command_from_data`, `command_to_data`, `connection_from_data`, `connection_to_data`, `cursor_style_from_str`, `cursor_style_str`, `decode_text_file`, `dim`, `encode_mouse`, `ensure_platform`, `err_result`, `expand_local_home`, `file_entry_data_named`, `file_entry_data`, `file_open_error`, `file_pane_data`, `find_files_mut`, `find_terminal_mut`, `find_terminal`, `local_connect_params`, `local_file_meta`, `local_file_sig`, `local_pane_data`, `looks_binary_bytes`, `mark_pane_loading`, `maybe_auto_refresh_local_pane`, `ok_result`, `open_terminal`, `pane_kind`, `pane_name`, `prefs_to_data`, `profile_from_data`, `profile_to_data`, `read_local_text`, `read_remote_text`, `reconnect_terminal`, `refresh_file_panes`, `refresh_files_pane`, `refresh_local_pane`, `register_text_edit`, `remote_file_meta`, `resolve_color`, `resolve_colors`, `resolve_file_source`, `resolve_profile_or_default`, `rgba_to_argb`, `save_error`, `search_text_page`, `session_id`, `session_info`, `sig_string`, `split_path_input`, `split_text_pages`, `status_to_data`, `terminal_type_from_str`, `terminal_type_str`, `text_line_preview`, `theme_from_data`, `theme_to_data`, `user_from_data`, `user_to_data`, `walk_local_search`, `walk_remote_search`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `FileSource`, `SessionEntry`, `State`
 
 /// Android: point persistence at the app's internal data directory before
@@ -206,6 +206,43 @@ abstract class Engine implements RustOpaqueInterface {
     required bool sortAsc,
     required bool showHidden,
     required String filter,
+  });
+
+  /// Release a Rust text edit session (working copies are discarded).
+  OpResult filesTextClose({required String id, required String editId});
+
+  /// Fetch one 2 MiB page of an open text edit session.
+  Future<TextPageData> filesTextPage({
+    required String id,
+    required String editId,
+    required int pageIndex,
+  });
+
+  /// Save all pages of an open text edit session, with conflict detection.
+  Future<FileSaveResultData> filesTextSave({
+    required String id,
+    required String editId,
+    required BigInt expectedSize,
+    required String expectedModified,
+    required bool force,
+  });
+
+  /// Search one page or every page of a text edit session.
+  Future<TextSearchResultData> filesTextSearch({
+    required String id,
+    required String editId,
+    required String query,
+    required bool caseSensitive,
+    required bool allPages,
+    required int pageIndex,
+  });
+
+  /// Update one page in the working copy (not written to disk until save).
+  Future<OpResult> filesTextUpdatePage({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required String content,
   });
 
   OpResult filesTransferCancel({required String id});

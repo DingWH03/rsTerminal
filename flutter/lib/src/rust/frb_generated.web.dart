@@ -211,6 +211,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
+  List<TextSearchMatchData> dco_decode_list_text_search_match_data(dynamic raw);
+
+  @protected
   List<TransferTaskData> dco_decode_list_transfer_task_data(dynamic raw);
 
   @protected
@@ -293,6 +296,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
+
+  @protected
+  TextPageData dco_decode_text_page_data(dynamic raw);
+
+  @protected
+  TextSearchMatchData dco_decode_text_search_match_data(dynamic raw);
+
+  @protected
+  TextSearchResultData dco_decode_text_search_result_data(dynamic raw);
 
   @protected
   ThemeColors dco_decode_theme_colors(dynamic raw);
@@ -538,6 +550,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TextSearchMatchData> sse_decode_list_text_search_match_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TransferTaskData> sse_decode_list_transfer_task_data(
     SseDeserializer deserializer,
   );
@@ -632,6 +649,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
+
+  @protected
+  TextPageData sse_decode_text_page_data(SseDeserializer deserializer);
+
+  @protected
+  TextSearchMatchData sse_decode_text_search_match_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TextSearchResultData sse_decode_text_search_result_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ThemeColors sse_decode_theme_colors(SseDeserializer deserializer);
@@ -946,6 +976,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_text_search_match_data(
+    List<TextSearchMatchData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_transfer_task_data(
     List<TransferTaskData> self,
     SseSerializer serializer,
@@ -1061,6 +1097,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_terminal_frame(TerminalFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_page_data(TextPageData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_search_match_data(
+    TextSearchMatchData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_search_result_data(
+    TextSearchResultData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_theme_colors(ThemeColors self, SseSerializer serializer);

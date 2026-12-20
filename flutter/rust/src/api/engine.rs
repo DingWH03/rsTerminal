@@ -33,8 +33,9 @@ use rsterm_remote::status::{MetricsEvent, RemoteStatus, SessionMetrics};
 use rsterm_session_core::{
     ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, ExternalOpenState,
     FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode, FileManagerSession,
-    FilePaneState, PasteTarget, TerminalSessionCore, TerminalViewState, apply_transfer_done,
-    connect_params, drain_connection, extract_range_text, tick_session_files,
+    FilePaneState, PasteTarget, TerminalSessionCore, TerminalViewState, TextEditInner,
+    TextEditState, apply_transfer_done, connect_params, drain_connection, extract_range_text,
+    tick_session_files,
 };
 use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
@@ -44,8 +45,9 @@ use super::types::{
     EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame, FileOpenData,
     FilePaneData, FileSaveResultData, FileSearchResultData, MetricsPoint, MonitorData, OpResult,
     PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
-    SessionFilesData, SessionInfo, ShortcutData, TerminalCellData, TerminalFrame, ThemeColors,
-    TransferData, TransferTaskData, UserData,
+    SessionFilesData, SessionInfo, ShortcutData, TerminalCellData, TerminalFrame, TextPageData,
+    TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData, TransferTaskData,
+    UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -2051,17 +2053,36 @@ impl Engine {
                     {
                         let (size, modified) =
                             local_file_meta(path).unwrap_or((meta.len(), String::new()));
-                        return FileOpenData {
-                            kind: "text".into(),
-                            pane,
-                            name,
-                            local_path: path.display().to_string(),
+                        match register_text_edit(
+                            &self.state,
+                            &id,
+                            &pane,
+                            &name,
+                            false,
+                            path.display().to_string(),
+                            None,
                             content,
                             size,
-                            modified,
-                            remote: false,
-                            ..Default::default()
-                        };
+                            modified.clone(),
+                        ) {
+                            Ok((edit_id, page_count, first_page)) => {
+                                return FileOpenData {
+                                    kind: "text".into(),
+                                    pane,
+                                    name,
+                                    local_path: path.display().to_string(),
+                                    content: first_page,
+                                    size,
+                                    modified,
+                                    remote: false,
+                                    edit_id,
+                                    page_count,
+                                    page_size: TEXT_PAGE_BYTES as u32,
+                                    ..Default::default()
+                                };
+                            }
+                            Err(e) => return file_open_error(&pane, &name, &e),
+                        }
                     }
                 }
                 FileSource::Remote(client, remote_path) => {
@@ -2069,16 +2090,35 @@ impl Engine {
                         && size <= MAX_TEXT_FILE_BYTES
                         && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
                     {
-                        return FileOpenData {
-                            kind: "text".into(),
-                            pane,
-                            name,
+                        match register_text_edit(
+                            &self.state,
+                            &id,
+                            &pane,
+                            &name,
+                            true,
+                            remote_path.clone(),
+                            Some(Arc::clone(client)),
                             content,
                             size,
-                            modified,
-                            remote: true,
-                            ..Default::default()
-                        };
+                            modified.clone(),
+                        ) {
+                            Ok((edit_id, page_count, first_page)) => {
+                                return FileOpenData {
+                                    kind: "text".into(),
+                                    pane,
+                                    name,
+                                    content: first_page,
+                                    size,
+                                    modified,
+                                    remote: true,
+                                    edit_id,
+                                    page_count,
+                                    page_size: TEXT_PAGE_BYTES as u32,
+                                    ..Default::default()
+                                };
+                            }
+                            Err(e) => return file_open_error(&pane, &name, &e),
+                        }
                     }
                 }
             }
@@ -2218,6 +2258,9 @@ impl Engine {
                     modified: remote_modified,
                     remote: true,
                     open_id,
+                    edit_id: String::new(),
+                    page_count: 0,
+                    page_size: 0,
                     message: None,
                 }
             }
@@ -2413,6 +2456,208 @@ impl Engine {
             size,
             modified,
         }
+    }
+
+    /// Fetch one 2 MiB page of an open text edit session.
+    pub fn files_text_page(&self, id: String, edit_id: String, page_index: u32) -> TextPageData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return TextPageData {
+                error: Some("text edit session not found".into()),
+                ..Default::default()
+            };
+        };
+        let inner = handle.inner.lock().unwrap();
+        let count = inner.pages.len();
+        let index = page_index as usize;
+        if index >= count {
+            return TextPageData {
+                index: page_index,
+                page_count: count as u32,
+                size: inner.size,
+                modified: inner.modified.clone(),
+                error: Some("page out of range".into()),
+                ..Default::default()
+            };
+        }
+        TextPageData {
+            index: page_index,
+            page_count: count as u32,
+            content: inner.pages[index].clone(),
+            size: inner.size,
+            modified: inner.modified.clone(),
+            error: None,
+        }
+    }
+
+    /// Update one page in the working copy (not written to disk until save).
+    pub fn files_text_update_page(
+        &self,
+        id: String,
+        edit_id: String,
+        page_index: u32,
+        content: String,
+    ) -> OpResult {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return err_result("text edit session not found");
+        };
+        let mut inner = handle.inner.lock().unwrap();
+        let Some(page) = inner.pages.get_mut(page_index as usize) else {
+            return err_result("page out of range");
+        };
+        *page = content;
+        ok_result()
+    }
+
+    /// Save all pages of an open text edit session, with conflict detection.
+    pub fn files_text_save(
+        &self,
+        id: String,
+        edit_id: String,
+        expected_size: u64,
+        expected_modified: String,
+        force: bool,
+    ) -> FileSaveResultData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return save_error("text edit session not found");
+        };
+        let current = if handle.remote {
+            let Some(client) = handle.client.as_ref() else {
+                return save_error("no remote connection");
+            };
+            match remote_file_meta(client, &handle.path) {
+                Ok(meta) => meta,
+                Err(e) => return save_error(&e),
+            }
+        } else {
+            match local_file_meta(Path::new(&handle.path)) {
+                Ok(meta) => meta,
+                Err(e) => return save_error(&e),
+            }
+        };
+        if !force && (current.0 != expected_size || current.1 != expected_modified) {
+            return FileSaveResultData {
+                ok: false,
+                conflict: true,
+                message: Some("file changed".into()),
+                size: current.0,
+                modified: current.1,
+            };
+        }
+        let (size, modified) = {
+            let mut inner = handle.inner.lock().unwrap();
+            let mut content = String::with_capacity(inner.size as usize);
+            for page in &inner.pages {
+                content.push_str(page);
+            }
+            let result = if handle.remote {
+                let Some(client) = handle.client.as_ref() else {
+                    return save_error("no remote connection");
+                };
+                client
+                    .write_bytes(&handle.path, content.as_bytes())
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| remote_file_meta(client, &handle.path))
+            } else {
+                std::fs::write(&handle.path, content.as_bytes())
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| local_file_meta(Path::new(&handle.path)))
+            };
+            match result {
+                Ok((size, modified)) => {
+                    inner.size = size;
+                    inner.modified = modified.clone();
+                    (size, modified)
+                }
+                Err(e) => return save_error(&e),
+            }
+        };
+        self.refresh_files_pane(&id, &handle.pane);
+        FileSaveResultData {
+            ok: true,
+            conflict: false,
+            message: None,
+            size,
+            modified,
+        }
+    }
+
+    /// Release a Rust text edit session (working copies are discarded).
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_text_close(&self, id: String, edit_id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return ok_result();
+        };
+        fm.text_edits.retain(|edit| edit.id != edit_id);
+        ok_result()
+    }
+
+    /// Search one page or every page of a text edit session.
+    pub fn files_text_search(
+        &self,
+        id: String,
+        edit_id: String,
+        query: String,
+        case_sensitive: bool,
+        all_pages: bool,
+        page_index: u32,
+    ) -> TextSearchResultData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return TextSearchResultData {
+                error: Some("text edit session not found".into()),
+                ..Default::default()
+            };
+        };
+        if query.is_empty() {
+            return TextSearchResultData::default();
+        }
+        let inner = handle.inner.lock().unwrap();
+        let page_indices: Vec<usize> = if all_pages {
+            (0..inner.pages.len()).collect()
+        } else {
+            vec![page_index as usize]
+        };
+        if !all_pages && page_index as usize >= inner.pages.len() {
+            return TextSearchResultData {
+                error: Some("page out of range".into()),
+                ..Default::default()
+            };
+        }
+        let needle = if case_sensitive {
+            query
+        } else {
+            query.to_ascii_lowercase()
+        };
+        let mut matches = Vec::new();
+        let mut total = 0u32;
+        for index in page_indices {
+            search_text_page(
+                &inner.pages[index],
+                index,
+                &needle,
+                case_sensitive,
+                &mut matches,
+                &mut total,
+            );
+        }
+        TextSearchResultData {
+            truncated: total as usize > matches.len(),
+            total,
+            matches,
+            error: None,
+        }
+    }
+
+    fn clone_text_edit(&self, id: &str, edit_id: &str) -> Option<TextEditState> {
+        let st = self.state.lock().unwrap();
+        st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(fm) if fm.id == id => fm
+                .text_edits
+                .iter()
+                .find(|edit| edit.id == edit_id)
+                .cloned(),
+            _ => None,
+        })
     }
 
     fn refresh_files_pane(&self, id: &str, pane: &str) {
@@ -3049,6 +3294,140 @@ fn mark_pane_loading(fm: &mut FileManagerSession, pane: &str) {
 
 const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const TEXT_PROBE_BYTES: u64 = 64 * 1024;
+const TEXT_PAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SEARCH_MATCHES: usize = 1000;
+
+fn split_text_pages(content: String) -> Vec<String> {
+    if content.is_empty() {
+        return vec![String::new()];
+    }
+    let mut pages = Vec::new();
+    let mut start = 0usize;
+    while start < content.len() {
+        let mut end = (start + TEXT_PAGE_BYTES).min(content.len());
+        if end < content.len() {
+            while end > start && !content.is_char_boundary(end) {
+                end -= 1;
+            }
+            let floor = start + TEXT_PAGE_BYTES.saturating_sub(64 * 1024).max(1);
+            if end > floor
+                && let Some(pos) = content[start..end].rfind('\n')
+            {
+                let cut = start + pos + 1;
+                if cut > start && cut <= end {
+                    end = cut;
+                }
+            }
+        }
+        if end <= start {
+            break;
+        }
+        pages.push(content[start..end].to_string());
+        start = end;
+    }
+    if pages.is_empty() {
+        pages.push(String::new());
+    }
+    pages
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_text_edit(
+    state: &Mutex<State>,
+    id: &str,
+    pane: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> Result<(String, u32, String), String> {
+    let pages = split_text_pages(content);
+    let first_page = pages.first().cloned().unwrap_or_default();
+    let page_count = pages.len() as u32;
+    let edit_id = uuid::Uuid::new_v4().to_string();
+    let mut st = state.lock().unwrap();
+    let Some(fm) = find_files_mut(&mut st.sessions, id) else {
+        return Err("file session not found".into());
+    };
+    fm.text_edits.push(TextEditState {
+        id: edit_id.clone(),
+        pane: pane.to_string(),
+        name: name.to_string(),
+        remote,
+        path,
+        client,
+        inner: Arc::new(Mutex::new(TextEditInner {
+            pages,
+            size,
+            modified,
+        })),
+    });
+    Ok((edit_id, page_count, first_page))
+}
+
+fn search_text_page(
+    page: &str,
+    page_index: usize,
+    needle: &str,
+    case_sensitive: bool,
+    matches: &mut Vec<TextSearchMatchData>,
+    total: &mut u32,
+) {
+    if needle.is_empty() {
+        return;
+    }
+    let hay_owned;
+    let hay: &str = if case_sensitive {
+        page
+    } else {
+        hay_owned = page.to_ascii_lowercase();
+        &hay_owned
+    };
+    let mut search_from = 0usize;
+    let mut byte_cursor = 0usize;
+    let mut utf16_cursor = 0usize;
+    while search_from < hay.len() {
+        let Some(rel) = hay[search_from..].find(needle) else {
+            break;
+        };
+        let start = search_from + rel;
+        let end = start + needle.len();
+        utf16_cursor += page[byte_cursor..start]
+            .chars()
+            .map(char::len_utf16)
+            .sum::<usize>();
+        let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
+        *total = total.saturating_add(1);
+        if matches.len() < MAX_SEARCH_MATCHES {
+            matches.push(TextSearchMatchData {
+                page_index: page_index as u32,
+                offset: utf16_cursor as u32,
+                length: match_len as u32,
+                preview: text_line_preview(page, start),
+            });
+        }
+        utf16_cursor += match_len;
+        byte_cursor = end;
+        search_from = end;
+    }
+}
+
+fn text_line_preview(page: &str, byte_index: usize) -> String {
+    let line_start = page[..byte_index].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let line_end = page[byte_index..]
+        .find('\n')
+        .map(|p| byte_index + p)
+        .unwrap_or(page.len());
+    let line = page[line_start..line_end].trim_end_matches('\r');
+    if line.chars().count() > 140 {
+        format!("{}…", line.chars().take(139).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
 
 enum FileSource {
     Local(PathBuf),
@@ -4052,9 +4431,33 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEXT_FILE_BYTES, decode_text_file, expand_local_home, looks_binary_bytes,
-        split_path_input,
+        MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, decode_text_file, expand_local_home,
+        looks_binary_bytes, search_text_page, split_path_input, split_text_pages,
     };
+
+    #[test]
+    fn text_pages_split_and_search_offsets() {
+        let mut content = "a".repeat(TEXT_PAGE_BYTES);
+        content.push_str("\n中文hello\n");
+        let pages = split_text_pages(content.clone());
+        assert!(pages.len() >= 2);
+        assert_eq!(pages.concat(), content);
+        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+
+        let mut matches = Vec::new();
+        let mut total = 0;
+        search_text_page("中文hello", 2, "hello", true, &mut matches, &mut total);
+        assert_eq!(total, 1);
+        assert_eq!(matches[0].page_index, 2);
+        assert_eq!(matches[0].offset, 2);
+        assert_eq!(matches[0].length, 5);
+
+        matches.clear();
+        total = 0;
+        search_text_page("Hello hello", 0, "hello", false, &mut matches, &mut total);
+        assert_eq!(total, 2);
+        assert_eq!(matches[1].offset, 6);
+    }
 
     #[test]
     fn text_detection_supports_large_files_and_rejects_binary() {

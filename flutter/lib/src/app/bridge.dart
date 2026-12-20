@@ -271,6 +271,52 @@ class Bridge {
   );
   Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
       engine.filesPollExternal(id: id);
+  Future<TextPageData> filesTextPage(
+    String id,
+    String editId,
+    int pageIndex,
+  ) async => engine.filesTextPage(id: id, editId: editId, pageIndex: pageIndex);
+  Future<OpResult> filesTextUpdatePage(
+    String id,
+    String editId,
+    int pageIndex,
+    String content,
+  ) async => engine.filesTextUpdatePage(
+    id: id,
+    editId: editId,
+    pageIndex: pageIndex,
+    content: content,
+  );
+  Future<FileSaveResultData> filesTextSave(
+    String id,
+    String editId, {
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => engine.filesTextSave(
+    id: id,
+    editId: editId,
+    expectedSize: expectedSize,
+    expectedModified: expectedModified,
+    force: force,
+  );
+  Future<TextSearchResultData> filesTextSearch(
+    String id,
+    String editId, {
+    required String query,
+    required bool caseSensitive,
+    required bool allPages,
+    required int pageIndex,
+  }) async => engine.filesTextSearch(
+    id: id,
+    editId: editId,
+    query: query,
+    caseSensitive: caseSensitive,
+    allPages: allPages,
+    pageIndex: pageIndex,
+  );
+  void filesTextClose(String id, String editId) =>
+      engine.filesTextClose(id: id, editId: editId);
   Future<FileSaveResultData> filesCommitExternal(
     String id,
     String openId, {

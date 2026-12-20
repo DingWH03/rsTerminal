@@ -292,7 +292,7 @@ pub struct FileOpenData {
     pub name: String,
     /// Local filesystem path (source path for local files, temp copy for remote external opens).
     pub local_path: String,
-    /// UTF-8 content when `kind == "text"`.
+    /// First page content when `kind == "text"`.
     pub content: String,
     pub size: u64,
     /// Formatted source modification time used for conflict detection.
@@ -300,7 +300,39 @@ pub struct FileOpenData {
     pub remote: bool,
     /// Identifier for tracked remote external opens.
     pub open_id: String,
+    /// Identifier for the Rust-side text editing session (text files only).
+    pub edit_id: String,
+    /// Number of 2 MiB pages in the text edit session.
+    pub page_count: u32,
+    pub page_size: u32,
     pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextPageData {
+    pub index: u32,
+    pub page_count: u32,
+    pub content: String,
+    pub size: u64,
+    pub modified: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextSearchMatchData {
+    pub page_index: u32,
+    /// UTF-16 offset inside the page (matches Dart string indices).
+    pub offset: u32,
+    pub length: u32,
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextSearchResultData {
+    pub matches: Vec<TextSearchMatchData>,
+    pub total: u32,
+    pub truncated: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

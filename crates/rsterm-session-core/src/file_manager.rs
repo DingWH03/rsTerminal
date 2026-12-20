@@ -82,6 +82,26 @@ pub struct TransferTaskEntry {
     pub message: Option<String>,
 }
 
+/// Mutable working state for an open text-file editor session.
+pub struct TextEditInner {
+    pub pages: Vec<String>,
+    pub size: u64,
+    pub modified: String,
+}
+
+/// Rust-owned text editing session. Pages are loaded on demand by Flutter so
+/// large files are never rendered in one text widget.
+#[derive(Clone)]
+pub struct TextEditState {
+    pub id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote: bool,
+    pub path: String,
+    pub client: Option<Arc<SftpClient>>,
+    pub inner: Arc<Mutex<TextEditInner>>,
+}
+
 /// A remote file downloaded to a local temporary copy and opened with an
 /// external application. Used to detect local edits and write them back on
 /// user confirmation.
@@ -480,6 +500,7 @@ pub struct FileManagerSession {
     pub path_autocomplete: PathAutocompleteState,
     pub search_cancel: Arc<AtomicBool>,
     pub external_opens: Vec<ExternalOpenState>,
+    pub text_edits: Vec<TextEditState>,
 }
 
 impl FileManagerSession {
@@ -552,6 +573,7 @@ impl FileManagerSession {
             path_autocomplete: PathAutocompleteState::default(),
             search_cancel: Arc::new(AtomicBool::new(false)),
             external_opens: Vec::new(),
+            text_edits: Vec::new(),
         })
     }
 
@@ -579,6 +601,7 @@ impl FileManagerSession {
             path_autocomplete: PathAutocompleteState::default(),
             search_cancel: Arc::new(AtomicBool::new(false)),
             external_opens: Vec::new(),
+            text_edits: Vec::new(),
         }
     }
 }

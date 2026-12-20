@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -510,7 +510,7 @@ class FileOpenData {
   /// Local filesystem path (source path for local files, temp copy for remote external opens).
   final String localPath;
 
-  /// UTF-8 content when `kind == "text"`.
+  /// First page content when `kind == "text"`.
   final String content;
   final BigInt size;
 
@@ -520,6 +520,13 @@ class FileOpenData {
 
   /// Identifier for tracked remote external opens.
   final String openId;
+
+  /// Identifier for the Rust-side text editing session (text files only).
+  final String editId;
+
+  /// Number of 2 MiB pages in the text edit session.
+  final int pageCount;
+  final int pageSize;
   final String? message;
 
   const FileOpenData({
@@ -532,6 +539,9 @@ class FileOpenData {
     required this.modified,
     required this.remote,
     required this.openId,
+    required this.editId,
+    required this.pageCount,
+    required this.pageSize,
     this.message,
   });
 
@@ -549,6 +559,9 @@ class FileOpenData {
       modified.hashCode ^
       remote.hashCode ^
       openId.hashCode ^
+      editId.hashCode ^
+      pageCount.hashCode ^
+      pageSize.hashCode ^
       message.hashCode;
 
   @override
@@ -565,6 +578,9 @@ class FileOpenData {
           modified == other.modified &&
           remote == other.remote &&
           openId == other.openId &&
+          editId == other.editId &&
+          pageCount == other.pageCount &&
+          pageSize == other.pageSize &&
           message == other.message;
 }
 
@@ -1453,6 +1469,112 @@ class TerminalFrame {
           cwd == other.cwd &&
           bellSeq == other.bellSeq &&
           cells == other.cells;
+}
+
+class TextPageData {
+  final int index;
+  final int pageCount;
+  final String content;
+  final BigInt size;
+  final String modified;
+  final String? error;
+
+  const TextPageData({
+    required this.index,
+    required this.pageCount,
+    required this.content,
+    required this.size,
+    required this.modified,
+    this.error,
+  });
+
+  static Future<TextPageData> default_() =>
+      RustLib.instance.api.crateApiTypesTextPageDataDefault();
+
+  @override
+  int get hashCode =>
+      index.hashCode ^
+      pageCount.hashCode ^
+      content.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextPageData &&
+          runtimeType == other.runtimeType &&
+          index == other.index &&
+          pageCount == other.pageCount &&
+          content == other.content &&
+          size == other.size &&
+          modified == other.modified &&
+          error == other.error;
+}
+
+class TextSearchMatchData {
+  final int pageIndex;
+
+  /// UTF-16 offset inside the page (matches Dart string indices).
+  final int offset;
+  final int length;
+  final String preview;
+
+  const TextSearchMatchData({
+    required this.pageIndex,
+    required this.offset,
+    required this.length,
+    required this.preview,
+  });
+
+  static Future<TextSearchMatchData> default_() =>
+      RustLib.instance.api.crateApiTypesTextSearchMatchDataDefault();
+
+  @override
+  int get hashCode =>
+      pageIndex.hashCode ^ offset.hashCode ^ length.hashCode ^ preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextSearchMatchData &&
+          runtimeType == other.runtimeType &&
+          pageIndex == other.pageIndex &&
+          offset == other.offset &&
+          length == other.length &&
+          preview == other.preview;
+}
+
+class TextSearchResultData {
+  final List<TextSearchMatchData> matches;
+  final int total;
+  final bool truncated;
+  final String? error;
+
+  const TextSearchResultData({
+    required this.matches,
+    required this.total,
+    required this.truncated,
+    this.error,
+  });
+
+  static Future<TextSearchResultData> default_() =>
+      RustLib.instance.api.crateApiTypesTextSearchResultDataDefault();
+
+  @override
+  int get hashCode =>
+      matches.hashCode ^ total.hashCode ^ truncated.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextSearchResultData &&
+          runtimeType == other.runtimeType &&
+          matches == other.matches &&
+          total == other.total &&
+          truncated == other.truncated &&
+          error == other.error;
 }
 
 class ThemeColors {
