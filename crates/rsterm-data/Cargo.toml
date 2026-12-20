@@ -11,5 +11,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"
 log = "0.4"
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "serialize"] }
+aes-gcm = "0.10"
+argon2 = "0.6"
+rand = "0.10"
+zeroize = "1"
 uuid = { version = "1", features = ["v4"] }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use rsterm_data::persist::types::{AuthUser, ConnectionType, SavedConnection};
+use rsterm_data::persist::types::{AuthUser, ConnectionType, SavedConnection, SshKey};
 use rsterm_fs::FileEntry;
 use rsterm_fs::local;
 use rsterm_fs::sftp::{SftpClient, join_remote};
@@ -228,10 +228,11 @@ pub fn tick_session_files(
     session: &mut ActiveSession,
     connections: &[SavedConnection],
     auth_users: &[AuthUser],
+    ssh_keys: &[SshKey],
 ) {
     match session.core.conn_type {
         ConnectionType::Local => tick_local(session),
-        ConnectionType::Ssh => tick_ssh(session, connections, auth_users),
+        ConnectionType::Ssh => tick_ssh(session, connections, auth_users, ssh_keys),
         ConnectionType::Serial | ConnectionType::Ble => {}
     }
 }
@@ -298,7 +299,12 @@ fn tick_local(session: &mut ActiveSession) {
     }
 }
 
-fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_users: &[AuthUser]) {
+fn tick_ssh(
+    session: &mut ActiveSession,
+    connections: &[SavedConnection],
+    auth_users: &[AuthUser],
+    ssh_keys: &[SshKey],
+) {
     if let Some(cwd) = session.core.terminal.screen.cwd.as_deref()
         && !cwd.is_empty()
     {
@@ -319,7 +325,7 @@ fn tick_ssh(session: &mut ActiveSession, connections: &[SavedConnection], auth_u
         poll_pending_disk(cache);
     }
 
-    ensure_session_sftp(session, connections, auth_users);
+    ensure_session_sftp(session, connections, auth_users, ssh_keys);
 
     let Some(client) = session.core.session_sftp.clone() else {
         return;
@@ -370,6 +376,7 @@ fn ensure_session_sftp(
     session: &mut ActiveSession,
     connections: &[SavedConnection],
     auth_users: &[AuthUser],
+    ssh_keys: &[SshKey],
 ) {
     if session.core.session_sftp.is_some() {
         return;
@@ -384,7 +391,10 @@ fn ensure_session_sftp(
         .auth_user_id
         .as_ref()
         .and_then(|id| auth_users.iter().find(|u| u.id == *id));
-    let auth = connect_params::ssh_auth(conn, auth_user);
+    let ssh_key = auth_user
+        .and_then(|u| u.ssh_key_id.as_ref())
+        .and_then(|id| ssh_keys.iter().find(|key| key.id == *id));
+    let auth = connect_params::ssh_auth(conn, auth_user, ssh_key);
     let Some(host) = conn.ssh_host.clone() else {
         session.core.files.error = Some("SSH host not configured".into());
         session.core.files.loading = false;

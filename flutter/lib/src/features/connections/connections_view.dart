@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
@@ -164,12 +166,60 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                   itemBuilder: (context, index) {
                     final c = filtered[index];
                     final color = connectionColor(context, c.connType);
+                    List<AnchoredMenuEntry> buildEntries() => [
+                      AnchoredMenuItem(
+                        label: l10n.t('connect'),
+                        icon: Icons.play_arrow_rounded,
+                        onSelected: () async => _connectAndClose(context, c.id),
+                      ),
+                      if (c.connType == 'local' || c.connType == 'ssh')
+                        AnchoredMenuItem(
+                          label: l10n.t('home_file_manager'),
+                          icon: Icons.folder_open_outlined,
+                          onSelected: () async =>
+                              _openFilesAndClose(context, c.id),
+                        ),
+                      AnchoredMenuItem(
+                        label: l10n.t('edit'),
+                        icon: Icons.edit_outlined,
+                        onSelected: () async => editConnection(context, c),
+                      ),
+                      AnchoredMenuItem(
+                        label: l10n.t('favorite'),
+                        icon: Icons.star_outline,
+                        onSelected: () async => controller.toggleFavorite(c.id),
+                      ),
+                      AnchoredMenuItem(
+                        label: l10n.t('delete'),
+                        icon: Icons.delete_outline,
+                        onSelected: () async {
+                          final ok = await confirm(
+                            context,
+                            title: l10n.t('delete'),
+                            message: c.name,
+                            danger: true,
+                            confirmLabel: l10n.t('delete'),
+                          );
+                          if (ok) {
+                            await controller.deleteConnection(c.id);
+                          }
+                        },
+                      ),
+                    ];
                     return Material(
                       color: scheme.surfaceContainerHigh,
                       borderRadius: BorderRadius.circular(8),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => _connectAndClose(context, c.id),
+                        onSecondaryTapDown: (details) => unawaited(
+                          showAnchoredMenuActionsAt(
+                            context,
+                            globalPosition: details.globalPosition,
+                            menuWidth: 180,
+                            entries: buildEntries(),
+                          ),
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -238,52 +288,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                                 child: AnchoredMenuButton(
                                   tooltip: l10n.t('edit'),
                                   menuWidth: 180,
-                                  entries: [
-                                    AnchoredMenuItem(
-                                      label: l10n.t('connect'),
-                                      icon: Icons.play_arrow_rounded,
-                                      onSelected: () async =>
-                                          _connectAndClose(context, c.id),
-                                    ),
-                                    if (c.connType == 'local' ||
-                                        c.connType == 'ssh')
-                                      AnchoredMenuItem(
-                                        label: l10n.t('home_file_manager'),
-                                        icon: Icons.folder_open_outlined,
-                                        onSelected: () async =>
-                                            _openFilesAndClose(context, c.id),
-                                      ),
-                                    AnchoredMenuItem(
-                                      label: l10n.t('edit'),
-                                      icon: Icons.edit_outlined,
-                                      onSelected: () async =>
-                                          editConnection(context, c),
-                                    ),
-                                    AnchoredMenuItem(
-                                      label: l10n.t('favorite'),
-                                      icon: Icons.star_outline,
-                                      onSelected: () async =>
-                                          controller.toggleFavorite(c.id),
-                                    ),
-                                    AnchoredMenuItem(
-                                      label: l10n.t('delete'),
-                                      icon: Icons.delete_outline,
-                                      onSelected: () async {
-                                        final ok = await confirm(
-                                          context,
-                                          title: l10n.t('delete'),
-                                          message: c.name,
-                                          danger: true,
-                                          confirmLabel: l10n.t('delete'),
-                                        );
-                                        if (ok) {
-                                          await controller.deleteConnection(
-                                            c.id,
-                                          );
-                                        }
-                                      },
-                                    ),
-                                  ],
+                                  entries: buildEntries(),
                                   child: const Center(
                                     child: Icon(Icons.more_vert, size: 16),
                                   ),

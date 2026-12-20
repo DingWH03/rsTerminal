@@ -20,6 +20,7 @@ class AppController extends ChangeNotifier {
     connections = List.of(bootstrap.connections);
     commands = List.of(bootstrap.commands);
     users = List.of(bootstrap.users);
+    sshKeys = List.of(bootstrap.sshKeys);
     capabilities = bootstrap.capabilities;
     homeDir = bootstrap.homeDir;
     configDir = bootstrap.configDir;
@@ -39,6 +40,7 @@ class AppController extends ChangeNotifier {
   late List<ConnectionData> connections;
   late List<CommandData> commands;
   late List<UserData> users;
+  late List<SshKeyData> sshKeys;
   late AppCapabilities capabilities;
   late String homeDir;
   late String configDir;
@@ -53,6 +55,11 @@ class AppController extends ChangeNotifier {
   /// True while the task switcher is covering the workspace; hidden terminal
   /// surfaces skip frame updates until it closes.
   bool taskSwitcherOpen = false;
+
+  /// UI hook for prompting an SSH key passphrase before connecting.
+  /// Returning `true` means proceed (unlocked or use password fallback).
+  Future<bool> Function(SshKeyData key, bool allowPasswordFallback)?
+  onRequestSshKeyPassphrase;
 
   /// Incremented whenever the runtime reports new terminal output.
   final Map<String, int> terminalRevisions = {};
@@ -137,6 +144,41 @@ class AppController extends ChangeNotifier {
       if (u.id == id) return u;
     }
     return null;
+  }
+
+  SshKeyData? sshKeyById(String? id) {
+    if (id == null) return null;
+    for (final k in sshKeys) {
+      if (k.id == id) return k;
+    }
+    return null;
+  }
+
+  /// Install-key command for the focused terminal session when it logged in
+  /// via password fallback while a key was configured.
+  String? get activeKeyInstallCommand {
+    final session = focusedSession;
+    if (session == null || session.kind != 'terminal') return null;
+    return session.keyInstallCommand;
+  }
+
+  bool isSshKeyInUse(String keyId) =>
+      users.any((user) => user.sshKeyId == keyId);
+
+  bool get databaseEncrypted => bootstrap.dbEncrypted;
+
+  bool _userHasPassword(String? userId) =>
+      (userById(userId)?.password ?? '').isNotEmpty;
+
+  Future<bool> _ensureKeyReady(
+    String? keyId, {
+    bool allowPasswordFallback = true,
+  }) async {
+    final key = sshKeyById(keyId);
+    if (key == null || !key.encrypted || key.passphraseReady) return true;
+    final handler = onRequestSshKeyPassphrase;
+    if (handler == null) return false;
+    return handler(key, allowPasswordFallback);
   }
 
   void setAppBackground(bool value) {
@@ -303,6 +345,7 @@ class AppController extends ChangeNotifier {
       connections = List.of(data.connections);
       commands = List.of(data.commands);
       users = List.of(data.users);
+      sshKeys = List.of(data.sshKeys);
       capabilities = data.capabilities;
       _syncShortcuts();
       notifyListeners();
@@ -314,6 +357,17 @@ class AppController extends ChangeNotifier {
   // ───────────────────────── sessions ─────────────────────────
 
   Future<String?> connect(String connectionId) async {
+    final user = userById(connectionById(connectionId)?.authUserId);
+    if (!await _ensureKeyReady(
+      user?.sshKeyId,
+      allowPasswordFallback: _userHasPassword(user?.id),
+    )) {
+      return null;
+    }
+    return _connectRaw(connectionId);
+  }
+
+  Future<String?> _connectRaw(String connectionId) async {
     final res = await bridge.connect(connectionId);
     if (!res.ok) {
       _fail(res.message ?? 'connect failed');
@@ -324,6 +378,25 @@ class AppController extends ChangeNotifier {
     if (id != null) {
       await focusSession(id);
     }
+    return id;
+  }
+
+  Future<String?> connectTemporary(ConnectionData data) async {
+    final user = userById(data.authUserId);
+    if (!await _ensureKeyReady(
+      user?.sshKeyId,
+      allowPasswordFallback: _userHasPassword(user?.id),
+    )) {
+      return null;
+    }
+    final res = await bridge.connectTemporary(data);
+    if (!res.ok) {
+      _fail(res.message ?? 'connect failed');
+      return null;
+    }
+    await refreshSessions();
+    final id = res.id;
+    if (id != null) await focusSession(id);
     return id;
   }
 
@@ -343,6 +416,15 @@ class AppController extends ChangeNotifier {
   }
 
   Future<String?> openFileManager(String? connectionId) async {
+    if (connectionId != null) {
+      final user = userById(connectionById(connectionId)?.authUserId);
+      if (!await _ensureKeyReady(
+        user?.sshKeyId,
+        allowPasswordFallback: _userHasPassword(user?.id),
+      )) {
+        return null;
+      }
+    }
     final res = await bridge.openFileManager(connectionId: connectionId);
     if (!res.ok) {
       _fail(res.message ?? 'file manager failed');
@@ -367,6 +449,21 @@ class AppController extends ChangeNotifier {
     await _closeSessionInternal(id);
   }
 
+  /// Close several sessions in one batch and refresh the session list once.
+  Future<void> closeSessions(Iterable<String> ids) async {
+    final targets = ids.toList(growable: false);
+    if (targets.isEmpty) return;
+    var failed = false;
+    for (final id in targets) {
+      final res = await bridge.closeSession(id);
+      if (!res.ok && res.message != null) {
+        _fail(res.message!);
+        failed = true;
+      }
+    }
+    if (!failed) await refreshSessions();
+  }
+
   Future<void> _closeSessionInternal(String id) async {
     final res = await bridge.closeSession(id);
     if (!res.ok && res.message != null) _fail(res.message!);
@@ -374,6 +471,14 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> duplicateSession(String id) async {
+    final connId = sessionById(id)?.savedConnectionId;
+    final user = userById(connectionById(connId)?.authUserId);
+    if (!await _ensureKeyReady(
+      user?.sshKeyId,
+      allowPasswordFallback: _userHasPassword(user?.id),
+    )) {
+      return;
+    }
     final res = await bridge.duplicateSession(id);
     if (!res.ok) {
       _fail(res.message ?? 'duplicate failed');
@@ -391,8 +496,15 @@ class AppController extends ChangeNotifier {
       _fail('${l10n.t('reconnect')}: ${l10n.t('sidebar_files_no_saved_conn')}');
       return;
     }
+    final user = userById(connectionById(connId)?.authUserId);
+    if (!await _ensureKeyReady(
+      user?.sshKeyId,
+      allowPasswordFallback: _userHasPassword(user?.id),
+    )) {
+      return;
+    }
     await _closeSessionInternal(id);
-    await connect(connId);
+    await _connectRaw(connId);
   }
 
   // ───────────────────────── prefs / catalog ─────────────────────────
@@ -511,6 +623,75 @@ class AppController extends ChangeNotifier {
       _op(bridge.saveUser(data), refreshCatalog);
   Future<bool> deleteUser(String id) =>
       _op(bridge.deleteUser(id), refreshCatalog);
+  Future<bool> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+    bool savePassphrase = false,
+  }) => _op(
+    bridge.generateSshKey(
+      name: name,
+      algorithm: algorithm,
+      passphrase: passphrase,
+      savePassphrase: savePassphrase,
+    ),
+    refreshCatalog,
+  );
+  Future<bool> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+    bool savePassphrase = false,
+  }) => _op(
+    bridge.importSshKey(
+      name: name,
+      path: path,
+      passphrase: passphrase,
+      savePassphrase: savePassphrase,
+    ),
+    refreshCatalog,
+  );
+  Future<bool> unlockSshKey(
+    String id,
+    String passphrase, {
+    required bool save,
+  }) => _op(bridge.unlockSshKey(id, passphrase, save: save), refreshCatalog);
+  Future<bool> clearSshKeyPassphrase(String id) =>
+      _op(bridge.clearSshKeyPassphrase(id), refreshCatalog);
+  Future<List<SystemSshKeyData>> listSystemSshKeys() =>
+      bridge.listSystemSshKeys();
+  Future<bool> renameSshKey(String id, String name) =>
+      _op(bridge.renameSshKey(id, name), refreshCatalog);
+  Future<bool> deleteSshKey(String id) =>
+      _op(bridge.deleteSshKey(id), refreshCatalog);
+  Future<OpResult> exportSshKey(
+    String id,
+    String path, {
+    bool overwrite = false,
+  }) => bridge.exportSshKey(id: id, path: path, overwrite: overwrite);
+  Future<OpResult> exportSshKeyToSystem(
+    String id,
+    String filename, {
+    bool overwrite = false,
+  }) => bridge.exportSshKeyToSystem(
+    id: id,
+    filename: filename,
+    overwrite: overwrite,
+  );
+  Future<bool> enableDatabaseEncryption(String password) =>
+      _op(bridge.enableDatabaseEncryption(password), refreshCatalog);
+  Future<bool> changeDatabasePassword(
+    String currentPassword,
+    String newPassword,
+  ) => _op(
+    bridge.changeDatabasePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    ),
+    refreshCatalog,
+  );
+  Future<bool> disableDatabaseEncryption(String password) =>
+      _op(bridge.disableDatabaseEncryption(password), refreshCatalog);
   Future<bool> saveCommand(CommandData data) =>
       _op(bridge.saveCommand(data), refreshCatalog);
   Future<bool> deleteCommand(String id) =>
@@ -549,6 +730,15 @@ class AppController extends ChangeNotifier {
     if (cmd.autoExecute) {
       bridge.sendBytes(id, Uint8List.fromList(const [13]));
     }
+  }
+
+  /// Run the built-in install-key command in the focused terminal.
+  Future<void> runActiveKeyInstallCommand() async {
+    final command = activeKeyInstallCommand;
+    final id = activeSessionId;
+    if (command == null || id == null) return;
+    bridge.sendText(id, command);
+    bridge.sendBytes(id, Uint8List.fromList(const [13]));
   }
 
   Future<void> shutdown() async {

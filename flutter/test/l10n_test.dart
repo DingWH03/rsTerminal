@@ -10,5 +10,19 @@ void main() {
     expect(en.t('copy'), 'Copy');
     expect(zh.t('copy'), '复制');
     expect(en.t('quit_with_sessions_body', {'count': 3}), contains('3'));
+    expect(en.t('cmd_install_key'), 'Install current key');
+    expect(zh.t('cmd_install_key'), '安装当前密钥');
+    expect(en.t('auth_user_credentials_required'), isNotEmpty);
+    expect(zh.t('ssh_key_delete_in_use'), contains('删除'));
+    expect(en.t('ssh_key_export_overwrite_title'), isNotEmpty);
+    expect(zh.t('ssh_key_export_overwrite_title'), isNotEmpty);
+    expect(en.t('settings_db_encryption_title'), 'Database encryption');
+    expect(zh.t('settings_db_encryption_title'), '数据库加密');
+    expect(en.t('temporary_credentials_title'), 'Temporary SSH Login');
+    expect(zh.t('temporary_credentials_title'), '临时 SSH 登录');
+    expect(zh.t('db_unlock_title'), isNotEmpty);
+    expect(en.t('home_quick_start'), 'Quick Start');
+    expect(zh.t('home_quick_start'), '快速开始');
+    expect(zh.t('home_no_connections_hint'), isNotEmpty);
   });
 }

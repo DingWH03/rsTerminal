@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../shared/disconnected_overlay.dart';
 import 'key_encoder.dart';
 import 'terminal_status_bar.dart';
 import 'terminal_surface.dart';
@@ -76,35 +79,36 @@ class _TerminalPageState extends State<TerminalPage> {
       return const Center(child: CircularProgressIndicator());
     }
     final profile = controller.profileById(session.profileId);
-    final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final keyboardVisible = controller.virtualKeyboardVisible;
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final disconnected = isSessionDisconnected(session);
 
     return Column(
       children: [
-        if (session.disconnectMessage != null)
-          MaterialBanner(
-            backgroundColor: scheme.errorContainer,
-            content: Text(
-              session.disconnectMessage!,
-              style: TextStyle(color: scheme.onErrorContainer),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => controller.reconnect(widget.sessionId),
-                child: Text(l10n.t('reconnect')),
-              ),
-            ],
-          ),
         Expanded(
-          child: TerminalSurface(
-            key: ValueKey(widget.sessionId),
-            sessionId: widget.sessionId,
-            surfaceController: _surface,
-            onCopy: _copy,
-            onPaste: _paste,
-            modifiers: _modifiers,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              TerminalSurface(
+                key: ValueKey(widget.sessionId),
+                sessionId: widget.sessionId,
+                surfaceController: _surface,
+                onCopy: _copy,
+                onPaste: _paste,
+                modifiers: _modifiers,
+              ),
+              if (disconnected)
+                Positioned.fill(
+                  child: DisconnectedSessionOverlay(
+                    message: session.disconnectMessage,
+                    onReconnect: () =>
+                        unawaited(controller.reconnect(widget.sessionId)),
+                    onClose: () =>
+                        unawaited(controller.closeSession(widget.sessionId)),
+                  ),
+                ),
+            ],
           ),
         ),
         if (controller.prefs.terminalStatusBar &&

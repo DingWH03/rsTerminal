@@ -19,6 +19,7 @@ final DesktopWindowController desktopWindow = DesktopWindowController();
 class DesktopWindowController extends ChangeNotifier {
   bool _active = false;
   bool _maximized = false;
+  bool _fullScreen = false;
   bool _focused = true;
   bool _minimized = false;
   _WindowEvents? _listener;
@@ -26,6 +27,7 @@ class DesktopWindowController extends ChangeNotifier {
   /// Whether desktop window customization initialized successfully.
   bool get active => _active;
   bool get maximized => _maximized;
+  bool get fullScreen => _fullScreen;
   bool get isBackground => !_focused || _minimized;
 
   bool get platformSupported =>
@@ -76,6 +78,7 @@ class DesktopWindowController extends ChangeNotifier {
       _listener = _WindowEvents(this);
       windowManager.addListener(_listener!);
       _maximized = await windowManager.isMaximized();
+      _fullScreen = await windowManager.isFullScreen();
       _active = true;
       notifyListeners();
     } catch (_) {
@@ -109,6 +112,17 @@ class DesktopWindowController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> setFullScreen(bool value) async {
+    if (_fullScreen == value) return;
+    _fullScreen = value;
+    notifyListeners();
+    try {
+      await windowManager.setFullScreen(value);
+    } catch (_) {}
+  }
+
+  Future<void> toggleFullScreen() => setFullScreen(!_fullScreen);
+
   Future<void> startDragging() async {
     try {
       await windowManager.startDragging();
@@ -118,6 +132,12 @@ class DesktopWindowController extends ChangeNotifier {
   void _setMaximized(bool value) {
     if (_maximized == value) return;
     _maximized = value;
+    notifyListeners();
+  }
+
+  void _setFullScreen(bool value) {
+    if (_fullScreen == value) return;
+    _fullScreen = value;
     notifyListeners();
   }
 
@@ -152,6 +172,12 @@ class _WindowEvents with WindowListener {
 
   @override
   void onWindowUnmaximize() => controller._setMaximized(false);
+
+  @override
+  void onWindowEnterFullScreen() => controller._setFullScreen(true);
+
+  @override
+  void onWindowLeaveFullScreen() => controller._setFullScreen(false);
 
   @override
   void onWindowRestore() {

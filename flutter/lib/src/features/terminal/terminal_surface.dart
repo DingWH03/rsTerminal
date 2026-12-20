@@ -12,6 +12,7 @@ import '../../app/platform_services.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/disconnected_overlay.dart';
 import 'key_encoder.dart';
 import 'virtual_keyboard.dart';
 import 'terminal_fonts.dart';
@@ -1018,6 +1019,24 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   void _onKey(KeyEvent event, TerminalFrame f) {
     if (_handleWorkspaceShortcut(event, f)) return;
+    final session = _controller.sessionById(widget.sessionId);
+    if (session != null && isSessionDisconnected(session)) {
+      if (event is KeyDownEvent || event is KeyRepeatEvent) {
+        final keyboard = HardwareKeyboard.instance;
+        final plain =
+            !keyboard.isControlPressed &&
+            !keyboard.isAltPressed &&
+            !keyboard.isMetaPressed;
+        if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
+          unawaited(_controller.reconnect(widget.sessionId));
+        } else if (plain &&
+            (event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+          unawaited(_controller.closeSession(widget.sessionId));
+        }
+      }
+      return;
+    }
     final keyboard = HardwareKeyboard.instance;
     final ctrl = keyboard.isControlPressed;
     final alt = keyboard.isAltPressed;
