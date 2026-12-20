@@ -102,6 +102,7 @@ class _FilesPageState extends State<FilesPage> {
   final Map<String, FilePaneData> _lastPanes = {};
   String? _lastTapKey;
   DateTime? _lastTapAt;
+  PointerDeviceKind? _lastDragPointerKind;
   final Map<String, Timer> _autoExpandTimers = {};
   final Set<String> _tempDirs = {};
   final Map<String, String> _dropHover = {};
@@ -1099,6 +1100,22 @@ class _FilesPageState extends State<FilesPage> {
             tooltip: l10n.t('delete'),
             onPressed: () => _delete(pane.pane, selected.toList()),
           ),
+          if (_touchInput) ...[
+            const SizedBox(width: 2),
+            _wrapDraggable(
+              Tooltip(
+                message: l10n.t('fm_drag_selected'),
+                child: const SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Center(child: Icon(Icons.drag_indicator, size: 18)),
+                ),
+              ),
+              pane,
+              selected.toList(growable: false),
+              allowTouchDrag: true,
+            ),
+          ],
           const Spacer(),
           _ToolbarButton(
             icon: Icon(Icons.close, size: 18),
@@ -2011,7 +2028,25 @@ class _FilesPageState extends State<FilesPage> {
     return [rel];
   }
 
-  Widget _wrapDraggable(Widget child, FilePaneData pane, List<String> names) {
+  List<DropOperation> _dragOutOperations() {
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      return const [DropOperation.copy];
+    }
+    if (keyboard.isShiftPressed) {
+      return const [DropOperation.move];
+    }
+    return _controller.prefs.fileDragMode == 'move'
+        ? const [DropOperation.move]
+        : const [DropOperation.copy];
+  }
+
+  Widget _wrapDraggable(
+    Widget child,
+    FilePaneData pane,
+    List<String> names, {
+    bool allowTouchDrag = false,
+  }) {
     final payload = <String, dynamic>{
       'sessionId': widget.sessionId,
       'pane': pane.pane,
@@ -2019,15 +2054,21 @@ class _FilesPageState extends State<FilesPage> {
       'names': names,
     };
     return DragItemWidget(
-      allowedOperations: () => const [DropOperation.copy, DropOperation.move],
+      allowedOperations: _dragOutOperations,
       dragItemProvider: (request) async {
         final item = DragItem(localData: payload);
         return item;
       },
       child: DraggableWidget(
+        isLocationDraggable: (_) =>
+            allowTouchDrag || _lastDragPointerKind != PointerDeviceKind.touch,
         onDragConfiguration: (config, session) =>
             _configureDrag(config, session, payload),
-        child: child,
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) => _lastDragPointerKind = event.kind,
+          child: child,
+        ),
       ),
     );
   }
@@ -2081,7 +2122,7 @@ class _FilesPageState extends State<FilesPage> {
       }
       return DragConfiguration(
         items: items,
-        allowedOperations: config.allowedOperations,
+        allowedOperations: _dragOutOperations(),
       );
     } catch (e) {
       if (mounted) {
