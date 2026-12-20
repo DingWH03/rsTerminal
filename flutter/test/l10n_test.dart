@@ -21,5 +21,8 @@ void main() {
     expect(en.t('temporary_credentials_title'), 'Temporary SSH Login');
     expect(zh.t('temporary_credentials_title'), '临时 SSH 登录');
     expect(zh.t('db_unlock_title'), isNotEmpty);
+    expect(en.t('home_quick_start'), 'Quick Start');
+    expect(zh.t('home_quick_start'), '快速开始');
+    expect(zh.t('home_no_connections_hint'), isNotEmpty);
   });
 }

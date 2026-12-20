@@ -195,6 +195,13 @@ home_local_terminal: "本地终端"
 home_file_manager: "文件管理器"
 home_remote_files: "远程文件"
 home_new_connection: "新建连接"
+home_tagline: "多协议终端与文件管理器"
+home_quick_start: "快速开始"
+home_local_terminal_desc: "打开本机 Shell"
+home_file_manager_desc: "浏览本地与远程文件"
+home_new_connection_desc: "创建保存连接或临时连接"
+home_active_desc: "返回当前活动会话"
+home_no_connections_hint: "创建保存的连接，或使用“连接”直接打开临时会话。"
 new_connection: "新建连接"
 
 # ---- 侧边栏 ----

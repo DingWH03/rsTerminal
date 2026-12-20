@@ -195,6 +195,13 @@ home_local_terminal: "Local Terminal"
 home_file_manager: "File Manager"
 home_remote_files: "Remote Files"
 home_new_connection: "New Connection"
+home_tagline: "Multi-protocol terminal and file manager"
+home_quick_start: "Quick Start"
+home_local_terminal_desc: "Open a local shell"
+home_file_manager_desc: "Browse local and remote files"
+home_new_connection_desc: "Create a saved or temporary connection"
+home_active_desc: "Return to the current session"
+home_no_connections_hint: "Create a saved connection, or use Connect to start a temporary session."
 new_connection: "New Connection"
 
 # ---- Sidebar ----
