@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1630956114;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1590536299;
 
 // Section: executor
 
@@ -4068,6 +4068,38 @@ fn wire__crate__api__engine__create_engine_impl(
         },
     )
 }
+fn wire__crate__api__types__disk_status_data_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "disk_status_data_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::DiskStatusData::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__entry_info_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5327,6 +5359,20 @@ impl SseDecode for crate::api::types::ConnectionData {
     }
 }
 
+impl SseDecode for crate::api::types::DiskStatusData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_mount = <String>::sse_decode(deserializer);
+        let mut var_total = <u64>::sse_decode(deserializer);
+        let mut var_avail = <u64>::sse_decode(deserializer);
+        return crate::api::types::DiskStatusData {
+            mount: var_mount,
+            total: var_total,
+            avail: var_avail,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::EntryInfoData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5607,6 +5653,20 @@ impl SseDecode for Vec<crate::api::types::ConnectionData> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::types::ConnectionData>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::types::DiskStatusData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::DiskStatusData>::sse_decode(
                 deserializer,
             ));
         }
@@ -6115,6 +6175,7 @@ impl SseDecode for crate::api::types::RemoteStatusData {
         let mut var_diskMount = <Option<String>>::sse_decode(deserializer);
         let mut var_diskTotal = <u64>::sse_decode(deserializer);
         let mut var_diskAvail = <u64>::sse_decode(deserializer);
+        let mut var_disks = <Vec<crate::api::types::DiskStatusData>>::sse_decode(deserializer);
         let mut var_uptimeSecs = <Option<u64>>::sse_decode(deserializer);
         return crate::api::types::RemoteStatusData {
             hostname: var_hostname,
@@ -6129,6 +6190,7 @@ impl SseDecode for crate::api::types::RemoteStatusData {
             disk_mount: var_diskMount,
             disk_total: var_diskTotal,
             disk_avail: var_diskAvail,
+            disks: var_disks,
             uptime_secs: var_uptimeSecs,
         };
     }
@@ -6615,122 +6677,128 @@ fn pde_ffi_dispatcher_primary_impl(
         77 => {
             wire__crate__api__types__connection_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        79 => {
+        79 => wire__crate__api__types__disk_status_data_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        80 => {
             wire__crate__api__types__entry_info_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        80 => wire__crate__api__types__env_var_data_default_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__types__external_open_data_default_impl(
+        81 => wire__crate__api__types__env_var_data_default_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__types__external_open_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        82 => {
+        83 => {
             wire__crate__api__types__file_drag_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        83 => {
+        84 => {
             wire__crate__api__types__file_entry_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        84 => wire__crate__api__types__file_manager_frame_default_impl(
+        85 => wire__crate__api__types__file_manager_frame_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        85 => {
+        86 => {
             wire__crate__api__types__file_open_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        86 => {
+        87 => {
             wire__crate__api__types__file_pane_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        87 => wire__crate__api__types__file_save_result_data_default_impl(
+        88 => wire__crate__api__types__file_save_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        88 => wire__crate__api__types__file_search_result_data_default_impl(
+        89 => wire__crate__api__types__file_search_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
-        90 => {
+        90 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
+        91 => {
             wire__crate__api__types__metrics_point_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        91 => wire__crate__api__types__monitor_data_default_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__types__op_result_default_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__types__port_info_default_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__types__prefs_data_default_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__types__profile_data_default_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__types__remote_status_data_default_impl(
+        92 => wire__crate__api__types__monitor_data_default_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__types__op_result_default_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__types__port_info_default_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__types__prefs_data_default_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__types__profile_data_default_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__types__remote_status_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        97 => {
+        98 => {
             wire__crate__api__types__runtime_delta_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        98 => {
+        99 => {
             wire__crate__api__types__selection_text_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        99 => wire__crate__api__types__serial_port_data_default_impl(
+        100 => wire__crate__api__types__serial_port_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        100 => wire__crate__api__types__session_files_data_default_impl(
+        101 => wire__crate__api__types__session_files_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        101 => {
+        102 => {
             wire__crate__api__types__session_info_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        103 => {
+        104 => {
             wire__crate__api__types__shortcut_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        104 => wire__crate__api__types__terminal_cell_data_default_impl(
+        105 => wire__crate__api__types__terminal_cell_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => {
+        106 => {
             wire__crate__api__types__terminal_frame_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        106 => {
+        107 => {
             wire__crate__api__types__text_page_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        107 => wire__crate__api__types__text_search_match_data_default_impl(
+        108 => wire__crate__api__types__text_search_match_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        108 => wire__crate__api__types__text_search_result_data_default_impl(
+        109 => wire__crate__api__types__text_search_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => {
+        110 => {
             wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        110 => {
+        111 => {
             wire__crate__api__types__transfer_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        111 => wire__crate__api__types__transfer_task_data_default_impl(
+        112 => wire__crate__api__types__transfer_task_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6826,7 +6894,7 @@ fn pde_ffi_dispatcher_sync_impl(
             data_len,
         ),
         78 => wire__crate__api__engine__create_engine_impl(ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__engine__set_data_dir_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__engine__set_data_dir_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6982,6 +7050,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ConnectionData>
     for crate::api::types::ConnectionData
 {
     fn into_into_dart(self) -> crate::api::types::ConnectionData {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::DiskStatusData {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.mount.into_into_dart().into_dart(),
+            self.total.into_into_dart().into_dart(),
+            self.avail.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::DiskStatusData
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::DiskStatusData>
+    for crate::api::types::DiskStatusData
+{
+    fn into_into_dart(self) -> crate::api::types::DiskStatusData {
         self
     }
 }
@@ -7407,6 +7497,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RemoteStatusData {
             self.disk_mount.into_into_dart().into_dart(),
             self.disk_total.into_into_dart().into_dart(),
             self.disk_avail.into_into_dart().into_dart(),
+            self.disks.into_into_dart().into_dart(),
             self.uptime_secs.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7912,6 +8003,15 @@ impl SseEncode for crate::api::types::ConnectionData {
     }
 }
 
+impl SseEncode for crate::api::types::DiskStatusData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.mount, serializer);
+        <u64>::sse_encode(self.total, serializer);
+        <u64>::sse_encode(self.avail, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::EntryInfoData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8096,6 +8196,16 @@ impl SseEncode for Vec<crate::api::types::ConnectionData> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::types::ConnectionData>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::types::DiskStatusData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::DiskStatusData>::sse_encode(item, serializer);
         }
     }
 }
@@ -8478,6 +8588,7 @@ impl SseEncode for crate::api::types::RemoteStatusData {
         <Option<String>>::sse_encode(self.disk_mount, serializer);
         <u64>::sse_encode(self.disk_total, serializer);
         <u64>::sse_encode(self.disk_avail, serializer);
+        <Vec<crate::api::types::DiskStatusData>>::sse_encode(self.disks, serializer);
         <Option<u64>>::sse_encode(self.uptime_secs, serializer);
     }
 }

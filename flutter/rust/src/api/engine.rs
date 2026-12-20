@@ -41,13 +41,13 @@ use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
 
 use super::types::{
-    AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, EntryInfoData,
-    EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame, FileOpenData,
-    FilePaneData, FileSaveResultData, FileSearchResultData, MetricsPoint, MonitorData, OpResult,
-    PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
-    SessionFilesData, SessionInfo, ShortcutData, TerminalCellData, TerminalFrame, TextPageData,
-    TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData, TransferTaskData,
-    UserData,
+    AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
+    EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame,
+    FileOpenData, FilePaneData, FileSaveResultData, FileSearchResultData, MetricsPoint,
+    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, TerminalCellData, TerminalFrame,
+    TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData,
+    TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -4424,6 +4424,15 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
         disk_mount: first_disk.map(|d| d.mount.clone()),
         disk_total: first_disk.map(|d| d.total).unwrap_or(0),
         disk_avail: first_disk.map(|d| d.avail).unwrap_or(0),
+        disks: s
+            .disk
+            .iter()
+            .map(|d| DiskStatusData {
+                mount: d.mount.clone(),
+                total: d.total,
+                avail: d.avail,
+            })
+            .collect(),
         uptime_secs: s.uptime_secs,
     }
 }

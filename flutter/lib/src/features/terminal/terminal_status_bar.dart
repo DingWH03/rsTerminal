@@ -117,13 +117,25 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
           '/${_compactBytes(status.memTotal)}',
         );
       }
-      if (status.diskTotal > BigInt.zero) {
-        final used = status.diskTotal - status.diskAvail;
-        final ratio = used.toDouble() / status.diskTotal.toDouble();
+      final disks = status.disks.isNotEmpty
+          ? status.disks
+          : status.diskTotal > BigInt.zero
+          ? [
+              DiskStatusData(
+                mount: status.diskMount ?? '/',
+                total: status.diskTotal,
+                avail: status.diskAvail,
+              ),
+            ]
+          : const <DiskStatusData>[];
+      for (final disk in disks) {
+        if (disk.total <= BigInt.zero) continue;
+        final used = disk.total - disk.avail;
+        final ratio = used.toDouble() / disk.total.toDouble();
         addSegment(
-          l10n.t('statusbar_disk'),
+          '${l10n.t('statusbar_disk')} ${disk.mount}',
           '${formatPercent(ratio)} ${_compactBytes(used)}'
-          '/${_compactBytes(status.diskTotal)}',
+              '/${_compactBytes(disk.total)}',
         );
       }
       if (status.uptimeSecs != null) {

@@ -111,6 +111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectionData dco_decode_connection_data(dynamic raw);
 
   @protected
+  DiskStatusData dco_decode_disk_status_data(dynamic raw);
+
+  @protected
   EntryInfoData dco_decode_entry_info_data(dynamic raw);
 
   @protected
@@ -160,6 +163,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConnectionData> dco_decode_list_connection_data(dynamic raw);
+
+  @protected
+  List<DiskStatusData> dco_decode_list_disk_status_data(dynamic raw);
 
   @protected
   List<EnvVarData> dco_decode_list_env_var_data(dynamic raw);
@@ -428,6 +434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectionData sse_decode_connection_data(SseDeserializer deserializer);
 
   @protected
+  DiskStatusData sse_decode_disk_status_data(SseDeserializer deserializer);
+
+  @protected
   EntryInfoData sse_decode_entry_info_data(SseDeserializer deserializer);
 
   @protected
@@ -483,6 +492,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConnectionData> sse_decode_list_connection_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DiskStatusData> sse_decode_list_disk_status_data(
     SseDeserializer deserializer,
   );
 
@@ -818,6 +832,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_disk_status_data(
+    DiskStatusData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_entry_info_data(EntryInfoData self, SseSerializer serializer);
 
   @protected
@@ -886,6 +906,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_connection_data(
     List<ConnectionData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_disk_status_data(
+    List<DiskStatusData> self,
     SseSerializer serializer,
   );
 

@@ -449,6 +449,13 @@ pub struct MetricsPoint {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct DiskStatusData {
+    pub mount: String,
+    pub total: u64,
+    pub avail: u64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct RemoteStatusData {
     pub hostname: Option<String>,
     pub cwd: Option<String>,
@@ -462,6 +469,8 @@ pub struct RemoteStatusData {
     pub disk_mount: Option<String>,
     pub disk_total: u64,
     pub disk_avail: u64,
+    /// All meaningful mounts, ordered with the primary/root filesystem first.
+    pub disks: Vec<DiskStatusData>,
     pub uptime_secs: Option<u64>,
 }
 

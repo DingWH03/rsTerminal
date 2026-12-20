@@ -113,6 +113,22 @@ class _MonitorViewState extends State<MonitorView> {
     }
     final status = _data.status;
     final history = _data.history;
+    final List<DiskStatusData> disks;
+    if (status == null) {
+      disks = const [];
+    } else if (status.disks.isNotEmpty) {
+      disks = status.disks;
+    } else if (status.diskMount != null || status.diskTotal > BigInt.zero) {
+      disks = [
+        DiskStatusData(
+          mount: status.diskMount ?? '/',
+          total: status.diskTotal,
+          avail: status.diskAvail,
+        ),
+      ];
+    } else {
+      disks = const [];
+    }
     return ListView(
       padding: const EdgeInsets.all(4),
       children: [
@@ -152,17 +168,28 @@ class _MonitorViewState extends State<MonitorView> {
                       ? 0
                       : status.memUsed.toDouble() / status.memTotal.toDouble(),
                 ),
-                const SizedBox(height: 6),
-                _MetricRow(
-                  label: l10n.t('sidebar_monitor_disk'),
-                  value:
-                      '${formatBytes(status.diskTotal - status.diskAvail)} / ${formatBytes(status.diskTotal)}',
-                  detail: status.diskMount ?? '',
-                  ratio: status.diskTotal == BigInt.zero
-                      ? 0
-                      : (status.diskTotal - status.diskAvail).toDouble() /
-                            status.diskTotal.toDouble(),
-                ),
+                if (disks.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  for (var i = 0; i < disks.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 6),
+                    _MetricRow(
+                      label:
+                          '${l10n.t('sidebar_monitor_disk')} · ${disks[i].mount}',
+                      value:
+                          '${formatBytes(disks[i].total - disks[i].avail)} / ${formatBytes(disks[i].total)}',
+                      detail: disks[i].total == BigInt.zero
+                          ? ''
+                          : formatPercent(
+                              (disks[i].total - disks[i].avail).toDouble() /
+                                  disks[i].total.toDouble(),
+                            ),
+                      ratio: disks[i].total == BigInt.zero
+                          ? 0
+                          : (disks[i].total - disks[i].avail).toDouble() /
+                                disks[i].total.toDouble(),
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -211,7 +238,9 @@ class _MonitorViewState extends State<MonitorView> {
         const SizedBox(height: 4),
         SectionCard(
           padding: const EdgeInsets.all(8),
-          title: l10n.t('sidebar_monitor_disk'),
+          title: disks.isNotEmpty
+              ? '${l10n.t('sidebar_monitor_disk')} · ${disks.first.mount}'
+              : l10n.t('sidebar_monitor_disk'),
           child: SizedBox(
             height: 56,
             child: _Sparkline(
@@ -247,8 +276,15 @@ class _MetricRow extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(label, style: const TextStyle(fontSize: 12)),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            const SizedBox(width: 6),
             Text(
               value,
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),

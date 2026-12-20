@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -267,6 +267,33 @@ class ConnectionData {
           serialPort == other.serialPort &&
           serialBaud == other.serialBaud &&
           bleDevice == other.bleDevice;
+}
+
+class DiskStatusData {
+  final String mount;
+  final BigInt total;
+  final BigInt avail;
+
+  const DiskStatusData({
+    required this.mount,
+    required this.total,
+    required this.avail,
+  });
+
+  static Future<DiskStatusData> default_() =>
+      RustLib.instance.api.crateApiTypesDiskStatusDataDefault();
+
+  @override
+  int get hashCode => mount.hashCode ^ total.hashCode ^ avail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiskStatusData &&
+          runtimeType == other.runtimeType &&
+          mount == other.mount &&
+          total == other.total &&
+          avail == other.avail;
 }
 
 class EntryInfoData {
@@ -1055,6 +1082,9 @@ class RemoteStatusData {
   final String? diskMount;
   final BigInt diskTotal;
   final BigInt diskAvail;
+
+  /// All meaningful mounts, ordered with the primary/root filesystem first.
+  final List<DiskStatusData> disks;
   final BigInt? uptimeSecs;
 
   const RemoteStatusData({
@@ -1070,6 +1100,7 @@ class RemoteStatusData {
     this.diskMount,
     required this.diskTotal,
     required this.diskAvail,
+    required this.disks,
     this.uptimeSecs,
   });
 
@@ -1090,6 +1121,7 @@ class RemoteStatusData {
       diskMount.hashCode ^
       diskTotal.hashCode ^
       diskAvail.hashCode ^
+      disks.hashCode ^
       uptimeSecs.hashCode;
 
   @override
@@ -1109,6 +1141,7 @@ class RemoteStatusData {
           diskMount == other.diskMount &&
           diskTotal == other.diskTotal &&
           diskAvail == other.diskAvail &&
+          disks == other.disks &&
           uptimeSecs == other.uptimeSecs;
 }
 

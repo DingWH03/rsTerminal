@@ -343,51 +343,191 @@ fn read_mem() -> Option<MemInfo> {
 }
 
 #[cfg(unix)]
+fn is_meaningful_mount(mount: &str, fs: &str, opts: &str) -> bool {
+    if mount.is_empty() || mount.contains(' ') || mount.contains('\\') {
+        return false;
+    }
+    if opts.split(',').any(|o| o == "ro") {
+        return false;
+    }
+    let selected = mount == "/"
+        || mount == "/home"
+        || mount == "/data"
+        || mount == "/storage"
+        || mount == "/sdcard"
+        || mount.starts_with("/mnt/")
+        || mount.starts_with("/media/")
+        || mount.starts_with("/run/media/")
+        || mount.starts_with("/storage/")
+        || mount.starts_with("/Volumes/");
+    if !selected {
+        return false;
+    }
+    if mount != "/"
+        && matches!(
+            fs,
+            "proc"
+                | "sysfs"
+                | "tmpfs"
+                | "devtmpfs"
+                | "devpts"
+                | "cgroup"
+                | "cgroup2"
+                | "debugfs"
+                | "tracefs"
+                | "securityfs"
+                | "pstore"
+                | "bpf"
+                | "mqueue"
+                | "fusectl"
+                | "configfs"
+                | "autofs"
+                | "hugetlbfs"
+                | "selinuxfs"
+                | "functionfs"
+                | "nsfs"
+                | "overlay"
+                | "squashfs"
+                | "ramfs"
+        )
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
 fn read_disk() -> Vec<DiskInfo> {
     use std::ffi::CString;
-    let Ok(path) = CString::new("/") else {
-        return Vec::new();
-    };
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return Vec::new();
+    use std::os::unix::fs::MetadataExt;
+
+    let mut mounts: Vec<String> = Vec::new();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if let Ok(raw) = std::fs::read_to_string("/proc/mounts") {
+            for line in raw.lines() {
+                let mut parts = line.split_whitespace();
+                let Some(_spec) = parts.next() else {
+                    continue;
+                };
+                let Some(mount) = parts.next() else {
+                    continue;
+                };
+                let Some(fs) = parts.next() else {
+                    continue;
+                };
+                let opts = parts.next().unwrap_or("");
+                if is_meaningful_mount(mount, fs, opts) && !mounts.iter().any(|m| m == mount) {
+                    mounts.push(mount.to_string());
+                }
+            }
+        }
     }
-    let stat = unsafe { stat.assume_init() };
-    let frsize = if stat.f_frsize > 0 {
-        stat.f_frsize as u64
-    } else {
-        stat.f_bsize as u64
-    };
-    let total = (stat.f_blocks as u64).saturating_mul(frsize);
-    let avail = (stat.f_bavail as u64).saturating_mul(frsize).min(total);
-    vec![DiskInfo {
-        mount: "/".into(),
-        total,
-        avail,
-    }]
+    #[cfg(target_os = "macos")]
+    {
+        mounts.push("/".into());
+        if let Ok(entries) = std::fs::read_dir("/Volumes") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir()
+                    && let Some(name) = path.to_str()
+                    && !name.starts_with("/Volumes/.")
+                {
+                    mounts.push(name.to_string());
+                }
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+    {
+        mounts.push("/".into());
+    }
+    if !mounts.iter().any(|m| m == "/") {
+        mounts.insert(0, "/".into());
+    }
+
+    let mut out = Vec::new();
+    let mut seen_devs = std::collections::HashSet::new();
+    for mount in mounts {
+        if out.len() >= 5 {
+            break;
+        }
+        let Ok(c_path) = CString::new(mount.as_str()) else {
+            continue;
+        };
+        let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        if unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+            continue;
+        }
+        let stat = unsafe { stat.assume_init() };
+        let frsize = if stat.f_frsize > 0 {
+            stat.f_frsize as u64
+        } else {
+            stat.f_bsize as u64
+        };
+        let total = (stat.f_blocks as u64).saturating_mul(frsize);
+        let avail = (stat.f_bavail as u64).saturating_mul(frsize).min(total);
+        if total == 0 {
+            continue;
+        }
+        let dev = std::fs::metadata(&mount).map(|m| m.dev()).unwrap_or(0);
+        if dev != 0 && !seen_devs.insert(dev) {
+            continue;
+        }
+        out.push(DiskInfo {
+            mount,
+            total,
+            avail,
+        });
+    }
+    out
 }
 
 #[cfg(windows)]
+#[allow(clippy::unnecessary_cast)]
 fn read_disk() -> Vec<DiskInfo> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let path: Vec<u16> = std::ffi::OsStr::new("C:\\")
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut avail = 0u64;
-    let mut total = 0u64;
-    let mut free = 0u64;
-    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
-        return Vec::new();
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for index in 0..26u32 {
+        if mask & (1 << index) == 0 {
+            continue;
+        }
+        let letter = (b'A' + index as u8) as char;
+        let root = format!("{letter}:\\");
+        let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
+        // DRIVE_REMOVABLE = 2, DRIVE_FIXED = 3.
+        if drive_type != 2 && drive_type != 3 {
+            continue;
+        }
+        let mut avail = 0u64;
+        let mut total = 0u64;
+        let mut free = 0u64;
+        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
+            continue;
+        }
+        let _ = free;
+        if total == 0 {
+            continue;
+        }
+        out.push(DiskInfo {
+            mount: root,
+            total,
+            avail,
+        });
+        if out.len() >= 6 {
+            break;
+        }
     }
-    let _ = free;
-    vec![DiskInfo {
-        mount: "C:\\".into(),
-        total,
-        avail,
-    }]
+    out
 }
 
 #[cfg(not(any(unix, windows)))]
