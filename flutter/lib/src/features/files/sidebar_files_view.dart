@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
+import '../../app/app_controller.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
@@ -35,6 +36,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   final Set<String> _tempDirs = {};
   bool _dropHover = false;
   PointerDeviceKind? _lastDragPointerKind;
+  AppController? _hostController;
 
   @override
   void initState() {
@@ -48,13 +50,19 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _hostController = AppScope.of(context);
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
     _externalTimer?.cancel();
     _listV.dispose();
     _listH.dispose();
     for (final dir in _tempDirs) {
-      AppScope.of(context).bridge.filesCleanupTempDir(dir);
+      _hostController?.bridge.filesCleanupTempDir(dir);
     }
     super.dispose();
   }

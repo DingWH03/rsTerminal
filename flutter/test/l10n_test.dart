@@ -37,5 +37,8 @@ void main() {
     expect(en.t('search_case_sensitive'), isNotEmpty);
     expect(en.t('open_internal_editor'), isNotEmpty);
     expect(en.t('editor_empty_title'), isNotEmpty);
+    expect(zh.t('editor_connecting'), isNotEmpty);
+    expect(en.t('editor_retry'), 'Retry');
+    expect(en.t('settings_text_open_mode'), isNotEmpty);
   });
 }

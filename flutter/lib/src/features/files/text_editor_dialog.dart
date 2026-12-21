@@ -29,6 +29,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   late final TextEditingController _controller;
   late final TextEditingController _searchController;
   late final FocusNode _editorFocus;
+  late final FocusNode _searchFocus;
   late String _syncedPageText;
   late BigInt _size;
   late String _modified;
@@ -60,6 +61,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller = TextEditingController(text: _data.content);
     _searchController = TextEditingController();
     _editorFocus = FocusNode(debugLabel: 'text-editor');
+    _searchFocus = FocusNode(debugLabel: 'text-editor-search');
     _syncedPageText = _data.content;
     _size = _data.size;
     _modified = _data.modified;
@@ -75,6 +77,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller.dispose();
     _searchController.dispose();
     _editorFocus.dispose();
+    _searchFocus.dispose();
     widget.handle.requestClose = null;
     widget.handle.reloadFromDisk = null;
     super.dispose();
@@ -813,6 +816,15 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     );
   }
 
+  void _focusSearch() {
+    _searchFocus.requestFocus();
+    final length = _searchController.text.length;
+    _searchController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: length,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -824,6 +836,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
         !_loadingPage && _matchIndex >= 0 && _matchIndex + 1 < _matches.length;
     final searchField = TextField(
       controller: _searchController,
+      focusNode: _searchFocus,
       enabled: !_searching && !_loadingPage,
       textInputAction: TextInputAction.search,
       onSubmitted: (_) => unawaited(_runSearch()),
@@ -961,6 +974,16 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
             unawaited(_save()),
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
             unawaited(_save()),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _focusSearch,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+            _focusSearch,
+        const SingleActivator(LogicalKeyboardKey.f3): () {
+          if (canNextMatch) unawaited(_selectMatch(_matchIndex + 1));
+        },
+        const SingleActivator(LogicalKeyboardKey.f3, shift: true): () {
+          if (canPrevMatch) unawaited(_selectMatch(_matchIndex - 1));
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_advancedSearchOpen) {
             setState(() => _advancedSearchOpen = false);

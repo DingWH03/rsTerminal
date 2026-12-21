@@ -116,6 +116,7 @@ class _FilesPageState extends State<FilesPage> {
   int _tileLevel = 1;
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
+  AppController? _cachedController;
 
   AppController get _controller => AppScope.of(context);
 
@@ -142,7 +143,7 @@ class _FilesPageState extends State<FilesPage> {
       ui.dispose();
     }
     for (final dir in _tempDirs) {
-      _controller.bridge.filesCleanupTempDir(dir);
+      _cachedController?.bridge.filesCleanupTempDir(dir);
     }
     super.dispose();
   }
@@ -155,6 +156,7 @@ class _FilesPageState extends State<FilesPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _cachedController = _controller;
     if (_frame != null) return;
     try {
       final revision = _controller.bridge.filesRevision(widget.sessionId);

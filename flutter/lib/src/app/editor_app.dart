@@ -3,8 +3,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_localizations/flutter_localizations.dart'
-    show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/legacy.dart'
     show WindowListener, WindowOptions, windowManager;
@@ -16,7 +14,6 @@ import 'app_controller.dart';
 import 'bridge.dart';
 import 'editor_ipc.dart';
 import 'l10n.dart';
-import 'theme.dart';
 
 /// Entry point for the standalone editor process. It connects to the main
 /// RsTerminal instance over the local loopback protocol before creating the
@@ -124,27 +121,18 @@ class _EditorConnectGateState extends State<EditorConnectGate> {
     }
     final l10n = _fallbackL10n;
     final isZh = l10n?.isZh ?? false;
-    final title = isZh ? 'RsTerminal 编辑器' : 'RsTerminal Editor';
-    final connectingText = isZh
-        ? '正在连接 RsTerminal 主程序…'
-        : 'Connecting to RsTerminal…';
-    final failedText = isZh
-        ? '无法连接到 RsTerminal 主程序。请先启动主程序，然后重试。'
-        : 'Could not connect to the RsTerminal main application. Start it and retry.';
-    final retryText = isZh ? '重试' : 'Retry';
-    final closeText = isZh ? '关闭' : 'Close';
-    return MaterialApp(
+    final title = l10n?.t('editor_window_title') ?? 'RsTerminal Editor';
+    final connectingText =
+        l10n?.t('editor_connecting') ?? 'Connecting to RsTerminal…';
+    final failedText =
+        l10n?.t('editor_connect_failed') ??
+        'Could not connect to the RsTerminal main application. Start it and retry.';
+    final retryText = l10n?.t('editor_retry') ?? 'Retry';
+    final closeText = l10n?.t('close') ?? 'Close';
+    return RsTermMaterialApp(
       title: title,
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(brightness: Brightness.light),
-      darkTheme: buildAppTheme(brightness: Brightness.dark),
       themeMode: ThemeMode.system,
-      locale: isZh ? const Locale('zh') : const Locale('en'),
-      supportedLocales: const [Locale('en'), Locale('zh')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-      ],
+      isZh: isZh,
       home: Scaffold(
         body: Center(
           child: Padding(
@@ -203,18 +191,10 @@ class EditorWindowApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    return MaterialApp(
+    return RsTermMaterialApp(
       title: controller.l10n.t('editor_window_title'),
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(brightness: Brightness.light),
-      darkTheme: buildAppTheme(brightness: Brightness.dark),
       themeMode: controller.themeMode,
-      locale: controller.l10n.isZh ? const Locale('zh') : const Locale('en'),
-      supportedLocales: const [Locale('en'), Locale('zh')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-      ],
+      isZh: controller.l10n.isZh,
       home: const EditorWindowShell(),
     );
   }
