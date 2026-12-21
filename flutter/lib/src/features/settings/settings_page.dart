@@ -9,6 +9,8 @@ import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
+import '../../app/editor_ipc.dart';
+import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
@@ -23,8 +25,11 @@ part 'tabs/shortcuts.dart';
 part 'tabs/terminal.dart';
 part 'tabs/users.dart';
 part 'tabs/about.dart';
+part 'tabs/editor.dart';
 
 enum SettingsTab { general, appearance, shortcuts, terminal, users, about }
+
+enum SettingsHost { main, editor }
 
 Future<void> openSettings(
   BuildContext context, {
@@ -36,13 +41,36 @@ Future<void> openSettings(
   );
 }
 
+Future<void> openEditorSettings(
+  BuildContext context, {
+  SettingsTab tab = SettingsTab.general,
+}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (context) =>
+        _SettingsDialog(initialTab: tab, host: SettingsHost.editor),
+  );
+}
+
+Future<void> _openEditorSubprogramSettings(BuildContext context) async {
+  if (desktopWindow.platformSupported) {
+    await EditorIpcServer.instance.showSettings();
+  } else if (context.mounted) {
+    await openEditorSettings(context);
+  }
+}
+
 Future<void> showAbout(BuildContext context) async {
   await openSettings(context, tab: SettingsTab.about);
 }
 
 class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({required this.initialTab});
+  const _SettingsDialog({
+    required this.initialTab,
+    this.host = SettingsHost.main,
+  });
   final SettingsTab initialTab;
+  final SettingsHost host;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -55,26 +83,45 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final items = [
-      (SettingsTab.general, Icons.tune, l10n.t('settings_tab_general')),
-      (
-        SettingsTab.appearance,
-        Icons.palette_outlined,
-        l10n.t('settings_tab_appearance'),
-      ),
-      (
-        SettingsTab.shortcuts,
-        Icons.keyboard_outlined,
-        l10n.t('settings_tab_shortcuts'),
-      ),
-      (
-        SettingsTab.terminal,
-        Icons.terminal_outlined,
-        l10n.t('settings_tab_terminal'),
-      ),
-      (SettingsTab.users, Icons.people_outline, l10n.t('settings_tab_users')),
-      (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
-    ];
+    final editorHost = widget.host == SettingsHost.editor;
+    final items = editorHost
+        ? [
+            (
+              SettingsTab.general,
+              Icons.edit_document,
+              l10n.t('settings_tab_editor'),
+            ),
+            (
+              SettingsTab.shortcuts,
+              Icons.keyboard_outlined,
+              l10n.t('settings_tab_shortcuts'),
+            ),
+            (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
+          ]
+        : [
+            (SettingsTab.general, Icons.tune, l10n.t('settings_tab_general')),
+            (
+              SettingsTab.appearance,
+              Icons.palette_outlined,
+              l10n.t('settings_tab_appearance'),
+            ),
+            (
+              SettingsTab.shortcuts,
+              Icons.keyboard_outlined,
+              l10n.t('settings_tab_shortcuts'),
+            ),
+            (
+              SettingsTab.terminal,
+              Icons.terminal_outlined,
+              l10n.t('settings_tab_terminal'),
+            ),
+            (
+              SettingsTab.users,
+              Icons.people_outline,
+              l10n.t('settings_tab_users'),
+            ),
+            (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
+          ];
     final screen = MediaQuery.sizeOf(context);
     final selectedIndex = items.indexWhere((e) => e.$1 == _tab);
     final header = Container(
@@ -97,7 +144,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     );
     final content = Padding(
       padding: const EdgeInsets.all(12),
-      child: _body(context, controller, _tab),
+      child: _body(context, controller, _tab, widget.host),
     );
 
     if (screen.width < 640) {
@@ -188,14 +235,39 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     BuildContext context,
     AppController controller,
     SettingsTab tab,
+    SettingsHost host,
   ) {
+    if (host == SettingsHost.editor) {
+      switch (tab) {
+        case SettingsTab.general:
+          return _EditorSettingsTab(controller: controller);
+        case SettingsTab.shortcuts:
+          return _ShortcutsSettings(
+            controller: controller,
+            scopes: const [ShortcutScope.editor],
+          );
+        case SettingsTab.about:
+          return _AboutSettings(controller: controller);
+        case SettingsTab.appearance:
+        case SettingsTab.terminal:
+        case SettingsTab.users:
+          return const SizedBox.shrink();
+      }
+    }
     switch (tab) {
       case SettingsTab.general:
         return _GeneralSettings(controller: controller);
       case SettingsTab.appearance:
         return _AppearanceSettings(controller: controller);
       case SettingsTab.shortcuts:
-        return _ShortcutsSettings(controller: controller);
+        return _ShortcutsSettings(
+          controller: controller,
+          scopes: const [
+            ShortcutScope.global,
+            ShortcutScope.terminal,
+            ShortcutScope.files,
+          ],
+        );
       case SettingsTab.terminal:
         return _TerminalSettings(controller: controller);
       case SettingsTab.users:

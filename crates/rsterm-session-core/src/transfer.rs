@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use rsterm_fs::TransferSnapshot;
-use rsterm_fs::entry_info;
 use rsterm_fs::local;
 use rsterm_fs::sftp::{SftpClient, join_remote};
 use rsterm_fs::transfer_progress::ByteProgress;
@@ -267,8 +266,8 @@ fn run_paste_job(
         return;
     }
 
-    let total_bytes = match compute_total_bytes(&clip, remote_client.as_ref()) {
-        Ok(n) => n.max(1),
+    let (total_bytes, plan) = match collect_transfer_plan(&clip, remote_client.as_ref()) {
+        Ok((n, plan)) => (n.max(1), plan),
         Err(e) => {
             finish_error(&snapshot, e);
             return;
@@ -276,6 +275,7 @@ fn run_paste_job(
     };
 
     let progress = ByteProgress::new(cancel.clone(), snapshot.clone(), total_bytes);
+    progress.set_plan(&plan);
     let mut errors = Vec::new();
 
     match target {
@@ -472,20 +472,62 @@ fn run_paste_job(
     }
 }
 
-fn compute_total_bytes(
+fn collect_transfer_plan(
     clip: &FileClipboard,
     remote_client: Option<&Arc<SftpClient>>,
-) -> Result<u64, String> {
+) -> Result<(u64, Vec<(String, u64)>), String> {
+    let mut plan = Vec::new();
     if clip.from_remote {
         let client = remote_client.ok_or("No remote connection")?;
-        let mut total = 0u64;
         for path in &clip.paths {
-            total += client.path_bytes(path)?;
+            collect_remote_plan(client, path, &mut plan)?;
         }
-        Ok(total)
     } else {
-        Ok(entry_info::local_paths_total_bytes(&clip.paths))
+        for path in &clip.paths {
+            let path = Path::new(path);
+            collect_local_plan(path, &mut plan)?;
+        }
     }
+    let total = plan.iter().map(|(_, size)| *size).sum();
+    Ok((total, plan))
+}
+
+fn collect_local_plan(path: &Path, out: &mut Vec<(String, u64)>) -> Result<(), String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            collect_local_plan(&entry.path(), out)?;
+        }
+    } else {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string());
+        out.push((name, meta.len()));
+    }
+    Ok(())
+}
+
+fn collect_remote_plan(
+    client: &SftpClient,
+    path: &str,
+    out: &mut Vec<(String, u64)>,
+) -> Result<(), String> {
+    let info = client.entry_info(path)?;
+    if info.kind == "Folder" {
+        for entry in client.list_dir(path)? {
+            let child = join_remote(path, &entry.name);
+            collect_remote_plan(client, &child, out)?;
+        }
+    } else {
+        let name = Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string());
+        out.push((name, info.size));
+    }
+    Ok(())
 }
 
 fn file_name_from_path(path: &str) -> String {
@@ -684,6 +726,17 @@ fn finish_ok(
         s.refresh_remote = refresh_remote;
         s.failed = failed;
         s.cancelled = false;
+        let final_state = if failed { "failed" } else { "done" };
+        for file in &mut s.files {
+            if file.state == "queued" || file.state == "running" {
+                file.state = final_state.to_string();
+                if !failed {
+                    file.progress = 1.0;
+                    file.bytes_done = file.total_bytes;
+                }
+            }
+        }
+        s.pending_files = 0;
     }
 }
 
@@ -698,6 +751,12 @@ fn finish_cancelled(snapshot: &Arc<Mutex<TransferSnapshot>>, errors: Vec<String>
         s.status_message = Some(msg);
         s.failed = false;
         s.cancelled = true;
+        for file in &mut s.files {
+            if file.state == "queued" || file.state == "running" {
+                file.state = "cancelled".to_string();
+            }
+        }
+        s.pending_files = 0;
     }
 }
 
@@ -708,6 +767,12 @@ fn finish_error(snapshot: &Arc<Mutex<TransferSnapshot>>, msg: String) {
         s.status_message = Some(msg);
         s.failed = true;
         s.cancelled = false;
+        for file in &mut s.files {
+            if file.state == "queued" || file.state == "running" {
+                file.state = "failed".to_string();
+            }
+        }
+        s.pending_files = 0;
     }
 }
 

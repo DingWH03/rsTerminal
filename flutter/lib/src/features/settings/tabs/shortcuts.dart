@@ -1,9 +1,13 @@
 part of '../settings_page.dart';
 
 class _ShortcutsSettings extends StatelessWidget {
-  const _ShortcutsSettings({required this.controller});
+  const _ShortcutsSettings({
+    required this.controller,
+    required this.scopes,
+  });
 
   final AppController controller;
+  final List<ShortcutScope> scopes;
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +22,7 @@ class _ShortcutsSettings extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final scope in ShortcutScope.values) ...[
+              for (final scope in scopes) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
                   child: Text(

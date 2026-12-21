@@ -47,6 +47,8 @@ pub trait SftpProgress: Send + Sync {
     fn is_cancelled(&self) -> bool;
     fn add_bytes(&self, n: u64, label: &str);
     fn set_label(&self, label: &str);
+    fn begin_file(&self, _name: &str, _total: u64) {}
+    fn finish_file(&self, _state: &str) {}
 }
 
 pub enum SftpRequest {
@@ -71,6 +73,12 @@ pub enum SftpRequest {
     ReadBytes {
         path: String,
         max_bytes: u64,
+        reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
+    ReadBytesProgress {
+        path: String,
+        max_bytes: u64,
+        progress: Option<Arc<dyn SftpProgress>>,
         reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
     },
     Stat {
@@ -169,7 +177,7 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         | SftpRequest::WriteBytes { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
-        SftpRequest::ReadBytes { reply, .. } => {
+        SftpRequest::ReadBytes { reply, .. } | SftpRequest::ReadBytesProgress { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Stat { reply, .. } => {

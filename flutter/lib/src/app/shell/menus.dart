@@ -241,17 +241,6 @@ class _MenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return _menuButton(
-      tooltip: label,
-      entries: entries,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Text(
-          label,
-          style: TextStyle(fontSize: 12.5, color: scheme.onSurface),
-        ),
-      ),
-    );
+    return TitleBarMenuButton(label: label, entries: entries);
   }
 }

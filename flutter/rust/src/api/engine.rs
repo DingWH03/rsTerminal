@@ -4,15 +4,17 @@
 //! every live terminal / file-manager session. Flutter polls `tick()` and then
 //! asks for terminal frames or file-manager snapshots.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Once};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
 
 use rsterm_config::{
     BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
 };
 use rsterm_connection::local;
+use rsterm_connection::sftp_endpoint::SftpProgress;
 use rsterm_connection::{
     ConnectionHandle, ConnectionPortKind, ConnectionState, LocalConnectParams, ble, enumeration,
     serial, ssh, ssh_keys,
@@ -24,7 +26,7 @@ use rsterm_data::persist::types::{
 };
 use rsterm_data::prefs::{
     FileManagerPrefs, InputInteractionMode, PrefsFileDragMode, PrefsFilePaneLayout,
-    PrefsFileViewMode,
+    PrefsFileViewMode, TextOpenMode,
 };
 use rsterm_fs::entry_info;
 use rsterm_fs::local as local_fs;
@@ -42,12 +44,13 @@ use rsterm_terminal::screen::{Cell, Color, Screen};
 
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
-    EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame,
-    FileOpenData, FilePaneData, FileSaveResultData, FileSearchResultData, MetricsPoint,
-    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
-    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData,
-    TerminalCellData, TerminalFrame, TextPageData, TextSearchMatchData, TextSearchResultData,
-    ThemeColors, TransferData, TransferTaskData, UserData,
+    EditorSnapshotData, EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData,
+    FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
+    FileSaveResultData, FileSearchResultData, MetricsPoint, MonitorData, OpResult, PortInfo,
+    PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData,
+    SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData, TerminalFrame,
+    TextEditEventData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
+    TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -66,6 +69,159 @@ enum SessionEntry {
     Files(Box<FileManagerSession>),
 }
 
+const JOB_STAGE_PREPARING: u8 = 0;
+const JOB_STAGE_READING: u8 = 1;
+const JOB_STAGE_DECODING: u8 = 2;
+const JOB_STAGE_DONE: u8 = 3;
+const JOB_STAGE_ERROR: u8 = 4;
+const JOB_STAGE_CANCELLED: u8 = 5;
+
+enum OpenJobPayload {
+    Text {
+        content: String,
+        size: u64,
+        modified: String,
+        remote: bool,
+        path: String,
+        client: Option<Arc<SftpClient>>,
+    },
+    External {
+        local_path: PathBuf,
+        remote_path: String,
+        temp_dir: PathBuf,
+        remote: bool,
+        size: u64,
+        modified: String,
+    },
+}
+
+struct FileOpenJob {
+    id: String,
+    session_id: String,
+    pane: String,
+    name: String,
+    remote: bool,
+    with_chooser: bool,
+    source_key: String,
+    stage: AtomicU8,
+    bytes_done: AtomicU64,
+    total_bytes: AtomicU64,
+    cancel: AtomicBool,
+    done: AtomicBool,
+    error: Mutex<Option<String>>,
+    payload: Mutex<Option<OpenJobPayload>>,
+}
+
+impl FileOpenJob {
+    fn new(
+        session_id: String,
+        pane: String,
+        name: String,
+        remote: bool,
+        with_chooser: bool,
+        source_key: String,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            session_id,
+            pane,
+            name,
+            remote,
+            with_chooser,
+            source_key,
+            stage: AtomicU8::new(JOB_STAGE_PREPARING),
+            bytes_done: AtomicU64::new(0),
+            total_bytes: AtomicU64::new(0),
+            cancel: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+            error: Mutex::new(None),
+            payload: Mutex::new(None),
+        })
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn fail(&self, message: impl Into<String>) {
+        if self.is_cancelled() {
+            self.mark_cancelled();
+            return;
+        }
+        *self.error.lock().unwrap() = Some(message.into());
+        self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
+        self.done.store(true, Ordering::Relaxed);
+    }
+
+    fn mark_cancelled(&self) {
+        self.stage.store(JOB_STAGE_CANCELLED, Ordering::Relaxed);
+        *self.error.lock().unwrap() = Some("cancelled".to_string());
+        self.done.store(true, Ordering::Relaxed);
+    }
+
+    fn complete(&self, payload: OpenJobPayload) {
+        if self.is_cancelled() {
+            self.mark_cancelled();
+            return;
+        }
+        *self.payload.lock().unwrap() = Some(payload);
+        self.stage.store(JOB_STAGE_DONE, Ordering::Relaxed);
+        self.done.store(true, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> FileOpenJobData {
+        let stage = match self.stage.load(Ordering::Relaxed) {
+            JOB_STAGE_PREPARING => "preparing",
+            JOB_STAGE_READING => "reading",
+            JOB_STAGE_DECODING => "decoding",
+            JOB_STAGE_DONE => "done",
+            JOB_STAGE_ERROR => "error",
+            JOB_STAGE_CANCELLED => "cancelled",
+            _ => "preparing",
+        };
+        FileOpenJobData {
+            job_id: self.id.clone(),
+            session_id: self.session_id.clone(),
+            pane: self.pane.clone(),
+            name: self.name.clone(),
+            remote: self.remote,
+            stage: stage.to_string(),
+            bytes_done: self.bytes_done.load(Ordering::Relaxed),
+            total_bytes: self.total_bytes.load(Ordering::Relaxed),
+            cancel_requested: self.is_cancelled(),
+            done: self.done.load(Ordering::Relaxed),
+            error: self.error.lock().unwrap().clone(),
+        }
+    }
+}
+
+struct JobSftpProgress {
+    job: Arc<FileOpenJob>,
+}
+
+impl SftpProgress for JobSftpProgress {
+    fn is_cancelled(&self) -> bool {
+        self.job.is_cancelled()
+    }
+
+    fn add_bytes(&self, n: u64, _label: &str) {
+        self.job.bytes_done.fetch_add(n, Ordering::Relaxed);
+    }
+
+    fn set_label(&self, _label: &str) {}
+}
+
+struct EditMonitor {
+    source_key: String,
+    session_id: String,
+    last_check: Option<Instant>,
+    checking: bool,
+    observed_sig: Option<(u64, String)>,
+    pending_event: Option<String>,
+    missing: bool,
+    muted: bool,
+}
+
 struct State {
     persist: Persist,
     prefs: rsterm_data::prefs::Prefs,
@@ -74,6 +230,9 @@ struct State {
     commands: Vec<FavoriteCommand>,
     users: Vec<AuthUser>,
     ssh_keys: Vec<SshKey>,
+    file_open_jobs: HashMap<String, Arc<FileOpenJob>>,
+    file_open_by_session: HashMap<String, String>,
+    edit_monitors: HashMap<String, Arc<Mutex<EditMonitor>>>,
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
     frame_seq: u64,
@@ -83,14 +242,26 @@ struct State {
 
 #[flutter_rust_bridge::frb(opaque)]
 pub struct Engine {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
+
+/// All Flutter engines in the same desktop process (main window + detached
+/// editor window) must operate on the same runtime state.
+static SHARED_STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Platform config directory used for local IPC discovery files.
+#[flutter_rust_bridge::frb(sync)]
+pub fn config_dir_path() -> String {
+    rsterm_data::config_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
 }
 
 /// True when the encrypted database needs the user's password before
@@ -124,17 +295,17 @@ pub fn set_data_dir(path: String) {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn create_engine() -> Engine {
-    ensure_platform();
-    let persist = Persist::open();
-    let prefs = rsterm_data::prefs::load_prefs();
-    let profiles = persist.list_profiles();
-    let connections = persist.list_connections();
-    let commands = persist.list_commands();
-    migrate_legacy_auth_users(&persist);
-    let users = persist.list_auth_users();
-    let ssh_keys = persist.list_ssh_keys();
-    Engine {
-        state: Mutex::new(State {
+    let state = SHARED_STATE.get_or_init(|| {
+        ensure_platform();
+        let persist = Persist::open();
+        let prefs = rsterm_data::prefs::load_prefs();
+        let profiles = persist.list_profiles();
+        let connections = persist.list_connections();
+        let commands = persist.list_commands();
+        migrate_legacy_auth_users(&persist);
+        let users = persist.list_auth_users();
+        let ssh_keys = persist.list_ssh_keys();
+        Arc::new(Mutex::new(State {
             persist,
             prefs,
             profiles,
@@ -142,12 +313,18 @@ pub fn create_engine() -> Engine {
             commands,
             users,
             ssh_keys,
+            file_open_jobs: HashMap::new(),
+            file_open_by_session: HashMap::new(),
+            edit_monitors: HashMap::new(),
             sessions: Vec::new(),
             focused: None,
             frame_seq: 0,
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
-        }),
+        }))
+    });
+    Engine {
+        state: Arc::clone(state),
     }
 }
 
@@ -842,6 +1019,7 @@ impl Engine {
     pub fn close_session(&self, id: String) -> OpResult {
         let mut st = self.state.lock().unwrap();
         if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
+            let mut edit_ids = Vec::new();
             if let SessionEntry::Terminal(t) = &st.sessions[pos] {
                 t.core.handle.close();
                 for open in &t.core.external_opens {
@@ -849,6 +1027,7 @@ impl Engine {
                         let _ = std::fs::remove_dir_all(&open.temp_dir);
                     }
                 }
+                edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
             }
             if let SessionEntry::Files(fm) = &st.sessions[pos] {
                 for open in &fm.external_opens {
@@ -856,6 +1035,10 @@ impl Engine {
                         let _ = std::fs::remove_dir_all(&open.temp_dir);
                     }
                 }
+                edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
+            }
+            for edit_id in edit_ids {
+                st.edit_monitors.remove(&edit_id);
             }
             st.sessions.remove(pos);
             st.sessions_dirty = true;
@@ -886,7 +1069,7 @@ impl Engine {
             Some((None, Some(ConnectionType::Local), false)) => {
                 self.open_local_terminal(None, None)
             }
-            Some((None, _, true)) => self.open_file_manager(None),
+            Some((None, _, true)) => self.open_file_manager(None, None),
             _ => err_result("session has no saved connection"),
         }
     }
@@ -903,6 +1086,9 @@ impl Engine {
             connections,
             users,
             ssh_keys,
+            prefs,
+            file_open_jobs,
+            edit_monitors,
             ..
         } = &mut *st;
         let mut changed_ids = Vec::new();
@@ -1006,6 +1192,11 @@ impl Engine {
             }
         }
 
+        let file_open_jobs_data: Vec<FileOpenJobData> =
+            file_open_jobs.values().map(|job| job.snapshot()).collect();
+        let text_edit_events =
+            poll_text_edit_monitors(sessions, edit_monitors, prefs.general.monitor_remote_files);
+
         let sessions_changed = *sessions_dirty;
         let sessions_data = if sessions_changed {
             *sessions_dirty = false;
@@ -1021,6 +1212,8 @@ impl Engine {
             changed_ids,
             has_transfers,
             command_completions,
+            file_open_jobs: file_open_jobs_data,
+            text_edit_events,
         }
     }
 
@@ -1219,6 +1412,367 @@ impl Engine {
         }
     }
 
+    // ───────────────────────── asynchronous file open ─────────────────────────
+
+    /// Shared editor window snapshot: open text documents + open jobs.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn editor_snapshot(&self) -> EditorSnapshotData {
+        let st = self.state.lock().unwrap();
+        let mut documents = Vec::new();
+        for entry in &st.sessions {
+            match entry {
+                SessionEntry::Files(fm) => {
+                    for edit in &fm.text_edits {
+                        documents.push(text_edit_open_data(&fm.id, edit, false));
+                    }
+                }
+                SessionEntry::Terminal(term) => {
+                    for edit in &term.core.text_edits {
+                        documents.push(text_edit_open_data(&term.core.id, edit, false));
+                    }
+                }
+            }
+        }
+        let mut jobs: Vec<FileOpenJobData> = st
+            .file_open_jobs
+            .values()
+            .map(|job| job.snapshot())
+            .collect();
+        jobs.sort_by(|a, b| a.job_id.cmp(&b.job_id));
+        EditorSnapshotData { documents, jobs }
+    }
+
+    /// Begin opening a file from a terminal sidebar file list. Serialized per session.
+    pub fn begin_terminal_file_open(
+        &self,
+        id: String,
+        name: String,
+        open_mode: String,
+    ) -> FileOpenStartData {
+        let mut st = self.state.lock().unwrap();
+        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
+        let source = match find_terminal(&st.sessions, &id) {
+            Some(term) => resolve_terminal_file_source(term, &name),
+            None => Err("session not found".to_string()),
+        };
+        begin_file_open_locked(
+            &mut st,
+            id,
+            "terminal".to_string(),
+            name,
+            prefer_internal,
+            source,
+        )
+    }
+
+    /// Begin opening a file from a file-manager pane. Serialized per session.
+    pub fn begin_files_open(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        open_mode: String,
+    ) -> FileOpenStartData {
+        let mut st = self.state.lock().unwrap();
+        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
+        let source = match st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(&**f),
+            _ => None,
+        }) {
+            Some(fm) => resolve_file_source(fm, &pane, &name),
+            None => Err("file session not found".to_string()),
+        };
+        begin_file_open_locked(&mut st, id, pane, name, prefer_internal, source)
+    }
+
+    /// Fetch the completed open result. Registers the text edit session or
+    /// external-open tracking and removes the job.
+    pub fn take_file_open_result(&self, job_id: String) -> FileOpenData {
+        let mut st = self.state.lock().unwrap();
+        let Some(job) = st.file_open_jobs.get(&job_id).cloned() else {
+            return file_open_error("", "", "open job not found");
+        };
+        if !job.done.load(Ordering::Relaxed) {
+            return file_open_error(&job.pane, &job.name, "file open is still in progress");
+        }
+        st.file_open_jobs.remove(&job_id);
+        if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
+            st.file_open_by_session.remove(&job.session_id);
+        }
+        if let Some(err) = job.error.lock().unwrap().clone() {
+            return file_open_error(&job.pane, &job.name, &err);
+        }
+        let payload = job.payload.lock().unwrap().take();
+        let Some(payload) = payload else {
+            return file_open_error(&job.pane, &job.name, "file open produced no result");
+        };
+        match payload {
+            OpenJobPayload::Text {
+                content,
+                size,
+                modified,
+                remote,
+                path,
+                client,
+            } => {
+                let (edit, page_count, first_page) = build_text_edit(
+                    &job.pane,
+                    &job.name,
+                    remote,
+                    path.clone(),
+                    client,
+                    content,
+                    size,
+                    modified.clone(),
+                );
+                let edit_id = edit.id.clone();
+                let inserted = if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
+                    fm.text_edits.push(edit);
+                    true
+                } else if let Some(term) = find_terminal_mut(&mut st.sessions, &job.session_id) {
+                    term.core.text_edits.push(edit);
+                    true
+                } else {
+                    false
+                };
+                if !inserted {
+                    return file_open_error(&job.pane, &job.name, "session not found");
+                }
+                st.edit_monitors.insert(
+                    edit_id.clone(),
+                    Arc::new(Mutex::new(EditMonitor {
+                        source_key: job.source_key.clone(),
+                        session_id: job.session_id.clone(),
+                        last_check: Some(Instant::now()),
+                        checking: false,
+                        observed_sig: Some((size, modified.clone())),
+                        pending_event: None,
+                        missing: false,
+                        muted: false,
+                    })),
+                );
+                FileOpenData {
+                    kind: "text".into(),
+                    session_id: job.session_id.clone(),
+                    pane: job.pane.clone(),
+                    name: job.name.clone(),
+                    local_path: if remote { String::new() } else { path },
+                    content: first_page,
+                    size,
+                    modified,
+                    remote,
+                    edit_id,
+                    page_count,
+                    page_size: TEXT_PAGE_BYTES as u32,
+                    ..Default::default()
+                }
+            }
+            OpenJobPayload::External {
+                local_path,
+                remote_path,
+                temp_dir,
+                remote,
+                size,
+                modified,
+            } => {
+                let is_terminal = find_terminal(&st.sessions, &job.session_id).is_some();
+                let is_files = find_files_mut(&mut st.sessions, &job.session_id).is_some();
+                if !is_terminal && !is_files {
+                    if !temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&temp_dir);
+                    }
+                    return file_open_error(&job.pane, &job.name, "session not found");
+                }
+                if !remote {
+                    let existing = if is_terminal {
+                        find_terminal(&st.sessions, &job.session_id).and_then(|term| {
+                            term.core
+                                .external_opens
+                                .iter()
+                                .find(|o| !o.remote && o.local_path == local_path)
+                                .map(|o| o.id.clone())
+                        })
+                    } else {
+                        find_files_mut(&mut st.sessions, &job.session_id).and_then(|fm| {
+                            fm.external_opens
+                                .iter()
+                                .find(|o| !o.remote && o.local_path == local_path)
+                                .map(|o| o.id.clone())
+                        })
+                    };
+                    if let Some(open_id) = existing {
+                        let _ = rsterm_platform::open::open_file(&local_path, job.with_chooser);
+                        return FileOpenData {
+                            kind: "external".into(),
+                            session_id: job.session_id.clone(),
+                            pane: job.pane.clone(),
+                            name: job.name.clone(),
+                            local_path: local_path.display().to_string(),
+                            remote: false,
+                            open_id,
+                            ..Default::default()
+                        };
+                    }
+                }
+                if let Err(e) = rsterm_platform::open::open_file(&local_path, job.with_chooser) {
+                    if !temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&temp_dir);
+                    }
+                    return file_open_error(&job.pane, &job.name, &e);
+                }
+                let open_id = uuid::Uuid::new_v4().to_string();
+                let baseline = local_file_sig(&local_path).ok();
+                let state = ExternalOpenState {
+                    id: open_id.clone(),
+                    pane: job.pane.clone(),
+                    name: job.name.clone(),
+                    remote_path: if remote {
+                        remote_path
+                    } else {
+                        local_path.display().to_string()
+                    },
+                    local_path: local_path.clone(),
+                    temp_dir,
+                    remote,
+                    remote_size: size,
+                    remote_modified: modified.clone(),
+                    local_baseline: baseline,
+                };
+                if is_terminal {
+                    if let Some(term) = find_terminal_mut(&mut st.sessions, &job.session_id) {
+                        term.core.external_opens.push(state);
+                    }
+                } else if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
+                    fm.external_opens.push(state);
+                }
+                FileOpenData {
+                    kind: "external".into(),
+                    session_id: job.session_id.clone(),
+                    pane: job.pane.clone(),
+                    name: job.name.clone(),
+                    local_path: local_path.display().to_string(),
+                    content: String::new(),
+                    size,
+                    modified,
+                    remote,
+                    open_id,
+                    edit_id: String::new(),
+                    page_count: 0,
+                    page_size: 0,
+                    message: None,
+                }
+            }
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn cancel_file_open(&self, job_id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        if let Some(job) = st.file_open_jobs.remove(&job_id) {
+            job.cancel.store(true, Ordering::Relaxed);
+            if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
+                st.file_open_by_session.remove(&job.session_id);
+            }
+            ok_result()
+        } else {
+            ok_result()
+        }
+    }
+
+    /// Stop monitoring one open edit for external changes until it is closed.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn mute_text_edit_monitor(&self, session_id: String, edit_id: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        let Some(monitor) = st.edit_monitors.get(&edit_id) else {
+            return err_result("text edit session not found");
+        };
+        let mut m = monitor.lock().unwrap();
+        if m.session_id != session_id {
+            return err_result("text edit session not found");
+        }
+        m.muted = true;
+        m.pending_event = None;
+        ok_result()
+    }
+
+    /// Reload an open text edit from its source file (after an external change).
+    pub fn files_text_reload(&self, id: String, edit_id: String) -> FileOpenData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return file_open_error("", "", "text edit session not found");
+        };
+        let result = if handle.remote {
+            let Some(client) = handle.client.as_ref() else {
+                return file_open_error(&handle.pane, &handle.name, "no remote connection");
+            };
+            match remote_file_meta(client, &handle.path) {
+                Ok((size, modified)) => {
+                    if size > MAX_TEXT_FILE_BYTES {
+                        return file_open_error(&handle.pane, &handle.name, "file is too large");
+                    }
+                    match read_remote_text(client, &handle.path, size) {
+                        Ok(Some(content)) => Ok((content, size, modified)),
+                        Ok(None) => Err("file is not valid text".to_string()),
+                        Err(e) => Err(e),
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            match local_file_meta(Path::new(&handle.path)) {
+                Ok((size, modified)) => {
+                    if size > MAX_TEXT_FILE_BYTES {
+                        return file_open_error(&handle.pane, &handle.name, "file is too large");
+                    }
+                    match read_local_text(Path::new(&handle.path), size) {
+                        Ok(Some(content)) => Ok((content, size, modified)),
+                        Ok(None) => Err("file is not valid text".to_string()),
+                        Err(e) => Err(e),
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        };
+        let (content, size, modified) = match result {
+            Ok(v) => v,
+            Err(e) => return file_open_error(&handle.pane, &handle.name, &e),
+        };
+        let pages = split_text_pages(content);
+        let first_page = pages.first().cloned().unwrap_or_default();
+        let page_count = pages.len() as u32;
+        {
+            let mut inner = handle.inner.lock().unwrap();
+            inner.pages = pages;
+            inner.size = size;
+            inner.modified = modified.clone();
+        }
+        let st = self.state.lock().unwrap();
+        if let Some(monitor) = st.edit_monitors.get(&edit_id) {
+            let mut m = monitor.lock().unwrap();
+            m.observed_sig = Some((size, modified.clone()));
+            m.pending_event = None;
+            m.missing = false;
+        }
+        FileOpenData {
+            kind: "text".into(),
+            session_id: id.clone(),
+            pane: handle.pane.clone(),
+            name: handle.name.clone(),
+            local_path: if handle.remote {
+                String::new()
+            } else {
+                handle.path.clone()
+            },
+            content: first_page,
+            size,
+            modified,
+            remote: handle.remote,
+            edit_id,
+            page_count,
+            page_size: TEXT_PAGE_BYTES as u32,
+            ..Default::default()
+        }
+    }
+
     // ───────────────────────── sidebar files ─────────────────────────
 
     #[flutter_rust_bridge::frb(sync)]
@@ -1394,6 +1948,7 @@ impl Engine {
                 }
                 FileOpenData {
                     kind: "external".into(),
+                    session_id: id.clone(),
                     pane,
                     name,
                     local_path: path.display().to_string(),
@@ -1484,6 +2039,7 @@ impl Engine {
                 });
                 FileOpenData {
                     kind: "external".into(),
+                    session_id: id.clone(),
                     pane,
                     name,
                     local_path: local_path.display().to_string(),
@@ -1581,6 +2137,298 @@ impl Engine {
         }
     }
 
+    /// Materialize terminal sidebar entries as local paths for dragging out.
+    pub fn terminal_files_prepare_drag(&self, id: String, names: Vec<String>) -> FileDragData {
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return FileDragData {
+                    error: Some("session not found".into()),
+                    ..Default::default()
+                };
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return FileDragData {
+                error: Some("current directory not ready".into()),
+                ..Default::default()
+            };
+        };
+        match conn_type {
+            ConnectionType::Local => FileDragData {
+                paths: names
+                    .iter()
+                    .map(|name| {
+                        local_fs::join_path(Path::new(&cwd), name)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect(),
+                temp_dir: None,
+                error: None,
+            },
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return FileDragData {
+                        error: Some("SFTP not connected".into()),
+                        ..Default::default()
+                    };
+                };
+                let temp_dir =
+                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
+                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                    return FileDragData {
+                        error: Some(e.to_string()),
+                        ..Default::default()
+                    };
+                }
+                let mut paths = Vec::new();
+                for name in &names {
+                    let remote_path = join_remote(&cwd, name);
+                    let local_path = temp_dir.join(name);
+                    if let Err(e) = client.download(&remote_path, &local_path) {
+                        let _ = std::fs::remove_dir_all(&temp_dir);
+                        return FileDragData {
+                            error: Some(e),
+                            ..Default::default()
+                        };
+                    }
+                    paths.push(local_path.to_string_lossy().into_owned());
+                }
+                FileDragData {
+                    paths,
+                    temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    error: None,
+                }
+            }
+            _ => FileDragData {
+                error: Some("this session has no filesystem".into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Copy or move external/OS-dropped paths into a terminal sidebar folder.
+    pub fn terminal_files_import_external(
+        &self,
+        id: String,
+        dest_dir: String,
+        paths: Vec<String>,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        if paths.is_empty() {
+            return err_result("No files to import");
+        }
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return err_result("current directory not ready");
+        };
+        let dest_dir = if dest_dir.trim().is_empty() {
+            cwd
+        } else {
+            dest_dir.trim().to_string()
+        };
+        let mut errors = Vec::new();
+        match conn_type {
+            ConnectionType::Local => {
+                let dir = Path::new(&dest_dir);
+                if let Err(e) = std::fs::create_dir_all(dir) {
+                    return err_result(e.to_string());
+                }
+                for src in &paths {
+                    let src = PathBuf::from(src);
+                    if !src.exists() {
+                        continue;
+                    }
+                    match local_drop_destination(dir, &src, &conflict) {
+                        Ok(Some(dest)) => {
+                            let result = if src.is_dir() {
+                                copy_local_dir_recursive(&src, &dest)
+                            } else {
+                                std::fs::copy(&src, &dest)
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string())
+                            };
+                            match result {
+                                Ok(()) => {
+                                    if cut {
+                                        let _ = local_fs::remove_path(&src);
+                                    }
+                                }
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                for src in &paths {
+                    let src_path = PathBuf::from(src);
+                    if !src_path.exists() {
+                        continue;
+                    }
+                    let name = src_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "dropped".into());
+                    match remote_drop_destination(&client, &dest_dir, &name, &conflict) {
+                        Ok(Some(remote)) => {
+                            if let Err(e) = client.upload(&src_path, &remote) {
+                                errors.push(e);
+                            } else if cut {
+                                let _ = local_fs::remove_path(&src_path);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            _ => return err_result("this session has no filesystem"),
+        }
+        self.refresh_terminal_files(&id);
+        if errors.is_empty() {
+            ok_result()
+        } else {
+            err_result(errors.join("; "))
+        }
+    }
+
+    /// Copy or move entries inside the same terminal sidebar (drag to folder).
+    pub fn terminal_files_move_copy(
+        &self,
+        id: String,
+        names: Vec<String>,
+        dest_dir: String,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        if names.is_empty() {
+            return ok_result();
+        }
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return err_result("current directory not ready");
+        };
+        let dest_dir = if dest_dir.trim().is_empty() {
+            cwd.clone()
+        } else {
+            dest_dir.trim().to_string()
+        };
+        let mut errors = Vec::new();
+        match conn_type {
+            ConnectionType::Local => {
+                let cwd_path = PathBuf::from(&cwd);
+                let dest_root = PathBuf::from(&dest_dir);
+                if let Err(e) = std::fs::create_dir_all(&dest_root) {
+                    return err_result(e.to_string());
+                }
+                for name in &names {
+                    let src = local_fs::join_path(&cwd_path, name);
+                    if !src.exists() {
+                        continue;
+                    }
+                    if src.parent() == Some(dest_root.as_path()) {
+                        continue;
+                    }
+                    match local_drop_destination(&dest_root, &src, &conflict) {
+                        Ok(Some(dest)) => {
+                            if src.is_dir() && dest.starts_with(&src) {
+                                continue;
+                            }
+                            let result = if cut {
+                                local_fs::move_path(&src, &dest)
+                            } else if src.is_dir() {
+                                copy_local_dir_recursive(&src, &dest)
+                            } else {
+                                std::fs::copy(&src, &dest)
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string())
+                            };
+                            if let Err(e) = result {
+                                errors.push(e);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                for name in &names {
+                    let src = join_remote(&cwd, name);
+                    let src_parent = Path::new(&src)
+                        .parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "/".into());
+                    if src_parent == dest_dir {
+                        continue;
+                    }
+                    match remote_drop_destination(&client, &dest_dir, name, &conflict) {
+                        Ok(Some(dest)) => {
+                            let result = if cut {
+                                client.rename(&src, &dest)
+                            } else {
+                                let temp_dir = std::env::temp_dir()
+                                    .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
+                                let local_copy = temp_dir.join(name);
+                                let result = if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                                    Err(e.to_string())
+                                } else if let Err(e) = client.download(&src, &local_copy) {
+                                    Err(e)
+                                } else {
+                                    client.upload(&local_copy, &dest)
+                                };
+                                let _ = std::fs::remove_dir_all(&temp_dir);
+                                result
+                            };
+                            if let Err(e) = result {
+                                errors.push(e);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            _ => return err_result("this session has no filesystem"),
+        }
+        self.refresh_terminal_files(&id);
+        if errors.is_empty() {
+            ok_result()
+        } else {
+            err_result(errors.join("; "))
+        }
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_set_owner(
         &self,
@@ -1620,7 +2468,11 @@ impl Engine {
 
     // ───────────────────────── file managers ─────────────────────────
 
-    pub fn open_file_manager(&self, connection_id: Option<String>) -> OpResult {
+    pub fn open_file_manager(
+        &self,
+        connection_id: Option<String>,
+        initial_path: Option<String>,
+    ) -> OpResult {
         let (config, user, ssh_key) = {
             let st = self.state.lock().unwrap();
             if let Some(id) = connection_id {
@@ -1647,16 +2499,7 @@ impl Engine {
                 let port = config.ssh_port.unwrap_or(22);
                 let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
                 match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
-                    Ok(mut fm) => {
-                        if let Some(remote) = fm.remote.as_mut()
-                            && let Ok(home) = remote.client.home_dir()
-                        {
-                            remote.cwd = home.clone();
-                            remote.path_edit = home;
-                            remote.loading = true;
-                        }
-                        fm
-                    }
+                    Ok(fm) => fm,
                     Err(e) => return err_result(e),
                 }
             }
@@ -1680,6 +2523,29 @@ impl Engine {
             Some(_) => return err_result("this connection type has no filesystem"),
             None => FileManagerSession::open_local(),
         };
+
+        if let Some(path) = initial_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            if let Some(remote) = fm.remote.as_mut() {
+                remote.cwd = path.to_string();
+                remote.path_edit = path.to_string();
+                remote.needs_home = false;
+                remote.loading = true;
+            } else if Path::new(path).is_dir() {
+                let dir = PathBuf::from(path);
+                if let Some(left) = fm.left_local.as_mut() {
+                    left.cwd = dir.clone();
+                    left.path_edit = path.to_string();
+                    left.loading = true;
+                }
+                fm.right.cwd = dir;
+                fm.right.path_edit = path.to_string();
+                fm.right.loading = true;
+            }
+        }
 
         let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
         if let Some(remote) = fm.remote.as_mut() {
@@ -2918,6 +3784,7 @@ impl Engine {
                 }
                 FileOpenData {
                     kind: "external".into(),
+                    session_id: id.clone(),
                     pane,
                     name,
                     local_path: path.display().to_string(),
@@ -2998,6 +3865,7 @@ impl Engine {
                 });
                 FileOpenData {
                     kind: "external".into(),
+                    session_id: id.clone(),
                     pane,
                     name,
                     local_path: local_path.display().to_string(),
@@ -3331,6 +4199,15 @@ impl Engine {
                 Err(e) => return save_error(&e),
             }
         };
+        {
+            let st = self.state.lock().unwrap();
+            if let Some(monitor) = st.edit_monitors.get(&edit_id) {
+                let mut m = monitor.lock().unwrap();
+                m.observed_sig = Some((size, modified.clone()));
+                m.pending_event = None;
+                m.missing = false;
+            }
+        }
         self.refresh_files_pane(&id, &handle.pane);
         self.refresh_terminal_files(&id);
         FileSaveResultData {
@@ -3352,6 +4229,7 @@ impl Engine {
         if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             term.core.text_edits.retain(|edit| edit.id != edit_id);
         }
+        st.edit_monitors.remove(&edit_id);
         ok_result()
     }
 
@@ -3362,6 +4240,8 @@ impl Engine {
         edit_id: String,
         query: String,
         case_sensitive: bool,
+        whole_word: bool,
+        use_regex: bool,
         all_pages: bool,
         page_index: u32,
     ) -> TextSearchResultData {
@@ -3386,22 +4266,27 @@ impl Engine {
                 ..Default::default()
             };
         }
-        let needle = if case_sensitive {
-            query
-        } else {
-            query.to_ascii_lowercase()
+        let options = TextSearchOptions {
+            case_sensitive,
+            whole_word,
+            regex: use_regex,
         };
         let mut matches = Vec::new();
         let mut total = 0u32;
         for index in page_indices {
-            search_text_page(
+            if let Err(e) = search_text_page(
                 &inner.pages[index],
                 index,
-                &needle,
-                case_sensitive,
+                &query,
+                options,
                 &mut matches,
                 &mut total,
-            );
+            ) {
+                return TextSearchResultData {
+                    error: Some(e),
+                    ..Default::default()
+                };
+            }
         }
         TextSearchResultData {
             truncated: total as usize > matches.len(),
@@ -4037,6 +4922,525 @@ fn reconnect_terminal(
     }
 }
 
+fn file_source_key(source: &FileSource) -> String {
+    match source {
+        FileSource::Local(path) => {
+            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+            format!("local:{}", canonical.display())
+        }
+        FileSource::Remote(client, path) => {
+            format!("remote:{:p}:{}", Arc::as_ptr(client), path)
+        }
+    }
+}
+
+fn text_edit_open_data(
+    session_id: &str,
+    edit: &TextEditState,
+    include_content: bool,
+) -> FileOpenData {
+    let inner = edit.inner.lock().unwrap();
+    FileOpenData {
+        kind: "text".into(),
+        session_id: session_id.to_string(),
+        pane: edit.pane.clone(),
+        name: edit.name.clone(),
+        local_path: if edit.remote {
+            String::new()
+        } else {
+            edit.path.clone()
+        },
+        content: if include_content {
+            inner.pages.first().cloned().unwrap_or_default()
+        } else {
+            String::new()
+        },
+        size: inner.size,
+        modified: inner.modified.clone(),
+        remote: edit.remote,
+        edit_id: edit.id.clone(),
+        page_count: inner.pages.len().max(1) as u32,
+        page_size: TEXT_PAGE_BYTES as u32,
+        ..Default::default()
+    }
+}
+
+fn existing_text_open_data(
+    st: &State,
+    source_key: &str,
+    pane: &str,
+    name: &str,
+) -> Option<FileOpenData> {
+    for entry in &st.sessions {
+        let (session_id, edits): (&str, &[TextEditState]) = match entry {
+            SessionEntry::Files(fm) => (&fm.id, &fm.text_edits),
+            SessionEntry::Terminal(term) => (&term.core.id, &term.core.text_edits),
+        };
+        for edit in edits {
+            let Some(monitor) = st.edit_monitors.get(&edit.id) else {
+                continue;
+            };
+            if monitor.lock().unwrap().source_key != source_key {
+                continue;
+            }
+            let inner = edit.inner.lock().unwrap();
+            let page_count = inner.pages.len().max(1) as u32;
+            return Some(FileOpenData {
+                kind: "text".into(),
+                session_id: session_id.to_string(),
+                pane: pane.to_string(),
+                name: name.to_string(),
+                local_path: if edit.remote {
+                    String::new()
+                } else {
+                    edit.path.clone()
+                },
+                content: inner.pages.first().cloned().unwrap_or_default(),
+                size: inner.size,
+                modified: inner.modified.clone(),
+                remote: edit.remote,
+                edit_id: edit.id.clone(),
+                page_count,
+                page_size: TEXT_PAGE_BYTES as u32,
+                ..Default::default()
+            });
+        }
+    }
+    None
+}
+
+fn resolve_text_open_mode(state: &State, mode: &str) -> bool {
+    match mode {
+        "internal" => true,
+        "external" => false,
+        _ => matches!(state.prefs.general.text_open_mode, TextOpenMode::Internal),
+    }
+}
+
+fn begin_file_open_locked(
+    state: &mut State,
+    session_id: String,
+    pane: String,
+    name: String,
+    prefer_internal: bool,
+    source: Result<FileSource, String>,
+) -> FileOpenStartData {
+    let source = match source {
+        Ok(source) => source,
+        Err(e) => {
+            return FileOpenStartData {
+                status: "error".into(),
+                message: Some(e),
+                ..Default::default()
+            };
+        }
+    };
+    let remote = matches!(source, FileSource::Remote(..));
+    let key = file_source_key(&source);
+    if prefer_internal && let Some(data) = existing_text_open_data(state, &key, &pane, &name) {
+        return FileOpenStartData {
+            status: "existing".into(),
+            data: Some(data),
+            ..Default::default()
+        };
+    }
+    if let Some(job_id) = state.file_open_by_session.get(&session_id)
+        && let Some(job) = state.file_open_jobs.get(job_id).cloned()
+    {
+        return FileOpenStartData {
+            status: "busy".into(),
+            job_id: job.id.clone(),
+            job: Some(job.snapshot()),
+            message: Some(job.name.clone()),
+            ..Default::default()
+        };
+    }
+    if let Some(job) = state
+        .file_open_jobs
+        .values()
+        .find(|job| job.source_key == key)
+        .cloned()
+    {
+        return FileOpenStartData {
+            status: "busy".into(),
+            job_id: job.id.clone(),
+            job: Some(job.snapshot()),
+            message: Some(job.name.clone()),
+            ..Default::default()
+        };
+    }
+    let job = FileOpenJob::new(session_id.clone(), pane, name, remote, false, key);
+    let job_id = job.id.clone();
+    state.file_open_jobs.insert(job_id.clone(), job.clone());
+    state
+        .file_open_by_session
+        .insert(session_id, job_id.clone());
+    let worker_job = job.clone();
+    std::thread::spawn(move || run_open_job(worker_job, source, prefer_internal));
+    FileOpenStartData {
+        status: "started".into(),
+        job_id,
+        job: Some(job.snapshot()),
+        ..Default::default()
+    }
+}
+
+fn run_open_job(job: Arc<FileOpenJob>, source: FileSource, prefer_internal: bool) {
+    match source {
+        FileSource::Local(path) => run_local_open_job(job, path, prefer_internal),
+        FileSource::Remote(client, remote_path) => {
+            run_remote_open_job(job, client, remote_path, prefer_internal)
+        }
+    }
+}
+
+fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal: bool) {
+    use std::io::Read;
+    job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
+    let meta = match std::fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) => {
+            job.fail(e.to_string());
+            return;
+        }
+    };
+    if meta.is_dir() {
+        job.fail("Not a file");
+        return;
+    }
+    let size = meta.len();
+    job.total_bytes.store(size, Ordering::Relaxed);
+    let modified = local_file_meta(&path)
+        .map(|(_, modified)| modified)
+        .unwrap_or_default();
+    if job.is_cancelled() {
+        job.mark_cancelled();
+        return;
+    }
+    if prefer_internal && size <= MAX_TEXT_FILE_BYTES {
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                job.fail(e.to_string());
+                return;
+            }
+        };
+        let mut bytes = Vec::with_capacity(size.min(16 * 1024 * 1024) as usize);
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut binary = false;
+        loop {
+            if job.is_cancelled() {
+                job.mark_cancelled();
+                return;
+            }
+            let n = match file.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    job.fail(e.to_string());
+                    return;
+                }
+            };
+            if n == 0 {
+                break;
+            }
+            if bytes.is_empty() && looks_binary_bytes(&buf[..n]) {
+                binary = true;
+                break;
+            }
+            bytes.extend_from_slice(&buf[..n]);
+            job.bytes_done.store(bytes.len() as u64, Ordering::Relaxed);
+        }
+        if !binary {
+            job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
+            if let Some(content) = decode_text_file(bytes) {
+                job.complete(OpenJobPayload::Text {
+                    content,
+                    size,
+                    modified,
+                    remote: false,
+                    path: path.display().to_string(),
+                    client: None,
+                });
+                return;
+            }
+        }
+    }
+    job.complete(OpenJobPayload::External {
+        remote_path: path.display().to_string(),
+        local_path: path,
+        temp_dir: PathBuf::new(),
+        remote: false,
+        size,
+        modified,
+    });
+}
+
+fn run_remote_open_job(
+    job: Arc<FileOpenJob>,
+    client: Arc<SftpClient>,
+    remote_path: String,
+    prefer_internal: bool,
+) {
+    job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
+    let (size, modified) = match remote_file_meta(&client, &remote_path) {
+        Ok(meta) => meta,
+        Err(e) => {
+            job.fail(e);
+            return;
+        }
+    };
+    job.total_bytes.store(size, Ordering::Relaxed);
+    if job.is_cancelled() {
+        job.mark_cancelled();
+        return;
+    }
+    if prefer_internal && size <= MAX_TEXT_FILE_BYTES {
+        let probe_len = size.min(TEXT_PROBE_BYTES);
+        let probe = if probe_len == 0 {
+            Vec::new()
+        } else {
+            match client.read_bytes(&remote_path, probe_len) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    job.fail(e);
+                    return;
+                }
+            }
+        };
+        if job.is_cancelled() {
+            job.mark_cancelled();
+            return;
+        }
+        if !looks_binary_bytes(&probe) {
+            let bytes = if size <= TEXT_PROBE_BYTES {
+                job.bytes_done.store(size, Ordering::Relaxed);
+                probe
+            } else {
+                job.bytes_done.store(0, Ordering::Relaxed);
+                let progress: Arc<dyn SftpProgress> =
+                    Arc::new(JobSftpProgress { job: job.clone() });
+                match client.read_bytes_with_progress(&remote_path, size, Some(progress)) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        if e.contains("cancelled") || job.is_cancelled() {
+                            job.mark_cancelled();
+                        } else {
+                            job.fail(e);
+                        }
+                        return;
+                    }
+                }
+            };
+            if job.is_cancelled() {
+                job.mark_cancelled();
+                return;
+            }
+            job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
+            if let Some(content) = decode_text_file(bytes) {
+                job.complete(OpenJobPayload::Text {
+                    content,
+                    size,
+                    modified,
+                    remote: true,
+                    path: remote_path,
+                    client: Some(client),
+                });
+                return;
+            }
+        }
+    }
+    let temp_dir = std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
+    if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+        job.fail(e.to_string());
+        return;
+    }
+    let base = remote_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&remote_path);
+    let local_path = temp_dir.join(base);
+    if job.is_cancelled() {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        job.mark_cancelled();
+        return;
+    }
+    let progress: Arc<dyn SftpProgress> = Arc::new(JobSftpProgress { job: job.clone() });
+    let label = format!("Downloading {base}");
+    if let Err(e) =
+        client.download_with_sftp_progress(&remote_path, &local_path, Some(progress), &label)
+    {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        if e.contains("cancelled") || job.is_cancelled() {
+            job.mark_cancelled();
+        } else {
+            job.fail(e);
+        }
+        return;
+    }
+    if job.is_cancelled() {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        job.mark_cancelled();
+        return;
+    }
+    job.bytes_done.store(size, Ordering::Relaxed);
+    job.complete(OpenJobPayload::External {
+        local_path,
+        remote_path,
+        temp_dir,
+        remote: true,
+        size,
+        modified,
+    });
+}
+
+fn apply_monitor_result(
+    monitor: &mut EditMonitor,
+    result: Result<(u64, String), String>,
+    remote: bool,
+) {
+    match result {
+        Ok((size, modified)) => {
+            let was_missing = monitor.missing;
+            monitor.missing = false;
+            let sig = (size, modified);
+            if monitor.observed_sig.as_ref() != Some(&sig) {
+                if monitor.observed_sig.is_some() || was_missing {
+                    monitor.pending_event = Some("modified".into());
+                }
+                monitor.observed_sig = Some(sig);
+            }
+        }
+        Err(e) => {
+            let missing = !remote || {
+                let lower = e.to_ascii_lowercase();
+                lower.contains("no such file")
+                    || lower.contains("not found")
+                    || lower.contains("does not exist")
+            };
+            if missing && !monitor.missing {
+                monitor.missing = true;
+                monitor.observed_sig = None;
+                monitor.pending_event = Some("deleted".into());
+            }
+        }
+    }
+}
+
+fn poll_text_edit_monitors(
+    sessions: &[SessionEntry],
+    monitors: &mut HashMap<String, Arc<Mutex<EditMonitor>>>,
+    monitor_remote: bool,
+) -> Vec<TextEditEventData> {
+    struct EditSnapshot {
+        edit_id: String,
+        session_id: String,
+        name: String,
+        remote: bool,
+        path: String,
+        client: Option<Arc<SftpClient>>,
+    }
+    let mut edits = Vec::new();
+    for entry in sessions {
+        match entry {
+            SessionEntry::Files(fm) => {
+                for edit in &fm.text_edits {
+                    if monitors.contains_key(&edit.id) {
+                        edits.push(EditSnapshot {
+                            edit_id: edit.id.clone(),
+                            session_id: fm.id.clone(),
+                            name: edit.name.clone(),
+                            remote: edit.remote,
+                            path: edit.path.clone(),
+                            client: edit.client.clone(),
+                        });
+                    }
+                }
+            }
+            SessionEntry::Terminal(term) => {
+                for edit in &term.core.text_edits {
+                    if monitors.contains_key(&edit.id) {
+                        edits.push(EditSnapshot {
+                            edit_id: edit.id.clone(),
+                            session_id: term.core.id.clone(),
+                            name: edit.name.clone(),
+                            remote: edit.remote,
+                            path: edit.path.clone(),
+                            client: edit.client.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let live: HashSet<String> = edits.iter().map(|e| e.edit_id.clone()).collect();
+    monitors.retain(|id, _| live.contains(id));
+    let mut events = Vec::new();
+    for edit in edits {
+        let Some(monitor) = monitors.get(&edit.edit_id).cloned() else {
+            continue;
+        };
+        let mut spawn_remote = false;
+        let mut check_local = false;
+        {
+            let mut m = monitor.lock().unwrap();
+            if m.muted {
+                continue;
+            }
+            if edit.remote && !monitor_remote {
+                m.pending_event = None;
+                continue;
+            }
+            if let Some(kind) = m.pending_event.take() {
+                events.push(TextEditEventData {
+                    session_id: edit.session_id.clone(),
+                    edit_id: edit.edit_id.clone(),
+                    name: edit.name.clone(),
+                    kind,
+                    message: None,
+                });
+                continue;
+            }
+            if m.checking {
+                continue;
+            }
+            let interval = if edit.remote {
+                Duration::from_millis(1800)
+            } else {
+                Duration::from_millis(900)
+            };
+            if m.last_check.is_some_and(|t| t.elapsed() < interval) {
+                continue;
+            }
+            m.last_check = Some(Instant::now());
+            if edit.remote {
+                m.checking = true;
+                spawn_remote = true;
+            } else {
+                check_local = true;
+            }
+        }
+        if spawn_remote {
+            if let Some(client) = edit.client {
+                let monitor = monitor.clone();
+                let path = edit.path;
+                std::thread::spawn(move || {
+                    let result = remote_file_meta(&client, &path);
+                    let mut m = monitor.lock().unwrap();
+                    m.checking = false;
+                    apply_monitor_result(&mut m, result, true);
+                });
+            } else if let Ok(mut m) = monitor.lock() {
+                m.checking = false;
+            }
+        } else if check_local {
+            let result = local_file_meta(Path::new(&edit.path));
+            let mut m = monitor.lock().unwrap();
+            apply_monitor_result(&mut m, result, false);
+        }
+    }
+    events
+}
+
 // ───────────────────────────── terminal frame ─────────────────────────────
 
 fn build_frame(term: &ActiveSession, profile: &TerminalProfile, revision: u64) -> TerminalFrame {
@@ -4367,33 +5771,57 @@ fn register_terminal_text_edit(
     Ok((edit_id, page_count, first_page))
 }
 
+#[derive(Clone, Copy)]
+struct TextSearchOptions {
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 fn search_text_page(
     page: &str,
     page_index: usize,
-    needle: &str,
-    case_sensitive: bool,
+    query: &str,
+    options: TextSearchOptions,
     matches: &mut Vec<TextSearchMatchData>,
     total: &mut u32,
-) {
-    if needle.is_empty() {
-        return;
+) -> Result<(), String> {
+    if query.is_empty() {
+        return Ok(());
     }
-    let hay_owned;
-    let hay: &str = if case_sensitive {
-        page
+    let raw_pattern = if options.regex {
+        query.to_string()
     } else {
-        hay_owned = page.to_ascii_lowercase();
-        &hay_owned
+        regex::escape(query)
     };
-    let mut search_from = 0usize;
+    let pattern = if options.case_sensitive {
+        raw_pattern
+    } else {
+        format!("(?i){raw_pattern}")
+    };
+    let re = regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
     let mut byte_cursor = 0usize;
     let mut utf16_cursor = 0usize;
-    while search_from < hay.len() {
-        let Some(rel) = hay[search_from..].find(needle) else {
-            break;
-        };
-        let start = search_from + rel;
-        let end = start + needle.len();
+    for m in re.find_iter(page) {
+        let start = m.start();
+        let end = m.end();
+        if start == end {
+            continue;
+        }
+        if options.whole_word {
+            let before_word = page[..start].chars().next_back().is_some_and(is_word_char);
+            let after_word = page[end..].chars().next().is_some_and(is_word_char);
+            if before_word || after_word {
+                continue;
+            }
+        }
+        if start < byte_cursor {
+            continue;
+        }
         utf16_cursor += page[byte_cursor..start]
             .chars()
             .map(char::len_utf16)
@@ -4410,8 +5838,8 @@ fn search_text_page(
         }
         utf16_cursor += match_len;
         byte_cursor = end;
-        search_from = end;
     }
+    Ok(())
 }
 
 fn text_line_preview(page: &str, byte_index: usize) -> String {
@@ -4425,6 +5853,99 @@ fn text_line_preview(page: &str, byte_index: usize) -> String {
         format!("{}…", line.chars().take(139).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+fn split_stem_ext(name: &str) -> (String, String) {
+    if let Some(dot) = name.rfind('.')
+        && dot > 0
+        && dot + 1 < name.len()
+    {
+        return (name[..dot].to_string(), name[dot..].to_string());
+    }
+    (name.to_string(), String::new())
+}
+
+fn local_drop_destination(
+    dir: &Path,
+    src: &Path,
+    conflict: &str,
+) -> Result<Option<PathBuf>, String> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "dropped".into());
+    let candidate = dir.join(&name);
+    if !candidate.exists() {
+        return Ok(Some(candidate));
+    }
+    match conflict {
+        "skip" => Ok(None),
+        "overwrite" => {
+            if candidate.is_dir() {
+                std::fs::remove_dir_all(&candidate).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::remove_file(&candidate).map_err(|e| e.to_string())?;
+            }
+            Ok(Some(candidate))
+        }
+        _ => {
+            let (stem, ext) = split_stem_ext(&name);
+            for index in 1..10_000u32 {
+                let next = dir.join(format!("{stem} ({index}){ext}"));
+                if !next.exists() {
+                    return Ok(Some(next));
+                }
+            }
+            Ok(Some(candidate))
+        }
+    }
+}
+
+fn copy_local_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        let meta = std::fs::metadata(&from).map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            copy_local_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn remote_drop_destination(
+    client: &SftpClient,
+    dir: &str,
+    name: &str,
+    conflict: &str,
+) -> Result<Option<String>, String> {
+    let candidate = join_remote(dir, name);
+    if client.entry_info(&candidate).is_err() {
+        return Ok(Some(candidate));
+    }
+    match conflict {
+        "skip" => Ok(None),
+        "overwrite" => {
+            if client.remove(&candidate, true).is_err() {
+                let _ = client.remove(&candidate, false);
+            }
+            Ok(Some(candidate))
+        }
+        _ => {
+            let (stem, ext) = split_stem_ext(name);
+            for index in 1..10_000u32 {
+                let next = join_remote(dir, &format!("{stem} ({index}){ext}"));
+                if client.entry_info(&next).is_err() {
+                    return Ok(Some(next));
+                }
+            }
+            Ok(Some(candidate))
+        }
     }
 }
 
@@ -4600,33 +6121,115 @@ fn save_error(message: &str) -> FileSaveResultData {
 
 fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
     let mut changed = false;
-    if let Some(remote) = fm.remote.as_mut()
-        && remote.loading
-    {
-        if let Some(err) = remote.client.connection_error() {
+    if let Some(remote) = fm.remote.as_mut() {
+        if remote
+            .client
+            .connection_error()
+            .is_some_and(|_| remote.loading)
+        {
             remote.loading = false;
-            remote.error = Some(err);
+            remote.error = remote.client.connection_error();
             changed = true;
         } else if remote.client.is_connected() {
-            remote.loading = false;
-            match remote.client.list_dir(&remote.cwd) {
-                Ok(entries) => {
-                    remote.apply_listing(entries);
-                    remote.error = None;
+            if remote.needs_home {
+                if let Some(rx) = remote.home_pending.take() {
+                    match rx.try_recv() {
+                        Ok(Ok(home)) => {
+                            remote.cwd = home.clone();
+                            remote.path_edit = home;
+                            remote.needs_home = false;
+                            remote.loading = true;
+                            remote.error = None;
+                            changed = true;
+                        }
+                        Ok(Err(e)) => {
+                            remote.error = Some(e);
+                            remote.needs_home = false;
+                            remote.loading = true;
+                            changed = true;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            remote.home_pending = Some(rx);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            remote.needs_home = false;
+                            remote.loading = false;
+                            remote.error = Some("SFTP home request disconnected".into());
+                            changed = true;
+                        }
+                    }
+                } else if let Ok(rx) = remote.client.begin_home_dir() {
+                    remote.home_pending = Some(rx);
+                } else {
+                    remote.needs_home = false;
+                    remote.cwd = "/".to_string();
+                    remote.path_edit = "/".to_string();
+                    remote.loading = true;
+                    changed = true;
                 }
-                Err(e) => remote.error = Some(e),
             }
-            match remote.client.disk_usage(&remote.cwd) {
-                Ok((total, avail)) => {
-                    remote.storage_total = total;
-                    remote.storage_avail = avail;
+            if remote.loading && !remote.needs_home {
+                let matching_pending = remote
+                    .list_pending
+                    .as_ref()
+                    .is_some_and(|(path, _)| path == &remote.cwd);
+                if !matching_pending {
+                    remote.list_pending = None;
+                    if let Ok(rx) = remote.client.begin_list_dir(&remote.cwd) {
+                        remote.list_pending = Some((remote.cwd.clone(), rx));
+                    } else {
+                        remote.loading = false;
+                        remote.error = Some("SFTP thread stopped".into());
+                        changed = true;
+                    }
                 }
-                Err(_) => {
-                    remote.storage_total = 0;
-                    remote.storage_avail = 0;
+                if let Some((path, rx)) = remote.list_pending.take() {
+                    match rx.try_recv() {
+                        Ok(Ok(entries)) => {
+                            if path == remote.cwd {
+                                remote.apply_listing(entries);
+                                remote.error = None;
+                                remote.loading = false;
+                                if let Ok(disk_rx) = remote.client.begin_disk_usage(&remote.cwd) {
+                                    remote.disk_pending = Some((path, disk_rx));
+                                }
+                            }
+                            changed = true;
+                        }
+                        Ok(Err(e)) => {
+                            if path == remote.cwd {
+                                remote.error = Some(e);
+                                remote.loading = false;
+                            }
+                            changed = true;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            remote.list_pending = Some((path, rx));
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            remote.error = Some("SFTP list request disconnected".into());
+                            remote.loading = false;
+                            changed = true;
+                        }
+                    }
                 }
             }
-            changed = true;
+            if let Some((path, rx)) = remote.disk_pending.take() {
+                match rx.try_recv() {
+                    Ok(Ok((total, avail))) => {
+                        if path == remote.cwd {
+                            remote.storage_total = total;
+                            remote.storage_avail = avail;
+                            changed = true;
+                        }
+                    }
+                    Ok(Err(_)) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        remote.disk_pending = Some((path, rx));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
+            }
         }
     }
     if let Some(left) = fm.left_local.as_mut() {
@@ -4766,6 +6369,18 @@ fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
             failed: transfer_snap.failed,
             cancelled: transfer_snap.cancelled,
             queued: fm.transfer.queue.len() as u32,
+            pending_files: transfer_snap.pending_files,
+            files: transfer_snap
+                .files
+                .iter()
+                .map(|file| super::types::TransferFileData {
+                    name: file.name.clone(),
+                    state: file.state.clone(),
+                    progress: file.progress as f64,
+                    bytes_done: file.bytes_done,
+                    total_bytes: file.total_bytes,
+                })
+                .collect(),
             tasks: fm
                 .transfer
                 .task_entries()
@@ -5087,6 +6702,14 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
             InputInteractionMode::Touch => "touch",
         }
         .into(),
+        monitor_remote_files: p.general.monitor_remote_files,
+        text_open_mode: match p.general.text_open_mode {
+            TextOpenMode::Internal => "internal",
+            TextOpenMode::External => "external",
+        }
+        .into(),
+        editor_font_size: p.general.editor_font_size as f64,
+        editor_show_search: p.general.editor_show_search,
         file_view_mode: match p.file_manager.view_mode {
             PrefsFileViewMode::List => "list",
             PrefsFileViewMode::Details => "details",
@@ -5145,6 +6768,14 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     } else {
         InputInteractionMode::Pointer
     };
+    p.general.monitor_remote_files = d.monitor_remote_files;
+    p.general.text_open_mode = if d.text_open_mode == "external" {
+        TextOpenMode::External
+    } else {
+        TextOpenMode::Internal
+    };
+    p.general.editor_font_size = d.editor_font_size.clamp(8.0, 32.0) as f32;
+    p.general.editor_show_search = d.editor_show_search;
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
             "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
@@ -5559,8 +7190,9 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, decode_text_file, expand_local_home,
-        looks_binary_bytes, search_text_page, split_path_input, split_text_pages,
+        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions, apply_monitor_result,
+        decode_text_file, expand_local_home, looks_binary_bytes, search_text_page,
+        split_path_input, split_text_pages,
     };
 
     #[test]
@@ -5574,7 +7206,19 @@ mod tests {
 
         let mut matches = Vec::new();
         let mut total = 0;
-        search_text_page("中文hello", 2, "hello", true, &mut matches, &mut total);
+        search_text_page(
+            "中文hello",
+            2,
+            "hello",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
         assert_eq!(total, 1);
         assert_eq!(matches[0].page_index, 2);
         assert_eq!(matches[0].offset, 2);
@@ -5582,7 +7226,19 @@ mod tests {
 
         matches.clear();
         total = 0;
-        search_text_page("Hello hello", 0, "hello", false, &mut matches, &mut total);
+        search_text_page(
+            "Hello hello",
+            0,
+            "hello",
+            TextSearchOptions {
+                case_sensitive: false,
+                whole_word: false,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
         assert_eq!(total, 2);
         assert_eq!(matches[1].offset, 6);
     }
@@ -5627,5 +7283,104 @@ mod tests {
         let expanded = expand_local_home("~/docs");
         assert!(expanded.ends_with("/docs"));
         assert!(!expanded.starts_with('~'));
+    }
+    #[test]
+    fn monitor_events_emit_once_per_change_and_reset_baseline() {
+        let mut monitor = EditMonitor {
+            source_key: "remote:test".into(),
+            session_id: "s1".into(),
+            last_check: None,
+            checking: false,
+            observed_sig: Some((10, "t1".into())),
+            pending_event: None,
+            missing: false,
+            muted: false,
+        };
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("modified"));
+        assert_eq!(monitor.observed_sig, Some((11, "t2".into())));
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert!(monitor.pending_event.is_none());
+
+        apply_monitor_result(&mut monitor, Err("no such file".into()), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("deleted"));
+        assert!(monitor.missing);
+        apply_monitor_result(&mut monitor, Err("connection timeout".into()), true);
+        assert!(monitor.pending_event.is_none());
+        apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
+        assert_eq!(monitor.pending_event.take().as_deref(), Some("modified"));
+        assert!(!monitor.missing);
+    }
+    #[test]
+    fn search_supports_whole_word_case_and_regex() {
+        let mut matches = Vec::new();
+        let mut total = 0;
+        search_text_page(
+            "cat scatter Cat",
+            0,
+            "cat",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: true,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].offset, 0);
+
+        matches.clear();
+        total = 0;
+        search_text_page(
+            "cat scatter Cat",
+            0,
+            "cat",
+            TextSearchOptions {
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 2);
+
+        matches.clear();
+        total = 0;
+        search_text_page(
+            "abc 123 def 456",
+            0,
+            r"\d+",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 2);
+        assert!(matches[1].offset > matches[0].offset);
+
+        assert!(
+            search_text_page(
+                "abc",
+                0,
+                "(",
+                TextSearchOptions {
+                    case_sensitive: true,
+                    whole_word: false,
+                    regex: true,
+                },
+                &mut matches,
+                &mut total,
+            )
+            .is_err()
+        );
     }
 }

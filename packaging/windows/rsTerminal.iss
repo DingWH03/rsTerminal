@@ -47,6 +47,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{autoprograms}\RsTerminal"; Filename: "{app}\{#AppExeName}"
+Name: "{autoprograms}\RsTerminal Editor"; Filename: "{app}\rsTerminalEditor.exe"
 Name: "{autoprograms}\Uninstall RsTerminal"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\RsTerminal"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 

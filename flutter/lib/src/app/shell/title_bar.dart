@@ -150,7 +150,7 @@ class _ActiveWindowTitle extends StatelessWidget {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              session.label,
+              '${controller.sessions.indexWhere((s) => s.id == session.id) + 1}. ${session.label}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -318,98 +318,8 @@ class _DesktopTitleBar extends StatelessWidget {
               buttonSize: 28,
             ),
             const SizedBox(width: 2),
-            _WindowControls(onClose: onClose),
+            WindowControlButtons(l10n: l10n, onClose: onClose),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowControls extends StatelessWidget {
-  const _WindowControls({required this.onClose});
-  final Future<void> Function() onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppScope.l10n(context);
-    return AnimatedBuilder(
-      animation: desktopWindow,
-      builder: (context, _) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _WindowButton(
-            icon: Icons.remove,
-            tooltip: l10n.t('minimize'),
-            onTap: () => desktopWindow.minimize(),
-          ),
-          _WindowButton(
-            icon: desktopWindow.maximized
-                ? Icons.filter_none
-                : Icons.crop_square,
-            tooltip: desktopWindow.maximized
-                ? l10n.t('restore')
-                : l10n.t('maximize'),
-            onTap: () => desktopWindow.toggleMaximize(),
-          ),
-          _WindowButton(
-            icon: Icons.close,
-            tooltip: l10n.t('close'),
-            danger: true,
-            onTap: () => onClose(),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WindowButton extends StatefulWidget {
-  const _WindowButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.danger = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool danger;
-
-  @override
-  State<_WindowButton> createState() => _WindowButtonState();
-}
-
-class _WindowButtonState extends State<_WindowButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final bg = _hover
-        ? (widget.danger
-              ? const Color(0xFFE81123)
-              : scheme.surfaceContainerHighest)
-        : Colors.transparent;
-    final fg = _hover && widget.danger ? Colors.white : scheme.onSurfaceVariant;
-    return Tooltip(
-      message: widget.tooltip,
-      waitDuration: const Duration(milliseconds: 500),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 80),
-            width: 36,
-            height: 33,
-            color: bg,
-            child: Icon(widget.icon, size: 14, color: fg),
-          ),
         ),
       ),
     );

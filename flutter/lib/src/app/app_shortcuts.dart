@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 /// Keyboard ownership scopes. Global app shortcuts are checked before the
 /// active workspace scope.
-enum ShortcutScope { global, terminal, files }
+enum ShortcutScope { global, terminal, files, editor }
 
 class ShortcutChord {
   const ShortcutChord(
@@ -192,12 +192,15 @@ class ShortcutChord {
     return ShortcutChord(key, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
   }
 
+  bool matchesModifiers(HardwareKeyboard keyboard) =>
+      keyboard.isControlPressed == ctrl &&
+      keyboard.isShiftPressed == shift &&
+      keyboard.isAltPressed == alt &&
+      keyboard.isMetaPressed == meta;
+
   bool matches(HardwareKeyboard keyboard, LogicalKeyboardKey pressed) {
     if (key != pressed) return false;
-    return keyboard.isControlPressed == ctrl &&
-        keyboard.isShiftPressed == shift &&
-        keyboard.isAltPressed == alt &&
-        keyboard.isMetaPressed == meta;
+    return matchesModifiers(keyboard);
   }
 }
 
@@ -326,6 +329,52 @@ class AppShortcutRegistry {
       action: 'terminal.zoomReset',
       labelKey: 'shortcut_terminal_zoom_reset',
       defaultChords: [ShortcutChord(LogicalKeyboardKey.digit0, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.save',
+      labelKey: 'shortcut_editor_save',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyS, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.saveAll',
+      labelKey: 'shortcut_editor_save_all',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyS, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.close',
+      labelKey: 'shortcut_editor_close',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyW, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.closeAll',
+      labelKey: 'shortcut_editor_close_all',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyW, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.find',
+      labelKey: 'shortcut_editor_find',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyF, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.findNext',
+      labelKey: 'shortcut_editor_find_next',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.findPrev',
+      labelKey: 'shortcut_editor_find_prev',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3, shift: true)],
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.files,
@@ -476,7 +525,15 @@ class AppShortcutRegistry {
       if (binding.scope != ShortcutScope.global && binding.scope != scope) {
         continue;
       }
-      if (!binding.chord.matches(keyboard, key)) continue;
+      var chordMatches = binding.chord.matches(keyboard, key);
+      if (!chordMatches && binding.chord.matchesModifiers(keyboard)) {
+        final ch = event.character;
+        if (ch != null && ch.length == 1) {
+          final altKey = ShortcutChord.parseKey(ch.toUpperCase());
+          chordMatches = altKey != null && altKey == binding.chord.key;
+        }
+      }
+      if (!chordMatches) continue;
       if (binding.scope == ShortcutScope.global) {
         final handler = _globalHandlers[binding.action];
         if (handler != null) {

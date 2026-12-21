@@ -19,7 +19,7 @@ class _OverlayLabel extends StatelessWidget {
             color: Colors.white,
             fontSize: 12,
             fontFamily: 'RsTerminalMono',
-          ),
+          ).copyWith(fontFamilyFallback: appFontFamilyFallback),
         ),
       ),
     );
@@ -104,6 +104,7 @@ class _CellMetrics {
     final fontSize = profile.fontSize * zoom;
     final style = TextStyle(
       fontFamily: fontFamily,
+      fontFamilyFallback: appFontFamilyFallback,
       fontSize: fontSize,
       height: 1,
     );
@@ -151,6 +152,7 @@ class _TerminalPainter extends CustomPainter {
 
   TextStyle _style(int fg, int flags) => TextStyle(
     fontFamily: metrics.fontFamily,
+    fontFamilyFallback: appFontFamilyFallback,
     fontSize: metrics.fontSize,
     height: 1,
     color: Color(fg),

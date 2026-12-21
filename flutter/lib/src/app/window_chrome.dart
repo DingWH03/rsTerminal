@@ -33,11 +33,18 @@ class DesktopWindowController extends ChangeNotifier {
   bool get platformSupported =>
       !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
-  Future<void> init() async {
+  Future<void> init({
+    double maxInitialWidth = 1280,
+    double maxInitialHeight = 800,
+    Size minimumSize = const Size(kDesktopMinWidth, kDesktopMinHeight),
+    String title = 'RsTerminal',
+    bool preventClose = false,
+  }) async {
     if (!platformSupported || _active) return;
     try {
       await windowManager.ensureInitialized();
-      var workSize = const Size(1280, 800);
+      if (preventClose) await windowManager.setPreventClose(true);
+      var workSize = Size(maxInitialWidth, maxInitialHeight);
       var workOrigin = Offset.zero;
       try {
         final display = await screenRetriever.getPrimaryDisplay();
@@ -47,23 +54,21 @@ class DesktopWindowController extends ChangeNotifier {
         // Fall back to a sensible desktop size if display query fails.
       }
       final small =
-          workSize.width < kDesktopMinWidth ||
-          workSize.height < kDesktopMinHeight;
+          workSize.width < minimumSize.width ||
+          workSize.height < minimumSize.height;
       final initial = small
           ? workSize
           : Size(
-              math.min(1280, workSize.width),
-              math.min(800, workSize.height),
+              math.min(maxInitialWidth, workSize.width),
+              math.min(maxInitialHeight, workSize.height),
             );
 
       await windowManager.waitUntilReadyToShow(
         WindowOptions(
           size: initial,
           center: !small,
-          minimumSize: small
-              ? null
-              : const Size(kDesktopMinWidth, kDesktopMinHeight),
-          title: 'RsTerminal',
+          minimumSize: small ? null : minimumSize,
+          title: title,
           titleBarStyle: TitleBarStyle.hidden,
           windowButtonVisibility: false,
         ),

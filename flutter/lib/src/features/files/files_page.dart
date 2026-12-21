@@ -11,9 +11,10 @@ import '../../app/app_shortcuts.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
+import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
-import 'text_editor_dialog.dart';
+import 'open_with_dialog.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.sessionId});
@@ -115,6 +116,7 @@ class _FilesPageState extends State<FilesPage> {
   int _tileLevel = 1;
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
+  AppController? _cachedController;
 
   AppController get _controller => AppScope.of(context);
 
@@ -141,7 +143,7 @@ class _FilesPageState extends State<FilesPage> {
       ui.dispose();
     }
     for (final dir in _tempDirs) {
-      _controller.bridge.filesCleanupTempDir(dir);
+      _cachedController?.bridge.filesCleanupTempDir(dir);
     }
     super.dispose();
   }
@@ -154,6 +156,7 @@ class _FilesPageState extends State<FilesPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _cachedController = _controller;
     if (_frame != null) return;
     try {
       final revision = _controller.bridge.filesRevision(widget.sessionId);
@@ -359,8 +362,6 @@ class _FilesPageState extends State<FilesPage> {
             child: Column(
               children: [
                 _toolbar(context, frame, active, l10n, constraints.maxWidth),
-                if (frame.transfer.active || frame.transfer.failed)
-                  _transferBar(context, frame, l10n),
                 const Divider(height: 1),
                 Expanded(
                   child: showBoth
@@ -386,6 +387,23 @@ class _FilesPageState extends State<FilesPage> {
                 ),
                 if (selected.isNotEmpty)
                   _selectionBar(context, active, selected, l10n),
+                FileActivityFooter(
+                  l10n: l10n,
+                  storageTotal: active.storageTotal,
+                  storageAvail: active.storageAvail,
+                  transfer: frame.transfer,
+                  openJobs: controller.openJobsForSession(widget.sessionId),
+                  onCancelTransfer: () => unawaited(
+                    _controller.bridge.filesTransferCancel(widget.sessionId),
+                  ),
+                  onRetryTransfer: () => unawaited(
+                    _controller.bridge
+                        .filesTransferRetry(widget.sessionId)
+                        .whenComplete(_poll),
+                  ),
+                  onShowTransferQueue: () => _showTransferQueue(frame),
+                  onCancelOpenJob: _controller.cancelOpenJob,
+                ),
               ],
             ),
           ),
@@ -983,81 +1001,6 @@ class _FilesPageState extends State<FilesPage> {
 
   bool _isDetails(String mode) => mode == 'details';
 
-  Widget _transferBar(
-    BuildContext context,
-    FileManagerFrame frame,
-    dynamic l10n,
-  ) {
-    final t = frame.transfer;
-    final scheme = Theme.of(context).colorScheme;
-    final failed = t.failed && !t.active;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-      color: (failed ? scheme.errorContainer : scheme.surfaceContainerHighest)
-          .withValues(alpha: .45),
-      child: Row(
-        children: [
-          if (t.active)
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
-            Icon(
-              failed ? Icons.error_outline : Icons.check_circle_outline,
-              size: 16,
-              color: failed ? scheme.error : scheme.primary,
-            ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t.label.isEmpty
-                      ? (t.statusMessage ?? l10n.t('fm_transfer_tasks'))
-                      : t.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11.5),
-                ),
-                if (t.active) ...[
-                  const SizedBox(height: 3),
-                  LinearProgressIndicator(
-                    value: t.progress.clamp(0, 1),
-                    minHeight: 3,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (t.active)
-            _ToolbarButton(
-              icon: Icon(Icons.stop_circle_outlined, size: 18),
-              tooltip: l10n.t('stop'),
-              onPressed: () =>
-                  _controller.bridge.filesTransferCancel(widget.sessionId),
-            ),
-          if (failed)
-            _ToolbarButton(
-              icon: Icon(Icons.replay, size: 18),
-              tooltip: l10n.t('fm_retry'),
-              onPressed: () async {
-                await _controller.bridge.filesTransferRetry(widget.sessionId);
-                _poll();
-              },
-            ),
-          _ToolbarButton(
-            icon: Icon(Icons.list_alt, size: 18),
-            tooltip: l10n.t('fm_transfer_tasks'),
-            onPressed: () => _showTransferQueue(frame),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _selectionBar(
     BuildContext context,
     FilePaneData pane,
@@ -1118,7 +1061,12 @@ class _FilesPageState extends State<FilesPage> {
     final active = pane.pane == _activePane;
     final touch = _touchInput;
     return Listener(
-      onPointerDown: (_) => _setActivePane(pane.pane),
+      onPointerDown: (_) {
+        _setActivePane(pane.pane);
+        if (!ui.editingPath && !ui.searchFocus.hasFocus) {
+          _pageFocus.requestFocus();
+        }
+      },
       child: Container(
         decoration: BoxDecoration(
           border: active
@@ -1165,13 +1113,6 @@ class _FilesPageState extends State<FilesPage> {
                       ),
                     ),
                   ),
-                  if (_asDouble(pane.storageTotal) > 0) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                      flex: 2,
-                      child: _storageUsage(context, pane, l10n),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -2565,34 +2506,17 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _openFile(
     FilePaneData pane,
     String rel, {
-    bool withChooser = false,
+    String openMode = 'default',
   }) async {
-    final l10n = _controller.l10n;
-    try {
-      final data = await _controller.bridge.filesOpen(
-        widget.sessionId,
-        pane.pane,
-        rel,
-        withChooser: withChooser,
-      );
-      if (!mounted) return;
-      if (data.kind == 'text') {
-        await showTextEditorDialog(
-          context,
-          sessionId: widget.sessionId,
-          data: data,
-        );
-        if (!mounted) return;
-        _poll();
-        _refreshExpanded(pane.pane);
-      } else if (data.kind == 'error') {
-        _error(data.message ?? l10n.t('file_open_failed'));
-      } else if (data.message != null && data.message!.isNotEmpty) {
-        _error(data.message);
-      }
-    } catch (e) {
-      if (mounted) _error('$e');
-    }
+    await _controller.openFilesEntry(
+      widget.sessionId,
+      pane.pane,
+      rel,
+      openMode: openMode,
+    );
+    if (!mounted) return;
+    _poll();
+    _refreshExpanded(pane.pane);
   }
 
   Future<void> _pollExternalOpens() async {
@@ -2923,65 +2847,6 @@ class _FilesPageState extends State<FilesPage> {
     _refreshExpanded(pane);
   }
 
-  Widget _storageUsage(BuildContext context, FilePaneData pane, dynamic l10n) {
-    final total = _asDouble(pane.storageTotal);
-    if (total <= 0) return const SizedBox.shrink();
-    final avail = _asDouble(pane.storageAvail).clamp(0.0, total).toDouble();
-    final ratio = ((total - avail) / total).clamp(0.0, 1.0).toDouble();
-    final scheme = Theme.of(context).colorScheme;
-    final label = l10n.t('fm_storage_usage', {
-      'percent': (ratio * 100).toStringAsFixed(0),
-      'avail': formatBytes(_asDouble(pane.storageAvail)),
-      'total': formatBytes(_asDouble(pane.storageTotal)),
-    });
-    return Tooltip(
-      message: label,
-      waitDuration: const Duration(milliseconds: 400),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 34,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: ratio,
-                minHeight: 4,
-                backgroundColor: scheme.surfaceContainerHighest,
-                color: ratio >= 0.9
-                    ? scheme.error
-                    : ratio >= 0.75
-                    ? const Color(0xFFD99A2B)
-                    : scheme.primary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10,
-                height: 1.1,
-                color: scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  double _asDouble(Object? value) {
-    if (value is BigInt) return value.toDouble();
-    if (value is num) return value.toDouble();
-    if (value is String) return double.tryParse(value) ?? 0;
-    return 0;
-  }
-
   Future<void> _showEntryMenu(
     FilePaneData pane,
     String rel,
@@ -3061,7 +2926,12 @@ class _FilesPageState extends State<FilesPage> {
           await _openFile(pane, rel);
         }
       case 'open_with':
-        if (!isDir) await _openFile(pane, rel, withChooser: true);
+        if (!isDir) {
+          final mode = await chooseTextOpenMode(context, _controller, rel);
+          if (!mounted || mode == null) return;
+          await _controller.setTextOpenMode(mode);
+          await _openFile(pane, rel, openMode: mode);
+        }
       case 'info':
         await _showInfo(pane.pane, rel);
       case 'rename':

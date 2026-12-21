@@ -27,8 +27,13 @@ cat >"$STAGE/usr/bin/rsTerminal" <<'LAUNCH'
 #!/bin/sh
 exec /usr/lib/rsTerminal/rsterm "$@"
 LAUNCH
-chmod 0755 "$STAGE/usr/bin/rsTerminal"
+cat >"$STAGE/usr/bin/rsTerminal-editor" <<'LAUNCH'
+#!/bin/sh
+exec /usr/lib/rsTerminal/rsterm --editor "$@"
+LAUNCH
+chmod 0755 "$STAGE/usr/bin/rsTerminal" "$STAGE/usr/bin/rsTerminal-editor"
 cp "$ROOT/packaging/common/rsTerminal.desktop" "$STAGE/usr/share/applications/"
+cp "$ROOT/packaging/common/rsTerminal-editor.desktop" "$STAGE/usr/share/applications/"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
 

@@ -61,7 +61,55 @@ class _GeneralSettings extends StatelessWidget {
                   onSelectionChanged: (v) => controller.setInputMode(v.first),
                 ),
               ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.t('settings_monitor_remote_files')),
+                subtitle: Text(
+                  l10n.t('settings_monitor_remote_files_desc'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                value: controller.prefs.monitorRemoteFiles,
+                onChanged: (v) => controller.setMonitorRemoteFiles(v),
+              ),
+              const SizedBox(height: 6),
+              LabeledField(
+                label: l10n.t('settings_text_open_mode'),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'internal',
+                      icon: const Icon(Icons.edit_document, size: 16),
+                      label: Text(l10n.t('open_internal_editor')),
+                    ),
+                    ButtonSegment(
+                      value: 'external',
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: Text(l10n.t('open_external_app')),
+                    ),
+                  ],
+                  selected: {controller.prefs.textOpenMode},
+                  onSelectionChanged: (v) =>
+                      controller.setTextOpenMode(v.first),
+                ),
+              ),
             ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SectionCard(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: const Icon(Icons.edit_document),
+            title: Text(l10n.t('settings_open_editor_settings')),
+            subtitle: Text(
+              l10n.t('settings_open_editor_settings_desc'),
+              style: const TextStyle(fontSize: 11.5),
+            ),
+            trailing: const Icon(Icons.open_in_new, size: 17),
+            onTap: () => unawaited(_openEditorSubprogramSettings(context)),
           ),
         ),
         const SizedBox(height: 10),

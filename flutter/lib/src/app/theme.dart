@@ -1,6 +1,27 @@
+import 'dart:io' show Platform;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../shared/motion.dart';
+
+/// Keep CJK glyphs on one consistent family on every platform. On Windows
+/// mixed fallback selection (Segoe UI vs. DejaVuSansMono) previously caused
+/// some Chinese labels to render with different shapes/weights.
+List<String> get appFontFamilyFallback {
+  if (Platform.isWindows) {
+    return const ['Microsoft YaHei UI', 'Microsoft YaHei'];
+  }
+  if (Platform.isMacOS) {
+    return const ['PingFang SC', 'Hiragino Sans GB'];
+  }
+  if (Platform.isLinux) {
+    return const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'];
+  }
+  return const [];
+}
+
+String? get appDefaultFontFamily =>
+    Platform.isWindows ? 'Microsoft YaHei UI' : null;
 
 /// Material 3 theme for RsTerminal.
 ///
@@ -17,7 +38,8 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
     brightness: brightness,
     visualDensity: VisualDensity.compact,
     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    fontFamily: null,
+    fontFamily: appDefaultFontFamily,
+    fontFamilyFallback: appFontFamilyFallback,
   );
   return base.copyWith(
     scaffoldBackgroundColor: scheme.surface,

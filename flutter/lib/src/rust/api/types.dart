@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -306,6 +306,30 @@ class DiskStatusData {
           avail == other.avail;
 }
 
+class EditorSnapshotData {
+  /// Metadata for every text document currently open in Rust.
+  final List<FileOpenData> documents;
+
+  /// Active asynchronous file-open jobs and their progress.
+  final List<FileOpenJobData> jobs;
+
+  const EditorSnapshotData({required this.documents, required this.jobs});
+
+  static Future<EditorSnapshotData> default_() =>
+      RustLib.instance.api.crateApiTypesEditorSnapshotDataDefault();
+
+  @override
+  int get hashCode => documents.hashCode ^ jobs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EditorSnapshotData &&
+          runtimeType == other.runtimeType &&
+          documents == other.documents &&
+          jobs == other.jobs;
+}
+
 class EntryInfoData {
   final String path;
   final String name;
@@ -588,6 +612,7 @@ class FileManagerFrame {
 class FileOpenData {
   /// `text` | `external` | `error`
   final String kind;
+  final String sessionId;
   final String pane;
   final String name;
 
@@ -615,6 +640,7 @@ class FileOpenData {
 
   const FileOpenData({
     required this.kind,
+    required this.sessionId,
     required this.pane,
     required this.name,
     required this.localPath,
@@ -635,6 +661,7 @@ class FileOpenData {
   @override
   int get hashCode =>
       kind.hashCode ^
+      sessionId.hashCode ^
       pane.hashCode ^
       name.hashCode ^
       localPath.hashCode ^
@@ -654,6 +681,7 @@ class FileOpenData {
       other is FileOpenData &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
+          sessionId == other.sessionId &&
           pane == other.pane &&
           name == other.name &&
           localPath == other.localPath &&
@@ -665,6 +693,109 @@ class FileOpenData {
           editId == other.editId &&
           pageCount == other.pageCount &&
           pageSize == other.pageSize &&
+          message == other.message;
+}
+
+class FileOpenJobData {
+  final String jobId;
+  final String sessionId;
+  final String pane;
+  final String name;
+  final bool remote;
+
+  /// `preparing` | `reading` | `decoding` | `done` | `error` | `cancelled`
+  final String stage;
+  final BigInt bytesDone;
+  final BigInt totalBytes;
+  final bool cancelRequested;
+  final bool done;
+  final String? error;
+
+  const FileOpenJobData({
+    required this.jobId,
+    required this.sessionId,
+    required this.pane,
+    required this.name,
+    required this.remote,
+    required this.stage,
+    required this.bytesDone,
+    required this.totalBytes,
+    required this.cancelRequested,
+    required this.done,
+    this.error,
+  });
+
+  static Future<FileOpenJobData> default_() =>
+      RustLib.instance.api.crateApiTypesFileOpenJobDataDefault();
+
+  @override
+  int get hashCode =>
+      jobId.hashCode ^
+      sessionId.hashCode ^
+      pane.hashCode ^
+      name.hashCode ^
+      remote.hashCode ^
+      stage.hashCode ^
+      bytesDone.hashCode ^
+      totalBytes.hashCode ^
+      cancelRequested.hashCode ^
+      done.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileOpenJobData &&
+          runtimeType == other.runtimeType &&
+          jobId == other.jobId &&
+          sessionId == other.sessionId &&
+          pane == other.pane &&
+          name == other.name &&
+          remote == other.remote &&
+          stage == other.stage &&
+          bytesDone == other.bytesDone &&
+          totalBytes == other.totalBytes &&
+          cancelRequested == other.cancelRequested &&
+          done == other.done &&
+          error == other.error;
+}
+
+class FileOpenStartData {
+  /// `started` | `existing` | `busy` | `error`
+  final String status;
+  final String jobId;
+  final FileOpenData? data;
+  final FileOpenJobData? job;
+  final String? message;
+
+  const FileOpenStartData({
+    required this.status,
+    required this.jobId,
+    this.data,
+    this.job,
+    this.message,
+  });
+
+  static Future<FileOpenStartData> default_() =>
+      RustLib.instance.api.crateApiTypesFileOpenStartDataDefault();
+
+  @override
+  int get hashCode =>
+      status.hashCode ^
+      jobId.hashCode ^
+      data.hashCode ^
+      job.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileOpenStartData &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          jobId == other.jobId &&
+          data == other.data &&
+          job == other.job &&
           message == other.message;
 }
 
@@ -967,6 +1098,18 @@ class PrefsData {
   /// `pointer` | `touch`
   final String inputMode;
 
+  /// Monitor remote files open in the built-in text editor.
+  final bool monitorRemoteFiles;
+
+  /// `internal` | `external` — remembered file opening method.
+  final String textOpenMode;
+
+  /// Built-in editor font size in logical pixels.
+  final double editorFontSize;
+
+  /// Whether the editor search sidebar is open.
+  final bool editorShowSearch;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -988,6 +1131,10 @@ class PrefsData {
     required this.language,
     required this.uiTheme,
     required this.inputMode,
+    required this.monitorRemoteFiles,
+    required this.textOpenMode,
+    required this.editorFontSize,
+    required this.editorShowSearch,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1007,6 +1154,10 @@ class PrefsData {
       language.hashCode ^
       uiTheme.hashCode ^
       inputMode.hashCode ^
+      monitorRemoteFiles.hashCode ^
+      textOpenMode.hashCode ^
+      editorFontSize.hashCode ^
+      editorShowSearch.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1025,6 +1176,10 @@ class PrefsData {
           language == other.language &&
           uiTheme == other.uiTheme &&
           inputMode == other.inputMode &&
+          monitorRemoteFiles == other.monitorRemoteFiles &&
+          textOpenMode == other.textOpenMode &&
+          editorFontSize == other.editorFontSize &&
+          editorShowSearch == other.editorShowSearch &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
@@ -1227,6 +1382,12 @@ class RuntimeDelta {
   /// Commands that finished since the previous tick (OSC 133 `D`).
   final List<CommandCompletion> commandCompletions;
 
+  /// Active asynchronous file-open jobs (one per session at most).
+  final List<FileOpenJobData> fileOpenJobs;
+
+  /// External-change notifications for open text editor files.
+  final List<TextEditEventData> textEditEvents;
+
   const RuntimeDelta({
     required this.sessions,
     required this.sessionsChanged,
@@ -1234,6 +1395,8 @@ class RuntimeDelta {
     required this.changedIds,
     required this.hasTransfers,
     required this.commandCompletions,
+    required this.fileOpenJobs,
+    required this.textEditEvents,
   });
 
   static Future<RuntimeDelta> default_() =>
@@ -1246,7 +1409,9 @@ class RuntimeDelta {
       closedIds.hashCode ^
       changedIds.hashCode ^
       hasTransfers.hashCode ^
-      commandCompletions.hashCode;
+      commandCompletions.hashCode ^
+      fileOpenJobs.hashCode ^
+      textEditEvents.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1258,7 +1423,9 @@ class RuntimeDelta {
           closedIds == other.closedIds &&
           changedIds == other.changedIds &&
           hasTransfers == other.hasTransfers &&
-          commandCompletions == other.commandCompletions;
+          commandCompletions == other.commandCompletions &&
+          fileOpenJobs == other.fileOpenJobs &&
+          textEditEvents == other.textEditEvents;
 }
 
 class SelectionText {
@@ -1692,6 +1859,46 @@ class TerminalFrame {
           cells == other.cells;
 }
 
+class TextEditEventData {
+  final String sessionId;
+  final String editId;
+  final String name;
+
+  /// `modified` | `deleted`
+  final String kind;
+  final String? message;
+
+  const TextEditEventData({
+    required this.sessionId,
+    required this.editId,
+    required this.name,
+    required this.kind,
+    this.message,
+  });
+
+  static Future<TextEditEventData> default_() =>
+      RustLib.instance.api.crateApiTypesTextEditEventDataDefault();
+
+  @override
+  int get hashCode =>
+      sessionId.hashCode ^
+      editId.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextEditEventData &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId &&
+          editId == other.editId &&
+          name == other.name &&
+          kind == other.kind &&
+          message == other.message;
+}
+
 class TextPageData {
   final int index;
   final int pageCount;
@@ -1912,6 +2119,8 @@ class TransferData {
   final bool failed;
   final bool cancelled;
   final int queued;
+  final int pendingFiles;
+  final List<TransferFileData> files;
   final List<TransferTaskData> tasks;
 
   const TransferData({
@@ -1922,6 +2131,8 @@ class TransferData {
     required this.failed,
     required this.cancelled,
     required this.queued,
+    required this.pendingFiles,
+    required this.files,
     required this.tasks,
   });
 
@@ -1937,6 +2148,8 @@ class TransferData {
       failed.hashCode ^
       cancelled.hashCode ^
       queued.hashCode ^
+      pendingFiles.hashCode ^
+      files.hashCode ^
       tasks.hashCode;
 
   @override
@@ -1951,7 +2164,49 @@ class TransferData {
           failed == other.failed &&
           cancelled == other.cancelled &&
           queued == other.queued &&
+          pendingFiles == other.pendingFiles &&
+          files == other.files &&
           tasks == other.tasks;
+}
+
+class TransferFileData {
+  final String name;
+
+  /// `queued` | `running` | `done` | `failed` | `cancelled`
+  final String state;
+  final double progress;
+  final BigInt bytesDone;
+  final BigInt totalBytes;
+
+  const TransferFileData({
+    required this.name,
+    required this.state,
+    required this.progress,
+    required this.bytesDone,
+    required this.totalBytes,
+  });
+
+  static Future<TransferFileData> default_() =>
+      RustLib.instance.api.crateApiTypesTransferFileDataDefault();
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      state.hashCode ^
+      progress.hashCode ^
+      bytesDone.hashCode ^
+      totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferFileData &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          state == other.state &&
+          progress == other.progress &&
+          bytesDone == other.bytesDone &&
+          totalBytes == other.totalBytes;
 }
 
 class TransferTaskData {
