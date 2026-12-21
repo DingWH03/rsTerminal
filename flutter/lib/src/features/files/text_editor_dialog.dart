@@ -1245,6 +1245,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                               ),
                               decoration: const InputDecoration(
                                 isDense: true,
+                                filled: false,
+                                fillColor: Colors.transparent,
+                                hoverColor: Colors.transparent,
                                 contentPadding: EdgeInsets.zero,
                                 border: InputBorder.none,
                                 enabledBorder: InputBorder.none,
