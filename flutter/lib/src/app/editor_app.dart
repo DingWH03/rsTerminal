@@ -1,26 +1,204 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/legacy.dart'
     show WindowListener, WindowOptions, windowManager;
-import 'package:window_manager/window_manager.dart' as native;
-import 'package:desktop_multi_window/desktop_multi_window.dart';
 
 import '../features/files/text_editor_workspace.dart';
+import '../rust/api/types.dart';
 import 'app.dart';
 import 'app_controller.dart';
-import 'editor_window.dart';
+import 'bridge.dart';
+import 'editor_ipc.dart';
+import 'l10n.dart';
 import 'theme.dart';
 
-class EditorWindowApp extends StatelessWidget {
-  const EditorWindowApp({super.key, required this.windowId});
+/// Entry point for the standalone editor process. It connects to the main
+/// RsTerminal instance over the local loopback protocol before creating the
+/// editor controller.
+class EditorConnectGate extends StatefulWidget {
+  const EditorConnectGate({super.key, required this.endpointPath});
 
-  final String windowId;
+  final String endpointPath;
+
+  @override
+  State<EditorConnectGate> createState() => _EditorConnectGateState();
+}
+
+class _EditorConnectGateState extends State<EditorConnectGate> {
+  RemoteEditorClient? _client;
+  AppController? _controller;
+  L10n? _fallbackL10n;
+  bool _connecting = false;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadFallback());
+    unawaited(_connect());
+  }
+
+  Future<void> _loadFallback() async {
+    final l10n = await L10n.load('system');
+    if (mounted) setState(() => _fallbackL10n = l10n);
+  }
+
+  Future<void> _connect() async {
+    if (_connecting) return;
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    final client = RemoteEditorClient(widget.endpointPath);
+    try {
+      final prefs = await client.connect();
+      final l10n = await L10n.load(prefs.language);
+      final bootstrap = BootstrapData(
+        appVersion: '',
+        configDir: prefs.configDir,
+        homeDir: '',
+        defaultShell: '',
+        capabilities: const AppCapabilities(
+          localTerminal: false,
+          ssh: false,
+          serial: false,
+          ble: false,
+          platform: '',
+        ),
+        prefs: prefs,
+        profiles: const [],
+        connections: const [],
+        commands: const [],
+        users: const [],
+        sshKeys: const [],
+        dbEncrypted: false,
+      );
+      final controller = AppController(
+        bridge: Bridge.remote(client),
+        bootstrap: bootstrap,
+        l10n: l10n,
+        editorUiHost: true,
+        managesOpenJobs: false,
+        runtimeTicker: false,
+      );
+      final pendingFocus = client.takePendingFocus();
+      if (pendingFocus != null) controller.focusEditorDocument(pendingFocus);
+      controller.startEditorWindowSync();
+      if (!mounted) {
+        client.dispose();
+        return;
+      }
+      setState(() {
+        _client = client;
+        _controller = controller;
+        _connecting = false;
+      });
+    } catch (e) {
+      client.dispose();
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _connecting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _client?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller != null) {
+      return AppScope(controller: controller, child: const EditorWindowApp());
+    }
+    final l10n = _fallbackL10n;
+    final isZh = l10n?.isZh ?? false;
+    final title = isZh ? 'RsTerminal 编辑器' : 'RsTerminal Editor';
+    final connectingText = isZh
+        ? '正在连接 RsTerminal 主程序…'
+        : 'Connecting to RsTerminal…';
+    final failedText = isZh
+        ? '无法连接到 RsTerminal 主程序。请先启动主程序，然后重试。'
+        : 'Could not connect to the RsTerminal main application. Start it and retry.';
+    final retryText = isZh ? '重试' : 'Retry';
+    final closeText = isZh ? '关闭' : 'Close';
+    return MaterialApp(
+      title: title,
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(brightness: Brightness.light),
+      darkTheme: buildAppTheme(brightness: Brightness.dark),
+      themeMode: ThemeMode.system,
+      locale: isZh ? const Locale('zh') : const Locale('en'),
+      supportedLocales: const [Locale('en'), Locale('zh')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ],
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.edit_document, size: 36),
+                const SizedBox(height: 12),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (_connecting)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else if (_error != null) ...[
+                  Text(
+                    failedText,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '$_error',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 10.5),
+                  ),
+                ] else
+                  Text(connectingText, style: const TextStyle(fontSize: 12)),
+                const SizedBox(height: 16),
+                if (!_connecting && _error != null) ...[
+                  FilledButton(onPressed: _connect, child: Text(retryText)),
+                  const SizedBox(height: 6),
+                ],
+                TextButton(onPressed: () => exit(0), child: Text(closeText)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class EditorWindowApp extends StatelessWidget {
+  const EditorWindowApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -37,15 +215,13 @@ class EditorWindowApp extends StatelessWidget {
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
-      home: EditorWindowShell(windowId: windowId),
+      home: const EditorWindowShell(),
     );
   }
 }
 
 class EditorWindowShell extends StatefulWidget {
-  const EditorWindowShell({super.key, required this.windowId});
-
-  final String windowId;
+  const EditorWindowShell({super.key});
 
   @override
   State<EditorWindowShell> createState() => _EditorWindowShellState();
@@ -54,13 +230,10 @@ class EditorWindowShell extends StatefulWidget {
 class _EditorWindowShellState extends State<EditorWindowShell>
     with WindowListener {
   AppController? _controller;
-  WindowController? _windowController;
-  native.Window? _nativeWindow;
-  bool _handlerReady = false;
-  bool _handshakeStarted = false;
   bool _closingWindow = false;
-  bool _windowHidden = false;
-  bool _windowSetupDone = false;
+  bool _exiting = false;
+  bool _hadDocuments = false;
+  bool _windowReady = false;
   String? _appliedTitle;
 
   @override
@@ -72,72 +245,31 @@ class _EditorWindowShellState extends State<EditorWindowShell>
   }
 
   Future<void> _initWindow() async {
-    if (_windowSetupDone) return;
-    _windowSetupDone = true;
     final controller = _controller;
     final title =
         controller?.l10n.t('editor_window_title') ?? 'RsTerminal Editor';
     try {
       await windowManager.ensureInitialized();
-      final target = await _resolveOwnWindow();
-      if (target != null) {
-        _nativeWindow = target;
-        windowManager.bindWindow(target);
-        windowManager.addListener(this);
-        await windowManager.setPreventClose(true);
-        await windowManager.waitUntilReadyToShow(
-          WindowOptions(
-            size: const Size(900, 680),
-            minimumSize: const Size(480, 360),
-            center: true,
-            title: title,
-          ),
-          () async {
-            await windowManager.show();
-            await windowManager.focus();
-          },
-        );
-        _appliedTitle = title;
-      }
+      windowManager.addListener(this);
+      await windowManager.setPreventClose(true);
+      await windowManager.waitUntilReadyToShow(
+        WindowOptions(
+          size: const Size(860, 640),
+          minimumSize: const Size(480, 360),
+          center: true,
+          title: title,
+        ),
+        () async {
+          await windowManager.show();
+          await windowManager.focus();
+        },
+      );
+      _appliedTitle = title;
+      _windowReady = true;
+      _maybeExitWhenEmpty();
     } catch (_) {
-      // Fall back to the multi-window plugin's show/focus controls below.
+      _windowReady = true;
     }
-    final controllerWindow = WindowController.fromWindowId(widget.windowId);
-    _windowController = controllerWindow;
-    try {
-      await controllerWindow.setWindowMethodHandler(_handleWindowMethod);
-      _handlerReady = true;
-    } catch (_) {}
-    try {
-      await controllerWindow.show();
-    } catch (_) {}
-    if (_nativeWindow == null) {
-      try {
-        await windowManager.ensureInitialized();
-        await windowManager.show();
-        await windowManager.focus();
-      } catch (_) {}
-    }
-    _maybeStartHandshake();
-  }
-
-  Future<native.Window?> _resolveOwnWindow() async {
-    for (var attempt = 0; attempt < 30; attempt++) {
-      final windows = native.WindowManager.instance.getAll();
-      // The main window is always titled `RsTerminal`; the freshly created
-      // multi-window starts untitled.
-      for (final window in windows.reversed) {
-        final title = window.title ?? '';
-        if (title.isEmpty) return window;
-      }
-      final current = native.WindowManager.instance.getCurrent();
-      if (current != null) {
-        final title = current.title ?? '';
-        if (title != 'RsTerminal') return current;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-    return null;
   }
 
   @override
@@ -148,12 +280,9 @@ class _EditorWindowShellState extends State<EditorWindowShell>
       _controller?.removeListener(_onControllerChanged);
       _controller = controller;
       controller.addListener(_onControllerChanged);
-      if (mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _syncTitle();
-        });
-      }
-      _maybeStartHandshake();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncTitle();
+      });
     }
   }
 
@@ -163,99 +292,28 @@ class _EditorWindowShellState extends State<EditorWindowShell>
     final title = controller.l10n.t('editor_window_title');
     if (_appliedTitle == title) return;
     _appliedTitle = title;
-    if (_nativeWindow != null) {
+    if (_windowReady) {
       unawaited(windowManager.setTitle(title).catchError((_) {}));
     }
-  }
-
-  void _maybeStartHandshake() {
-    if (_handshakeStarted || !_handlerReady || _controller == null) return;
-    _handshakeStarted = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_handshake());
-    });
-  }
-
-  Future<void> _handshake() async {
-    final controller = _controller;
-    if (controller == null) return;
-    try {
-      final bridge = const WindowMethodChannel(
-        kEditorBridgeChannel,
-        mode: ChannelMode.unidirectional,
-      );
-      final rawPrefs = await bridge.invokeMethod<dynamic>('getPrefs');
-      if (rawPrefs is Map && mounted) {
-        final language = rawPrefs['language'];
-        final uiTheme = rawPrefs['uiTheme'];
-        controller.updateEditorChrome(
-          language: language is String ? language : controller.prefs.language,
-          uiTheme: uiTheme is String ? uiTheme : null,
-        );
-        _syncTitle();
-      }
-      final pending = await bridge.invokeMethod<dynamic>('drainEvents');
-      if (pending is List) {
-        for (final raw in pending) {
-          final event = textEditEventFromMap(raw);
-          if (event != null) {
-            unawaited(controller.handleTextEditEvent(event));
-          }
-        }
-      }
-      await bridge.invokeMethod('editorReady');
-    } catch (_) {}
-  }
-
-  Future<dynamic> _handleWindowMethod(MethodCall call) async {
-    final controller = _controller;
-    switch (call.method) {
-      case 'focus':
-        _windowHidden = false;
-        try {
-          if (_nativeWindow != null) {
-            await windowManager.show();
-            await windowManager.focus();
-          }
-        } catch (_) {}
-        try {
-          await _windowController?.show();
-        } catch (_) {}
-        return true;
-      case 'refresh':
-        if (controller != null) {
-          unawaited(controller.refreshEditorSnapshot());
-        }
-        return true;
-      case 'prefs':
-        final args = call.arguments;
-        if (controller != null && args is Map) {
-          final language = args['language'];
-          final uiTheme = args['uiTheme'];
-          controller.updateEditorChrome(
-            language: language is String ? language : controller.prefs.language,
-            uiTheme: uiTheme is String ? uiTheme : null,
-          );
-          _syncTitle();
-        }
-        return true;
-      case 'textEditEvent':
-        final event = textEditEventFromMap(call.arguments);
-        if (controller != null && event != null) {
-          unawaited(controller.handleTextEditEvent(event));
-        }
-        return true;
-    }
-    return null;
   }
 
   void _onControllerChanged() {
     final controller = _controller;
     if (controller == null || !mounted) return;
     _syncTitle();
-    if (_closingWindow) return;
-    if (controller.editorInitialized && !controller.editorVisible) {
-      unawaited(_hideWindow());
+    if (controller.editorVisible) _hadDocuments = true;
+    _maybeExitWhenEmpty();
+  }
+
+  void _maybeExitWhenEmpty() {
+    final controller = _controller;
+    if (controller == null || !_windowReady) return;
+    if (_hadDocuments &&
+        controller.editorInitialized &&
+        !controller.editorVisible &&
+        !_closingWindow &&
+        !_exiting) {
+      unawaited(_closeApp());
     }
   }
 
@@ -266,35 +324,23 @@ class _EditorWindowShellState extends State<EditorWindowShell>
 
   Future<void> _handleCloseRequest() async {
     final controller = _controller;
-    if (controller == null || _closingWindow) return;
+    if (controller == null || _closingWindow || _exiting) return;
     _closingWindow = true;
     try {
       final closed = await controller.closeAllEditorDocuments();
-      if (closed && mounted) {
-        await _hideWindow();
-      }
+      if (closed && mounted) await _closeApp();
     } finally {
       _closingWindow = false;
     }
   }
 
-  /// Hide instead of destroying the GTK window. Flutter's Linux embedder
-  /// currently crashes with a GLX BadAccess when a second FlView is destroyed
-  /// on X11; hiding and reusing the window keeps the app stable.
-  Future<void> _hideWindow() async {
-    if (_windowHidden) return;
-    _windowHidden = true;
+  Future<void> _closeApp() async {
+    if (_exiting) return;
+    _exiting = true;
     try {
-      if (_nativeWindow != null) {
-        await windowManager.hide();
-      } else {
-        await _windowController?.hide();
-      }
-    } catch (_) {
-      try {
-        await _windowController?.hide();
-      } catch (_) {}
-    }
+      await windowManager.destroy();
+    } catch (_) {}
+    Future<void>.delayed(const Duration(milliseconds: 120), () => exit(0));
   }
 
   @override
@@ -306,6 +352,56 @@ class _EditorWindowShellState extends State<EditorWindowShell>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(body: SafeArea(child: const TextEditorWorkspace()));
+    final controller = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = controller.l10n;
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const TextEditorWorkspace(),
+            if (!controller.editorVisible)
+              ColoredBox(
+                color: scheme.surface,
+                child: Center(
+                  child: controller.editorInitialized
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.description_outlined,
+                              size: 36,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              l10n.t('editor_empty_title'),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              l10n.t('editor_empty_hint'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        )
+                      : const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

@@ -2,15 +2,23 @@ import 'dart:typed_data';
 
 import '../rust/api/engine.dart';
 import '../rust/api/types.dart';
+import 'editor_ipc.dart';
 
 /// Thin Dart facade over the generated flutter_rust_bridge API.
 ///
 /// Keeping every generated name in one file makes it cheap to regenerate
 /// bindings without touching the UI layer.
 class Bridge {
-  Bridge(this.engine);
+  Bridge(Engine this.engine) : _remote = null;
 
-  final Engine engine;
+  Bridge.remote(RemoteEditorClient remote) : engine = null, _remote = remote;
+
+  /// Native engine for the main app/mobile; null for the remote editor client.
+  final dynamic engine;
+  final RemoteEditorClient? _remote;
+
+  bool get isRemote => _remote != null;
+  RemoteEditorClient? get remoteClient => _remote;
 
   /// Invoked after user input is forwarded so the runtime can poll promptly
   /// instead of waiting for the idle backoff interval.
@@ -193,6 +201,36 @@ class Bridge {
       engine.terminalFilesInfo(id: id, name: name);
   Future<BigInt> terminalFilesDirSize(String id, String name) async =>
       engine.terminalFilesDirSize(id: id, name: name);
+  Future<FileDragData> terminalFilesPrepareDrag(
+    String id,
+    List<String> names,
+  ) async => engine.terminalFilesPrepareDrag(id: id, names: names);
+  Future<OpResult> terminalFilesImportExternal(
+    String id,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => engine.terminalFilesImportExternal(
+    id: id,
+    destDir: destDir,
+    paths: paths,
+    cut: cut,
+    conflict: conflict,
+  );
+  Future<OpResult> terminalFilesMoveCopy(
+    String id,
+    List<String> names,
+    String destDir, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => engine.terminalFilesMoveCopy(
+    id: id,
+    names: names,
+    destDir: destDir,
+    cut: cut,
+    conflict: conflict,
+  );
   Future<OpResult> terminalFilesSetPermissions(
     String id,
     String name,
@@ -211,8 +249,13 @@ class Bridge {
   );
 
   // ── file manager ──
-  Future<OpResult> openFileManager({String? connectionId}) async =>
-      engine.openFileManager(connectionId: connectionId);
+  Future<OpResult> openFileManager({
+    String? connectionId,
+    String? initialPath,
+  }) async => engine.openFileManager(
+    connectionId: connectionId,
+    initialPath: initialPath,
+  );
   FileManagerFrame? filesFrame(String id) => engine.filesFrame(id: id);
   int filesRevision(String id) => engine.filesRevision(id: id).toInt();
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
@@ -227,30 +270,31 @@ class Bridge {
   Future<FileOpenStartData> beginTerminalFileOpen(
     String id,
     String name, {
-    bool withChooser = false,
-  }) async => engine.beginTerminalFileOpen(
-    id: id,
-    name: name,
-    withChooser: withChooser,
-  );
+    String openMode = 'default',
+  }) async =>
+      engine.beginTerminalFileOpen(id: id, name: name, openMode: openMode);
   Future<FileOpenStartData> beginFilesOpen(
     String id,
     String pane,
     String name, {
-    bool withChooser = false,
-  }) async => engine.beginFilesOpen(
-    id: id,
-    pane: pane,
-    name: name,
-    withChooser: withChooser,
-  );
+    String openMode = 'default',
+  }) async =>
+      engine.beginFilesOpen(id: id, pane: pane, name: name, openMode: openMode);
   Future<FileOpenData> takeFileOpenResult(String jobId) async =>
       engine.takeFileOpenResult(jobId: jobId);
   Future<OpResult> cancelFileOpen(String jobId) async =>
       engine.cancelFileOpen(jobId: jobId);
-  EditorSnapshotData editorSnapshot() => engine.editorSnapshot();
-  Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async =>
-      engine.muteTextEditMonitor(sessionId: sessionId, editId: editId);
+  Future<EditorSnapshotData> editorSnapshot() async {
+    final remote = _remote;
+    return remote != null ? remote.snapshot() : engine.editorSnapshot();
+  }
+
+  Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async {
+    final remote = _remote;
+    if (remote != null) return remote.muteMonitor(sessionId, editId);
+    return engine.muteTextEditMonitor(sessionId: sessionId, editId: editId);
+  }
+
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,
@@ -440,50 +484,106 @@ class Bridge {
     String id,
     String editId,
     int pageIndex,
-  ) async => engine.filesTextPage(id: id, editId: editId, pageIndex: pageIndex);
+  ) async {
+    final remote = _remote;
+    if (remote != null) return remote.page(id, editId, pageIndex);
+    return engine.filesTextPage(id: id, editId: editId, pageIndex: pageIndex);
+  }
+
   Future<OpResult> filesTextUpdatePage(
     String id,
     String editId,
     int pageIndex,
     String content,
-  ) async => engine.filesTextUpdatePage(
-    id: id,
-    editId: editId,
-    pageIndex: pageIndex,
-    content: content,
-  );
-  Future<FileOpenData> filesTextReload(String id, String editId) async =>
-      engine.filesTextReload(id: id, editId: editId);
+  ) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.updatePage(id, editId, pageIndex, content);
+    }
+    return engine.filesTextUpdatePage(
+      id: id,
+      editId: editId,
+      pageIndex: pageIndex,
+      content: content,
+    );
+  }
+
+  Future<FileOpenData> filesTextReload(String id, String editId) async {
+    final remote = _remote;
+    if (remote != null) return remote.reload(id, editId);
+    return engine.filesTextReload(id: id, editId: editId);
+  }
+
   Future<FileSaveResultData> filesTextSave(
     String id,
     String editId, {
     required BigInt expectedSize,
     required String expectedModified,
     bool force = false,
-  }) async => engine.filesTextSave(
-    id: id,
-    editId: editId,
-    expectedSize: expectedSize,
-    expectedModified: expectedModified,
-    force: force,
-  );
+  }) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.save(
+        id,
+        editId,
+        expectedSize: expectedSize,
+        expectedModified: expectedModified,
+        force: force,
+      );
+    }
+    return engine.filesTextSave(
+      id: id,
+      editId: editId,
+      expectedSize: expectedSize,
+      expectedModified: expectedModified,
+      force: force,
+    );
+  }
+
   Future<TextSearchResultData> filesTextSearch(
     String id,
     String editId, {
     required String query,
     required bool caseSensitive,
+    bool wholeWord = false,
+    bool useRegex = false,
     required bool allPages,
     required int pageIndex,
-  }) async => engine.filesTextSearch(
-    id: id,
-    editId: editId,
-    query: query,
-    caseSensitive: caseSensitive,
-    allPages: allPages,
-    pageIndex: pageIndex,
-  );
-  void filesTextClose(String id, String editId) =>
-      engine.filesTextClose(id: id, editId: editId);
+  }) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.search(
+        id,
+        editId,
+        query: query,
+        caseSensitive: caseSensitive,
+        wholeWord: wholeWord,
+        useRegex: useRegex,
+        allPages: allPages,
+        pageIndex: pageIndex,
+      );
+    }
+    return engine.filesTextSearch(
+      id: id,
+      editId: editId,
+      query: query,
+      caseSensitive: caseSensitive,
+      wholeWord: wholeWord,
+      useRegex: useRegex,
+      allPages: allPages,
+      pageIndex: pageIndex,
+    );
+  }
+
+  Future<OpResult> filesTextClose(String id, String editId) async {
+    final remote = _remote;
+    if (remote != null) {
+      await remote.close(id, editId);
+      return const OpResult(ok: true, message: null, id: null);
+    }
+    return engine.filesTextClose(id: id, editId: editId);
+  }
+
   Future<FileSaveResultData> filesCommitExternal(
     String id,
     String openId, {

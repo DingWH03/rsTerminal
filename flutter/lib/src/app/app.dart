@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 
 import 'app_controller.dart';
+import 'editor_ipc.dart';
 import 'l10n.dart';
 import '../shared/widgets.dart';
 import 'shell.dart';
@@ -88,18 +89,21 @@ class _RsTermAppState extends State<RsTermApp> with WidgetsBindingObserver {
 
   Future<AppExitResponse> _onExitRequested() async {
     final controller = AppScope.of(context);
-    if (controller.sessions.isEmpty) return AppExitResponse.exit;
-    final l10n = controller.l10n;
-    final ok = await confirm(
-      context,
-      title: l10n.t('quit_with_sessions_title'),
-      message: l10n.t('quit_with_sessions_body', {
-        'count': controller.sessions.length,
-      }),
-      confirmLabel: l10n.t('quit_with_sessions_confirm'),
-      danger: true,
-    );
-    return ok ? AppExitResponse.exit : AppExitResponse.cancel;
+    if (controller.sessions.isNotEmpty) {
+      final l10n = controller.l10n;
+      final ok = await confirm(
+        context,
+        title: l10n.t('quit_with_sessions_title'),
+        message: l10n.t('quit_with_sessions_body', {
+          'count': controller.sessions.length,
+        }),
+        confirmLabel: l10n.t('quit_with_sessions_confirm'),
+        danger: true,
+      );
+      if (!ok) return AppExitResponse.cancel;
+    }
+    await EditorIpcServer.instance.stop();
+    return AppExitResponse.exit;
   }
 
   @override

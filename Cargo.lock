@@ -2425,6 +2425,7 @@ dependencies = [
  "flutter_rust_bridge",
  "jni",
  "log",
+ "regex",
  "rsterm-config",
  "rsterm-connection",
  "rsterm-data",

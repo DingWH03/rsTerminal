@@ -260,10 +260,20 @@ impl SftpClient {
         progress: Option<Arc<ByteProgress>>,
         label: &str,
     ) -> Result<(), String> {
+        self.download_with_sftp_progress(remote, local, as_progress(progress), label)
+    }
+
+    pub fn download_with_sftp_progress(
+        &self,
+        remote: &str,
+        local: &Path,
+        progress: Option<Arc<dyn SftpProgress>>,
+        label: &str,
+    ) -> Result<(), String> {
         self.call_unit(|reply| SftpRequest::Download {
             remote: remote.to_string(),
             local: local.to_path_buf(),
-            progress: as_progress(progress),
+            progress,
             label: label.to_string(),
             reply,
         })

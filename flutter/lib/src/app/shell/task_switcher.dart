@@ -394,19 +394,20 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
               spacing: layout.gap,
               runSpacing: layout.gap,
               children: [
-                for (final session in sessions)
+                for (var i = 0; i < sessions.length; i++)
                   SizedBox(
                     width: layout.cardWidth,
                     height: layout.cardHeight,
                     child: _TaskCard(
-                      key: _cardKeys[session.id],
+                      key: _cardKeys[sessions[i].id],
                       controller: controller,
-                      session: session,
-                      active: session.id == activeId,
+                      session: sessions[i],
+                      number: i + 1,
+                      active: sessions[i].id == activeId,
                       showClose: showClose,
-                      preview: _previewFor(session, controller),
-                      onTap: () => _selectSession(session.id),
-                      onClose: () => _requestClose(session.id),
+                      preview: _previewFor(sessions[i], controller),
+                      onTap: () => _selectSession(sessions[i].id),
+                      onClose: () => _requestClose(sessions[i].id),
                       onSecondaryTapDown: (details) => unawaited(
                         showAnchoredMenuActionsAt(
                           context,
@@ -414,7 +415,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                           menuWidth: 170,
                           entries: _activeSessionMenuEntries(
                             controller,
-                            session,
+                            sessions[i],
                             controller.sessions,
                             includeCloseActions: false,
                           ),
@@ -573,6 +574,7 @@ class _TaskCard extends StatefulWidget {
     super.key,
     required this.controller,
     required this.session,
+    required this.number,
     required this.preview,
     required this.active,
     required this.showClose,
@@ -583,6 +585,7 @@ class _TaskCard extends StatefulWidget {
 
   final AppController controller;
   final SessionInfo session;
+  final int number;
   final Widget preview;
   final bool active;
   final bool showClose;
@@ -673,7 +676,7 @@ class _TaskCardState extends State<_TaskCard> {
                               const SizedBox(width: 5),
                               Expanded(
                                 child: Text(
-                                  session.label,
+                                  '${widget.number}. ${session.label}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -824,6 +827,7 @@ class _TerminalThumbnailPainter extends CustomPainter {
         if (buffer.isEmpty) continue;
         final style = TextStyle(
           fontFamily: 'RsTerminalMono',
+          fontFamilyFallback: appFontFamilyFallback,
           fontSize: fontSize,
           height: 1,
           color: Color(fg),

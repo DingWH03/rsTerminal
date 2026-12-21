@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../rust/api/types.dart';
-import '../../shared/widgets.dart';
 import 'text_editor_dialog.dart';
 
 /// Non-modal, multi-tab text editor pane that runs alongside the main window.
@@ -121,19 +120,13 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     if (!controller.editorVisible) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final activeKey = controller.activeEditorTabKey;
-    final activeJobId = activeKey != null && activeKey.startsWith('job:')
-        ? activeKey.substring(4)
-        : null;
-    final activeJob = activeJobId == null
-        ? null
-        : controller.editorOpenJobs[activeJobId];
     return Material(
       color: scheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 40,
+            height: 33,
             decoration: BoxDecoration(
               color: scheme.surfaceContainerLow,
               border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
@@ -155,11 +148,11 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
                 IconButton(
                   tooltip: controller.l10n.t('close_editor_window'),
                   onPressed: () => unawaited(_closeAll()),
-                  icon: const Icon(Icons.close, size: 17),
+                  icon: const Icon(Icons.close, size: 16),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
+                    width: 26,
+                    height: 26,
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -181,11 +174,6 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
                           controller.removeEditorDocument(doc.editId),
                     ),
                   ),
-                if (activeJob != null)
-                  _OpenJobView(
-                    job: activeJob,
-                    onCancel: () => controller.cancelOpenJob(activeJob.jobId),
-                  ),
               ],
             ),
           ),
@@ -196,22 +184,6 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
 
   Widget _buildTab(BuildContext context, AppController controller, String key) {
     final active = controller.activeEditorTabKey == key;
-    if (key.startsWith('job:')) {
-      final jobId = key.substring(4);
-      final job = controller.editorOpenJobs[jobId];
-      if (job == null) return const SizedBox.shrink();
-      return _EditorTabChip(
-        active: active,
-        title: job.name.split(RegExp(r'[/\\]')).last,
-        leading: const SizedBox(
-          width: 12,
-          height: 12,
-          child: CircularProgressIndicator(strokeWidth: 1.5),
-        ),
-        onTap: () => controller.setActiveEditorTab(key),
-        onClose: () => controller.cancelOpenJob(jobId),
-      );
-    }
     if (key.startsWith('doc:')) {
       final editId = key.substring(4);
       final handle = controller.editorDocuments[editId];
@@ -257,7 +229,7 @@ class _EditorTabChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(right: 3, top: 4, bottom: 4),
+      padding: const EdgeInsets.only(right: 2, top: 3, bottom: 3),
       child: Material(
         color: active
             ? scheme.secondaryContainer
@@ -269,19 +241,19 @@ class _EditorTabChip extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 190),
             child: Padding(
-              padding: const EdgeInsets.only(left: 8, right: 1),
+              padding: const EdgeInsets.only(left: 6, right: 1),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   leading,
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 4),
                   Flexible(
                     child: Text(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                       ),
                     ),
@@ -319,90 +291,6 @@ class _EditorTabChip extends StatelessWidget {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _OpenJobView extends StatelessWidget {
-  const _OpenJobView({required this.job, required this.onCancel});
-
-  final FileOpenJobData job;
-  final VoidCallback onCancel;
-
-  String _stageKey() => switch (job.stage) {
-    'preparing' => 'file_open_stage_preparing',
-    'reading' => 'file_open_stage_reading',
-    'decoding' => 'file_open_stage_decoding',
-    _ => 'file_open_stage_done',
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppScope.l10n(context);
-    final scheme = Theme.of(context).colorScheme;
-    final total = job.totalBytes.toInt();
-    final done = job.bytesDone.toInt();
-    final ratio = total > 0 ? (done / total).clamp(0.0, 1.0).toDouble() : null;
-    final progressText = total > 0
-        ? '${formatBytes(done)} / ${formatBytes(total)} · '
-              '${((ratio ?? 0) * 100).toStringAsFixed(0)}%'
-        : formatBytes(done);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.description_outlined,
-                size: 34,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                job.name.split(RegExp(r'[/\\]')).last,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                l10n.t(_stageKey()),
-                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 6,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                progressText,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: onCancel,
-                icon: const Icon(Icons.close, size: 15),
-                label: Text(l10n.t('cancel')),
-              ),
-            ],
           ),
         ),
       ),

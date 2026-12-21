@@ -9,6 +9,7 @@ import '../features/commands/commands_view.dart';
 import '../features/connections/connection_editor.dart';
 import '../features/connections/connections_view.dart';
 import '../features/files/files_page.dart';
+import '../features/files/open_jobs_progress_card.dart';
 import '../features/files/sidebar_files_view.dart';
 import '../features/files/text_editor_workspace.dart';
 import '../features/home/home_page.dart';
@@ -23,7 +24,9 @@ import '../shared/widgets.dart';
 import 'app.dart';
 import 'app_controller.dart';
 import 'app_shortcuts.dart';
+import 'editor_ipc.dart';
 import '../rust/api/types.dart';
+import 'theme.dart';
 import 'window_chrome.dart';
 
 part 'shell/menus.dart';
@@ -47,6 +50,9 @@ class _RootShellState extends State<RootShell> {
   bool _sidebarVisible = true;
   bool _taskSwitcherOpen = false;
   bool _terminalFullscreen = false;
+  double? _sidebarWidth;
+  double _sidebarDragWidth = 260;
+  static const double _minSidebarWidth = 260;
   final GlobalKey<TaskSwitcherStageState> _switcherKey =
       GlobalKey<TaskSwitcherStageState>();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -83,6 +89,7 @@ class _RootShellState extends State<RootShell> {
         );
       };
       _controller!.addListener(_onControllerChanged);
+      _sidebarWidth ??= controller.prefs.functionPaneWidth;
       _registerGlobalShortcuts();
     }
   }
@@ -194,6 +201,7 @@ class _RootShellState extends State<RootShell> {
 
   Future<void> _closeWindow(AppController controller) async {
     if (await _confirmQuit(controller) && mounted) {
+      await EditorIpcServer.instance.stop();
       await desktopWindow.close();
     }
   }
@@ -279,11 +287,63 @@ class _RootShellState extends State<RootShell> {
     } else {
       mainArea = workspace;
     }
+    final maxSidebarWidth = math.max(_minSidebarWidth, width * 0.75);
+    final sidebarWidth = (_sidebarWidth ?? _minSidebarWidth).clamp(
+      _minSidebarWidth,
+      maxSidebarWidth,
+    );
+    Widget sidebarHandle() {
+      final scheme = Theme.of(context).colorScheme;
+      return MouseRegion(
+        cursor: SystemMouseCursors.resizeColumn,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) {
+            _sidebarDragWidth = sidebarWidth;
+          },
+          onHorizontalDragUpdate: (details) {
+            final delta = details.primaryDelta ?? 0;
+            _sidebarDragWidth = (_sidebarDragWidth + delta).clamp(
+              0.0,
+              maxSidebarWidth,
+            );
+            if (_sidebarDragWidth < _minSidebarWidth) {
+              setState(() {
+                _sidebarVisible = false;
+                _sidebarWidth = _minSidebarWidth;
+              });
+              final controller = _controller;
+              if (controller != null) {
+                unawaited(controller.setFunctionPaneWidth(_minSidebarWidth));
+              }
+            } else {
+              setState(() => _sidebarWidth = _sidebarDragWidth);
+            }
+          },
+          onHorizontalDragEnd: (_) {
+            final controller = _controller;
+            final value = _sidebarDragWidth < _minSidebarWidth
+                ? _minSidebarWidth
+                : _sidebarDragWidth.clamp(_minSidebarWidth, maxSidebarWidth);
+            if (controller != null) {
+              unawaited(controller.setFunctionPaneWidth(value));
+            }
+          },
+          child: SizedBox(
+            width: 5,
+            child: Center(
+              child: Container(width: 1, color: scheme.outlineVariant),
+            ),
+          ),
+        ),
+      );
+    }
+
     final body = Row(
       children: [
         if (wide && _sidebarVisible) ...[
-          SizedBox(width: 260, child: sidebar),
-          const VerticalDivider(width: 1),
+          SizedBox(width: sidebarWidth, child: sidebar),
+          sidebarHandle(),
         ],
         Expanded(child: mainArea),
       ],
@@ -361,6 +421,24 @@ class _RootShellState extends State<RootShell> {
       );
     }
 
+    if (controller.editorOpenJobs.isNotEmpty) {
+      scaffold = Stack(
+        children: [
+          Positioned.fill(child: scaffold),
+          Positioned(
+            top: desktop && !fullscreen ? 42 : 54,
+            right: 12,
+            child: SafeArea(
+              child: OpenJobsProgressCard(
+                l10n: controller.l10n,
+                jobs: controller.editorOpenJobs.values.toList(growable: false),
+                onCancel: controller.cancelOpenJob,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Focus(
       autofocus: true,
       onKeyEvent: (node, event) {

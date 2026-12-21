@@ -150,7 +150,7 @@ class _ActiveWindowTitle extends StatelessWidget {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              session.label,
+              '${controller.sessions.indexWhere((s) => s.id == session.id) + 1}. ${session.label}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

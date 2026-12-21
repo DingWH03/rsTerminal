@@ -26,7 +26,7 @@ use rsterm_data::persist::types::{
 };
 use rsterm_data::prefs::{
     FileManagerPrefs, InputInteractionMode, PrefsFileDragMode, PrefsFilePaneLayout,
-    PrefsFileViewMode,
+    PrefsFileViewMode, TextOpenMode,
 };
 use rsterm_fs::entry_info;
 use rsterm_fs::local as local_fs;
@@ -254,6 +254,14 @@ static SHARED_STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Platform config directory used for local IPC discovery files.
+#[flutter_rust_bridge::frb(sync)]
+pub fn config_dir_path() -> String {
+    rsterm_data::config_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
 }
 
 /// True when the encrypted database needs the user's password before
@@ -1061,7 +1069,7 @@ impl Engine {
             Some((None, Some(ConnectionType::Local), false)) => {
                 self.open_local_terminal(None, None)
             }
-            Some((None, _, true)) => self.open_file_manager(None),
+            Some((None, _, true)) => self.open_file_manager(None, None),
             _ => err_result("session has no saved connection"),
         }
     }
@@ -1439,9 +1447,10 @@ impl Engine {
         &self,
         id: String,
         name: String,
-        with_chooser: bool,
+        open_mode: String,
     ) -> FileOpenStartData {
         let mut st = self.state.lock().unwrap();
+        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
         let source = match find_terminal(&st.sessions, &id) {
             Some(term) => resolve_terminal_file_source(term, &name),
             None => Err("session not found".to_string()),
@@ -1451,7 +1460,7 @@ impl Engine {
             id,
             "terminal".to_string(),
             name,
-            with_chooser,
+            prefer_internal,
             source,
         )
     }
@@ -1462,9 +1471,10 @@ impl Engine {
         id: String,
         pane: String,
         name: String,
-        with_chooser: bool,
+        open_mode: String,
     ) -> FileOpenStartData {
         let mut st = self.state.lock().unwrap();
+        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
         let source = match st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(&**f),
             _ => None,
@@ -1472,7 +1482,7 @@ impl Engine {
             Some(fm) => resolve_file_source(fm, &pane, &name),
             None => Err("file session not found".to_string()),
         };
-        begin_file_open_locked(&mut st, id, pane, name, with_chooser, source)
+        begin_file_open_locked(&mut st, id, pane, name, prefer_internal, source)
     }
 
     /// Fetch the completed open result. Registers the text edit session or
@@ -2127,6 +2137,298 @@ impl Engine {
         }
     }
 
+    /// Materialize terminal sidebar entries as local paths for dragging out.
+    pub fn terminal_files_prepare_drag(&self, id: String, names: Vec<String>) -> FileDragData {
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return FileDragData {
+                    error: Some("session not found".into()),
+                    ..Default::default()
+                };
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return FileDragData {
+                error: Some("current directory not ready".into()),
+                ..Default::default()
+            };
+        };
+        match conn_type {
+            ConnectionType::Local => FileDragData {
+                paths: names
+                    .iter()
+                    .map(|name| {
+                        local_fs::join_path(Path::new(&cwd), name)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect(),
+                temp_dir: None,
+                error: None,
+            },
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return FileDragData {
+                        error: Some("SFTP not connected".into()),
+                        ..Default::default()
+                    };
+                };
+                let temp_dir =
+                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
+                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                    return FileDragData {
+                        error: Some(e.to_string()),
+                        ..Default::default()
+                    };
+                }
+                let mut paths = Vec::new();
+                for name in &names {
+                    let remote_path = join_remote(&cwd, name);
+                    let local_path = temp_dir.join(name);
+                    if let Err(e) = client.download(&remote_path, &local_path) {
+                        let _ = std::fs::remove_dir_all(&temp_dir);
+                        return FileDragData {
+                            error: Some(e),
+                            ..Default::default()
+                        };
+                    }
+                    paths.push(local_path.to_string_lossy().into_owned());
+                }
+                FileDragData {
+                    paths,
+                    temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    error: None,
+                }
+            }
+            _ => FileDragData {
+                error: Some("this session has no filesystem".into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Copy or move external/OS-dropped paths into a terminal sidebar folder.
+    pub fn terminal_files_import_external(
+        &self,
+        id: String,
+        dest_dir: String,
+        paths: Vec<String>,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        if paths.is_empty() {
+            return err_result("No files to import");
+        }
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return err_result("current directory not ready");
+        };
+        let dest_dir = if dest_dir.trim().is_empty() {
+            cwd
+        } else {
+            dest_dir.trim().to_string()
+        };
+        let mut errors = Vec::new();
+        match conn_type {
+            ConnectionType::Local => {
+                let dir = Path::new(&dest_dir);
+                if let Err(e) = std::fs::create_dir_all(dir) {
+                    return err_result(e.to_string());
+                }
+                for src in &paths {
+                    let src = PathBuf::from(src);
+                    if !src.exists() {
+                        continue;
+                    }
+                    match local_drop_destination(dir, &src, &conflict) {
+                        Ok(Some(dest)) => {
+                            let result = if src.is_dir() {
+                                copy_local_dir_recursive(&src, &dest)
+                            } else {
+                                std::fs::copy(&src, &dest)
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string())
+                            };
+                            match result {
+                                Ok(()) => {
+                                    if cut {
+                                        let _ = local_fs::remove_path(&src);
+                                    }
+                                }
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                for src in &paths {
+                    let src_path = PathBuf::from(src);
+                    if !src_path.exists() {
+                        continue;
+                    }
+                    let name = src_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "dropped".into());
+                    match remote_drop_destination(&client, &dest_dir, &name, &conflict) {
+                        Ok(Some(remote)) => {
+                            if let Err(e) = client.upload(&src_path, &remote) {
+                                errors.push(e);
+                            } else if cut {
+                                let _ = local_fs::remove_path(&src_path);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            _ => return err_result("this session has no filesystem"),
+        }
+        self.refresh_terminal_files(&id);
+        if errors.is_empty() {
+            ok_result()
+        } else {
+            err_result(errors.join("; "))
+        }
+    }
+
+    /// Copy or move entries inside the same terminal sidebar (drag to folder).
+    pub fn terminal_files_move_copy(
+        &self,
+        id: String,
+        names: Vec<String>,
+        dest_dir: String,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        if names.is_empty() {
+            return ok_result();
+        }
+        let info = {
+            let st = self.state.lock().unwrap();
+            let Some(term) = find_terminal(&st.sessions, &id) else {
+                return err_result("session not found");
+            };
+            let cwd = term.core.files.effective_cwd().map(str::to_string);
+            (term.core.conn_type, cwd, term.core.session_sftp.clone())
+        };
+        let (conn_type, cwd, sftp) = info;
+        let Some(cwd) = cwd else {
+            return err_result("current directory not ready");
+        };
+        let dest_dir = if dest_dir.trim().is_empty() {
+            cwd.clone()
+        } else {
+            dest_dir.trim().to_string()
+        };
+        let mut errors = Vec::new();
+        match conn_type {
+            ConnectionType::Local => {
+                let cwd_path = PathBuf::from(&cwd);
+                let dest_root = PathBuf::from(&dest_dir);
+                if let Err(e) = std::fs::create_dir_all(&dest_root) {
+                    return err_result(e.to_string());
+                }
+                for name in &names {
+                    let src = local_fs::join_path(&cwd_path, name);
+                    if !src.exists() {
+                        continue;
+                    }
+                    if src.parent() == Some(dest_root.as_path()) {
+                        continue;
+                    }
+                    match local_drop_destination(&dest_root, &src, &conflict) {
+                        Ok(Some(dest)) => {
+                            if src.is_dir() && dest.starts_with(&src) {
+                                continue;
+                            }
+                            let result = if cut {
+                                local_fs::move_path(&src, &dest)
+                            } else if src.is_dir() {
+                                copy_local_dir_recursive(&src, &dest)
+                            } else {
+                                std::fs::copy(&src, &dest)
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string())
+                            };
+                            if let Err(e) = result {
+                                errors.push(e);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                for name in &names {
+                    let src = join_remote(&cwd, name);
+                    let src_parent = Path::new(&src)
+                        .parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "/".into());
+                    if src_parent == dest_dir {
+                        continue;
+                    }
+                    match remote_drop_destination(&client, &dest_dir, name, &conflict) {
+                        Ok(Some(dest)) => {
+                            let result = if cut {
+                                client.rename(&src, &dest)
+                            } else {
+                                let temp_dir = std::env::temp_dir()
+                                    .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
+                                let local_copy = temp_dir.join(name);
+                                let result = if let Err(e) = std::fs::create_dir_all(&temp_dir) {
+                                    Err(e.to_string())
+                                } else if let Err(e) = client.download(&src, &local_copy) {
+                                    Err(e)
+                                } else {
+                                    client.upload(&local_copy, &dest)
+                                };
+                                let _ = std::fs::remove_dir_all(&temp_dir);
+                                result
+                            };
+                            if let Err(e) = result {
+                                errors.push(e);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => errors.push(e),
+                    }
+                }
+            }
+            _ => return err_result("this session has no filesystem"),
+        }
+        self.refresh_terminal_files(&id);
+        if errors.is_empty() {
+            ok_result()
+        } else {
+            err_result(errors.join("; "))
+        }
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_set_owner(
         &self,
@@ -2166,7 +2468,11 @@ impl Engine {
 
     // ───────────────────────── file managers ─────────────────────────
 
-    pub fn open_file_manager(&self, connection_id: Option<String>) -> OpResult {
+    pub fn open_file_manager(
+        &self,
+        connection_id: Option<String>,
+        initial_path: Option<String>,
+    ) -> OpResult {
         let (config, user, ssh_key) = {
             let st = self.state.lock().unwrap();
             if let Some(id) = connection_id {
@@ -2217,6 +2523,29 @@ impl Engine {
             Some(_) => return err_result("this connection type has no filesystem"),
             None => FileManagerSession::open_local(),
         };
+
+        if let Some(path) = initial_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            if let Some(remote) = fm.remote.as_mut() {
+                remote.cwd = path.to_string();
+                remote.path_edit = path.to_string();
+                remote.needs_home = false;
+                remote.loading = true;
+            } else if Path::new(path).is_dir() {
+                let dir = PathBuf::from(path);
+                if let Some(left) = fm.left_local.as_mut() {
+                    left.cwd = dir.clone();
+                    left.path_edit = path.to_string();
+                    left.loading = true;
+                }
+                fm.right.cwd = dir;
+                fm.right.path_edit = path.to_string();
+                fm.right.loading = true;
+            }
+        }
 
         let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
         if let Some(remote) = fm.remote.as_mut() {
@@ -3911,6 +4240,8 @@ impl Engine {
         edit_id: String,
         query: String,
         case_sensitive: bool,
+        whole_word: bool,
+        use_regex: bool,
         all_pages: bool,
         page_index: u32,
     ) -> TextSearchResultData {
@@ -3935,22 +4266,27 @@ impl Engine {
                 ..Default::default()
             };
         }
-        let needle = if case_sensitive {
-            query
-        } else {
-            query.to_ascii_lowercase()
+        let options = TextSearchOptions {
+            case_sensitive,
+            whole_word,
+            regex: use_regex,
         };
         let mut matches = Vec::new();
         let mut total = 0u32;
         for index in page_indices {
-            search_text_page(
+            if let Err(e) = search_text_page(
                 &inner.pages[index],
                 index,
-                &needle,
-                case_sensitive,
+                &query,
+                options,
                 &mut matches,
                 &mut total,
-            );
+            ) {
+                return TextSearchResultData {
+                    error: Some(e),
+                    ..Default::default()
+                };
+            }
         }
         TextSearchResultData {
             truncated: total as usize > matches.len(),
@@ -4673,12 +5009,20 @@ fn existing_text_open_data(
     None
 }
 
+fn resolve_text_open_mode(state: &State, mode: &str) -> bool {
+    match mode {
+        "internal" => true,
+        "external" => false,
+        _ => matches!(state.prefs.general.text_open_mode, TextOpenMode::Internal),
+    }
+}
+
 fn begin_file_open_locked(
     state: &mut State,
     session_id: String,
     pane: String,
     name: String,
-    with_chooser: bool,
+    prefer_internal: bool,
     source: Result<FileSource, String>,
 ) -> FileOpenStartData {
     let source = match source {
@@ -4693,7 +5037,7 @@ fn begin_file_open_locked(
     };
     let remote = matches!(source, FileSource::Remote(..));
     let key = file_source_key(&source);
-    if let Some(data) = existing_text_open_data(state, &key, &pane, &name) {
+    if prefer_internal && let Some(data) = existing_text_open_data(state, &key, &pane, &name) {
         return FileOpenStartData {
             status: "existing".into(),
             data: Some(data),
@@ -4725,14 +5069,14 @@ fn begin_file_open_locked(
             ..Default::default()
         };
     }
-    let job = FileOpenJob::new(session_id.clone(), pane, name, remote, with_chooser, key);
+    let job = FileOpenJob::new(session_id.clone(), pane, name, remote, false, key);
     let job_id = job.id.clone();
     state.file_open_jobs.insert(job_id.clone(), job.clone());
     state
         .file_open_by_session
         .insert(session_id, job_id.clone());
     let worker_job = job.clone();
-    std::thread::spawn(move || run_open_job(worker_job, source, with_chooser));
+    std::thread::spawn(move || run_open_job(worker_job, source, prefer_internal));
     FileOpenStartData {
         status: "started".into(),
         job_id,
@@ -4741,16 +5085,16 @@ fn begin_file_open_locked(
     }
 }
 
-fn run_open_job(job: Arc<FileOpenJob>, source: FileSource, with_chooser: bool) {
+fn run_open_job(job: Arc<FileOpenJob>, source: FileSource, prefer_internal: bool) {
     match source {
-        FileSource::Local(path) => run_local_open_job(job, path, with_chooser),
+        FileSource::Local(path) => run_local_open_job(job, path, prefer_internal),
         FileSource::Remote(client, remote_path) => {
-            run_remote_open_job(job, client, remote_path, with_chooser)
+            run_remote_open_job(job, client, remote_path, prefer_internal)
         }
     }
 }
 
-fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, with_chooser: bool) {
+fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal: bool) {
     use std::io::Read;
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let meta = match std::fs::metadata(&path) {
@@ -4773,7 +5117,7 @@ fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, with_chooser: bool) 
         job.mark_cancelled();
         return;
     }
-    if !with_chooser && size <= MAX_TEXT_FILE_BYTES {
+    if prefer_internal && size <= MAX_TEXT_FILE_BYTES {
         let mut file = match std::fs::File::open(&path) {
             Ok(file) => file,
             Err(e) => {
@@ -4835,7 +5179,7 @@ fn run_remote_open_job(
     job: Arc<FileOpenJob>,
     client: Arc<SftpClient>,
     remote_path: String,
-    with_chooser: bool,
+    prefer_internal: bool,
 ) {
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let (size, modified) = match remote_file_meta(&client, &remote_path) {
@@ -4850,7 +5194,7 @@ fn run_remote_open_job(
         job.mark_cancelled();
         return;
     }
-    if !with_chooser && size <= MAX_TEXT_FILE_BYTES {
+    if prefer_internal && size <= MAX_TEXT_FILE_BYTES {
         let probe_len = size.min(TEXT_PROBE_BYTES);
         let probe = if probe_len == 0 {
             Vec::new()
@@ -4920,9 +5264,13 @@ fn run_remote_open_job(
         job.mark_cancelled();
         return;
     }
-    if let Err(e) = client.download(&remote_path, &local_path) {
+    let progress: Arc<dyn SftpProgress> = Arc::new(JobSftpProgress { job: job.clone() });
+    let label = format!("Downloading {base}");
+    if let Err(e) =
+        client.download_with_sftp_progress(&remote_path, &local_path, Some(progress), &label)
+    {
         let _ = std::fs::remove_dir_all(&temp_dir);
-        if job.is_cancelled() {
+        if e.contains("cancelled") || job.is_cancelled() {
             job.mark_cancelled();
         } else {
             job.fail(e);
@@ -5423,33 +5771,57 @@ fn register_terminal_text_edit(
     Ok((edit_id, page_count, first_page))
 }
 
+#[derive(Clone, Copy)]
+struct TextSearchOptions {
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 fn search_text_page(
     page: &str,
     page_index: usize,
-    needle: &str,
-    case_sensitive: bool,
+    query: &str,
+    options: TextSearchOptions,
     matches: &mut Vec<TextSearchMatchData>,
     total: &mut u32,
-) {
-    if needle.is_empty() {
-        return;
+) -> Result<(), String> {
+    if query.is_empty() {
+        return Ok(());
     }
-    let hay_owned;
-    let hay: &str = if case_sensitive {
-        page
+    let raw_pattern = if options.regex {
+        query.to_string()
     } else {
-        hay_owned = page.to_ascii_lowercase();
-        &hay_owned
+        regex::escape(query)
     };
-    let mut search_from = 0usize;
+    let pattern = if options.case_sensitive {
+        raw_pattern
+    } else {
+        format!("(?i){raw_pattern}")
+    };
+    let re = regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
     let mut byte_cursor = 0usize;
     let mut utf16_cursor = 0usize;
-    while search_from < hay.len() {
-        let Some(rel) = hay[search_from..].find(needle) else {
-            break;
-        };
-        let start = search_from + rel;
-        let end = start + needle.len();
+    for m in re.find_iter(page) {
+        let start = m.start();
+        let end = m.end();
+        if start == end {
+            continue;
+        }
+        if options.whole_word {
+            let before_word = page[..start].chars().next_back().is_some_and(is_word_char);
+            let after_word = page[end..].chars().next().is_some_and(is_word_char);
+            if before_word || after_word {
+                continue;
+            }
+        }
+        if start < byte_cursor {
+            continue;
+        }
         utf16_cursor += page[byte_cursor..start]
             .chars()
             .map(char::len_utf16)
@@ -5466,8 +5838,8 @@ fn search_text_page(
         }
         utf16_cursor += match_len;
         byte_cursor = end;
-        search_from = end;
     }
+    Ok(())
 }
 
 fn text_line_preview(page: &str, byte_index: usize) -> String {
@@ -5481,6 +5853,99 @@ fn text_line_preview(page: &str, byte_index: usize) -> String {
         format!("{}…", line.chars().take(139).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+fn split_stem_ext(name: &str) -> (String, String) {
+    if let Some(dot) = name.rfind('.')
+        && dot > 0
+        && dot + 1 < name.len()
+    {
+        return (name[..dot].to_string(), name[dot..].to_string());
+    }
+    (name.to_string(), String::new())
+}
+
+fn local_drop_destination(
+    dir: &Path,
+    src: &Path,
+    conflict: &str,
+) -> Result<Option<PathBuf>, String> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "dropped".into());
+    let candidate = dir.join(&name);
+    if !candidate.exists() {
+        return Ok(Some(candidate));
+    }
+    match conflict {
+        "skip" => Ok(None),
+        "overwrite" => {
+            if candidate.is_dir() {
+                std::fs::remove_dir_all(&candidate).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::remove_file(&candidate).map_err(|e| e.to_string())?;
+            }
+            Ok(Some(candidate))
+        }
+        _ => {
+            let (stem, ext) = split_stem_ext(&name);
+            for index in 1..10_000u32 {
+                let next = dir.join(format!("{stem} ({index}){ext}"));
+                if !next.exists() {
+                    return Ok(Some(next));
+                }
+            }
+            Ok(Some(candidate))
+        }
+    }
+}
+
+fn copy_local_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        let meta = std::fs::metadata(&from).map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            copy_local_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn remote_drop_destination(
+    client: &SftpClient,
+    dir: &str,
+    name: &str,
+    conflict: &str,
+) -> Result<Option<String>, String> {
+    let candidate = join_remote(dir, name);
+    if client.entry_info(&candidate).is_err() {
+        return Ok(Some(candidate));
+    }
+    match conflict {
+        "skip" => Ok(None),
+        "overwrite" => {
+            if client.remove(&candidate, true).is_err() {
+                let _ = client.remove(&candidate, false);
+            }
+            Ok(Some(candidate))
+        }
+        _ => {
+            let (stem, ext) = split_stem_ext(name);
+            for index in 1..10_000u32 {
+                let next = join_remote(dir, &format!("{stem} ({index}){ext}"));
+                if client.entry_info(&next).is_err() {
+                    return Ok(Some(next));
+                }
+            }
+            Ok(Some(candidate))
+        }
     }
 }
 
@@ -6238,6 +6703,11 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         monitor_remote_files: p.general.monitor_remote_files,
+        text_open_mode: match p.general.text_open_mode {
+            TextOpenMode::Internal => "internal",
+            TextOpenMode::External => "external",
+        }
+        .into(),
         file_view_mode: match p.file_manager.view_mode {
             PrefsFileViewMode::List => "list",
             PrefsFileViewMode::Details => "details",
@@ -6297,6 +6767,11 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
         InputInteractionMode::Pointer
     };
     p.general.monitor_remote_files = d.monitor_remote_files;
+    p.general.text_open_mode = if d.text_open_mode == "external" {
+        TextOpenMode::External
+    } else {
+        TextOpenMode::Internal
+    };
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
             "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,
@@ -6711,9 +7186,9 @@ fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
 #[cfg(test)]
 mod tests {
     use super::{
-        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, apply_monitor_result, decode_text_file,
-        expand_local_home, looks_binary_bytes, search_text_page, split_path_input,
-        split_text_pages,
+        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions, apply_monitor_result,
+        decode_text_file, expand_local_home, looks_binary_bytes, search_text_page,
+        split_path_input, split_text_pages,
     };
 
     #[test]
@@ -6727,7 +7202,19 @@ mod tests {
 
         let mut matches = Vec::new();
         let mut total = 0;
-        search_text_page("中文hello", 2, "hello", true, &mut matches, &mut total);
+        search_text_page(
+            "中文hello",
+            2,
+            "hello",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
         assert_eq!(total, 1);
         assert_eq!(matches[0].page_index, 2);
         assert_eq!(matches[0].offset, 2);
@@ -6735,7 +7222,19 @@ mod tests {
 
         matches.clear();
         total = 0;
-        search_text_page("Hello hello", 0, "hello", false, &mut matches, &mut total);
+        search_text_page(
+            "Hello hello",
+            0,
+            "hello",
+            TextSearchOptions {
+                case_sensitive: false,
+                whole_word: false,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
         assert_eq!(total, 2);
         assert_eq!(matches[1].offset, 6);
     }
@@ -6807,5 +7306,77 @@ mod tests {
         apply_monitor_result(&mut monitor, Ok((11, "t2".into())), true);
         assert_eq!(monitor.pending_event.take().as_deref(), Some("modified"));
         assert!(!monitor.missing);
+    }
+    #[test]
+    fn search_supports_whole_word_case_and_regex() {
+        let mut matches = Vec::new();
+        let mut total = 0;
+        search_text_page(
+            "cat scatter Cat",
+            0,
+            "cat",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: true,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].offset, 0);
+
+        matches.clear();
+        total = 0;
+        search_text_page(
+            "cat scatter Cat",
+            0,
+            "cat",
+            TextSearchOptions {
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 2);
+
+        matches.clear();
+        total = 0;
+        search_text_page(
+            "abc 123 def 456",
+            0,
+            r"\d+",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+            &mut matches,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, 2);
+        assert!(matches[1].offset > matches[0].offset);
+
+        assert!(
+            search_text_page(
+                "abc",
+                0,
+                "(",
+                TextSearchOptions {
+                    case_sensitive: true,
+                    whole_word: false,
+                    regex: true,
+                },
+                &mut matches,
+                &mut total,
+            )
+            .is_err()
+        );
     }
 }

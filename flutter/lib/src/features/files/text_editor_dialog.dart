@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_controller.dart';
 import '../../app/l10n.dart';
 import '../../rust/api/types.dart';
 import 'editor_state.dart';
@@ -38,6 +39,10 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _closeDialogOpen = false;
   bool _searching = false;
   bool _searchAll = false;
+  bool _searchWholeWord = false;
+  bool _searchCaseSensitive = false;
+  bool _searchRegex = false;
+  bool _advancedSearchOpen = false;
   bool _searchActive = false;
   bool _searchTruncated = false;
   List<TextSearchMatchData> _matches = const [];
@@ -185,7 +190,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
         widget.sessionId,
         _data.editId,
         query: query,
-        caseSensitive: false,
+        caseSensitive: _searchCaseSensitive,
+        wholeWord: _searchWholeWord,
+        useRegex: _advancedSearchOpen && _searchRegex,
         allPages: _searchAll,
         pageIndex: _pageIndex,
       );
@@ -490,6 +497,322 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     return '${_matchIndex + 1}/$_searchTotal$suffix';
   }
 
+  void _clearSearchResults() {
+    if (_matches.isEmpty && !_searchActive && !_searching) return;
+    setState(() {
+      _matches = const [];
+      _matchIndex = -1;
+      _searchTotal = 0;
+      _searchActive = false;
+      _searchTruncated = false;
+    });
+  }
+
+  Widget _searchToggle({
+    required IconData icon,
+    required String tooltip,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Container(
+          width: 26,
+          height: 26,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? scheme.secondaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            border: active
+                ? Border.all(color: scheme.primary.withValues(alpha: .45))
+                : null,
+          ),
+          child: Icon(
+            icon,
+            size: 15,
+            color: active
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdvancedPanel(
+    BuildContext context,
+    AppController controller,
+    L10n l10n,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 34,
+            padding: const EdgeInsets.only(left: 10, right: 2),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.manage_search, size: 16, color: scheme.primary),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    l10n.t('search_advanced_title'),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.t('close'),
+                  onPressed: () => setState(() => _advancedSearchOpen = false),
+                  icon: const Icon(Icons.close, size: 15),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 26,
+                    height: 26,
+                  ),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(26, 26),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _advancedCheck(
+                  l10n.t('search_whole_word'),
+                  _searchWholeWord,
+                  (v) => setState(() {
+                    _searchWholeWord = v;
+                    _matches = const [];
+                    _searchActive = false;
+                  }),
+                  enabled: !_searchRegex,
+                ),
+                _advancedCheck(
+                  l10n.t('search_case_sensitive'),
+                  _searchCaseSensitive,
+                  (v) => setState(() {
+                    _searchCaseSensitive = v;
+                    _matches = const [];
+                    _searchActive = false;
+                  }),
+                ),
+                _advancedCheck(
+                  l10n.t('search_regex'),
+                  _searchRegex,
+                  (v) => setState(() {
+                    _searchRegex = v;
+                    _matches = const [];
+                    _searchActive = false;
+                  }),
+                ),
+                const SizedBox(height: 4),
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: WidgetStatePropertyAll(
+                      TextStyle(fontSize: 10.5),
+                    ),
+                  ),
+                  segments: [
+                    ButtonSegment(
+                      value: false,
+                      label: Text(l10n.t('search_this_page')),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      label: Text(l10n.t('search_all_pages')),
+                    ),
+                  ],
+                  selected: {_searchAll},
+                  onSelectionChanged: _searching || _loadingPage
+                      ? null
+                      : (selection) {
+                          setState(() {
+                            _searchAll = selection.first;
+                            _matches = const [];
+                            _searchActive = false;
+                          });
+                        },
+                ),
+                const SizedBox(height: 6),
+                FilledButton.icon(
+                  onPressed: _searching || _loadingPage
+                      ? null
+                      : () => unawaited(_runSearch()),
+                  icon: _searching
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 1.5),
+                        )
+                      : const Icon(Icons.search, size: 15),
+                  label: Text(l10n.t('search')),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    textStyle: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: scheme.outlineVariant),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(9, 5, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l10n.t('search_results'),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (_searchActive)
+                  Text(
+                    _searchTotal == 0
+                        ? l10n.t('fm_search_no_results')
+                        : '$_searchTotal${_searchTruncated ? '+' : ''}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _matches.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        l10n.t('search_results_empty'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+                    itemCount: _matches.length,
+                    itemBuilder: (context, index) {
+                      final match = _matches[index];
+                      final selected = index == _matchIndex;
+                      return Material(
+                        color: selected
+                            ? scheme.secondaryContainer.withValues(alpha: .65)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(5),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(5),
+                          onTap: () => unawaited(_selectMatch(index)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  match.preview.isEmpty ? ' ' : match.preview,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontFamily: 'RsTerminalMono',
+                                  ),
+                                ),
+                                Text(
+                                  l10n.t('search_result_page', {
+                                    'page': '${match.pageIndex + 1}',
+                                  }),
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _advancedCheck(
+    String label,
+    bool value,
+    ValueChanged<bool> onChanged, {
+    bool enabled = true,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 26,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: enabled ? () => onChanged(!value) : null,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: Checkbox(
+                value: value,
+                onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: enabled ? scheme.onSurface : scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -504,30 +827,21 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       enabled: !_searching && !_loadingPage,
       textInputAction: TextInputAction.search,
       onSubmitted: (_) => unawaited(_runSearch()),
-      onChanged: (_) {
-        if (_matches.isNotEmpty || _searchActive) {
-          setState(() {
-            _matches = const [];
-            _matchIndex = -1;
-            _searchTotal = 0;
-            _searchActive = false;
-            _searchTruncated = false;
-          });
-        }
-      },
-      style: const TextStyle(fontSize: 12),
+      onChanged: (_) => _clearSearchResults(),
+      style: const TextStyle(fontSize: 11.5),
       decoration: InputDecoration(
         isDense: true,
         hintText: l10n.t('text_editor_search_hint'),
-        prefixIcon: const Icon(Icons.search, size: 16),
+        hintStyle: const TextStyle(fontSize: 11.5),
+        prefixIcon: const Icon(Icons.search, size: 15),
         prefixIconConstraints: const BoxConstraints(
-          minWidth: 28,
-          minHeight: 28,
+          minWidth: 26,
+          minHeight: 26,
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
         suffixIcon: _searching
             ? const Padding(
-                padding: EdgeInsets.all(8),
+                padding: EdgeInsets.all(7),
                 child: SizedBox(
                   width: 12,
                   height: 12,
@@ -540,45 +854,69 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final searchControls = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SegmentedButton<bool>(
-          showSelectedIcon: false,
-          style: const ButtonStyle(
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
+        if (!_advancedSearchOpen) ...[
+          _searchToggle(
+            icon: Icons.text_fields,
+            tooltip: l10n.t('search_whole_word'),
+            active: _searchWholeWord,
+            onTap: () {
+              setState(() => _searchWholeWord = !_searchWholeWord);
+              _clearSearchResults();
+            },
           ),
-          segments: [
-            ButtonSegment(
-              value: false,
-              label: Text(l10n.t('search_this_page')),
+          _searchToggle(
+            icon: Icons.format_size,
+            tooltip: l10n.t('search_case_sensitive'),
+            active: _searchCaseSensitive,
+            onTap: () {
+              setState(() => _searchCaseSensitive = !_searchCaseSensitive);
+              _clearSearchResults();
+            },
+          ),
+          const SizedBox(width: 2),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 10.5)),
             ),
-            ButtonSegment(value: true, label: Text(l10n.t('search_all_pages'))),
-          ],
-          selected: {_searchAll},
-          onSelectionChanged: _searching || _loadingPage
-              ? null
-              : (selection) {
-                  setState(() {
-                    _searchAll = selection.first;
-                    _matches = const [];
-                    _matchIndex = -1;
-                    _searchTotal = 0;
-                    _searchActive = false;
-                    _searchTruncated = false;
-                  });
-                },
-        ),
+            segments: [
+              ButtonSegment(
+                value: false,
+                label: Text(l10n.t('search_this_page')),
+              ),
+              ButtonSegment(
+                value: true,
+                label: Text(l10n.t('search_all_pages')),
+              ),
+            ],
+            selected: {_searchAll},
+            onSelectionChanged: _searching || _loadingPage
+                ? null
+                : (selection) {
+                    setState(() {
+                      _searchAll = selection.first;
+                      _matches = const [];
+                      _matchIndex = -1;
+                      _searchTotal = 0;
+                      _searchActive = false;
+                      _searchTruncated = false;
+                    });
+                  },
+          ),
+        ],
         const SizedBox(width: 2),
         IconButton(
           tooltip: l10n.t('search'),
           onPressed: _searching || _loadingPage
               ? null
               : () => unawaited(_runSearch()),
-          icon: const Icon(Icons.search, size: 17),
+          icon: const Icon(Icons.search, size: 16),
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+          constraints: const BoxConstraints.tightFor(width: 26, height: 26),
           style: IconButton.styleFrom(
-            minimumSize: const Size(28, 28),
+            minimumSize: const Size(26, 26),
             padding: EdgeInsets.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
@@ -592,6 +930,13 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
           Icons.keyboard_arrow_down,
           l10n.t('search_next'),
           canNextMatch ? () => unawaited(_selectMatch(_matchIndex + 1)) : null,
+        ),
+        _searchToggle(
+          icon: Icons.manage_search,
+          tooltip: l10n.t('search_advanced'),
+          active: _advancedSearchOpen,
+          onTap: () =>
+              setState(() => _advancedSearchOpen = !_advancedSearchOpen),
         ),
         if (matchLabel.isNotEmpty)
           Padding(
@@ -616,22 +961,27 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
             unawaited(_save()),
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
             unawaited(_save()),
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            unawaited(_requestClose()),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_advancedSearchOpen) {
+            setState(() => _advancedSearchOpen = false);
+          } else {
+            unawaited(_requestClose());
+          }
+        },
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth < 620) {
+                if (constraints.maxWidth < 560) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       searchField,
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
                       Align(
                         alignment: Alignment.centerRight,
                         child: SingleChildScrollView(
@@ -645,7 +995,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                 return Row(
                   children: [
                     Expanded(child: searchField),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     searchControls,
                   ],
                 );
@@ -655,36 +1005,50 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
           if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
           const Divider(height: 1),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-              child: TextField(
-                controller: _controller,
-                focusNode: _editorFocus,
-                autofocus: true,
-                expands: true,
-                maxLines: null,
-                minLines: null,
-                textAlignVertical: TextAlignVertical.top,
-                keyboardType: TextInputType.multiline,
-                autocorrect: false,
-                enableSuggestions: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                style: const TextStyle(
-                  fontFamily: 'RsTerminalMono',
-                  fontSize: 12.5,
-                  height: 1.45,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 7, 8, 6),
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _editorFocus,
+                      autofocus: true,
+                      expands: true,
+                      maxLines: null,
+                      minLines: null,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      style: const TextStyle(
+                        fontFamily: 'RsTerminalMono',
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                      decoration: const InputDecoration(
+                        contentPadding: EdgeInsets.all(8),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
                 ),
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.all(10),
-                  border: OutlineInputBorder(),
-                ),
-              ),
+                if (_advancedSearchOpen) ...[
+                  VerticalDivider(width: 1, color: scheme.outlineVariant),
+                  SizedBox(
+                    width: 230,
+                    child: _buildAdvancedPanel(context, controller, l10n),
+                  ),
+                ],
+              ],
             ),
           ),
           const Divider(height: 1),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
+            padding: const EdgeInsets.fromLTRB(8, 4, 6, 5),
             child: Row(
               children: [
                 _pageButton(
@@ -702,7 +1066,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                       : null,
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: Text(
                     l10n.t('text_editor_page_info', {
                       'page': '${_pageIndex + 1}',
@@ -729,7 +1093,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                       ? () => unawaited(_goToPage(_pageCount - 1))
                       : null,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: ValueListenableBuilder<bool>(
                     valueListenable: _dirtyNotifier,
@@ -737,14 +1101,14 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                       children: [
                         if (dirty) ...[
                           Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD99A2B),
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFD99A2B),
                               shape: BoxShape.circle,
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                         ],
                         Expanded(
                           child: Text(
@@ -753,7 +1117,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 10.5,
                               color: _error != null
                                   ? scheme.error
                                   : scheme.onSurfaceVariant,
@@ -765,21 +1129,33 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                   ),
                 ),
                 TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 28),
+                    textStyle: const TextStyle(fontSize: 11.5),
+                  ),
                   onPressed: () => unawaited(_requestClose()),
                   child: Text(l10n.t('close')),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 2),
                 FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 28),
+                    textStyle: const TextStyle(fontSize: 11.5),
+                  ),
                   onPressed: _saving || _loadingPage
                       ? null
                       : () => unawaited(_save()),
                   icon: _saving
                       ? const SizedBox(
-                          width: 13,
-                          height: 13,
+                          width: 12,
+                          height: 12,
                           child: CircularProgressIndicator(strokeWidth: 1.6),
                         )
-                      : const Icon(Icons.save_outlined, size: 16),
+                      : const Icon(Icons.save_outlined, size: 15),
                   label: Text(l10n.t('save')),
                 ),
               ],

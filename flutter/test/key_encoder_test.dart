@@ -3,11 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/features/terminal/key_encoder.dart';
 
 KeyDownEvent _key(LogicalKeyboardKey key, String? character) => KeyDownEvent(
-      physicalKey: PhysicalKeyboardKey.keyC,
-      logicalKey: key,
-      character: character,
-      timeStamp: Duration.zero,
-    );
+  physicalKey: PhysicalKeyboardKey.keyC,
+  logicalKey: key,
+  character: character,
+  timeStamp: Duration.zero,
+);
 
 void main() {
   const encoder = TerminalKeyEncoder();
@@ -21,6 +21,25 @@ void main() {
       shift: false,
     );
     expect(bytes, [3]);
+  });
+
+  test('Ctrl+letter works when Windows omits the character', () {
+    final bytes = encoder.encode(
+      _key(LogicalKeyboardKey.keyC, null),
+      appCursorKeys: false,
+      ctrl: true,
+      alt: false,
+      shift: false,
+    );
+    expect(bytes, [3]);
+    final control = encoder.encode(
+      _key(LogicalKeyboardKey.keyC, '\u0003'),
+      appCursorKeys: false,
+      ctrl: true,
+      alt: false,
+      shift: false,
+    );
+    expect(control, [3]);
   });
 
   test('Alt prefixes ESC', () {

@@ -16,7 +16,7 @@ pub use chrome::ChromePrefs;
 pub use file_manager::{
     FileManagerPrefs, PrefsFileDragMode, PrefsFilePaneLayout, PrefsFileViewMode,
 };
-pub use general::GeneralPrefs;
+pub use general::{GeneralPrefs, TextOpenMode};
 pub use input_mode::{InputInteractionMode, default_input_mode};
 pub use shortcuts::ShortcutPrefs;
 pub use ui_state::{FileManagerUiState, UiStatePrefs};
@@ -96,6 +96,7 @@ impl<'de> Deserialize<'de> for Prefs {
             language: raw.language.unwrap_or_default(),
             input_mode: default_input_mode(),
             monitor_remote_files: true,
+            text_open_mode: TextOpenMode::Internal,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,

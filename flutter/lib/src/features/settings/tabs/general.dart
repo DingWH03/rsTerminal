@@ -73,6 +73,27 @@ class _GeneralSettings extends StatelessWidget {
                 value: controller.prefs.monitorRemoteFiles,
                 onChanged: (v) => controller.setMonitorRemoteFiles(v),
               ),
+              const SizedBox(height: 6),
+              LabeledField(
+                label: l10n.t('settings_text_open_mode'),
+                child: SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'internal',
+                      icon: const Icon(Icons.edit_document, size: 16),
+                      label: Text(l10n.t('open_internal_editor')),
+                    ),
+                    ButtonSegment(
+                      value: 'external',
+                      icon: const Icon(Icons.open_in_new, size: 16),
+                      label: Text(l10n.t('open_external_app')),
+                    ),
+                  ],
+                  selected: {controller.prefs.textOpenMode},
+                  onSelectionChanged: (v) =>
+                      controller.setTextOpenMode(v.first),
+                ),
+              ),
             ],
           ),
         ),

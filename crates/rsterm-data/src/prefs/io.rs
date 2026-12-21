@@ -55,6 +55,7 @@ pub(crate) fn load_prefs() -> Prefs {
                 language: legacy.language,
                 input_mode: default_input_mode(),
                 monitor_remote_files: true,
+                text_open_mode: Default::default(),
             },
             appearance: AppearancePrefs {
                 ui_theme: legacy.ui_theme,

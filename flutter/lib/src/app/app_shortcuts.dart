@@ -192,12 +192,15 @@ class ShortcutChord {
     return ShortcutChord(key, ctrl: ctrl, alt: alt, shift: shift, meta: meta);
   }
 
+  bool matchesModifiers(HardwareKeyboard keyboard) =>
+      keyboard.isControlPressed == ctrl &&
+      keyboard.isShiftPressed == shift &&
+      keyboard.isAltPressed == alt &&
+      keyboard.isMetaPressed == meta;
+
   bool matches(HardwareKeyboard keyboard, LogicalKeyboardKey pressed) {
     if (key != pressed) return false;
-    return keyboard.isControlPressed == ctrl &&
-        keyboard.isShiftPressed == shift &&
-        keyboard.isAltPressed == alt &&
-        keyboard.isMetaPressed == meta;
+    return matchesModifiers(keyboard);
   }
 }
 
@@ -476,7 +479,15 @@ class AppShortcutRegistry {
       if (binding.scope != ShortcutScope.global && binding.scope != scope) {
         continue;
       }
-      if (!binding.chord.matches(keyboard, key)) continue;
+      var chordMatches = binding.chord.matches(keyboard, key);
+      if (!chordMatches && binding.chord.matchesModifiers(keyboard)) {
+        final ch = event.character;
+        if (ch != null && ch.length == 1) {
+          final altKey = ShortcutChord.parseKey(ch.toUpperCase());
+          chordMatches = altKey != null && altKey == binding.chord.key;
+        }
+      }
+      if (!chordMatches) continue;
       if (binding.scope == ShortcutScope.global) {
         final handler = _globalHandlers[binding.action];
         if (handler != null) {

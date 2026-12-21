@@ -341,6 +341,18 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
         }
         raw.push((name, meta));
     }
+    for (name, meta) in &mut raw {
+        if meta.is_symlink() {
+            let full = if path == "/" {
+                format!("/{name}")
+            } else {
+                format!("{}/{}", path.trim_end_matches('/'), name)
+            };
+            if let Ok(target) = sftp.metadata(full).await {
+                *meta = target;
+            }
+        }
+    }
     let mut ids = RemoteIds::default();
     if need_users || need_groups {
         ids = load_remote_ids(sftp).await;

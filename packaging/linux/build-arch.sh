@@ -28,8 +28,15 @@ mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/rsTerminal" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps"
 cp -a "$BUNDLE/." "$STAGE/usr/lib/rsTerminal/"
 ln -s ../lib/rsTerminal/rsterm "$STAGE/usr/bin/rsTerminal"
+cat >"$STAGE/usr/bin/rsTerminal-editor" <<'LAUNCH'
+#!/bin/sh
+exec /usr/lib/rsTerminal/rsterm --editor "$@"
+LAUNCH
+chmod 0755 "$STAGE/usr/bin/rsTerminal-editor"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.desktop" \
   "$STAGE/usr/share/applications/rsTerminal.desktop"
+install -m 0644 "$ROOT/packaging/common/rsTerminal-editor.desktop" \
+  "$STAGE/usr/share/applications/rsTerminal-editor.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
 

@@ -14,6 +14,7 @@ import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
+import 'open_with_dialog.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.sessionId});
@@ -1058,7 +1059,12 @@ class _FilesPageState extends State<FilesPage> {
     final active = pane.pane == _activePane;
     final touch = _touchInput;
     return Listener(
-      onPointerDown: (_) => _setActivePane(pane.pane),
+      onPointerDown: (_) {
+        _setActivePane(pane.pane);
+        if (!ui.editingPath && !ui.searchFocus.hasFocus) {
+          _pageFocus.requestFocus();
+        }
+      },
       child: Container(
         decoration: BoxDecoration(
           border: active
@@ -2498,13 +2504,13 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _openFile(
     FilePaneData pane,
     String rel, {
-    bool withChooser = false,
+    String openMode = 'default',
   }) async {
     await _controller.openFilesEntry(
       widget.sessionId,
       pane.pane,
       rel,
-      withChooser: withChooser,
+      openMode: openMode,
     );
     if (!mounted) return;
     _poll();
@@ -2918,7 +2924,12 @@ class _FilesPageState extends State<FilesPage> {
           await _openFile(pane, rel);
         }
       case 'open_with':
-        if (!isDir) await _openFile(pane, rel, withChooser: true);
+        if (!isDir) {
+          final mode = await chooseTextOpenMode(context, _controller, rel);
+          if (!mounted || mode == null) return;
+          await _controller.setTextOpenMode(mode);
+          await _openFile(pane, rel, openMode: mode);
+        }
       case 'info':
         await _showInfo(pane.pane, rel);
       case 'rename':

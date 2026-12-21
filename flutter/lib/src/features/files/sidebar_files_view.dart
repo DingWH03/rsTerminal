@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
@@ -9,6 +13,7 @@ import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
+import 'open_with_dialog.dart';
 
 class SidebarFilesView extends StatefulWidget {
   const SidebarFilesView({super.key});
@@ -25,6 +30,11 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   String? _sessionId;
   int _revision = -1;
   SessionFilesData? _data;
+  final ScrollController _listV = ScrollController();
+  final ScrollController _listH = ScrollController();
+  final Set<String> _tempDirs = {};
+  bool _dropHover = false;
+  PointerDeviceKind? _lastDragPointerKind;
 
   @override
   void initState() {
@@ -41,6 +51,11 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   void dispose() {
     _timer?.cancel();
     _externalTimer?.cancel();
+    _listV.dispose();
+    _listH.dispose();
+    for (final dir in _tempDirs) {
+      AppScope.of(context).bridge.filesCleanupTempDir(dir);
+    }
     super.dispose();
   }
 
@@ -79,14 +94,10 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   Future<void> _openFile(
     String sessionId,
     String name, {
-    bool withChooser = false,
+    String openMode = 'default',
   }) async {
     final controller = AppScope.of(context);
-    await controller.openTerminalFile(
-      sessionId,
-      name,
-      withChooser: withChooser,
-    );
+    await controller.openTerminalFile(sessionId, name, openMode: openMode);
     if (mounted) _poll();
   }
 
@@ -261,9 +272,286 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         await _openFile(sessionId, name);
       }
     } else if (action == 'open_with') {
-      await _openFile(sessionId, name, withChooser: true);
+      if (!context.mounted) return;
+      final mode = await chooseTextOpenMode(context, controller, name);
+      if (!mounted || mode == null) return;
+      await controller.setTextOpenMode(mode);
+      await _openFile(sessionId, name, openMode: mode);
     } else if (action == 'properties') {
       await _showProperties(sessionId, name);
+    }
+  }
+
+  String _joinSidebarPath(String base, String name) {
+    if (base.isEmpty) return name;
+    final sep = base.contains('\\') && !base.contains('/') ? '\\' : '/';
+    if (base.endsWith('/') || base.endsWith('\\')) return '$base$name';
+    return '$base$sep$name';
+  }
+
+  List<Map<String, dynamic>> _localPayloads(
+    List<DropItem> items,
+    String sessionId,
+  ) {
+    final out = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final data = item.localData;
+      if (data is Map && data['sessionId'] == sessionId) {
+        out.add(Map<String, dynamic>.from(data));
+      }
+    }
+    return out;
+  }
+
+  List<DropOperation> _dragOutOperations() {
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      return const [DropOperation.copy];
+    }
+    if (keyboard.isShiftPressed) {
+      return const [DropOperation.move];
+    }
+    return const [DropOperation.copy];
+  }
+
+  Widget _wrapDraggable(
+    Widget child,
+    String sessionId,
+    String cwd,
+    String name,
+  ) {
+    final controller = AppScope.of(context);
+    if (controller.prefs.inputMode == 'touch') return child;
+    final payload = <String, dynamic>{
+      'sessionId': sessionId,
+      'cwd': cwd,
+      'name': name,
+      'names': [name],
+    };
+    return DragItemWidget(
+      allowedOperations: _dragOutOperations,
+      dragItemProvider: (_) async => DragItem(localData: payload),
+      child: DraggableWidget(
+        isLocationDraggable: (_) =>
+            _lastDragPointerKind != PointerDeviceKind.touch,
+        onDragConfiguration: (config, session) =>
+            _configureDrag(config, session, sessionId, name, payload),
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) => _lastDragPointerKind = event.kind,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Future<DragConfiguration?> _configureDrag(
+    DragConfiguration config,
+    DragSession session,
+    String sessionId,
+    String name,
+    Map<String, dynamic> payload,
+  ) async {
+    if (!mounted) return null;
+    final controller = AppScope.of(context);
+    try {
+      final data = await controller.bridge.terminalFilesPrepareDrag(sessionId, [
+        name,
+      ]);
+      if (data.error != null || data.paths.isEmpty) {
+        _showError(
+          controller.l10n.t('fm_drag_failed', {'error': data.error ?? 'empty'}),
+        );
+        return null;
+      }
+      if (data.tempDir != null) {
+        _tempDirs.add(data.tempDir!);
+        final temp = data.tempDir!;
+        void listener() {
+          if (session.dragCompleted.value != null) {
+            session.dragCompleted.removeListener(listener);
+            _tempDirs.remove(temp);
+            controller.bridge.filesCleanupTempDir(temp);
+          }
+        }
+
+        session.dragCompleted.addListener(listener);
+      }
+      if (config.items.isEmpty) return null;
+      final image = config.items.first.image;
+      final items = <DragConfigurationItem>[];
+      for (var i = 0; i < data.paths.length; i++) {
+        final item = DragItem(localData: payload, suggestedName: name);
+        item.add(Formats.fileUri(Uri.file(data.paths[i])));
+        items.add(DragConfigurationItem(item: item, image: image));
+      }
+      return DragConfiguration(
+        items: items,
+        allowedOperations: _dragOutOperations(),
+      );
+    } catch (e) {
+      if (mounted) {
+        _showError(controller.l10n.t('fm_drag_failed', {'error': '$e'}));
+      }
+      return null;
+    }
+  }
+
+  Widget _wrapDropRegion(
+    String sessionId,
+    String cwd,
+    Widget child, {
+    String? folderRel,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return DropRegion(
+      formats: const [Formats.fileUri],
+      hitTestBehavior: HitTestBehavior.translucent,
+      onDropEnter: (_) {
+        if (mounted) setState(() => _dropHover = true);
+      },
+      onDropLeave: (_) {
+        if (mounted) setState(() => _dropHover = false);
+      },
+      onDropEnded: (_) {
+        if (mounted) setState(() => _dropHover = false);
+      },
+      onDropOver: (event) {
+        final items = event.session.items;
+        final localPayloads = _localPayloads(items, sessionId);
+        final hasExternal = items.any(
+          (i) => i.localData == null && i.canProvide(Formats.fileUri),
+        );
+        if (!hasExternal && localPayloads.isEmpty) return DropOperation.none;
+        if (localPayloads.isNotEmpty) {
+          final payload = localPayloads.first;
+          final sourceCwd = payload['cwd'] as String? ?? '';
+          final names = ((payload['names'] as List?) ?? [payload['name']])
+              .whereType<String>()
+              .toList(growable: false);
+          if (sourceCwd == cwd && folderRel == null) return DropOperation.none;
+          if (folderRel != null &&
+              names.any((n) => n == folderRel || folderRel.startsWith('$n/'))) {
+            return DropOperation.none;
+          }
+        }
+        final keyboard = HardwareKeyboard.instance;
+        final canMove = event.session.allowedOperations.contains(
+          DropOperation.move,
+        );
+        final canCopy = event.session.allowedOperations.contains(
+          DropOperation.copy,
+        );
+        if (keyboard.isShiftPressed && canMove) return DropOperation.move;
+        if (canCopy) return DropOperation.copy;
+        if (canMove) return DropOperation.move;
+        return DropOperation.none;
+      },
+      onPerformDrop: (event) {
+        unawaited(
+          _performDrop(
+            sessionId,
+            folderRel == null ? cwd : _joinSidebarPath(cwd, folderRel),
+            List<DropItem>.of(event.session.items),
+            event.acceptedOperation,
+          ),
+        );
+        return Future<void>.value();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        decoration: _dropHover
+            ? BoxDecoration(
+                color: scheme.primary.withValues(alpha: .08),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: .55),
+                ),
+              )
+            : null,
+        child: child,
+      ),
+    );
+  }
+
+  Future<void> _performDrop(
+    String sessionId,
+    String destDir,
+    List<DropItem> items,
+    DropOperation operation,
+  ) async {
+    if (!mounted) return;
+    final controller = AppScope.of(context);
+    final localPayloads = _localPayloads(items, sessionId);
+    if (localPayloads.isNotEmpty) {
+      final payload = localPayloads.first;
+      final names = ((payload['names'] as List?) ?? [payload['name']])
+          .whereType<String>()
+          .toList(growable: false);
+      try {
+        final res = await controller.bridge.terminalFilesMoveCopy(
+          sessionId,
+          names,
+          destDir,
+          cut: operation == DropOperation.move,
+          conflict: 'rename',
+        );
+        if (!res.ok) {
+          _showError(
+            res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
+          );
+        }
+        _poll();
+      } catch (e) {
+        if (mounted) {
+          _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
+        }
+      }
+      return;
+    }
+    final paths = <String>[];
+    for (final item in items) {
+      if (item.localData != null) continue;
+      final reader = item.dataReader;
+      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
+      final completer = Completer<String?>();
+      reader.getValue<Uri>(
+        Formats.fileUri,
+        (uri) {
+          if (!completer.isCompleted) {
+            completer.complete(
+              uri != null && uri.isScheme('file') ? uri.toFilePath() : null,
+            );
+          }
+        },
+        onError: (_) {
+          if (!completer.isCompleted) completer.complete(null);
+        },
+      );
+      final path = await completer.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+      if (path != null) paths.add(path);
+    }
+    if (!mounted || paths.isEmpty) return;
+    try {
+      final res = await controller.bridge.terminalFilesImportExternal(
+        sessionId,
+        destDir,
+        paths,
+        cut: operation == DropOperation.move,
+        conflict: 'rename',
+      );
+      if (!res.ok) {
+        _showError(
+          res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
+        );
+      }
+      _poll();
+    } catch (e) {
+      if (mounted) {
+        _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
+      }
     }
   }
 
@@ -377,6 +665,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   onPressed: () async {
                     final newSessionId = await controller.openFileManager(
                       session.savedConnectionId,
+                      initialPath: data.cwd,
                     );
                     if (newSessionId != null && context.mounted) {
                       Scaffold.maybeOf(context)?.closeDrawer();
@@ -398,54 +687,110 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                   icon: Icons.folder_open,
                   title: data.error ?? l10n.t('empty_folder'),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
-                  itemCount: data.entries.length,
-                  itemBuilder: (context, index) {
-                    final e = data.entries[index];
-                    return FileEntryTile(
-                      name: e.name,
-                      isDir: e.isDir,
-                      modifiedLabel: formatFileTime(e.modified, l10n.isZh),
-                      modifiedTooltip: formatFileFullTime(e.modified),
-                      sizeLabel: e.isDir ? '—' : formatBytes(e.size),
-                      permissions: e.permissions,
-                      ownerGroup: formatOwnerGroup(e.owner, e.group),
-                      reserveChevronGutter: false,
-                      onTap: sessionId == null
-                          ? null
-                          : e.isDir
-                          ? () async {
-                              await controller.bridge.terminalFilesEnter(
-                                sessionId,
-                                e.name,
-                              );
-                              _poll();
-                            }
-                          : () => unawaited(_openFile(sessionId, e.name)),
-                      onLongPress: sessionId == null
-                          ? null
-                          : () => unawaited(
-                              _showFileMenu(
-                                context,
-                                sessionId,
-                                e.name,
-                                e.isDir,
-                                null,
-                              ),
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final contentWidth = math.max(constraints.maxWidth, 380.0);
+                    final list = Scrollbar(
+                      controller: _listV,
+                      thumbVisibility: true,
+                      child: ListView.builder(
+                        controller: _listV,
+                        padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+                        itemCount: data.entries.length,
+                        itemBuilder: (context, index) {
+                          final e = data.entries[index];
+                          Widget tile = FileEntryTile(
+                            name: e.name,
+                            isDir: e.isDir,
+                            modifiedLabel: formatFileTime(
+                              e.modified,
+                              l10n.isZh,
                             ),
-                      onSecondaryTapDown: sessionId == null
-                          ? null
-                          : (details) => unawaited(
-                              _showFileMenu(
-                                context,
-                                sessionId,
-                                e.name,
-                                e.isDir,
-                                details.globalPosition,
-                              ),
-                            ),
+                            modifiedTooltip: formatFileFullTime(e.modified),
+                            sizeLabel: e.isDir ? '—' : formatBytes(e.size),
+                            permissions: e.permissions,
+                            ownerGroup: formatOwnerGroup(e.owner, e.group),
+                            reserveChevronGutter: false,
+                            onTap: sessionId == null
+                                ? null
+                                : e.isDir
+                                ? () async {
+                                    await controller.bridge.terminalFilesEnter(
+                                      sessionId,
+                                      e.name,
+                                    );
+                                    _poll();
+                                  }
+                                : () => unawaited(_openFile(sessionId, e.name)),
+                            onLongPress: sessionId == null
+                                ? null
+                                : () => unawaited(
+                                    _showFileMenu(
+                                      context,
+                                      sessionId,
+                                      e.name,
+                                      e.isDir,
+                                      null,
+                                    ),
+                                  ),
+                            onSecondaryTapDown: sessionId == null
+                                ? null
+                                : (details) => unawaited(
+                                    _showFileMenu(
+                                      context,
+                                      sessionId,
+                                      e.name,
+                                      e.isDir,
+                                      details.globalPosition,
+                                    ),
+                                  ),
+                          );
+                          if (sessionId == null) return tile;
+                          var wrapped = tile;
+                          if (e.isDir) {
+                            wrapped = _wrapDropRegion(
+                              sessionId,
+                              data.cwd ?? '',
+                              wrapped,
+                              folderRel: e.name,
+                            );
+                          }
+                          return _wrapDraggable(
+                            wrapped,
+                            sessionId,
+                            data.cwd ?? '',
+                            e.name,
+                          );
+                        },
+                      ),
                     );
+                    if (contentWidth <= constraints.maxWidth + 0.5) {
+                      return sessionId == null
+                          ? list
+                          : _wrapDropRegion(sessionId, data.cwd ?? '', list);
+                    }
+                    final horizontal = Scrollbar(
+                      controller: _listH,
+                      thumbVisibility: true,
+                      notificationPredicate: (notification) =>
+                          notification.metrics.axis == Axis.horizontal,
+                      child: SingleChildScrollView(
+                        controller: _listH,
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: contentWidth,
+                          height: constraints.maxHeight,
+                          child: list,
+                        ),
+                      ),
+                    );
+                    return sessionId == null
+                        ? horizontal
+                        : _wrapDropRegion(
+                            sessionId,
+                            data.cwd ?? '',
+                            horizontal,
+                          );
                   },
                 ),
         ),

@@ -1,14 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/files/editor_state.dart';
 import '../rust/api/types.dart';
 import 'app_shortcuts.dart';
 import 'bridge.dart';
-import 'editor_window.dart';
+import 'editor_ipc.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
 
@@ -17,7 +16,8 @@ class AppController extends ChangeNotifier {
     required this.bridge,
     required this.bootstrap,
     required this.l10n,
-    this.managesEditor = true,
+    this.editorUiHost = true,
+    this.managesOpenJobs = true,
     this.runtimeTicker = true,
   }) {
     prefs = bootstrap.prefs;
@@ -33,14 +33,25 @@ class AppController extends ChangeNotifier {
     appVersion = bootstrap.appVersion;
     _syncShortcuts();
     bridge.onUserInput = wakeRuntime;
+    final remote = bridge.remoteClient;
+    if (remote != null) {
+      remote.onDocumentsChanged = _kickEditorSnapshot;
+      remote.onFocusRequested = focusEditorDocument;
+      remote.onTextEditEvent = (event) => unawaited(handleTextEditEvent(event));
+      remote.onPrefsChanged = applyEditorPrefs;
+      remote.onDisconnected = () => _fail(l10n.t('editor_main_disconnected'));
+    }
     if (runtimeTicker) _scheduleTick();
   }
 
   final Bridge bridge;
 
-  /// Whether this controller owns the text-editor tabs/jobs (main window on
-  /// mobile, or the detached desktop editor window).
-  final bool managesEditor;
+  /// Whether this controller renders editor tabs/documents (mobile main
+  /// window or the standalone editor process).
+  final bool editorUiHost;
+
+  /// Whether this controller tracks and finishes asynchronous open jobs.
+  final bool managesOpenJobs;
 
   /// Whether this controller drives the Rust runtime `tick()` loop.
   final bool runtimeTicker;
@@ -82,17 +93,17 @@ class AppController extends ChangeNotifier {
   /// Currently opening file jobs (one per session at most).
   final Map<String, FileOpenJobData> editorOpenJobs = {};
 
-  /// Tab order, using `doc:<editId>` and `job:<jobId>` keys.
+  /// Tab order using `doc:<editId>` keys.
   final List<String> editorTabOrder = [];
   String? activeEditorTabKey;
   final Set<String> _finishingOpenJobs = {};
   final Set<String> _loadingEditorDocs = {};
   final List<TextEditEventData> _pendingTextEditEvents = [];
-  WindowMethodChannel? _editorBridgeChannel;
   bool _editorSyncing = false;
   bool editorInitialized = false;
   int _editorMutationSeq = 0;
   Timer? _editorSyncTimer;
+  String? _pendingFocusEditId;
 
   bool get editorVisible => editorTabOrder.isNotEmpty;
 
@@ -363,19 +374,21 @@ class AppController extends ChangeNotifier {
         _applySessions(delta.sessions);
         shouldNotify = true;
       }
-      if (managesEditor) {
+      if (managesOpenJobs) {
         if (_applyOpenJobs(delta.fileOpenJobs)) {
           shouldNotify = true;
         }
-      } else if (_trackOpenJobs(delta.fileOpenJobs)) {
-        shouldNotify = true;
       }
       for (final event in delta.textEditEvents) {
-        if (managesEditor) {
+        if (editorUiHost) {
           unawaited(_dispatchTextEditEvent(event));
         } else {
-          unawaited(EditorWindowManager.instance.sendTextEditEvent(event));
+          EditorIpcServer.instance.notifyTextEditEvent(event);
         }
+      }
+      if (!editorUiHost &&
+          (delta.sessionsChanged || delta.closedIds.isNotEmpty)) {
+        EditorIpcServer.instance.notifyDocumentsChanged();
       }
       if (shouldNotify) notifyListeners();
     } catch (e) {
@@ -489,7 +502,10 @@ class AppController extends ChangeNotifier {
     return id;
   }
 
-  Future<String?> openFileManager(String? connectionId) async {
+  Future<String?> openFileManager(
+    String? connectionId, {
+    String? initialPath,
+  }) async {
     if (connectionId != null) {
       final user = userById(connectionById(connectionId)?.authUserId);
       if (!await _ensureKeyReady(
@@ -499,7 +515,10 @@ class AppController extends ChangeNotifier {
         return null;
       }
     }
-    final res = await bridge.openFileManager(connectionId: connectionId);
+    final res = await bridge.openFileManager(
+      connectionId: connectionId,
+      initialPath: initialPath,
+    );
     if (!res.ok) {
       _fail(res.message ?? 'file manager failed');
       return null;
@@ -594,10 +613,8 @@ class AppController extends ChangeNotifier {
     _syncShortcuts();
     _syncBackgroundService();
     notifyListeners();
-    if (!managesEditor) {
-      unawaited(
-        EditorWindowManager.instance.syncPrefs(next.language, next.uiTheme),
-      );
+    if (!editorUiHost) {
+      EditorIpcServer.instance.notifyPrefs(next);
     }
   }
 
@@ -644,14 +661,16 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(fileDragMode: mode));
   Future<void> setMonitorRemoteFiles(bool value) =>
       savePrefs(_copyPrefs(monitorRemoteFiles: value));
+  Future<void> setTextOpenMode(String mode) =>
+      savePrefs(_copyPrefs(textOpenMode: mode));
+  Future<void> setFunctionPaneWidth(double width) =>
+      savePrefs(_copyPrefs(functionPaneWidth: width));
 
-  /// Keep the detached editor window's language/theme in sync with the main
-  /// window.
-  void updateEditorChrome({required String language, String? uiTheme}) {
-    final nextTheme = uiTheme ?? prefs.uiTheme;
-    if (prefs.language == language && prefs.uiTheme == nextTheme) return;
-    prefs = _copyPrefs(language: language, uiTheme: nextTheme);
-    l10n = l10n.withLanguage(language);
+  /// Apply preferences pushed from the main app into the standalone editor.
+  void applyEditorPrefs(PrefsData next) {
+    prefs = next;
+    l10n = l10n.withLanguage(next.language);
+    _syncShortcuts();
     notifyListeners();
   }
 
@@ -660,6 +679,7 @@ class AppController extends ChangeNotifier {
     String? uiTheme,
     String? inputMode,
     bool? monitorRemoteFiles,
+    String? textOpenMode,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -674,6 +694,7 @@ class AppController extends ChangeNotifier {
       uiTheme: uiTheme ?? prefs.uiTheme,
       inputMode: inputMode ?? prefs.inputMode,
       monitorRemoteFiles: monitorRemoteFiles ?? prefs.monitorRemoteFiles,
+      textOpenMode: textOpenMode ?? prefs.textOpenMode,
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
@@ -701,18 +722,17 @@ class AppController extends ChangeNotifier {
   // ───────────────────────── editor window ─────────────────────────
 
   String _docTabKey(String editId) => 'doc:$editId';
-  String _jobTabKey(String jobId) => 'job:$jobId';
 
   Future<void> openTerminalFile(
     String sessionId,
     String name, {
-    bool withChooser = false,
+    String openMode = 'default',
   }) async {
     try {
       final res = await bridge.beginTerminalFileOpen(
         sessionId,
         name,
-        withChooser: withChooser,
+        openMode: openMode,
       );
       await _handleOpenStart(res);
     } catch (e) {
@@ -724,14 +744,14 @@ class AppController extends ChangeNotifier {
     String sessionId,
     String pane,
     String name, {
-    bool withChooser = false,
+    String openMode = 'default',
   }) async {
     try {
       final res = await bridge.beginFilesOpen(
         sessionId,
         pane,
         name,
-        withChooser: withChooser,
+        openMode: openMode,
       );
       await _handleOpenStart(res);
     } catch (e) {
@@ -740,12 +760,23 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _handleOpenStart(FileOpenStartData res) async {
-    if (managesEditor) {
-      _applyOpenStart(res);
-      return;
-    }
     if (res.status == 'error') {
       _fail(res.message ?? l10n.t('file_open_failed'));
+      return;
+    }
+    if (res.status == 'existing') {
+      final data = res.data;
+      if (data != null && data.kind == 'text') {
+        if (editorUiHost) {
+          _addDocument(data, activate: true);
+        } else {
+          EditorIpcServer.instance.rememberOpenDocument(
+            data.sessionId,
+            data.editId,
+          );
+          await EditorIpcServer.instance.ensureEditor(focusEditId: data.editId);
+        }
+      }
       return;
     }
     final job = res.job;
@@ -754,103 +785,18 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     _kickTick();
-    await EditorWindowManager.instance.ensureAndFocus(refresh: true);
-  }
-
-  /// Install the main-window handler used by the detached editor window.
-  Future<void> initEditorWindowBridge() async {
-    if (managesEditor) return;
-    final channel = WindowMethodChannel(
-      kEditorBridgeChannel,
-      mode: ChannelMode.unidirectional,
-    );
-    _editorBridgeChannel = channel;
-    await channel.setMethodCallHandler((call) async {
-      switch (call.method) {
-        case 'getPrefs':
-          return {'language': prefs.language, 'uiTheme': prefs.uiTheme};
-        case 'drainEvents':
-          return EditorWindowManager.instance.drainPendingEvents();
-        case 'editorReady':
-          return true;
-      }
-      return null;
-    });
-  }
-
-  bool _trackOpenJobs(List<FileOpenJobData> jobs) {
-    final byId = {for (final job in jobs) job.jobId: job};
-    var changed = byId.length != editorOpenJobs.length;
-    if (!changed) {
-      for (final job in jobs) {
-        if (editorOpenJobs[job.jobId] != job) {
-          changed = true;
-          break;
-        }
-      }
-    }
-    if (!changed) return false;
-    editorOpenJobs
-      ..clear()
-      ..addAll(byId);
-    return true;
-  }
-
-  void _applyOpenStart(FileOpenStartData res) {
-    switch (res.status) {
-      case 'existing':
-        final data = res.data;
-        if (data != null && data.kind == 'text') {
-          _addDocument(data);
-        }
-      case 'started':
-        final job = res.job;
-        if (job != null) {
-          editorOpenJobs[job.jobId] = job;
-          final key = _jobTabKey(job.jobId);
-          if (!editorTabOrder.contains(key)) editorTabOrder.add(key);
-          activeEditorTabKey = key;
-          notifyListeners();
-          _kickTick();
-        }
-      case 'busy':
-        final jobId = res.jobId;
-        if (jobId.isNotEmpty && editorOpenJobs.containsKey(jobId)) {
-          final key = _jobTabKey(jobId);
-          if (editorTabOrder.contains(key) && activeEditorTabKey != key) {
-            activeEditorTabKey = key;
-            notifyListeners();
-          }
-        }
-      case 'error':
-        _fail(res.message ?? l10n.t('file_open_failed'));
-    }
   }
 
   bool _applyOpenJobs(List<FileOpenJobData> jobs) {
     var changed = false;
     final byId = {for (final job in jobs) job.jobId: job};
     for (final job in jobs) {
-      final key = _jobTabKey(job.jobId);
-      if (!editorOpenJobs.containsKey(job.jobId)) {
-        if (!editorTabOrder.contains(key)) editorTabOrder.add(key);
-        activeEditorTabKey ??= key;
-        changed = true;
-      }
-      final old = editorOpenJobs[job.jobId];
-      if (old == null ||
-          old.stage != job.stage ||
-          old.bytesDone != job.bytesDone ||
-          old.totalBytes != job.totalBytes ||
-          old.done != job.done) {
-        changed = true;
-      }
+      if (editorOpenJobs[job.jobId] != job) changed = true;
     }
     for (final id in editorOpenJobs.keys.toList()) {
       if (_finishingOpenJobs.contains(id)) continue;
       if (!byId.containsKey(id)) {
         editorOpenJobs.remove(id);
-        _removeTabKey(_jobTabKey(id), notify: false);
         changed = true;
       }
     }
@@ -869,21 +815,24 @@ class AppController extends ChangeNotifier {
   Future<void> _finishOpenJob(String jobId) async {
     try {
       final data = await bridge.takeFileOpenResult(jobId);
-      final jobKey = _jobTabKey(jobId);
       editorOpenJobs.remove(jobId);
       if (data.kind == 'text') {
-        _addDocument(data, replaceJobKey: jobKey);
-      } else {
-        _removeTabKey(jobKey, notify: false);
-        if (data.kind == 'error') {
-          _fail(data.message ?? l10n.t('file_open_failed'));
-        } else if (data.message != null && data.message!.isNotEmpty) {
-          _fail(data.message!);
+        if (editorUiHost) {
+          _addDocument(data, activate: true);
+        } else {
+          EditorIpcServer.instance.rememberOpenDocument(
+            data.sessionId,
+            data.editId,
+          );
+          await EditorIpcServer.instance.ensureEditor(focusEditId: data.editId);
         }
+      } else if (data.kind == 'error') {
+        _fail(data.message ?? l10n.t('file_open_failed'));
+      } else if (data.message != null && data.message!.isNotEmpty) {
+        _fail(data.message!);
       }
     } catch (e) {
       editorOpenJobs.remove(jobId);
-      _removeTabKey(_jobTabKey(jobId), notify: false);
       _fail('$e');
     } finally {
       _finishingOpenJobs.remove(jobId);
@@ -894,26 +843,34 @@ class AppController extends ChangeNotifier {
 
   void _addDocument(
     FileOpenData data, {
-    String? replaceJobKey,
     bool activate = true,
     bool notify = true,
   }) {
     _editorMutationSeq++;
     final editId = data.editId;
     final docKey = _docTabKey(editId);
-    if (replaceJobKey != null) {
-      final jobIndex = editorTabOrder.indexOf(replaceJobKey);
-      if (jobIndex >= 0) {
-        editorTabOrder[jobIndex] = docKey;
-      } else if (!editorTabOrder.contains(docKey)) {
-        editorTabOrder.add(docKey);
-      }
-    } else if (!editorTabOrder.contains(docKey)) {
-      editorTabOrder.add(docKey);
-    }
+    if (!editorTabOrder.contains(docKey)) editorTabOrder.add(docKey);
     editorDocuments.putIfAbsent(editId, () => EditorDocumentHandle(data));
     if (activate || activeEditorTabKey == null) activeEditorTabKey = docKey;
+    if (_pendingFocusEditId == editId) {
+      activeEditorTabKey = docKey;
+      _pendingFocusEditId = null;
+    }
     if (notify) notifyListeners();
+  }
+
+  void focusEditorDocument(String? editId) {
+    if (editId == null || editId.isEmpty) return;
+    final docKey = _docTabKey(editId);
+    if (editorTabOrder.contains(docKey)) {
+      _pendingFocusEditId = null;
+      if (activeEditorTabKey != docKey) {
+        activeEditorTabKey = docKey;
+        notifyListeners();
+      }
+    } else {
+      _pendingFocusEditId = editId;
+    }
   }
 
   void _removeTabKey(String key, {bool notify = true}) {
@@ -949,7 +906,7 @@ class AppController extends ChangeNotifier {
 
   void cancelOpenJob(String jobId) {
     editorOpenJobs.remove(jobId);
-    _removeTabKey(_jobTabKey(jobId));
+    notifyListeners();
     unawaited(bridge.cancelFileOpen(jobId));
   }
 
@@ -966,7 +923,7 @@ class AppController extends ChangeNotifier {
       if (future != null) {
         await future;
       } else {
-        bridge.filesTextClose(handle.data.sessionId, handle.editId);
+        await bridge.filesTextClose(handle.data.sessionId, handle.editId);
         removeEditorDocument(handle.editId);
       }
       if (editorDocuments.containsKey(handle.editId)) return false;
@@ -974,33 +931,35 @@ class AppController extends ChangeNotifier {
     return editorDocuments.isEmpty && editorOpenJobs.isEmpty;
   }
 
-  /// Poll the shared Rust editor state (documents + open jobs) from the
-  /// detached editor window.
+  /// Poll the editor snapshot from the standalone editor process.
   void startEditorWindowSync() {
-    if (!managesEditor || _disposed) return;
+    if (!editorUiHost || _disposed) return;
     _scheduleEditorSnapshot(Duration.zero);
   }
 
   void _scheduleEditorSnapshot([Duration? delay]) {
-    if (_disposed || shuttingDown || !managesEditor) return;
+    if (_disposed || shuttingDown || !editorUiHost) return;
     _editorSyncTimer?.cancel();
+    final idleDelay = bridge.isRemote
+        ? const Duration(milliseconds: 1200)
+        : const Duration(milliseconds: 240);
     _editorSyncTimer = Timer(
       delay ??
           (editorOpenJobs.isNotEmpty
               ? const Duration(milliseconds: 80)
-              : const Duration(milliseconds: 240)),
+              : idleDelay),
       () => unawaited(refreshEditorSnapshot()),
     );
   }
 
   Future<void> refreshEditorSnapshot() async {
-    if (_disposed || shuttingDown || !managesEditor || _editorSyncing) return;
+    if (_disposed || shuttingDown || !editorUiHost || _editorSyncing) return;
     _editorSyncing = true;
     try {
       final seq = _editorMutationSeq;
-      final snapshot = bridge.editorSnapshot();
+      final snapshot = await bridge.editorSnapshot();
       if (_disposed) return;
-      var changed = _applyOpenJobs(snapshot.jobs);
+      var changed = managesOpenJobs ? _applyOpenJobs(snapshot.jobs) : false;
       final presentIds = <String>{};
       for (final meta in snapshot.documents) {
         presentIds.add(meta.editId);
@@ -1242,13 +1201,7 @@ class AppController extends ChangeNotifier {
     shuttingDown = true;
     _tickTimer?.cancel();
     _editorSyncTimer?.cancel();
-    final channel = _editorBridgeChannel;
-    _editorBridgeChannel = null;
-    if (channel != null) {
-      try {
-        await channel.setMethodCallHandler(null);
-      } catch (_) {}
-    }
+    bridge.remoteClient?.dispose();
   }
 
   @override
@@ -1256,11 +1209,6 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _tickTimer?.cancel();
     _editorSyncTimer?.cancel();
-    final channel = _editorBridgeChannel;
-    _editorBridgeChannel = null;
-    if (channel != null) {
-      unawaited(channel.setMethodCallHandler(null).catchError((_) {}));
-    }
     terminalPulse.dispose();
     super.dispose();
   }

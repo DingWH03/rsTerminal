@@ -1101,6 +1101,9 @@ class PrefsData {
   /// Monitor remote files open in the built-in text editor.
   final bool monitorRemoteFiles;
 
+  /// `internal` | `external` — remembered file opening method.
+  final String textOpenMode;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -1123,6 +1126,7 @@ class PrefsData {
     required this.uiTheme,
     required this.inputMode,
     required this.monitorRemoteFiles,
+    required this.textOpenMode,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1143,6 +1147,7 @@ class PrefsData {
       uiTheme.hashCode ^
       inputMode.hashCode ^
       monitorRemoteFiles.hashCode ^
+      textOpenMode.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1162,6 +1167,7 @@ class PrefsData {
           uiTheme == other.uiTheme &&
           inputMode == other.inputMode &&
           monitorRemoteFiles == other.monitorRemoteFiles &&
+          textOpenMode == other.textOpenMode &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&

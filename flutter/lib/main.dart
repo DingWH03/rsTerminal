@@ -9,41 +9,35 @@ import 'src/app/app_controller.dart';
 import 'src/app/bridge.dart';
 import 'src/app/database_unlock.dart';
 import 'src/app/editor_app.dart';
-import 'src/app/editor_window.dart';
+import 'src/app/editor_ipc.dart';
 import 'src/app/l10n.dart';
 import 'src/app/platform_services.dart';
 import 'src/app/window_chrome.dart';
 import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
 
-bool _isEditorWindowArgs(List<String> args) =>
-    args.length >= 3 &&
-    args[0] == 'multi_window' &&
-    args[2] == kEditorWindowArgument;
+bool _isEditorMode(List<String> args) =>
+    args.contains('--editor') || args.contains('--rsterm-editor');
+
+String? _editorEndpointArg(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    if ((args[i] == '--editor' || args[i] == '--rsterm-editor') &&
+        i + 1 < args.length &&
+        !args[i + 1].startsWith('--')) {
+      return args[i + 1];
+    }
+  }
+  return null;
+}
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   NativePlatform.instance.init();
   await RustLib.init();
-  if (_isEditorWindowArgs(args)) {
-    final windowId = args[1];
-    final bridge = Bridge(createEngine());
-    final bootstrap = await bridge.bootstrap();
-    final l10n = await L10n.load(bootstrap.prefs.language);
-    final controller = AppController(
-      bridge: bridge,
-      bootstrap: bootstrap,
-      l10n: l10n,
-      managesEditor: true,
-      runtimeTicker: false,
-    );
-    controller.startEditorWindowSync();
-    runApp(
-      AppScope(
-        controller: controller,
-        child: EditorWindowApp(windowId: windowId),
-      ),
-    );
+  if (_isEditorMode(args)) {
+    final endpoint =
+        _editorEndpointArg(args) ?? editorEndpointPath(configDirPath());
+    runApp(EditorConnectGate(endpointPath: endpoint));
     return;
   }
   await desktopWindow.init();
@@ -79,11 +73,12 @@ Future<void> main(List<String> args) async {
     bridge: bridge,
     bootstrap: bootstrap,
     l10n: l10n,
-    managesEditor: !externalEditor,
+    editorUiHost: !externalEditor,
+    managesOpenJobs: true,
     runtimeTicker: true,
   );
   if (externalEditor) {
-    await controller.initEditorWindowBridge();
+    await EditorIpcServer.instance.start(controller);
   }
   NativePlatform.instance.onNotificationExit = () {
     unawaited(controller.exitFromNotification());

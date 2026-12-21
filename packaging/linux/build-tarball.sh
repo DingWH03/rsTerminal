@@ -19,7 +19,14 @@ fi
 
 mkdir -p "$STAGE/rsTerminal"
 cp -a "$BUNDLE/." "$STAGE/rsTerminal/"
+cat >"$STAGE/rsTerminal/rsTerminal-editor" <<'LAUNCH'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/rsterm" --editor "$@"
+LAUNCH
+chmod 0755 "$STAGE/rsTerminal/rsTerminal-editor"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.desktop" "$STAGE/rsTerminal/rsTerminal.desktop"
+install -m 0644 "$ROOT/packaging/common/rsTerminal-editor.desktop" "$STAGE/rsTerminal/rsTerminal-editor.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" "$STAGE/rsTerminal/rsTerminal.png"
 
 mkdir -p "$ROOT/dist"

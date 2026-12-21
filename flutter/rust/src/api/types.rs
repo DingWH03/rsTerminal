@@ -48,6 +48,8 @@ pub struct PrefsData {
     pub input_mode: String,
     /// Monitor remote files open in the built-in text editor.
     pub monitor_remote_files: bool,
+    /// `internal` | `external` — remembered file opening method.
+    pub text_open_mode: String,
     /// `list` | `details` | `icons_small` | `icons_large`
     pub file_view_mode: String,
     /// `single` | `dual`

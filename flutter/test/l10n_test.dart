@@ -33,5 +33,9 @@ void main() {
     expect(zh.t('settings_monitor_remote_files'), isNotEmpty);
     expect(en.t('fm_pending_files', {'count': 2}), contains('2'));
     expect(en.t('fm_transfer_preparing'), isNotEmpty);
+    expect(zh.t('search_whole_word'), isNotEmpty);
+    expect(en.t('search_case_sensitive'), isNotEmpty);
+    expect(en.t('open_internal_editor'), isNotEmpty);
+    expect(en.t('editor_empty_title'), isNotEmpty);
   });
 }
