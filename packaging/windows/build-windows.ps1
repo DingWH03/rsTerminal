@@ -54,6 +54,8 @@ New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 
 # Copy the whole Flutter release directory, preserving the data/ directory.
 Copy-Item -Path (Join-Path $BundleDir "*") -Destination $appDir -Recurse -Force
+# Standalone editor launcher: same engine bundle, separate executable name.
+Copy-Item -LiteralPath $exe -Destination (Join-Path $appDir "rsTerminalEditor.exe") -Force
 
 # Bundle the MSVC runtime DLLs alongside the executable so both the installer
 # and portable builds work on clean Windows installations.

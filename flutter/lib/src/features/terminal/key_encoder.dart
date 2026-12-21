@@ -25,31 +25,89 @@ class TerminalKeyEncoder {
       return Uint8List.fromList(alt ? [0x1b, ...special] : special);
     }
 
-    final character = event.character;
-    if (character == null || character.isEmpty) return null;
-    if (character.codeUnitAt(0) < 0x20) return null;
-
     if (ctrl) {
-      final lower = character.toLowerCase();
-      if (lower.length == 1) {
-        final code = lower.codeUnitAt(0);
-        if (code >= 0x61 && code <= 0x7a) {
-          return Uint8List.fromList([code - 0x60]);
-        }
-        if (code == 0x20 || code == 0x40) {
-          return Uint8List.fromList([0]);
-        }
-        if (code == 0x5b) return Uint8List.fromList([27]);
-        if (code == 0x5c) return Uint8List.fromList([28]);
-        if (code == 0x5d) return Uint8List.fromList([29]);
-        if (code == 0x5e) return Uint8List.fromList([30]);
-        if (code == 0x5f) return Uint8List.fromList([31]);
-      }
-      return null;
+      // Windows may report no printable character for Ctrl combinations;
+      // derive the control byte from the logical key instead.
+      final code = _ctrlByteFromKey(key) ?? _ctrlByteFromChar(event.character);
+      if (code == null) return null;
+      return Uint8List.fromList(alt ? [0x1b, code] : [code]);
     }
+
+    var character = event.character;
+    if (character == null ||
+        character.isEmpty ||
+        character.codeUnitAt(0) < 0x20) {
+      character = _printableFromKey(key, shift: shift);
+    }
+    if (character == null || character.isEmpty) return null;
 
     final bytes = Uint8List.fromList(utf8.encode(character));
     return alt ? Uint8List.fromList([0x1b, ...bytes]) : bytes;
+  }
+
+  int? _ctrlByteFromKey(LogicalKeyboardKey key) {
+    if (key.keyId >= LogicalKeyboardKey.keyA.keyId &&
+        key.keyId <= LogicalKeyboardKey.keyZ.keyId) {
+      return key.keyId - LogicalKeyboardKey.keyA.keyId + 1;
+    }
+    if (key == LogicalKeyboardKey.space) return 0;
+    if (key == LogicalKeyboardKey.bracketLeft) return 27;
+    if (key == LogicalKeyboardKey.backslash) return 28;
+    if (key == LogicalKeyboardKey.bracketRight) return 29;
+    if (key == LogicalKeyboardKey.digit6) return 30;
+    if (key == LogicalKeyboardKey.minus) return 31;
+    return switch (key) {
+      LogicalKeyboardKey.at => 0,
+      LogicalKeyboardKey.caret => 30,
+      LogicalKeyboardKey.underscore => 31,
+      _ => null,
+    };
+  }
+
+  int? _ctrlByteFromChar(String? character) {
+    if (character == null || character.isEmpty) return null;
+    final lower = character.toLowerCase();
+    if (lower.length != 1) return null;
+    final code = lower.codeUnitAt(0);
+    if (code >= 0x61 && code <= 0x7a) return code - 0x60;
+    if (code == 0x20 || code == 0x40) return 0;
+    if (code == 0x5b) return 27;
+    if (code == 0x5c) return 28;
+    if (code == 0x5d) return 29;
+    if (code == 0x5e) return 30;
+    if (code == 0x5f) return 31;
+    return null;
+  }
+
+  String? _printableFromKey(LogicalKeyboardKey key, {required bool shift}) {
+    if (key.keyId >= LogicalKeyboardKey.keyA.keyId &&
+        key.keyId <= LogicalKeyboardKey.keyZ.keyId) {
+      final c = String.fromCharCode(
+        0x61 + key.keyId - LogicalKeyboardKey.keyA.keyId,
+      );
+      return shift ? c.toUpperCase() : c;
+    }
+    if (key.keyId >= LogicalKeyboardKey.digit0.keyId &&
+        key.keyId <= LogicalKeyboardKey.digit9.keyId) {
+      return String.fromCharCode(
+        0x30 + key.keyId - LogicalKeyboardKey.digit0.keyId,
+      );
+    }
+    return switch (key) {
+      LogicalKeyboardKey.space => ' ',
+      LogicalKeyboardKey.period => '.',
+      LogicalKeyboardKey.comma => ',',
+      LogicalKeyboardKey.slash => '/',
+      LogicalKeyboardKey.backslash => '\\',
+      LogicalKeyboardKey.minus => '-',
+      LogicalKeyboardKey.equal => '=',
+      LogicalKeyboardKey.semicolon => ';',
+      LogicalKeyboardKey.quote => "'",
+      LogicalKeyboardKey.bracketLeft => '[',
+      LogicalKeyboardKey.bracketRight => ']',
+      LogicalKeyboardKey.backquote => '`',
+      _ => null,
+    };
   }
 
   List<int>? _special(

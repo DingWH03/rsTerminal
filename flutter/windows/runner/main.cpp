@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <string>
+
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -21,6 +23,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+  wchar_t executable_path[MAX_PATH];
+  if (::GetModuleFileNameW(nullptr, executable_path, MAX_PATH) > 0) {
+    std::wstring executable_name = executable_path;
+    if (executable_name.find(L"Editor") != std::wstring::npos ||
+        executable_name.find(L"editor") != std::wstring::npos) {
+      command_line_arguments.insert(command_line_arguments.begin(), "--editor");
+    }
+  }
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

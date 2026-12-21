@@ -49,5 +49,8 @@ void main() {
     expect(has(ShortcutScope.terminal, 'terminal.zoomIn'), isTrue);
     expect(has(ShortcutScope.files, 'files.copy'), isTrue);
     expect(has(ShortcutScope.files, 'files.search'), isTrue);
+    expect(has(ShortcutScope.editor, 'editor.save'), isTrue);
+    expect(has(ShortcutScope.editor, 'editor.find'), isTrue);
+    expect(has(ShortcutScope.editor, 'editor.findNext'), isTrue);
   });
 }

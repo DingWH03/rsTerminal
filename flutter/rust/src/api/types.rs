@@ -46,6 +46,14 @@ pub struct PrefsData {
     pub ui_theme: String,
     /// `pointer` | `touch`
     pub input_mode: String,
+    /// Monitor remote files open in the built-in text editor.
+    pub monitor_remote_files: bool,
+    /// `internal` | `external` — remembered file opening method.
+    pub text_open_mode: String,
+    /// Built-in editor font size in logical pixels.
+    pub editor_font_size: f64,
+    /// Whether the editor search sidebar is open.
+    pub editor_show_search: bool,
     /// `list` | `details` | `icons_small` | `icons_large`
     pub file_view_mode: String,
     /// `single` | `dual`
@@ -245,6 +253,10 @@ pub struct RuntimeDelta {
     pub has_transfers: bool,
     /// Commands that finished since the previous tick (OSC 133 `D`).
     pub command_completions: Vec<CommandCompletion>,
+    /// Active asynchronous file-open jobs (one per session at most).
+    pub file_open_jobs: Vec<FileOpenJobData>,
+    /// External-change notifications for open text editor files.
+    pub text_edit_events: Vec<TextEditEventData>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────
@@ -327,6 +339,7 @@ pub struct FileSearchResultData {
 pub struct FileOpenData {
     /// `text` | `external` | `error`
     pub kind: String,
+    pub session_id: String,
     pub pane: String,
     pub name: String,
     /// Local filesystem path (source path for local files, temp copy for remote external opens).
@@ -344,6 +357,50 @@ pub struct FileOpenData {
     /// Number of 2 MiB pages in the text edit session.
     pub page_count: u32,
     pub page_size: u32,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileOpenJobData {
+    pub job_id: String,
+    pub session_id: String,
+    pub pane: String,
+    pub name: String,
+    pub remote: bool,
+    /// `preparing` | `reading` | `decoding` | `done` | `error` | `cancelled`
+    pub stage: String,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+    pub cancel_requested: bool,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FileOpenStartData {
+    /// `started` | `existing` | `busy` | `error`
+    pub status: String,
+    pub job_id: String,
+    pub data: Option<FileOpenData>,
+    pub job: Option<FileOpenJobData>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EditorSnapshotData {
+    /// Metadata for every text document currently open in Rust.
+    pub documents: Vec<FileOpenData>,
+    /// Active asynchronous file-open jobs and their progress.
+    pub jobs: Vec<FileOpenJobData>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TextEditEventData {
+    pub session_id: String,
+    pub edit_id: String,
+    pub name: String,
+    /// `modified` | `deleted`
+    pub kind: String,
     pub message: Option<String>,
 }
 
@@ -435,6 +492,16 @@ pub struct TransferTaskData {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct TransferFileData {
+    pub name: String,
+    /// `queued` | `running` | `done` | `failed` | `cancelled`
+    pub state: String,
+    pub progress: f64,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct TransferData {
     pub active: bool,
     pub progress: f64,
@@ -443,6 +510,8 @@ pub struct TransferData {
     pub failed: bool,
     pub cancelled: bool,
     pub queued: u32,
+    pub pending_files: u32,
+    pub files: Vec<TransferFileData>,
     pub tasks: Vec<TransferTaskData>,
 }
 

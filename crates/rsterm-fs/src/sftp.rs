@@ -54,6 +54,14 @@ impl SftpProgress for ByteProgress {
     fn set_label(&self, label: &str) {
         ByteProgress::set_label(self, label)
     }
+
+    fn begin_file(&self, name: &str, total: u64) {
+        ByteProgress::begin_file(self, name, total);
+    }
+
+    fn finish_file(&self, state: &str) {
+        ByteProgress::finish_file(self, state);
+    }
 }
 
 fn file_entry_from(e: SftpDirEntry) -> FileEntry {
@@ -252,10 +260,20 @@ impl SftpClient {
         progress: Option<Arc<ByteProgress>>,
         label: &str,
     ) -> Result<(), String> {
+        self.download_with_sftp_progress(remote, local, as_progress(progress), label)
+    }
+
+    pub fn download_with_sftp_progress(
+        &self,
+        remote: &str,
+        local: &Path,
+        progress: Option<Arc<dyn SftpProgress>>,
+        label: &str,
+    ) -> Result<(), String> {
         self.call_unit(|reply| SftpRequest::Download {
             remote: remote.to_string(),
             local: local.to_path_buf(),
-            progress: as_progress(progress),
+            progress,
             label: label.to_string(),
             reply,
         })
@@ -267,6 +285,27 @@ impl SftpClient {
             .send(SftpRequest::ReadBytes {
                 path: path.to_string(),
                 max_bytes,
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP operation timed out".to_string()),
+        }
+    }
+
+    pub fn read_bytes_with_progress(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        progress: Option<Arc<dyn SftpProgress>>,
+    ) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::ReadBytesProgress {
+                path: path.to_string(),
+                max_bytes,
+                progress,
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
@@ -466,7 +505,7 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
             | SftpRequest::WriteBytes { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
-            SftpRequest::ReadBytes { reply, .. } => {
+            SftpRequest::ReadBytes { reply, .. } | SftpRequest::ReadBytesProgress { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Stat { reply, .. } => {

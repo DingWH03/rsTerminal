@@ -12,7 +12,11 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
     let read = fs::read_dir(path).map_err(|e| format!("Failed to read directory: {e}"))?;
     for item in read {
         let item = item.map_err(|e| e.to_string())?;
-        let meta = item.metadata().map_err(|e| e.to_string())?;
+        let path = item.path();
+        // Follow symlinks so directory links can be entered like folders.
+        let meta = fs::metadata(&path)
+            .or_else(|_| item.metadata())
+            .map_err(|e| e.to_string())?;
         let name = item.file_name().to_string_lossy().into_owned();
         if name == "." || name == ".." {
             continue;
@@ -77,26 +81,38 @@ fn copy_file_bytes_progress(
     progress: Option<&Arc<ByteProgress>>,
     label: &str,
 ) -> Result<(), String> {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| label.to_string());
+    let total = fs::metadata(src).map(|m| m.len()).unwrap_or(0);
     if let Some(p) = progress {
         p.set_label(label);
+        p.begin_file(&name, total);
     }
-    let mut src_f = File::open(src).map_err(|e| e.to_string())?;
-    let mut dst_f = File::create(dst).map_err(|e| e.to_string())?;
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        if progress.is_some_and(|p| p.is_cancelled()) {
-            return Err("Transfer stopped".into());
+    let result = (|| {
+        let mut src_f = File::open(src).map_err(|e| e.to_string())?;
+        let mut dst_f = File::create(dst).map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            if progress.is_some_and(|p| p.is_cancelled()) {
+                return Err("Transfer stopped".into());
+            }
+            let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            if let Some(p) = progress {
+                p.add_bytes(n as u64, label);
+            }
         }
-        let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        if let Some(p) = progress {
-            p.add_bytes(n as u64, label);
-        }
+        Ok(())
+    })();
+    if let Some(p) = progress {
+        p.finish_file(if result.is_ok() { "done" } else { "failed" });
     }
-    Ok(())
+    result
 }
 
 fn copy_dir_recursive_progress(
@@ -181,4 +197,30 @@ pub fn rename_entry(dir: &Path, old_name: &str, new_name: &str) -> Result<(), St
         return Err("A file with that name already exists".into());
     }
     move_path(&src, &dst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn list_dir_follows_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-local-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        symlink(&real, root.join("link")).unwrap();
+        let entries = list_dir(&root).unwrap();
+        let link = entries.iter().find(|e| e.name == "link").unwrap();
+        assert!(link.is_dir);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

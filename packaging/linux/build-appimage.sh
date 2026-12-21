@@ -29,6 +29,14 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/rsTerminal" \
 
 cp -a "$BUNDLE/." "$APPDIR/usr/lib/rsTerminal/"
 ln -s ../lib/rsTerminal/rsterm "$APPDIR/usr/bin/rsTerminal"
+cat > "$APPDIR/usr/bin/rsTerminal-editor" <<'EDITOR_LAUNCH'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+export LD_LIBRARY_PATH="$HERE/../lib/rsTerminal/lib:${LD_LIBRARY_PATH:-}"
+export XDG_DATA_DIRS="$HERE/../share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+exec "$HERE/../lib/rsTerminal/rsterm" --editor "$@"
+EDITOR_LAUNCH
+chmod 0755 "$APPDIR/usr/bin/rsTerminal-editor"
 
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
@@ -41,6 +49,7 @@ chmod 0755 "$APPDIR/AppRun"
 
 install -m 0644 "$ROOT/packaging/common/rsTerminal.desktop" "$APPDIR/rsTerminal.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.desktop" "$APPDIR/usr/share/applications/rsTerminal.desktop"
+install -m 0644 "$ROOT/packaging/common/rsTerminal-editor.desktop" "$APPDIR/usr/share/applications/rsTerminal-editor.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" "$APPDIR/rsTerminal.png"
 ln -s rsTerminal.png "$APPDIR/.DirIcon"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \

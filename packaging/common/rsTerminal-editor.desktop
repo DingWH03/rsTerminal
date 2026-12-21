@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=RsTerminal Editor
+GenericName=Text Editor
+Comment=Standalone text editor for RsTerminal
+Exec=rsTerminal-editor
+Icon=rsTerminal
+Terminal=false
+Type=Application
+Categories=Utility;TextEditor;
+StartupNotify=true
+StartupWMClass=com.dingvero.rsterminal
