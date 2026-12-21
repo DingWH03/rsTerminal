@@ -872,10 +872,12 @@ class _EditorSwitcherPanel extends StatefulWidget {
 
 class _EditorSwitcherPanelState extends State<_EditorSwitcherPanel> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -925,54 +927,7 @@ class _EditorSwitcherPanelState extends State<_EditorSwitcherPanel> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.layers_outlined,
-                        size: 17,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          l10n.t('editor_switcher_title'),
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${docs.length}',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: scheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        tooltip: l10n.t('close'),
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: const Icon(Icons.close, size: 15),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 26,
-                          height: 26,
-                        ),
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(26, 26),
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: scheme.outlineVariant),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                   child: TextField(
                     key: const ValueKey('editor-switcher-search'),
                     controller: _searchController,
@@ -1040,154 +995,161 @@ class _EditorSwitcherPanelState extends State<_EditorSwitcherPanel> {
                             ],
                           ),
                         )
-                      : ListView.builder(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          itemCount: docs.length,
-                          itemBuilder: (context, index) {
-                            final entry = docs[index];
-                            final handle = entry.handle;
-                            final active =
-                                widget.controller.activeEditorTabKey ==
-                                entry.key;
-                            final originalIndex = widget.docs.indexOf(entry);
-                            final number = originalIndex >= 0
-                                ? originalIndex + 1
-                                : index + 1;
-                            final name = handle.data.name
-                                .split(RegExp(r'[/\\]'))
-                                .last;
-                            final path = handle.data.localPath.isNotEmpty
-                                ? handle.data.localPath
-                                : handle.data.name;
-                            return ValueListenableBuilder<bool>(
-                              valueListenable: handle.dirty,
-                              builder: (context, dirty, _) => Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                ),
-                                child: Material(
-                                  color: active
-                                      ? scheme.secondaryContainer.withValues(
-                                          alpha: .72,
-                                        )
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(6),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => _select(entry.key),
-                                    child: SizedBox(
-                                      height: 46,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            SizedBox(
-                                              width: 24,
-                                              child: Text(
-                                                '$number.',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: active
-                                                      ? scheme
-                                                            .onSecondaryContainer
-                                                      : scheme.onSurfaceVariant,
-                                                  fontFeatures: const [
-                                                    FontFeature.tabularFigures(),
+                      : Scrollbar(
+                          controller: _scrollController,
+                          thumbVisibility: docs.length > 8,
+                          child: ListView.builder(
+                            controller: _scrollController,
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            itemCount: docs.length,
+                            itemBuilder: (context, index) {
+                              final entry = docs[index];
+                              final handle = entry.handle;
+                              final active =
+                                  widget.controller.activeEditorTabKey ==
+                                  entry.key;
+                              final originalIndex = widget.docs.indexOf(entry);
+                              final number = originalIndex >= 0
+                                  ? originalIndex + 1
+                                  : index + 1;
+                              final name = handle.data.name
+                                  .split(RegExp(r'[/\\]'))
+                                  .last;
+                              final path = handle.data.localPath.isNotEmpty
+                                  ? handle.data.localPath
+                                  : handle.data.name;
+                              return ValueListenableBuilder<bool>(
+                                valueListenable: handle.dirty,
+                                builder: (context, dirty, _) => Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                  ),
+                                  child: Material(
+                                    color: active
+                                        ? scheme.secondaryContainer.withValues(
+                                            alpha: .72,
+                                          )
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      onTap: () => _select(entry.key),
+                                      child: SizedBox(
+                                        height: 46,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 24,
+                                                child: Text(
+                                                  '$number.',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: active
+                                                        ? scheme
+                                                              .onSecondaryContainer
+                                                        : scheme
+                                                              .onSurfaceVariant,
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Icon(
+                                                Icons.edit_document,
+                                                size: 17,
+                                                color: active
+                                                    ? scheme.primary
+                                                    : scheme.onSurfaceVariant,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Row(
+                                                      children: [
+                                                        Flexible(
+                                                          child: Text(
+                                                            name,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              fontWeight: active
+                                                                  ? FontWeight
+                                                                        .w600
+                                                                  : FontWeight
+                                                                        .w500,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        if (dirty) ...[
+                                                          const SizedBox(
+                                                            width: 5,
+                                                          ),
+                                                          Semantics(
+                                                            label: l10n.t(
+                                                              'editor_tab_unsaved',
+                                                            ),
+                                                            child: Container(
+                                                              width: 6.5,
+                                                              height: 6.5,
+                                                              decoration:
+                                                                  const BoxDecoration(
+                                                                    color: Color(
+                                                                      0xFFD99A2B,
+                                                                    ),
+                                                                    shape: BoxShape
+                                                                        .circle,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                    Text(
+                                                      path,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        color: scheme
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                    ),
                                                   ],
                                                 ),
                                               ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Icon(
-                                              Icons.edit_document,
-                                              size: 17,
-                                              color: active
-                                                  ? scheme.primary
-                                                  : scheme.onSurfaceVariant,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Row(
-                                                    children: [
-                                                      Flexible(
-                                                        child: Text(
-                                                          name,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
-                                                            fontSize: 12,
-                                                            fontWeight: active
-                                                                ? FontWeight
-                                                                      .w600
-                                                                : FontWeight
-                                                                      .w500,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      if (dirty) ...[
-                                                        const SizedBox(
-                                                          width: 5,
-                                                        ),
-                                                        Semantics(
-                                                          label: l10n.t(
-                                                            'editor_tab_unsaved',
-                                                          ),
-                                                          child: Container(
-                                                            width: 6.5,
-                                                            height: 6.5,
-                                                            decoration:
-                                                                const BoxDecoration(
-                                                                  color: Color(
-                                                                    0xFFD99A2B,
-                                                                  ),
-                                                                  shape: BoxShape
-                                                                      .circle,
-                                                                ),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ],
-                                                  ),
-                                                  Text(
-                                                    path,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 10,
-                                                      color: scheme
-                                                          .onSurfaceVariant,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            if (active)
-                                              Icon(
-                                                Icons.check_circle,
-                                                size: 17,
-                                                color: scheme.primary,
-                                              ),
-                                          ],
+                                              if (active)
+                                                Icon(
+                                                  Icons.check_circle,
+                                                  size: 17,
+                                                  color: scheme.primary,
+                                                ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
                 ),
               ],
