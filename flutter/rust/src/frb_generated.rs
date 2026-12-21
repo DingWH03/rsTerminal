@@ -8314,6 +8314,8 @@ impl SseDecode for crate::api::types::PrefsData {
         let mut var_inputMode = <String>::sse_decode(deserializer);
         let mut var_monitorRemoteFiles = <bool>::sse_decode(deserializer);
         let mut var_textOpenMode = <String>::sse_decode(deserializer);
+        let mut var_editorFontSize = <f64>::sse_decode(deserializer);
+        let mut var_editorShowSearch = <bool>::sse_decode(deserializer);
         let mut var_fileViewMode = <String>::sse_decode(deserializer);
         let mut var_filePaneLayout = <String>::sse_decode(deserializer);
         let mut var_fileShowHidden = <bool>::sse_decode(deserializer);
@@ -8329,6 +8331,8 @@ impl SseDecode for crate::api::types::PrefsData {
             input_mode: var_inputMode,
             monitor_remote_files: var_monitorRemoteFiles,
             text_open_mode: var_textOpenMode,
+            editor_font_size: var_editorFontSize,
+            editor_show_search: var_editorShowSearch,
             file_view_mode: var_fileViewMode,
             file_pane_layout: var_filePaneLayout,
             file_show_hidden: var_fileShowHidden,
@@ -10019,6 +10023,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PrefsData {
             self.input_mode.into_into_dart().into_dart(),
             self.monitor_remote_files.into_into_dart().into_dart(),
             self.text_open_mode.into_into_dart().into_dart(),
+            self.editor_font_size.into_into_dart().into_dart(),
+            self.editor_show_search.into_into_dart().into_dart(),
             self.file_view_mode.into_into_dart().into_dart(),
             self.file_pane_layout.into_into_dart().into_dart(),
             self.file_show_hidden.into_into_dart().into_dart(),
@@ -11365,6 +11371,8 @@ impl SseEncode for crate::api::types::PrefsData {
         <String>::sse_encode(self.input_mode, serializer);
         <bool>::sse_encode(self.monitor_remote_files, serializer);
         <String>::sse_encode(self.text_open_mode, serializer);
+        <f64>::sse_encode(self.editor_font_size, serializer);
+        <bool>::sse_encode(self.editor_show_search, serializer);
         <String>::sse_encode(self.file_view_mode, serializer);
         <String>::sse_encode(self.file_pane_layout, serializer);
         <bool>::sse_encode(self.file_show_hidden, serializer);

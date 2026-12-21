@@ -1104,6 +1104,12 @@ class PrefsData {
   /// `internal` | `external` — remembered file opening method.
   final String textOpenMode;
 
+  /// Built-in editor font size in logical pixels.
+  final double editorFontSize;
+
+  /// Whether the editor search sidebar is open.
+  final bool editorShowSearch;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -1127,6 +1133,8 @@ class PrefsData {
     required this.inputMode,
     required this.monitorRemoteFiles,
     required this.textOpenMode,
+    required this.editorFontSize,
+    required this.editorShowSearch,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1148,6 +1156,8 @@ class PrefsData {
       inputMode.hashCode ^
       monitorRemoteFiles.hashCode ^
       textOpenMode.hashCode ^
+      editorFontSize.hashCode ^
+      editorShowSearch.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1168,6 +1178,8 @@ class PrefsData {
           inputMode == other.inputMode &&
           monitorRemoteFiles == other.monitorRemoteFiles &&
           textOpenMode == other.textOpenMode &&
+          editorFontSize == other.editorFontSize &&
+          editorShowSearch == other.editorShowSearch &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&

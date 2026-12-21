@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/l10n.dart';
 import '../../rust/api/types.dart';
+import '../../shared/widgets.dart' show formatBytes;
 import 'editor_state.dart';
 
 class TextEditorDocument extends StatefulWidget {
@@ -30,6 +32,11 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   late final TextEditingController _searchController;
   late final FocusNode _editorFocus;
   late final FocusNode _searchFocus;
+  late final FocusNode _pageFocus;
+  late final ScrollController _verticalScroll;
+  late final ScrollController _horizontalScroll;
+  late final UndoHistoryController _undoHistory;
+  late final TextEditingController _pageInputController;
   late String _syncedPageText;
   late BigInt _size;
   late String _modified;
@@ -50,6 +57,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   int _matchIndex = -1;
   int _searchTotal = 0;
   String? _error;
+  String _metricsSource = '';
+  int _lineCount = 1;
+  int _maxLineColumns = 0;
 
   ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
   FileOpenData get _data => widget.handle.data;
@@ -60,15 +70,34 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     super.initState();
     _controller = TextEditingController(text: _data.content);
     _searchController = TextEditingController();
+    _pageInputController = TextEditingController();
     _editorFocus = FocusNode(debugLabel: 'text-editor');
     _searchFocus = FocusNode(debugLabel: 'text-editor-search');
+    _pageFocus = FocusNode(debugLabel: 'text-editor-page');
+    _verticalScroll = ScrollController();
+    _horizontalScroll = ScrollController();
+    _undoHistory = UndoHistoryController();
+    _pageFocus.addListener(_onPageFocusChanged);
     _syncedPageText = _data.content;
     _size = _data.size;
     _modified = _data.modified;
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
+    _syncPageInput();
     _controller.addListener(_onTextChanged);
+    _measureText(_data.content);
+    _updateCursorInfo(_data.content);
     widget.handle.requestClose = _requestClose;
     widget.handle.reloadFromDisk = _reloadFromDisk;
+    widget.handle.save = _save;
+    widget.handle.undo = _undoHistory.undo;
+    widget.handle.redo = _undoHistory.redo;
+    widget.handle.cut = _cut;
+    widget.handle.copy = _copy;
+    widget.handle.paste = _paste;
+    widget.handle.selectAll = _selectAll;
+    widget.handle.focusSearch = _focusSearch;
+    widget.handle.findNext = _findNext;
+    widget.handle.findPrev = _findPrev;
   }
 
   @override
@@ -76,20 +105,210 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
     _searchController.dispose();
+    _pageInputController.dispose();
     _editorFocus.dispose();
     _searchFocus.dispose();
+    _pageFocus.dispose();
+    _verticalScroll.dispose();
+    _horizontalScroll.dispose();
+    _undoHistory.dispose();
     widget.handle.requestClose = null;
     widget.handle.reloadFromDisk = null;
+    widget.handle.save = null;
+    widget.handle.undo = null;
+    widget.handle.redo = null;
+    widget.handle.cut = null;
+    widget.handle.copy = null;
+    widget.handle.paste = null;
+    widget.handle.selectAll = null;
+    widget.handle.focusSearch = null;
+    widget.handle.findNext = null;
+    widget.handle.findPrev = null;
     super.dispose();
   }
 
   void _onTextChanged() {
-    final changed = _controller.text != _syncedPageText;
+    final text = _controller.text;
+    final changed = text != _syncedPageText;
     if (changed) {
       if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
     } else if (_pageCount == 1 && _dirtyNotifier.value) {
       _dirtyNotifier.value = false;
     }
+    var metricsChanged = false;
+    if (!identical(text, _metricsSource)) {
+      _metricsSource = text;
+      final metrics = _measureMetrics(text);
+      if (_lineCount != metrics.lines || _maxLineColumns != metrics.columns) {
+        _lineCount = metrics.lines;
+        _maxLineColumns = metrics.columns;
+        metricsChanged = true;
+      }
+    }
+    _updateCursorInfo(text);
+    if (metricsChanged && mounted) setState(() {});
+  }
+
+  ({int lines, int columns}) _measureMetrics(String text) {
+    var lines = 1;
+    var lineColumns = 0;
+    var maxColumns = 0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 10) {
+        if (lineColumns > maxColumns) maxColumns = lineColumns;
+        lines++;
+        lineColumns = 0;
+      } else if (code == 9) {
+        lineColumns += 4 - (lineColumns % 4);
+      } else if (code != 13) {
+        lineColumns += code > 0x7f ? 2 : 1;
+      }
+    }
+    if (lineColumns > maxColumns) maxColumns = lineColumns;
+    return (lines: lines, columns: maxColumns);
+  }
+
+  void _measureText(String text) {
+    _metricsSource = text;
+    final metrics = _measureMetrics(text);
+    _lineCount = metrics.lines;
+    _maxLineColumns = metrics.columns;
+  }
+
+  void _updateCursorInfo(String text) {
+    final selection = _controller.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset.clamp(0, text.length)
+        : 0;
+    var line = 1;
+    var column = 1;
+    for (var i = 0; i < offset; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 10) {
+        line++;
+        column = 1;
+      } else if (code == 9) {
+        column += 4 - ((column - 1) % 4);
+      } else if (code != 13) {
+        column++;
+      }
+    }
+    final current = widget.handle.cursor.value;
+    if (current.line != line ||
+        current.column != column ||
+        current.lineCount != _lineCount) {
+      widget.handle.cursor.value = EditorCursorInfo(
+        line: line,
+        column: column,
+        lineCount: _lineCount,
+      );
+    }
+  }
+
+  void _syncPageInput() {
+    final text = '${_pageIndex + 1}';
+    _pageInputController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _onPageFocusChanged() {
+    if (!_pageFocus.hasFocus && mounted) _syncPageInput();
+  }
+
+  void _resetScroll() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_verticalScroll.hasClients) _verticalScroll.jumpTo(0);
+      if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(0);
+    });
+  }
+
+  void _submitPageInput() {
+    final raw = _pageInputController.text.trim();
+    final desired = int.tryParse(raw);
+    if (desired == null || desired < 1 || desired > _pageCount) {
+      _syncPageInput();
+      if (mounted) {
+        setState(
+          () =>
+              _error = AppScope.of(context).l10n.t('text_editor_page_invalid'),
+        );
+      }
+      _editorFocus.requestFocus();
+      return;
+    }
+    final target = desired - 1;
+    if (target == _pageIndex) {
+      _syncPageInput();
+      _editorFocus.requestFocus();
+      return;
+    }
+    unawaited(_goToPage(target));
+  }
+
+  void _cut() {
+    _copy();
+    _replaceSelection('');
+  }
+
+  void _copy() {
+    final selection = _controller.selection;
+    if (!selection.isValid || selection.isCollapsed) return;
+    unawaited(
+      Clipboard.setData(
+        ClipboardData(text: selection.textInside(_controller.text)),
+      ),
+    );
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (text == null || !mounted) return;
+    _replaceSelection(text);
+  }
+
+  void _replaceSelection(String replacement) {
+    final value = _controller.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final start = selection.start.clamp(0, value.text.length);
+    final end = selection.end.clamp(start, value.text.length);
+    final nextText = value.text.replaceRange(start, end, replacement);
+    final cursor = start + replacement.length;
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: cursor),
+    );
+    _editorFocus.requestFocus();
+  }
+
+  void _selectAll() {
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _controller.text.length,
+    );
+    _editorFocus.requestFocus();
+  }
+
+  Future<void> _findNext() async {
+    if (_loadingPage) return;
+    if (_matches.isEmpty) {
+      if (_searchController.text.isNotEmpty) await _runSearch();
+      return;
+    }
+    if (_matchIndex + 1 < _matches.length) {
+      await _selectMatch(_matchIndex + 1);
+    }
+  }
+
+  Future<void> _findPrev() async {
+    if (_loadingPage || _matchIndex <= 0) return;
+    await _selectMatch(_matchIndex - 1);
   }
 
   String get _baseName => _data.name.split(RegExp(r'[/\\]')).last;
@@ -152,6 +371,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
         _loadingPage = false;
         _error = null;
       });
+      _undoHistory.value = UndoHistoryValue.empty;
+      _syncPageInput();
+      _resetScroll();
       _editorFocus.requestFocus();
     } catch (e) {
       if (mounted) {
@@ -407,6 +629,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
         _searchTruncated = false;
         _error = null;
       });
+      _undoHistory.value = UndoHistoryValue.empty;
+      _syncPageInput();
+      _resetScroll();
       return true;
     } catch (e) {
       if (mounted) {
@@ -546,12 +771,46 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     );
   }
 
-  Widget _buildAdvancedPanel(
+  Widget _buildSearchSidebar(
     BuildContext context,
     AppController controller,
     L10n l10n,
   ) {
     final scheme = Theme.of(context).colorScheme;
+    final matchLabel = _searchLabel(l10n);
+    final canPrevMatch = !_loadingPage && _matchIndex > 0;
+    final canNextMatch =
+        !_loadingPage && _matchIndex >= 0 && _matchIndex + 1 < _matches.length;
+    final searchField = TextField(
+      controller: _searchController,
+      focusNode: _searchFocus,
+      enabled: !_searching && !_loadingPage,
+      textInputAction: TextInputAction.search,
+      onSubmitted: (_) => unawaited(_runSearch()),
+      onChanged: (_) => _clearSearchResults(),
+      style: const TextStyle(fontSize: 11.5),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: l10n.t('text_editor_search_hint'),
+        hintStyle: const TextStyle(fontSize: 11.5),
+        prefixIcon: const Icon(Icons.search, size: 15),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 26,
+          minHeight: 26,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        suffixIcon: _searching
+            ? const Padding(
+                padding: EdgeInsets.all(7),
+                child: SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                ),
+              )
+            : null,
+      ),
+    );
     return Material(
       color: scheme.surfaceContainerLow,
       child: Column(
@@ -565,11 +824,11 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
             ),
             child: Row(
               children: [
-                Icon(Icons.manage_search, size: 16, color: scheme.primary),
+                Icon(Icons.search, size: 15, color: scheme.primary),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
-                    l10n.t('search_advanced_title'),
+                    l10n.t('text_editor_search_sidebar'),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -578,7 +837,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                 ),
                 IconButton(
                   tooltip: l10n.t('close'),
-                  onPressed: () => setState(() => _advancedSearchOpen = false),
+                  onPressed: () =>
+                      unawaited(controller.setEditorShowSearch(false)),
                   icon: const Icon(Icons.close, size: 15),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(
@@ -595,87 +855,143 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _advancedCheck(
-                  l10n.t('search_whole_word'),
-                  _searchWholeWord,
-                  (v) => setState(() {
-                    _searchWholeWord = v;
-                    _matches = const [];
-                    _searchActive = false;
-                  }),
-                  enabled: !_searchRegex,
-                ),
-                _advancedCheck(
-                  l10n.t('search_case_sensitive'),
-                  _searchCaseSensitive,
-                  (v) => setState(() {
-                    _searchCaseSensitive = v;
-                    _matches = const [];
-                    _searchActive = false;
-                  }),
-                ),
-                _advancedCheck(
-                  l10n.t('search_regex'),
-                  _searchRegex,
-                  (v) => setState(() {
-                    _searchRegex = v;
-                    _matches = const [];
-                    _searchActive = false;
-                  }),
-                ),
-                const SizedBox(height: 4),
-                SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: WidgetStatePropertyAll(
-                      TextStyle(fontSize: 10.5),
+                searchField,
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _searchToggle(
+                      icon: Icons.text_fields,
+                      tooltip: l10n.t('search_whole_word'),
+                      active: _searchWholeWord,
+                      onTap: () {
+                        setState(() => _searchWholeWord = !_searchWholeWord);
+                        _clearSearchResults();
+                      },
                     ),
-                  ),
-                  segments: [
-                    ButtonSegment(
-                      value: false,
-                      label: Text(l10n.t('search_this_page')),
+                    const SizedBox(width: 2),
+                    _searchToggle(
+                      icon: Icons.format_size,
+                      tooltip: l10n.t('search_case_sensitive'),
+                      active: _searchCaseSensitive,
+                      onTap: () {
+                        setState(
+                          () => _searchCaseSensitive = !_searchCaseSensitive,
+                        );
+                        _clearSearchResults();
+                      },
                     ),
-                    ButtonSegment(
-                      value: true,
-                      label: Text(l10n.t('search_all_pages')),
+                    const SizedBox(width: 2),
+                    _searchToggle(
+                      icon: Icons.manage_search,
+                      tooltip: l10n.t('search_advanced'),
+                      active: _advancedSearchOpen,
+                      onTap: () => setState(
+                        () => _advancedSearchOpen = !_advancedSearchOpen,
+                      ),
+                    ),
+                    const Spacer(),
+                    _pageButton(
+                      Icons.keyboard_arrow_up,
+                      l10n.t('search_prev'),
+                      canPrevMatch
+                          ? () => unawaited(_selectMatch(_matchIndex - 1))
+                          : null,
+                    ),
+                    _pageButton(
+                      Icons.keyboard_arrow_down,
+                      l10n.t('search_next'),
+                      canNextMatch
+                          ? () => unawaited(_selectMatch(_matchIndex + 1))
+                          : null,
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      tooltip: l10n.t('search'),
+                      onPressed: _searching || _loadingPage
+                          ? null
+                          : () => unawaited(_runSearch()),
+                      icon: const Icon(Icons.search, size: 15),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 26,
+                      ),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(28, 26),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: scheme.primary,
+                        foregroundColor: scheme.onPrimary,
+                        disabledBackgroundColor: scheme.onSurface.withValues(
+                          alpha: .12,
+                        ),
+                      ),
                     ),
                   ],
-                  selected: {_searchAll},
-                  onSelectionChanged: _searching || _loadingPage
-                      ? null
-                      : (selection) {
-                          setState(() {
-                            _searchAll = selection.first;
-                            _matches = const [];
-                            _searchActive = false;
-                          });
-                        },
                 ),
-                const SizedBox(height: 6),
-                FilledButton.icon(
-                  onPressed: _searching || _loadingPage
-                      ? null
-                      : () => unawaited(_runSearch()),
-                  icon: _searching
-                      ? const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(strokeWidth: 1.5),
-                        )
-                      : const Icon(Icons.search, size: 15),
-                  label: Text(l10n.t('search')),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    textStyle: const TextStyle(fontSize: 11.5),
+                if (_advancedSearchOpen) ...[
+                  const SizedBox(height: 4),
+                  _advancedCheck(
+                    l10n.t('search_regex'),
+                    _searchRegex,
+                    (v) => setState(() {
+                      _searchRegex = v;
+                      _matches = const [];
+                      _searchActive = false;
+                    }),
                   ),
-                ),
+                  const SizedBox(height: 2),
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: WidgetStatePropertyAll(
+                        TextStyle(fontSize: 10.5),
+                      ),
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        label: Text(l10n.t('search_this_page')),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text(l10n.t('search_all_pages')),
+                      ),
+                    ],
+                    selected: {_searchAll},
+                    onSelectionChanged: _searching || _loadingPage
+                        ? null
+                        : (selection) {
+                            setState(() {
+                              _searchAll = selection.first;
+                              _matches = const [];
+                              _searchActive = false;
+                            });
+                          },
+                  ),
+                ],
+                if (matchLabel.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      matchLabel,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: _searchTotal == 0
+                            ? scheme.onSurfaceVariant
+                            : scheme.primary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -817,11 +1133,329 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   }
 
   void _focusSearch() {
-    _searchFocus.requestFocus();
-    final length = _searchController.text.length;
-    _searchController.selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: length,
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _searchFocus.requestFocus();
+      final length = _searchController.text.length;
+      _searchController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: length,
+      );
+    });
+  }
+
+  Widget _buildEditorArea(
+    BuildContext context,
+    AppController controller,
+    ColorScheme scheme,
+  ) {
+    final fontSize = controller.prefs.editorFontSize.clamp(8.0, 32.0);
+    final lineHeight = fontSize * 1.4;
+    final textStyle = TextStyle(
+      fontFamily: 'RsTerminalMono',
+      fontSize: fontSize,
+      height: 1.4,
+      color: scheme.onSurface,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : 600.0;
+        final lineCount = math.max(1, _lineCount);
+        final gutterWidth =
+            ((lineCount.toString().length * fontSize * 0.62) + 18).clamp(
+              38.0,
+              78.0,
+            );
+        const verticalPadding = 8.0;
+        final contentHeight = math.max(
+          viewportHeight,
+          lineCount * lineHeight + verticalPadding * 2,
+        );
+        final charWidth = fontSize * 0.605;
+        final desiredWidth = _maxLineColumns * charWidth + 56;
+        final availableWidth = math.max(
+          0.0,
+          constraints.maxWidth - gutterWidth,
+        );
+        final editorWidth = math.max(availableWidth, desiredWidth);
+        return ClipRect(
+          child: Scrollbar(
+            controller: _verticalScroll,
+            thumbVisibility: true,
+            child: SingleChildScrollView(
+              controller: _verticalScroll,
+              primary: false,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _LineNumberGutter(
+                    lineCount: lineCount,
+                    lineHeight: lineHeight,
+                    topPadding: verticalPadding,
+                    viewportHeight: viewportHeight,
+                    width: gutterWidth,
+                    height: contentHeight,
+                    scrollController: _verticalScroll,
+                    scheme: scheme,
+                  ),
+                  Expanded(
+                    child: Scrollbar(
+                      controller: _horizontalScroll,
+                      thumbVisibility: desiredWidth > availableWidth + 0.5,
+                      child: SingleChildScrollView(
+                        controller: _horizontalScroll,
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.zero,
+                        child: SizedBox(
+                          width: editorWidth,
+                          height: contentHeight,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              10,
+                              verticalPadding,
+                              16,
+                              verticalPadding,
+                            ),
+                            child: TextField(
+                              controller: _controller,
+                              undoController: _undoHistory,
+                              focusNode: _editorFocus,
+                              autofocus: true,
+                              expands: true,
+                              maxLines: null,
+                              minLines: null,
+                              scrollPhysics:
+                                  const NeverScrollableScrollPhysics(),
+                              textAlignVertical: TextAlignVertical.top,
+                              keyboardType: TextInputType.multiline,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              smartDashesType: SmartDashesType.disabled,
+                              smartQuotesType: SmartQuotesType.disabled,
+                              cursorColor: scheme.primary,
+                              cursorWidth: 1.5,
+                              style: textStyle,
+                              strutStyle: StrutStyle(
+                                fontFamily: 'RsTerminalMono',
+                                fontSize: fontSize,
+                                height: 1.4,
+                                forceStrutHeight: true,
+                              ),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                contentPadding: EdgeInsets.zero,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                counterText: '',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildStatusBar(
+    BuildContext context,
+    AppController controller,
+    L10n l10n,
+    ColorScheme scheme,
+  ) {
+    final pageBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(5),
+      borderSide: BorderSide(color: scheme.outlineVariant),
+    );
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          ValueListenableBuilder<EditorCursorInfo>(
+            valueListenable: widget.handle.cursor,
+            builder: (context, cursor, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  l10n.t('text_editor_cursor', {
+                    'line': '${cursor.line}',
+                    'column': '${cursor.column}',
+                  }),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontFamily: 'RsTerminalMono',
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  l10n.t('text_editor_line_count', {
+                    'count': '${cursor.lineCount}',
+                  }),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_data.remote) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                l10n.t('text_editor_remote'),
+                style: TextStyle(
+                  fontSize: 9.5,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Container(width: 1, height: 14, color: scheme.outlineVariant),
+          const SizedBox(width: 4),
+          _pageButton(
+            Icons.first_page,
+            l10n.t('page_first'),
+            _pageIndex > 0 && !_loadingPage
+                ? () => unawaited(_goToPage(0))
+                : null,
+          ),
+          _pageButton(
+            Icons.chevron_left,
+            l10n.t('page_prev'),
+            _pageIndex > 0 && !_loadingPage
+                ? () => unawaited(_goToPage(_pageIndex - 1))
+                : null,
+          ),
+          Tooltip(
+            message: l10n.t('text_editor_page_jump'),
+            child: SizedBox(
+              width: 32,
+              height: 22,
+              child: TextField(
+                controller: _pageInputController,
+                focusNode: _pageFocus,
+                enabled: !_loadingPage,
+                textAlign: TextAlign.center,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.go,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontFamily: 'RsTerminalMono',
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 4,
+                  ),
+                  border: pageBorder,
+                  enabledBorder: pageBorder,
+                  disabledBorder: pageBorder,
+                  focusedBorder: pageBorder.copyWith(
+                    borderSide: BorderSide(color: scheme.primary, width: 1.2),
+                  ),
+                ),
+                onSubmitted: (_) => _submitPageInput(),
+                onTapOutside: (_) {
+                  _pageFocus.unfocus();
+                  _syncPageInput();
+                },
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              l10n.t('text_editor_page_of', {'pages': '$_pageCount'}),
+              style: TextStyle(
+                fontSize: 10.5,
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          _pageButton(
+            Icons.chevron_right,
+            l10n.t('page_next'),
+            _pageIndex + 1 < _pageCount && !_loadingPage
+                ? () => unawaited(_goToPage(_pageIndex + 1))
+                : null,
+          ),
+          _pageButton(
+            Icons.last_page,
+            l10n.t('page_last'),
+            _pageIndex + 1 < _pageCount && !_loadingPage
+                ? () => unawaited(_goToPage(_pageCount - 1))
+                : null,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _dirtyNotifier,
+              builder: (context, dirty, _) => Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (dirty) ...[
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFD99A2B),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Flexible(
+                    child: Text(
+                      _error ??
+                          (dirty
+                              ? l10n.t('text_editor_modified')
+                              : formatBytes(_size)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: _error != null
+                            ? scheme.error
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -830,362 +1464,127 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final matchLabel = _searchLabel(l10n);
-    final canPrevMatch = !_loadingPage && _matchIndex > 0;
-    final canNextMatch =
-        !_loadingPage && _matchIndex >= 0 && _matchIndex + 1 < _matches.length;
-    final searchField = TextField(
-      controller: _searchController,
-      focusNode: _searchFocus,
-      enabled: !_searching && !_loadingPage,
-      textInputAction: TextInputAction.search,
-      onSubmitted: (_) => unawaited(_runSearch()),
-      onChanged: (_) => _clearSearchResults(),
-      style: const TextStyle(fontSize: 11.5),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: l10n.t('text_editor_search_hint'),
-        hintStyle: const TextStyle(fontSize: 11.5),
-        prefixIcon: const Icon(Icons.search, size: 15),
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 26,
-          minHeight: 26,
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-        suffixIcon: _searching
-            ? const Padding(
-                padding: EdgeInsets.all(7),
-                child: SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 1.5),
-                ),
-              )
-            : null,
-      ),
-    );
-    final searchControls = Row(
-      mainAxisSize: MainAxisSize.min,
+    final showSearch = controller.prefs.editorShowSearch;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!_advancedSearchOpen) ...[
-          _searchToggle(
-            icon: Icons.text_fields,
-            tooltip: l10n.t('search_whole_word'),
-            active: _searchWholeWord,
-            onTap: () {
-              setState(() => _searchWholeWord = !_searchWholeWord);
-              _clearSearchResults();
-            },
-          ),
-          _searchToggle(
-            icon: Icons.format_size,
-            tooltip: l10n.t('search_case_sensitive'),
-            active: _searchCaseSensitive,
-            onTap: () {
-              setState(() => _searchCaseSensitive = !_searchCaseSensitive);
-              _clearSearchResults();
-            },
-          ),
-          const SizedBox(width: 2),
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
-            style: const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 10.5)),
-            ),
-            segments: [
-              ButtonSegment(
-                value: false,
-                label: Text(l10n.t('search_this_page')),
-              ),
-              ButtonSegment(
-                value: true,
-                label: Text(l10n.t('search_all_pages')),
-              ),
+        if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _buildEditorArea(context, controller, scheme)),
+              if (showSearch) ...[
+                VerticalDivider(width: 1, color: scheme.outlineVariant),
+                SizedBox(
+                  width: 246,
+                  child: _buildSearchSidebar(context, controller, l10n),
+                ),
+              ],
             ],
-            selected: {_searchAll},
-            onSelectionChanged: _searching || _loadingPage
-                ? null
-                : (selection) {
-                    setState(() {
-                      _searchAll = selection.first;
-                      _matches = const [];
-                      _matchIndex = -1;
-                      _searchTotal = 0;
-                      _searchActive = false;
-                      _searchTruncated = false;
-                    });
-                  },
-          ),
-        ],
-        const SizedBox(width: 2),
-        IconButton(
-          tooltip: l10n.t('search'),
-          onPressed: _searching || _loadingPage
-              ? null
-              : () => unawaited(_runSearch()),
-          icon: const Icon(Icons.search, size: 16),
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 26, height: 26),
-          style: IconButton.styleFrom(
-            minimumSize: const Size(26, 26),
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
         ),
-        _pageButton(
-          Icons.keyboard_arrow_up,
-          l10n.t('search_prev'),
-          canPrevMatch ? () => unawaited(_selectMatch(_matchIndex - 1)) : null,
-        ),
-        _pageButton(
-          Icons.keyboard_arrow_down,
-          l10n.t('search_next'),
-          canNextMatch ? () => unawaited(_selectMatch(_matchIndex + 1)) : null,
-        ),
-        _searchToggle(
-          icon: Icons.manage_search,
-          tooltip: l10n.t('search_advanced'),
-          active: _advancedSearchOpen,
-          onTap: () =>
-              setState(() => _advancedSearchOpen = !_advancedSearchOpen),
-        ),
-        if (matchLabel.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: 2),
-            child: Text(
-              matchLabel,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: _searchTotal == 0
-                    ? scheme.onSurfaceVariant
-                    : scheme.primary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
+        _buildStatusBar(context, controller, l10n, scheme),
       ],
     );
+  }
+}
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
-            unawaited(_save()),
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
-            unawaited(_save()),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-            _focusSearch,
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
-            _focusSearch,
-        const SingleActivator(LogicalKeyboardKey.f3): () {
-          if (canNextMatch) unawaited(_selectMatch(_matchIndex + 1));
-        },
-        const SingleActivator(LogicalKeyboardKey.f3, shift: true): () {
-          if (canPrevMatch) unawaited(_selectMatch(_matchIndex - 1));
-        },
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_advancedSearchOpen) {
-            setState(() => _advancedSearchOpen = false);
-          } else {
-            unawaited(_requestClose());
-          }
-        },
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 560) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      searchField,
-                      const SizedBox(height: 3),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: searchControls,
-                        ),
-                      ),
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    Expanded(child: searchField),
-                    const SizedBox(width: 4),
-                    searchControls,
-                  ],
-                );
-              },
-            ),
-          ),
-          if (_loadingPage) const LinearProgressIndicator(minHeight: 2),
-          const Divider(height: 1),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 7, 8, 6),
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _editorFocus,
-                      autofocus: true,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      keyboardType: TextInputType.multiline,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      smartDashesType: SmartDashesType.disabled,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      style: const TextStyle(
-                        fontFamily: 'RsTerminalMono',
-                        fontSize: 12,
-                        height: 1.4,
-                      ),
-                      decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.all(8),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ),
-                if (_advancedSearchOpen) ...[
-                  VerticalDivider(width: 1, color: scheme.outlineVariant),
-                  SizedBox(
-                    width: 230,
-                    child: _buildAdvancedPanel(context, controller, l10n),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 6, 5),
-            child: Row(
-              children: [
-                _pageButton(
-                  Icons.first_page,
-                  l10n.t('page_first'),
-                  _pageIndex > 0 && !_loadingPage
-                      ? () => unawaited(_goToPage(0))
-                      : null,
-                ),
-                _pageButton(
-                  Icons.chevron_left,
-                  l10n.t('page_prev'),
-                  _pageIndex > 0 && !_loadingPage
-                      ? () => unawaited(_goToPage(_pageIndex - 1))
-                      : null,
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Text(
-                    l10n.t('text_editor_page_info', {
-                      'page': '${_pageIndex + 1}',
-                      'pages': '$_pageCount',
-                    }),
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                _pageButton(
-                  Icons.chevron_right,
-                  l10n.t('page_next'),
-                  _pageIndex + 1 < _pageCount && !_loadingPage
-                      ? () => unawaited(_goToPage(_pageIndex + 1))
-                      : null,
-                ),
-                _pageButton(
-                  Icons.last_page,
-                  l10n.t('page_last'),
-                  _pageIndex + 1 < _pageCount && !_loadingPage
-                      ? () => unawaited(_goToPage(_pageCount - 1))
-                      : null,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: _dirtyNotifier,
-                    builder: (context, dirty, _) => Row(
-                      children: [
-                        if (dirty) ...[
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFD99A2B),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        Expanded(
-                          child: Text(
-                            _error ??
-                                (dirty ? l10n.t('text_editor_modified') : ''),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: _error != null
-                                  ? scheme.error
-                                  : scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 28),
-                    textStyle: const TextStyle(fontSize: 11.5),
-                  ),
-                  onPressed: () => unawaited(_requestClose()),
-                  child: Text(l10n.t('close')),
-                ),
-                const SizedBox(width: 2),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 28),
-                    textStyle: const TextStyle(fontSize: 11.5),
-                  ),
-                  onPressed: _saving || _loadingPage
-                      ? null
-                      : () => unawaited(_save()),
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(strokeWidth: 1.6),
-                        )
-                      : const Icon(Icons.save_outlined, size: 15),
-                  label: Text(l10n.t('save')),
-                ),
-              ],
-            ),
-          ),
-        ],
+class _LineNumberGutter extends StatelessWidget {
+  const _LineNumberGutter({
+    required this.lineCount,
+    required this.lineHeight,
+    required this.topPadding,
+    required this.viewportHeight,
+    required this.width,
+    required this.height,
+    required this.scrollController,
+    required this.scheme,
+  });
+
+  final int lineCount;
+  final double lineHeight;
+  final double topPadding;
+  final double viewportHeight;
+  final double width;
+  final double height;
+  final ScrollController scrollController;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        border: Border(right: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: CustomPaint(
+        painter: _LineNumberPainter(
+          lineCount: lineCount,
+          lineHeight: lineHeight,
+          topPadding: topPadding,
+          viewportHeight: viewportHeight,
+          scrollController: scrollController,
+          color: scheme.onSurfaceVariant.withValues(alpha: .72),
+        ),
       ),
     );
   }
+}
+
+class _LineNumberPainter extends CustomPainter {
+  _LineNumberPainter({
+    required this.lineCount,
+    required this.lineHeight,
+    required this.topPadding,
+    required this.viewportHeight,
+    required this.scrollController,
+    required this.color,
+  }) : super(repaint: scrollController);
+
+  final int lineCount;
+  final double lineHeight;
+  final double topPadding;
+  final double viewportHeight;
+  final ScrollController scrollController;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scrollOffset = scrollController.hasClients
+        ? scrollController.offset
+        : 0.0;
+    final firstLine = ((scrollOffset - topPadding) / lineHeight).floor().clamp(
+      0,
+      lineCount - 1,
+    );
+    final lastLine = ((scrollOffset + viewportHeight - topPadding) / lineHeight)
+        .ceil()
+        .clamp(firstLine, lineCount - 1);
+    final style = TextStyle(
+      fontFamily: 'RsTerminalMono',
+      fontSize: (lineHeight / 1.4).clamp(9.0, 11.0),
+      color: color,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    for (var i = firstLine; i <= lastLine; i++) {
+      final painter = TextPainter(
+        text: TextSpan(text: '${i + 1}', style: style),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final y = topPadding + i * lineHeight + (lineHeight - painter.height) / 2;
+      painter.paint(canvas, Offset(size.width - 8 - painter.width, y));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineNumberPainter oldDelegate) =>
+      oldDelegate.lineCount != lineCount ||
+      oldDelegate.lineHeight != lineHeight ||
+      oldDelegate.topPadding != topPadding ||
+      oldDelegate.viewportHeight != viewportHeight ||
+      oldDelegate.color != color ||
+      oldDelegate.scrollController != scrollController;
 }

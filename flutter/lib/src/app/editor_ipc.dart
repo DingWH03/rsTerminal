@@ -23,6 +23,8 @@ Map<String, dynamic> prefsToJson(PrefsData p) => {
   'inputMode': p.inputMode,
   'monitorRemoteFiles': p.monitorRemoteFiles,
   'textOpenMode': p.textOpenMode,
+  'editorFontSize': p.editorFontSize,
+  'editorShowSearch': p.editorShowSearch,
   'fileViewMode': p.fileViewMode,
   'filePaneLayout': p.filePaneLayout,
   'fileShowHidden': p.fileShowHidden,
@@ -46,6 +48,8 @@ PrefsData prefsFromJson(Map<dynamic, dynamic> m) {
     inputMode: m['inputMode'] as String? ?? 'pointer',
     monitorRemoteFiles: m['monitorRemoteFiles'] as bool? ?? true,
     textOpenMode: m['textOpenMode'] as String? ?? 'internal',
+    editorFontSize: (m['editorFontSize'] as num?)?.toDouble() ?? 12.0,
+    editorShowSearch: m['editorShowSearch'] as bool? ?? false,
     fileViewMode: m['fileViewMode'] as String? ?? 'list',
     filePaneLayout: m['filePaneLayout'] as String? ?? 'dual',
     fileShowHidden: m['fileShowHidden'] as bool? ?? false,
@@ -103,6 +107,12 @@ Map<String, dynamic> opResultToJson(OpResult r) => {
   'message': r.message,
   'id': r.id,
 };
+
+OpResult opResultFromJson(Map<dynamic, dynamic> m) => OpResult(
+  ok: m['ok'] as bool? ?? false,
+  message: m['message'] as String?,
+  id: m['id'] as String?,
+);
 
 Map<String, dynamic> textPageToJson(TextPageData p) => {
   'index': p.index,
@@ -217,6 +227,17 @@ class RemoteEditorClient {
   void Function(TextEditEventData event)? onTextEditEvent;
   void Function(PrefsData prefs)? onPrefsChanged;
   void Function()? onDisconnected;
+  void Function()? _onShowSettings;
+  bool _pendingShowSettings = false;
+
+  void Function()? get onShowSettings => _onShowSettings;
+  set onShowSettings(void Function()? callback) {
+    _onShowSettings = callback;
+    if (callback != null && _pendingShowSettings) {
+      _pendingShowSettings = false;
+      callback();
+    }
+  }
 
   bool get connected => _connected;
   PrefsData? get initialPrefs => _prefs;
@@ -328,6 +349,13 @@ class RemoteEditorClient {
           _prefs = parsed;
           onPrefsChanged?.call(parsed);
         } catch (_) {}
+      case 'show_settings':
+        final callback = _onShowSettings;
+        if (callback != null) {
+          callback();
+        } else {
+          _pendingShowSettings = true;
+        }
       case 'main_closed':
         _handleDisconnect();
     }
@@ -439,6 +467,11 @@ class RemoteEditorClient {
     await _request('close', {'id': id, 'editId': editId});
   }
 
+  Future<OpResult> savePrefs(PrefsData prefs) async {
+    final result = await _request('save_prefs', prefsToJson(prefs));
+    return opResultFromJson(Map<dynamic, dynamic>.from(result as Map));
+  }
+
   Future<OpResult> muteMonitor(String sessionId, String editId) async {
     final result = await _request('mute_monitor', {
       'sessionId': sessionId,
@@ -493,6 +526,7 @@ class EditorIpcServer {
   bool _spawning = false;
   DateTime? _lastSpawnAt;
   String? _pendingFocusEditId;
+  bool _pendingShowSettings = false;
   Timer? _cleanupTimer;
 
   String? get endpointPath => _endpointPath;
@@ -633,6 +667,10 @@ class EditorIpcServer {
             'params': {'editId': focus},
           });
         }
+        if (_pendingShowSettings) {
+          _pendingShowSettings = false;
+          conn.send({'event': 'show_settings', 'params': const {}});
+        }
       } else {
         conn.send({'id': id, 'ok': false, 'error': 'Main not ready'});
       }
@@ -712,6 +750,11 @@ class EditorIpcServer {
           params['editId'] as String,
         );
         return opResultToJson(res);
+      case 'save_prefs':
+        await controller.savePrefs(prefsFromJson(params));
+        return opResultToJson(
+          const OpResult(ok: true, message: null, id: null),
+        );
     }
     throw UnsupportedError('Unknown editor IPC method: $method');
   }
@@ -753,6 +796,18 @@ class EditorIpcServer {
 
   void rememberOpenDocument(String sessionId, String editId) {
     _clientDocumentIds.add('$sessionId\u0000$editId');
+  }
+
+  /// Open the editor's Preferences/Settings dialog (spawning the editor if needed).
+  Future<void> showSettings() async {
+    if (_controller == null) return;
+    _cleanupTimer?.cancel();
+    if (_clients.isNotEmpty) {
+      _broadcast({'event': 'show_settings', 'params': const {}});
+      return;
+    }
+    _pendingShowSettings = true;
+    await ensureEditor();
   }
 
   /// Spawn the standalone editor process if needed, then focus it and tell it

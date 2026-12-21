@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 /// Keyboard ownership scopes. Global app shortcuts are checked before the
 /// active workspace scope.
-enum ShortcutScope { global, terminal, files }
+enum ShortcutScope { global, terminal, files, editor }
 
 class ShortcutChord {
   const ShortcutChord(
@@ -329,6 +329,52 @@ class AppShortcutRegistry {
       action: 'terminal.zoomReset',
       labelKey: 'shortcut_terminal_zoom_reset',
       defaultChords: [ShortcutChord(LogicalKeyboardKey.digit0, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.save',
+      labelKey: 'shortcut_editor_save',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyS, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.saveAll',
+      labelKey: 'shortcut_editor_save_all',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyS, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.close',
+      labelKey: 'shortcut_editor_close',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyW, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.closeAll',
+      labelKey: 'shortcut_editor_close_all',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyW, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.find',
+      labelKey: 'shortcut_editor_find',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.keyF, ctrl: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.findNext',
+      labelKey: 'shortcut_editor_find_next',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.editor,
+      action: 'editor.findPrev',
+      labelKey: 'shortcut_editor_find_prev',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3, shift: true)],
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.files,

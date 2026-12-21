@@ -98,6 +98,21 @@ class _GeneralSettings extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
+        SectionCard(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: const Icon(Icons.edit_document),
+            title: Text(l10n.t('settings_open_editor_settings')),
+            subtitle: Text(
+              l10n.t('settings_open_editor_settings_desc'),
+              style: const TextStyle(fontSize: 11.5),
+            ),
+            trailing: const Icon(Icons.open_in_new, size: 17),
+            onTap: () => unawaited(_openEditorSubprogramSettings(context)),
+          ),
+        ),
+        const SizedBox(height: 10),
         DatabaseEncryptionSection(controller: controller),
         if (Platform.isAndroid) ...[
           const SizedBox(height: 10),

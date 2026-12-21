@@ -27,8 +27,11 @@ class Bridge {
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   // ── preferences / catalogue ──
-  Future<OpResult> savePrefs(PrefsData prefs) async =>
-      engine.savePrefs(prefs: prefs);
+  Future<OpResult> savePrefs(PrefsData prefs) async {
+    final remote = _remote;
+    if (remote != null) return remote.savePrefs(prefs);
+    return engine.savePrefs(prefs: prefs);
+  }
   Future<OpResult> saveConnection(ConnectionData data) async =>
       engine.saveConnection(data: data);
   Future<OpResult> deleteConnection(String id) async =>

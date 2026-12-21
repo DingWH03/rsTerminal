@@ -40,6 +40,7 @@ class AppController extends ChangeNotifier {
       remote.onTextEditEvent = (event) => unawaited(handleTextEditEvent(event));
       remote.onPrefsChanged = applyEditorPrefs;
       remote.onDisconnected = () => _fail(l10n.t('editor_main_disconnected'));
+      remote.onShowSettings = () => settingsRequestPulse.value++;
     }
     if (runtimeTicker) _scheduleTick();
   }
@@ -124,6 +125,9 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   String _lastBackgroundSyncKey = '';
   Timer? _tickTimer;
+
+  /// Editor settings dialog open requests pushed from the main app.
+  final ValueNotifier<int> settingsRequestPulse = ValueNotifier<int>(0);
 
   /// Notifies terminal surfaces that at least one terminal frame changed.
   ///
@@ -665,6 +669,13 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(textOpenMode: mode));
   Future<void> setFunctionPaneWidth(double width) =>
       savePrefs(_copyPrefs(functionPaneWidth: width));
+  Future<void> setEditorFontSize(double size) =>
+      savePrefs(_copyPrefs(editorFontSize: size.clamp(8.0, 32.0)));
+  Future<void> adjustEditorFontSize(double delta) =>
+      setEditorFontSize(prefs.editorFontSize + delta);
+  Future<void> resetEditorFontSize() => setEditorFontSize(12.0);
+  Future<void> setEditorShowSearch(bool value) =>
+      savePrefs(_copyPrefs(editorShowSearch: value));
 
   /// Apply preferences pushed from the main app into the standalone editor.
   void applyEditorPrefs(PrefsData next) {
@@ -680,6 +691,8 @@ class AppController extends ChangeNotifier {
     String? inputMode,
     bool? monitorRemoteFiles,
     String? textOpenMode,
+    double? editorFontSize,
+    bool? editorShowSearch,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -695,6 +708,8 @@ class AppController extends ChangeNotifier {
       inputMode: inputMode ?? prefs.inputMode,
       monitorRemoteFiles: monitorRemoteFiles ?? prefs.monitorRemoteFiles,
       textOpenMode: textOpenMode ?? prefs.textOpenMode,
+      editorFontSize: editorFontSize ?? prefs.editorFontSize,
+      editorShowSearch: editorShowSearch ?? prefs.editorShowSearch,
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,
@@ -885,6 +900,55 @@ class AppController extends ChangeNotifier {
       }
     }
     if (notify) notifyListeners();
+  }
+
+  EditorDocumentHandle? get activeEditorDocument {
+    final key = activeEditorTabKey;
+    if (key == null || !key.startsWith('doc:')) return null;
+    return editorDocuments[key.substring(4)];
+  }
+
+  Future<void> saveActiveEditorDocument() async {
+    await activeEditorDocument?.save?.call();
+  }
+
+  Future<void> saveAllEditorDocuments() async {
+    for (final handle in editorDocuments.values.toList()) {
+      if (!handle.dirty.value) continue;
+      final ok = await handle.save?.call() ?? false;
+      if (!ok) break;
+    }
+  }
+
+  void closeActiveEditorDocument() {
+    final handle = activeEditorDocument;
+    if (handle != null) unawaited(handle.requestClose?.call());
+  }
+
+  Future<void> focusActiveEditorSearch() async {
+    if (!prefs.editorShowSearch) {
+      await setEditorShowSearch(true);
+    }
+    activeEditorDocument?.focusSearch?.call();
+  }
+
+  void runActiveEditorEditCommand(String command) {
+    final handle = activeEditorDocument;
+    if (handle == null) return;
+    switch (command) {
+      case 'undo':
+        handle.undo?.call();
+      case 'redo':
+        handle.redo?.call();
+      case 'cut':
+        handle.cut?.call();
+      case 'copy':
+        handle.copy?.call();
+      case 'paste':
+        handle.paste?.call();
+      case 'selectAll':
+        handle.selectAll?.call();
+    }
   }
 
   void setActiveEditorTab(String key) {
@@ -1210,6 +1274,7 @@ class AppController extends ChangeNotifier {
     _tickTimer?.cancel();
     _editorSyncTimer?.cancel();
     terminalPulse.dispose();
+    settingsRequestPulse.dispose();
     super.dispose();
   }
 }

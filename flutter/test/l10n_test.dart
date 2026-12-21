@@ -40,5 +40,12 @@ void main() {
     expect(zh.t('editor_connecting'), isNotEmpty);
     expect(en.t('editor_retry'), 'Retry');
     expect(en.t('settings_text_open_mode'), isNotEmpty);
+    expect(en.t('menu_file'), 'File');
+    expect(zh.t('menu_file'), '文件');
+    expect(en.t('text_editor_cursor', {'line': 2, 'column': 3}), contains('2'));
+    expect(en.t('text_editor_page_jump'), isNotEmpty);
+    expect(en.t('editor_tab_scroll_left'), isNotEmpty);
+    expect(en.t('editor_switcher_title'), 'Open files');
+    expect(zh.t('editor_switcher_title'), '打开的文件');
   });
 }

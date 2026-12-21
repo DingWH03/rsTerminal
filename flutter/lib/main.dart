@@ -37,6 +37,13 @@ Future<void> main(List<String> args) async {
   if (_isEditorMode(args)) {
     final endpoint =
         _editorEndpointArg(args) ?? editorEndpointPath(configDirPath());
+    await desktopWindow.init(
+      maxInitialWidth: 1040,
+      maxInitialHeight: 720,
+      minimumSize: const Size(540, 380),
+      title: 'RsTerminal Editor',
+      preventClose: true,
+    );
     runApp(EditorConnectGate(endpointPath: endpoint));
     return;
   }

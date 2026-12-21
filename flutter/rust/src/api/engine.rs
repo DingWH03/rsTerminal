@@ -6708,6 +6708,8 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
             TextOpenMode::External => "external",
         }
         .into(),
+        editor_font_size: p.general.editor_font_size as f64,
+        editor_show_search: p.general.editor_show_search,
         file_view_mode: match p.file_manager.view_mode {
             PrefsFileViewMode::List => "list",
             PrefsFileViewMode::Details => "details",
@@ -6772,6 +6774,8 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     } else {
         TextOpenMode::Internal
     };
+    p.general.editor_font_size = d.editor_font_size.clamp(8.0, 32.0) as f32;
+    p.general.editor_show_search = d.editor_show_search;
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
             "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,

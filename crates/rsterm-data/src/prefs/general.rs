@@ -27,6 +27,16 @@ pub struct GeneralPrefs {
     /// Remembered file open target (internal editor or system default app).
     #[serde(default)]
     pub text_open_mode: TextOpenMode,
+    /// Built-in editor text size in logical pixels.
+    #[serde(default = "default_editor_font_size")]
+    pub editor_font_size: f32,
+    /// Whether the editor search sidebar is visible.
+    #[serde(default)]
+    pub editor_show_search: bool,
+}
+
+fn default_editor_font_size() -> f32 {
+    12.0
 }
 
 fn default_true() -> bool {
@@ -40,6 +50,8 @@ impl Default for GeneralPrefs {
             input_mode: default_input_mode(),
             monitor_remote_files: true,
             text_open_mode: TextOpenMode::Internal,
+            editor_font_size: default_editor_font_size(),
+            editor_show_search: false,
         }
     }
 }

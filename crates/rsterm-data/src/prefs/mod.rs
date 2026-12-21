@@ -97,6 +97,8 @@ impl<'de> Deserialize<'de> for Prefs {
             input_mode: default_input_mode(),
             monitor_remote_files: true,
             text_open_mode: TextOpenMode::Internal,
+            editor_font_size: 12.0,
+            editor_show_search: false,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,

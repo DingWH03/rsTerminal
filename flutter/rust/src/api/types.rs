@@ -50,6 +50,10 @@ pub struct PrefsData {
     pub monitor_remote_files: bool,
     /// `internal` | `external` — remembered file opening method.
     pub text_open_mode: String,
+    /// Built-in editor font size in logical pixels.
+    pub editor_font_size: f64,
+    /// Whether the editor search sidebar is open.
+    pub editor_show_search: bool,
     /// `list` | `details` | `icons_small` | `icons_large`
     pub file_view_mode: String,
     /// `single` | `dual`

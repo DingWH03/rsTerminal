@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../rust/api/types.dart';
+import 'editor_state.dart';
+import 'editor_tab_bar.dart';
 import 'text_editor_dialog.dart';
 
 /// Non-modal, multi-tab text editor pane that runs alongside the main window.
@@ -108,10 +110,37 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     }
   }
 
-  Future<void> _closeAll() async {
-    final controller = _controller;
-    if (controller == null) return;
-    await controller.closeAllEditorDocuments();
+  Widget _buildTabBar(BuildContext context, AppController controller) {
+    final docs = <String, EditorDocumentHandle>{};
+    for (final key in controller.editorTabOrder) {
+      if (!key.startsWith('doc:')) continue;
+      final handle = controller.editorDocuments[key.substring(4)];
+      if (handle != null) docs[key] = handle;
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge([for (final doc in docs.values) doc.dirty]),
+      builder: (context, _) => EditorTabBar(
+        l10n: controller.l10n,
+        items: [
+          for (final entry in docs.entries)
+            EditorTabItem(
+              id: entry.key,
+              title: entry.value.data.name.split(RegExp(r'[/\\]')).last,
+              tooltip: entry.value.data.localPath.isNotEmpty
+                  ? entry.value.data.localPath
+                  : entry.value.data.name,
+              active: controller.activeEditorTabKey == entry.key,
+              dirty: entry.value.dirty.value,
+            ),
+        ],
+        onSelected: controller.setActiveEditorTab,
+        onClosed: (key) {
+          if (!key.startsWith('doc:')) return;
+          final handle = controller.editorDocuments[key.substring(4)];
+          unawaited(handle?.requestClose?.call());
+        },
+      ),
+    );
   }
 
   @override
@@ -125,40 +154,7 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 33,
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Row(
-                      children: [
-                        for (final key in controller.editorTabOrder)
-                          _buildTab(context, controller, key),
-                      ],
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: controller.l10n.t('close_editor_window'),
-                  onPressed: () => unawaited(_closeAll()),
-                  icon: const Icon(Icons.close, size: 16),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 26,
-                    height: 26,
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-            ),
-          ),
+          _buildTabBar(context, controller),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -178,121 +174,6 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildTab(BuildContext context, AppController controller, String key) {
-    final active = controller.activeEditorTabKey == key;
-    if (key.startsWith('doc:')) {
-      final editId = key.substring(4);
-      final handle = controller.editorDocuments[editId];
-      if (handle == null) return const SizedBox.shrink();
-      return ValueListenableBuilder<bool>(
-        valueListenable: handle.dirty,
-        builder: (context, dirty, _) => _EditorTabChip(
-          active: active,
-          title: handle.data.name.split(RegExp(r'[/\\]')).last,
-          leading: Icon(
-            Icons.edit_document,
-            size: 14,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          dirty: dirty,
-          onTap: () => controller.setActiveEditorTab(key),
-          onClose: () => unawaited(handle.requestClose?.call()),
-        ),
-      );
-    }
-    return const SizedBox.shrink();
-  }
-}
-
-class _EditorTabChip extends StatelessWidget {
-  const _EditorTabChip({
-    required this.active,
-    required this.title,
-    required this.leading,
-    required this.onTap,
-    required this.onClose,
-    this.dirty = false,
-  });
-
-  final bool active;
-  final String title;
-  final Widget leading;
-  final bool dirty;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(right: 2, top: 3, bottom: 3),
-      child: Material(
-        color: active
-            ? scheme.secondaryContainer
-            : scheme.surfaceContainerHigh.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(7),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 190),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 6, right: 1),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  leading,
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (dirty) ...[
-                    const SizedBox(width: 4),
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFD99A2B),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ],
-                  SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: IconButton(
-                      tooltip: AppScope.l10n(context).t('close'),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 24,
-                        height: 24,
-                      ),
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(24, 24),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close, size: 13),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

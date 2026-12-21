@@ -56,6 +56,8 @@ pub(crate) fn load_prefs() -> Prefs {
                 input_mode: default_input_mode(),
                 monitor_remote_files: true,
                 text_open_mode: Default::default(),
+                editor_font_size: 12.0,
+                editor_show_search: false,
             },
             appearance: AppearancePrefs {
                 ui_theme: legacy.ui_theme,
