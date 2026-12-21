@@ -730,65 +730,81 @@ class _EditorSwitcherTitleState extends State<_EditorSwitcherTitle> {
     final title = widget.activeName == null
         ? widget.l10n.t('editor_window_title')
         : '${widget.activeName} — ${widget.l10n.t('editor_window_title')}';
-    return MouseRegion(
-      cursor: hasDocs ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: hasDocs
-            ? () => unawaited(showEditorFileSwitcher(context, controller))
-            : null,
-        onPanStart: (_) => unawaited(desktopWindow.startDragging()),
-        onDoubleTap: () => unawaited(desktopWindow.toggleMaximize()),
-        child: Center(
-          child: Tooltip(
-            message: hasDocs
-                ? widget.l10n.t('editor_switcher_hint')
-                : widget.l10n.t('editor_window_title'),
-            waitDuration: const Duration(milliseconds: 550),
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: _hover && hasDocs
-                    ? scheme.onSurface.withValues(alpha: .06)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (hasDocs) ...[
-                    Icon(Icons.edit_document, size: 14, color: scheme.primary),
-                    const SizedBox(width: 5),
-                  ],
-                  Flexible(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: scheme.onSurfaceVariant,
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        // Separate drag / double-click region so single clicks on the title
+        // chip never wait for the double-tap timeout.
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => unawaited(desktopWindow.startDragging()),
+            onDoubleTap: () => unawaited(desktopWindow.toggleMaximize()),
+            child: const SizedBox.expand(),
+          ),
+        ),
+        MouseRegion(
+          cursor: hasDocs ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: hasDocs
+                ? () => unawaited(showEditorFileSwitcher(context, controller))
+                : null,
+            onPanStart: (_) => unawaited(desktopWindow.startDragging()),
+            child: Tooltip(
+              message: hasDocs
+                  ? widget.l10n.t('editor_switcher_hint')
+                  : widget.l10n.t('editor_window_title'),
+              waitDuration: const Duration(milliseconds: 550),
+              child: Container(
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: _hover && hasDocs
+                      ? scheme.onSurface.withValues(alpha: .06)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasDocs) ...[
+                      Icon(
+                        Icons.edit_document,
+                        size: 14,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-                  if (hasDocs) ...[
-                    const SizedBox(width: 3),
-                    Icon(
-                      Icons.expand_more,
-                      size: 15,
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    if (hasDocs) ...[
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.expand_more,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -839,7 +855,7 @@ Future<void> showEditorFileSwitcher(
   );
 }
 
-class _EditorSwitcherPanel extends StatelessWidget {
+class _EditorSwitcherPanel extends StatefulWidget {
   const _EditorSwitcherPanel({
     required this.controller,
     required this.l10n,
@@ -851,223 +867,330 @@ class _EditorSwitcherPanel extends StatelessWidget {
   final List<({String key, EditorDocumentHandle handle})> docs;
 
   @override
+  State<_EditorSwitcherPanel> createState() => _EditorSwitcherPanelState();
+}
+
+class _EditorSwitcherPanelState extends State<_EditorSwitcherPanel> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<({String key, EditorDocumentHandle handle})> get _filtered {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return widget.docs;
+    return widget.docs
+        .where((entry) {
+          final handle = entry.handle;
+          return handle.data.name.toLowerCase().contains(query) ||
+              handle.data.localPath.toLowerCase().contains(query);
+        })
+        .toList(growable: false);
+  }
+
+  void _select(String key) {
+    widget.controller.setActiveEditorTab(key);
+    Navigator.of(context).pop();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = widget.l10n;
     final screen = MediaQuery.sizeOf(context);
     final width = (screen.width - 24).clamp(280.0, 440.0);
-    final maxHeight = (screen.height * 0.6).clamp(220.0, 560.0);
+    final maxHeight = (screen.height * 0.6).clamp(240.0, 560.0);
+    final docs = _filtered;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.of(context).maybePop(),
       },
-      child: Focus(
-        autofocus: true,
-        child: Material(
-          color: scheme.surfaceContainerHigh,
-          surfaceTintColor: Colors.transparent,
-          elevation: 14,
-          shadowColor: Colors.black.withValues(alpha: .3),
-          borderRadius: BorderRadius.circular(10),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width, maxHeight: maxHeight),
-            child: SizedBox(
-              width: width,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.layers_outlined,
-                          size: 17,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            l10n.t('editor_switcher_title'),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 14,
+        shadowColor: Colors.black.withValues(alpha: .3),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: width, maxHeight: maxHeight),
+          child: SizedBox(
+            width: width,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.layers_outlined,
+                        size: 17,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          l10n.t('editor_switcher_title'),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Text(
-                          '${docs.length}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      ),
+                      Text(
+                        '${docs.length}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: l10n.t('close'),
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          icon: const Icon(Icons.close, size: 15),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: l10n.t('close'),
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.close, size: 15),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 26,
+                          height: 26,
+                        ),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(26, 26),
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 26,
-                            height: 26,
-                          ),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(26, 26),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                      ],
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: scheme.outlineVariant),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+                  child: TextField(
+                    key: const ValueKey('editor-switcher-search'),
+                    controller: _searchController,
+                    autofocus: true,
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) {
+                      if (docs.isNotEmpty) _select(docs.first.key);
+                    },
+                    style: const TextStyle(fontSize: 12),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: l10n.t('editor_switcher_search_hint'),
+                      hintStyle: const TextStyle(fontSize: 12),
+                      prefixIcon: const Icon(Icons.search, size: 16),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 30,
+                        minHeight: 30,
+                      ),
+                      suffixIcon: _searchController.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: l10n.t('close'),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() {});
+                              },
+                              icon: const Icon(Icons.close, size: 14),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 28,
+                                height: 28,
+                              ),
+                            ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
                     ),
                   ),
-                  Divider(height: 1, color: scheme.outlineVariant),
-                  Flexible(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      itemCount: docs.length,
-                      itemBuilder: (context, index) {
-                        final entry = docs[index];
-                        final handle = entry.handle;
-                        final active =
-                            controller.activeEditorTabKey == entry.key;
-                        final name = handle.data.name
-                            .split(RegExp(r'[/\\]'))
-                            .last;
-                        final path = handle.data.localPath.isNotEmpty
-                            ? handle.data.localPath
-                            : handle.data.name;
-                        return ValueListenableBuilder<bool>(
-                          valueListenable: handle.dirty,
-                          builder: (context, dirty, _) => Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                            child: Material(
-                              color: active
-                                  ? scheme.secondaryContainer.withValues(
-                                      alpha: .72,
-                                    )
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () {
-                                  controller.setActiveEditorTab(entry.key);
-                                  Navigator.of(context).pop();
-                                },
-                                child: SizedBox(
-                                  height: 46,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        SizedBox(
-                                          width: 24,
-                                          child: Text(
-                                            '${index + 1}.',
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: active
-                                                  ? scheme.onSecondaryContainer
-                                                  : scheme.onSurfaceVariant,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
+                ),
+                Divider(height: 1, color: scheme.outlineVariant),
+                Flexible(
+                  child: docs.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 22,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.search_off,
+                                size: 24,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                l10n.t('editor_switcher_no_results'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          itemCount: docs.length,
+                          itemBuilder: (context, index) {
+                            final entry = docs[index];
+                            final handle = entry.handle;
+                            final active =
+                                widget.controller.activeEditorTabKey ==
+                                entry.key;
+                            final originalIndex = widget.docs.indexOf(entry);
+                            final number = originalIndex >= 0
+                                ? originalIndex + 1
+                                : index + 1;
+                            final name = handle.data.name
+                                .split(RegExp(r'[/\\]'))
+                                .last;
+                            final path = handle.data.localPath.isNotEmpty
+                                ? handle.data.localPath
+                                : handle.data.name;
+                            return ValueListenableBuilder<bool>(
+                              valueListenable: handle.dirty,
+                              builder: (context, dirty, _) => Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                child: Material(
+                                  color: active
+                                      ? scheme.secondaryContainer.withValues(
+                                          alpha: .72,
+                                        )
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(6),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    onTap: () => _select(entry.key),
+                                    child: SizedBox(
+                                      height: 46,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
                                         ),
-                                        const SizedBox(width: 4),
-                                        Icon(
-                                          Icons.edit_document,
-                                          size: 17,
-                                          color: active
-                                              ? scheme.primary
-                                              : scheme.onSurfaceVariant,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Flexible(
-                                                    child: Text(
-                                                      name,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight: active
-                                                            ? FontWeight.w600
-                                                            : FontWeight.w500,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  if (dirty) ...[
-                                                    const SizedBox(width: 5),
-                                                    Semantics(
-                                                      label: l10n.t(
-                                                        'editor_tab_unsaved',
-                                                      ),
-                                                      child: Container(
-                                                        width: 6.5,
-                                                        height: 6.5,
-                                                        decoration:
-                                                            const BoxDecoration(
-                                                              color: Color(
-                                                                0xFFD99A2B,
-                                                              ),
-                                                              shape: BoxShape
-                                                                  .circle,
-                                                            ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ],
-                                              ),
-                                              Text(
-                                                path,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
+                                        child: Row(
+                                          children: [
+                                            SizedBox(
+                                              width: 24,
+                                              child: Text(
+                                                '$number.',
                                                 style: TextStyle(
-                                                  fontSize: 10,
-                                                  color:
-                                                      scheme.onSurfaceVariant,
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: active
+                                                      ? scheme
+                                                            .onSecondaryContainer
+                                                      : scheme.onSurfaceVariant,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
                                                 ),
                                               ),
-                                            ],
-                                          ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              Icons.edit_document,
+                                              size: 17,
+                                              color: active
+                                                  ? scheme.primary
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight: active
+                                                                ? FontWeight
+                                                                      .w600
+                                                                : FontWeight
+                                                                      .w500,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (dirty) ...[
+                                                        const SizedBox(
+                                                          width: 5,
+                                                        ),
+                                                        Semantics(
+                                                          label: l10n.t(
+                                                            'editor_tab_unsaved',
+                                                          ),
+                                                          child: Container(
+                                                            width: 6.5,
+                                                            height: 6.5,
+                                                            decoration:
+                                                                const BoxDecoration(
+                                                                  color: Color(
+                                                                    0xFFD99A2B,
+                                                                  ),
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                  Text(
+                                                    path,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            if (active)
+                                              Icon(
+                                                Icons.check_circle,
+                                                size: 17,
+                                                color: scheme.primary,
+                                              ),
+                                          ],
                                         ),
-                                        if (active)
-                                          Icon(
-                                            Icons.check_circle,
-                                            size: 17,
-                                            color: scheme.primary,
-                                          ),
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
             ),
           ),
         ),

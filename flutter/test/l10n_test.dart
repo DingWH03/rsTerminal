@@ -47,5 +47,7 @@ void main() {
     expect(en.t('editor_tab_scroll_left'), isNotEmpty);
     expect(en.t('editor_switcher_title'), 'Open files');
     expect(zh.t('editor_switcher_title'), '打开的文件');
+    expect(en.t('editor_switcher_search_hint'), isNotEmpty);
+    expect(zh.t('editor_switcher_no_results'), isNotEmpty);
   });
 }
