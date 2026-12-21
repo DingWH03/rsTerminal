@@ -54,6 +54,8 @@ pub struct PrefsData {
     pub editor_font_size: f64,
     /// Whether the editor search sidebar is open.
     pub editor_show_search: bool,
+    /// Whether long lines wrap in the editor viewport.
+    pub editor_word_wrap: bool,
     /// `list` | `details` | `icons_small` | `icons_large`
     pub file_view_mode: String,
     /// `single` | `dual`

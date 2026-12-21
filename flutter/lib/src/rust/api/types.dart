@@ -1110,6 +1110,9 @@ class PrefsData {
   /// Whether the editor search sidebar is open.
   final bool editorShowSearch;
 
+  /// Whether long lines wrap in the editor viewport.
+  final bool editorWordWrap;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -1135,6 +1138,7 @@ class PrefsData {
     required this.textOpenMode,
     required this.editorFontSize,
     required this.editorShowSearch,
+    required this.editorWordWrap,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1158,6 +1162,7 @@ class PrefsData {
       textOpenMode.hashCode ^
       editorFontSize.hashCode ^
       editorShowSearch.hashCode ^
+      editorWordWrap.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1180,6 +1185,7 @@ class PrefsData {
           textOpenMode == other.textOpenMode &&
           editorFontSize == other.editorFontSize &&
           editorShowSearch == other.editorShowSearch &&
+          editorWordWrap == other.editorWordWrap &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&

@@ -151,6 +151,17 @@ class _EditorSettingsTab extends StatelessWidget {
                 value: controller.prefs.editorShowSearch,
                 onChanged: controller.setEditorShowSearch,
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.t('editor_pref_word_wrap')),
+                subtitle: Text(
+                  l10n.t('editor_pref_word_wrap_desc'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                value: controller.prefs.editorWordWrap,
+                onChanged: controller.setEditorWordWrap,
+              ),
             ],
           ),
         ),

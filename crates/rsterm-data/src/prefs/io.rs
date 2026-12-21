@@ -58,6 +58,7 @@ pub(crate) fn load_prefs() -> Prefs {
                 text_open_mode: Default::default(),
                 editor_font_size: 12.0,
                 editor_show_search: false,
+                editor_word_wrap: false,
             },
             appearance: AppearancePrefs {
                 ui_theme: legacy.ui_theme,

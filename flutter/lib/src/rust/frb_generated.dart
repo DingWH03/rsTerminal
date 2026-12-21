@@ -7032,8 +7032,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PrefsData dco_decode_prefs_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return PrefsData(
       language: dco_decode_String(arr[0]),
       uiTheme: dco_decode_String(arr[1]),
@@ -7042,15 +7042,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       textOpenMode: dco_decode_String(arr[4]),
       editorFontSize: dco_decode_f_64(arr[5]),
       editorShowSearch: dco_decode_bool(arr[6]),
-      fileViewMode: dco_decode_String(arr[7]),
-      filePaneLayout: dco_decode_String(arr[8]),
-      fileShowHidden: dco_decode_bool(arr[9]),
-      terminalStatusBar: dco_decode_bool(arr[10]),
-      fileDragMode: dco_decode_String(arr[11]),
-      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[12]),
-      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[13]),
-      configDir: dco_decode_String(arr[14]),
-      shortcuts: dco_decode_list_shortcut_data(arr[15]),
+      editorWordWrap: dco_decode_bool(arr[7]),
+      fileViewMode: dco_decode_String(arr[8]),
+      filePaneLayout: dco_decode_String(arr[9]),
+      fileShowHidden: dco_decode_bool(arr[10]),
+      terminalStatusBar: dco_decode_bool(arr[11]),
+      fileDragMode: dco_decode_String(arr[12]),
+      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[13]),
+      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[14]),
+      configDir: dco_decode_String(arr[15]),
+      shortcuts: dco_decode_list_shortcut_data(arr[16]),
     );
   }
 
@@ -8662,6 +8663,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_textOpenMode = sse_decode_String(deserializer);
     var var_editorFontSize = sse_decode_f_64(deserializer);
     var var_editorShowSearch = sse_decode_bool(deserializer);
+    var var_editorWordWrap = sse_decode_bool(deserializer);
     var var_fileViewMode = sse_decode_String(deserializer);
     var var_filePaneLayout = sse_decode_String(deserializer);
     var var_fileShowHidden = sse_decode_bool(deserializer);
@@ -8679,6 +8681,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       textOpenMode: var_textOpenMode,
       editorFontSize: var_editorFontSize,
       editorShowSearch: var_editorShowSearch,
+      editorWordWrap: var_editorWordWrap,
       fileViewMode: var_fileViewMode,
       filePaneLayout: var_filePaneLayout,
       fileShowHidden: var_fileShowHidden,
@@ -10233,6 +10236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.textOpenMode, serializer);
     sse_encode_f_64(self.editorFontSize, serializer);
     sse_encode_bool(self.editorShowSearch, serializer);
+    sse_encode_bool(self.editorWordWrap, serializer);
     sse_encode_String(self.fileViewMode, serializer);
     sse_encode_String(self.filePaneLayout, serializer);
     sse_encode_bool(self.fileShowHidden, serializer);

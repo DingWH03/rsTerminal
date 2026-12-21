@@ -60,6 +60,12 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   String _metricsSource = '';
   int _lineCount = 1;
   int _maxLineColumns = 0;
+  bool _wrapEnabled = false;
+  String? _wrapCacheText;
+  double _wrapCacheWidth = 0;
+  double _wrapCacheFontSize = 0;
+  List<double>? _wrapLineTops;
+  int _wrapVisualLines = 1;
 
   ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
   FileOpenData get _data => widget.handle.data;
@@ -69,6 +75,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   void initState() {
     super.initState();
     _controller = TextEditingController(text: _data.content);
+    _controller.selection = const TextSelection.collapsed(offset: 0);
     _searchController = TextEditingController();
     _pageInputController = TextEditingController();
     _editorFocus = FocusNode(debugLabel: 'text-editor');
@@ -146,7 +153,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       }
     }
     _updateCursorInfo(text);
-    if (metricsChanged && mounted) setState(() {});
+    if (mounted && (metricsChanged || _wrapEnabled)) setState(() {});
   }
 
   ({int lines, int columns}) _measureMetrics(String text) {
@@ -174,6 +181,52 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final metrics = _measureMetrics(text);
     _lineCount = metrics.lines;
     _maxLineColumns = metrics.columns;
+  }
+
+  ({List<double> lineTops, int visualLines}) _computeWrapMetrics(
+    String text,
+    double maxWidth,
+    double fontSize,
+    TextStyle style,
+    StrutStyle strut,
+    double lineHeight,
+  ) {
+    if (identical(_wrapCacheText, text) &&
+        _wrapCacheWidth == maxWidth &&
+        _wrapCacheFontSize == fontSize &&
+        _wrapLineTops != null) {
+      return (lineTops: _wrapLineTops!, visualLines: _wrapVisualLines);
+    }
+    final lines = text.split('\n');
+    final tops = List<double>.filled(lines.length, 0);
+    final approxCharWidth = fontSize * 0.605;
+    var visualRow = 0;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      tops[i] = visualRow * lineHeight;
+      var rows = 1;
+      if (line.isNotEmpty) {
+        // Fast path: even all wide CJK glyphs fit on one visual row.
+        if (line.length * approxCharWidth * 2 > maxWidth) {
+          final painter = TextPainter(
+            text: TextSpan(text: line, style: style),
+            strutStyle: strut,
+            textDirection: TextDirection.ltr,
+            maxLines: null,
+          )..layout(maxWidth: maxWidth);
+          rows = painter.computeLineMetrics().length;
+          painter.dispose();
+          if (rows < 1) rows = 1;
+        }
+      }
+      visualRow += rows;
+    }
+    _wrapCacheText = text;
+    _wrapCacheWidth = maxWidth;
+    _wrapCacheFontSize = fontSize;
+    _wrapLineTops = tops;
+    _wrapVisualLines = visualRow;
+    return (lineTops: tops, visualLines: visualRow);
   }
 
   void _updateCursorInfo(String text) {
@@ -1151,11 +1204,19 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   ) {
     final fontSize = controller.prefs.editorFontSize.clamp(8.0, 32.0);
     final lineHeight = fontSize * 1.4;
+    final wrap = controller.prefs.editorWordWrap;
+    _wrapEnabled = wrap;
     final textStyle = TextStyle(
       fontFamily: 'RsTerminalMono',
       fontSize: fontSize,
       height: 1.4,
       color: scheme.onSurface,
+    );
+    final strutStyle = StrutStyle(
+      fontFamily: 'RsTerminalMono',
+      fontSize: fontSize,
+      height: 1.4,
+      forceStrutHeight: true,
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1169,101 +1230,111 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
               78.0,
             );
         const verticalPadding = 8.0;
-        final contentHeight = math.max(
-          viewportHeight,
-          lineCount * lineHeight + verticalPadding * 2,
-        );
+        const horizontalPadding = 10.0 + 16.0;
         final charWidth = fontSize * 0.605;
         final desiredWidth = _maxLineColumns * charWidth + 56;
         final availableWidth = math.max(
           0.0,
           constraints.maxWidth - gutterWidth,
         );
-        final editorWidth = math.max(availableWidth, desiredWidth);
-        return ClipRect(
-          child: Scrollbar(
-            controller: _verticalScroll,
-            thumbVisibility: true,
-            child: SingleChildScrollView(
-              controller: _verticalScroll,
-              primary: false,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _LineNumberGutter(
-                    lineCount: lineCount,
-                    lineHeight: lineHeight,
-                    topPadding: verticalPadding,
-                    viewportHeight: viewportHeight,
-                    width: gutterWidth,
-                    height: contentHeight,
-                    scrollController: _verticalScroll,
-                    scheme: scheme,
-                  ),
-                  Expanded(
-                    child: Scrollbar(
-                      controller: _horizontalScroll,
-                      thumbVisibility: desiredWidth > availableWidth + 0.5,
-                      child: SingleChildScrollView(
-                        controller: _horizontalScroll,
-                        scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.zero,
-                        child: SizedBox(
-                          width: editorWidth,
-                          height: contentHeight,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(
-                              10,
-                              verticalPadding,
-                              16,
-                              verticalPadding,
-                            ),
-                            child: TextField(
-                              controller: _controller,
-                              undoController: _undoHistory,
-                              focusNode: _editorFocus,
-                              autofocus: true,
-                              expands: true,
-                              maxLines: null,
-                              minLines: null,
-                              scrollPhysics:
-                                  const NeverScrollableScrollPhysics(),
-                              textAlignVertical: TextAlignVertical.top,
-                              keyboardType: TextInputType.multiline,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              smartDashesType: SmartDashesType.disabled,
-                              smartQuotesType: SmartQuotesType.disabled,
-                              cursorColor: scheme.primary,
-                              cursorWidth: 1.5,
-                              style: textStyle,
-                              strutStyle: StrutStyle(
-                                fontFamily: 'RsTerminalMono',
-                                fontSize: fontSize,
-                                height: 1.4,
-                                forceStrutHeight: true,
-                              ),
-                              decoration: const InputDecoration(
-                                isDense: true,
-                                filled: false,
-                                fillColor: Colors.transparent,
-                                hoverColor: Colors.transparent,
-                                contentPadding: EdgeInsets.zero,
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                disabledBorder: InputBorder.none,
-                                counterText: '',
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+        late final double editorWidth;
+        List<double>? lineTops;
+        if (wrap) {
+          editorWidth = math.max(1.0, availableWidth);
+          final textWidth = math.max(1.0, editorWidth - horizontalPadding);
+          final metrics = _computeWrapMetrics(
+            _controller.text,
+            textWidth,
+            fontSize,
+            textStyle,
+            strutStyle,
+            lineHeight,
+          );
+          lineTops = metrics.lineTops;
+        } else {
+          editorWidth = math.max(availableWidth, desiredWidth);
+        }
+        final hasHorizontalOverflow =
+            !wrap && desiredWidth > availableWidth + 0.5;
+        final editor = SizedBox(
+          width: editorWidth,
+          height: viewportHeight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              10,
+              verticalPadding,
+              16,
+              verticalPadding,
+            ),
+            child: TextField(
+              controller: _controller,
+              undoController: _undoHistory,
+              focusNode: _editorFocus,
+              scrollController: _verticalScroll,
+              autofocus: true,
+              expands: true,
+              maxLines: null,
+              minLines: null,
+              textAlignVertical: TextAlignVertical.top,
+              keyboardType: TextInputType.multiline,
+              autocorrect: false,
+              enableSuggestions: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              cursorColor: scheme.primary,
+              cursorWidth: 1.5,
+              style: textStyle,
+              strutStyle: strutStyle,
+              decoration: const InputDecoration(
+                isDense: true,
+                filled: false,
+                fillColor: Colors.transparent,
+                hoverColor: Colors.transparent,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                counterText: '',
               ),
             ),
+          ),
+        );
+        Widget scrolledEditor = wrap
+            ? editor
+            : Scrollbar(
+                controller: _horizontalScroll,
+                thumbVisibility: hasHorizontalOverflow,
+                child: SingleChildScrollView(
+                  controller: _horizontalScroll,
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.zero,
+                  child: editor,
+                ),
+              );
+        return ClipRect(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _LineNumberGutter(
+                lineCount: lineCount,
+                lineHeight: lineHeight,
+                topPadding: verticalPadding,
+                viewportHeight: viewportHeight,
+                width: gutterWidth,
+                height: viewportHeight,
+                scrollController: _verticalScroll,
+                scheme: scheme,
+                lineTops: lineTops,
+              ),
+              Expanded(
+                child: Scrollbar(
+                  controller: _verticalScroll,
+                  thumbVisibility: true,
+                  child: scrolledEditor,
+                ),
+              ),
+            ],
           ),
         );
       },
@@ -1503,6 +1574,7 @@ class _LineNumberGutter extends StatelessWidget {
     required this.height,
     required this.scrollController,
     required this.scheme,
+    this.lineTops,
   });
 
   final int lineCount;
@@ -1513,6 +1585,7 @@ class _LineNumberGutter extends StatelessWidget {
   final double height;
   final ScrollController scrollController;
   final ColorScheme scheme;
+  final List<double>? lineTops;
 
   @override
   Widget build(BuildContext context) {
@@ -1531,6 +1604,7 @@ class _LineNumberGutter extends StatelessWidget {
           viewportHeight: viewportHeight,
           scrollController: scrollController,
           color: scheme.onSurfaceVariant.withValues(alpha: .72),
+          lineTops: lineTops,
         ),
       ),
     );
@@ -1545,6 +1619,7 @@ class _LineNumberPainter extends CustomPainter {
     required this.viewportHeight,
     required this.scrollController,
     required this.color,
+    this.lineTops,
   }) : super(repaint: scrollController);
 
   final int lineCount;
@@ -1553,19 +1628,51 @@ class _LineNumberPainter extends CustomPainter {
   final double viewportHeight;
   final ScrollController scrollController;
   final Color color;
+  final List<double>? lineTops;
 
   @override
   void paint(Canvas canvas, Size size) {
     final scrollOffset = scrollController.hasClients
         ? scrollController.offset
         : 0.0;
-    final firstLine = ((scrollOffset - topPadding) / lineHeight).floor().clamp(
-      0,
-      lineCount - 1,
-    );
-    final lastLine = ((scrollOffset + viewportHeight - topPadding) / lineHeight)
-        .ceil()
-        .clamp(firstLine, lineCount - 1);
+    final tops = lineTops;
+    var firstLine = 0;
+    var lastLine = lineCount - 1;
+    if (tops == null) {
+      firstLine = ((scrollOffset - topPadding) / lineHeight).floor().clamp(
+        0,
+        lineCount - 1,
+      );
+      lastLine = ((scrollOffset + viewportHeight - topPadding) / lineHeight)
+          .ceil()
+          .clamp(firstLine, lineCount - 1);
+    } else if (tops.isNotEmpty) {
+      final viewTop = scrollOffset - topPadding - lineHeight;
+      final viewBottom =
+          scrollOffset + viewportHeight - topPadding + lineHeight;
+      var lo = 0;
+      var hi = tops.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (tops[mid] + lineHeight < viewTop) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      firstLine = lo.clamp(0, tops.length - 1);
+      lo = firstLine;
+      hi = tops.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (tops[mid] <= viewBottom) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      lastLine = (lo - 1).clamp(firstLine, tops.length - 1);
+    }
     final style = TextStyle(
       fontFamily: 'RsTerminalMono',
       fontSize: (lineHeight / 1.4).clamp(9.0, 11.0),
@@ -1577,7 +1684,12 @@ class _LineNumberPainter extends CustomPainter {
         text: TextSpan(text: '${i + 1}', style: style),
         textDirection: TextDirection.ltr,
       )..layout();
-      final y = topPadding + i * lineHeight + (lineHeight - painter.height) / 2;
+      final lineTop = tops == null ? i * lineHeight : tops[i];
+      final y =
+          topPadding +
+          lineTop -
+          scrollOffset +
+          (lineHeight - painter.height) / 2;
       painter.paint(canvas, Offset(size.width - 8 - painter.width, y));
     }
   }
@@ -1589,5 +1701,6 @@ class _LineNumberPainter extends CustomPainter {
       oldDelegate.topPadding != topPadding ||
       oldDelegate.viewportHeight != viewportHeight ||
       oldDelegate.color != color ||
-      oldDelegate.scrollController != scrollController;
+      oldDelegate.scrollController != scrollController ||
+      oldDelegate.lineTops != lineTops;
 }

@@ -676,6 +676,8 @@ class AppController extends ChangeNotifier {
   Future<void> resetEditorFontSize() => setEditorFontSize(12.0);
   Future<void> setEditorShowSearch(bool value) =>
       savePrefs(_copyPrefs(editorShowSearch: value));
+  Future<void> setEditorWordWrap(bool value) =>
+      savePrefs(_copyPrefs(editorWordWrap: value));
 
   /// Apply preferences pushed from the main app into the standalone editor.
   void applyEditorPrefs(PrefsData next) {
@@ -693,6 +695,7 @@ class AppController extends ChangeNotifier {
     String? textOpenMode,
     double? editorFontSize,
     bool? editorShowSearch,
+    bool? editorWordWrap,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -710,6 +713,7 @@ class AppController extends ChangeNotifier {
       textOpenMode: textOpenMode ?? prefs.textOpenMode,
       editorFontSize: editorFontSize ?? prefs.editorFontSize,
       editorShowSearch: editorShowSearch ?? prefs.editorShowSearch,
+      editorWordWrap: editorWordWrap ?? prefs.editorWordWrap,
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,

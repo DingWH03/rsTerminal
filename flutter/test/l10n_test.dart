@@ -49,5 +49,7 @@ void main() {
     expect(zh.t('editor_switcher_title'), '打开的文件');
     expect(en.t('editor_switcher_search_hint'), isNotEmpty);
     expect(zh.t('editor_switcher_no_results'), isNotEmpty);
+    expect(en.t('menu_view_word_wrap'), 'Word Wrap');
+    expect(zh.t('menu_view_word_wrap'), '自动换行');
   });
 }

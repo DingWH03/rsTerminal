@@ -633,6 +633,16 @@ class _EditorTitleBar extends StatelessWidget {
                     }
                   },
                 ),
+                AnchoredMenuItem(
+                  label: l10n.t('menu_view_word_wrap'),
+                  icon: Icons.wrap_text,
+                  checked: controller.prefs.editorWordWrap,
+                  onSelected: () => unawaited(
+                    controller.setEditorWordWrap(
+                      !controller.prefs.editorWordWrap,
+                    ),
+                  ),
+                ),
                 const AnchoredMenuDivider(),
                 AnchoredMenuItem(
                   label: l10n.t('editor_pref_font_larger'),

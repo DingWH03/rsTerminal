@@ -33,6 +33,9 @@ pub struct GeneralPrefs {
     /// Whether the editor search sidebar is visible.
     #[serde(default)]
     pub editor_show_search: bool,
+    /// Whether long lines wrap inside the built-in editor viewport.
+    #[serde(default)]
+    pub editor_word_wrap: bool,
 }
 
 fn default_editor_font_size() -> f32 {
@@ -52,6 +55,7 @@ impl Default for GeneralPrefs {
             text_open_mode: TextOpenMode::Internal,
             editor_font_size: default_editor_font_size(),
             editor_show_search: false,
+            editor_word_wrap: false,
         }
     }
 }
