@@ -1327,13 +1327,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                 scheme: scheme,
                 lineTops: lineTops,
               ),
-              Expanded(
-                child: Scrollbar(
-                  controller: _verticalScroll,
-                  thumbVisibility: true,
-                  child: scrolledEditor,
-                ),
-              ),
+              Expanded(child: scrolledEditor),
             ],
           ),
         );
