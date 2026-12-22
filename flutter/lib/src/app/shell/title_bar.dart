@@ -226,6 +226,7 @@ class _DesktopTitleBar extends StatelessWidget {
     required this.onToggleTaskSwitcher,
     required this.terminalFullscreen,
     required this.onToggleFullscreen,
+    this.showWindowControls = true,
   });
 
   final bool wide;
@@ -239,6 +240,7 @@ class _DesktopTitleBar extends StatelessWidget {
   final VoidCallback onToggleTaskSwitcher;
   final bool terminalFullscreen;
   final VoidCallback onToggleFullscreen;
+  final bool showWindowControls;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +320,8 @@ class _DesktopTitleBar extends StatelessWidget {
               buttonSize: 28,
             ),
             const SizedBox(width: 2),
-            WindowControlButtons(l10n: l10n, onClose: onClose),
+            if (showWindowControls)
+              WindowControlButtons(l10n: l10n, onClose: onClose),
           ],
         ),
       ),
