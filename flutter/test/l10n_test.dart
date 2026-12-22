@@ -53,5 +53,8 @@ void main() {
     expect(zh.t('menu_view_word_wrap'), '自动换行');
     expect(en.t('menu_open_editor_page'), 'Open Editor Page');
     expect(zh.t('menu_open_editor_page'), '打开编辑器页面');
+    expect(en.t('about_runtime'), 'Runtime');
+    expect(zh.t('about_runtime'), '运行环境');
+    expect(zh.t('color'), '颜色');
   });
 }

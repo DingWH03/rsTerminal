@@ -506,6 +506,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
 }
 
 Future<int?> pickColor(BuildContext context, int initial) async {
+  final l10n = AppScope.l10n(context);
   final controller = TextEditingController(
     text: (initial & 0xFFFFFFFF).toRadixString(16),
   );
@@ -537,7 +538,7 @@ Future<int?> pickColor(BuildContext context, int initial) async {
     builder: (context) => StatefulBuilder(
       builder: (context, setState) {
         return AlertDialog(
-          title: const Text('Color'),
+          title: Text(l10n.t('color')),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -574,8 +575,8 @@ Future<int?> pickColor(BuildContext context, int initial) async {
                 const SizedBox(height: 12),
                 TextField(
                   controller: controller,
-                  decoration: const InputDecoration(
-                    labelText: 'ARGB hex',
+                  decoration: InputDecoration(
+                    labelText: l10n.t('color_hex_label'),
                     hintText: 'FF3B8EEA',
                   ),
                   onChanged: (v) {
@@ -604,11 +605,11 @@ Future<int?> pickColor(BuildContext context, int initial) async {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: Text(l10n.t('cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, selected),
-              child: const Text('OK'),
+              child: Text(l10n.t('ok')),
             ),
           ],
         );

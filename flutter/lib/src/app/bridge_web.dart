@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../rust/api/types.dart';
+import 'app_log.dart';
 import 'web_json_codec.dart';
 
 /// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
@@ -38,7 +39,10 @@ class Bridge {
     return value == null || value.isEmpty ? null : value;
   }
 
-  Future<dynamic> _rpc(String method, [Map<String, dynamic> params = const {}]) async {
+  Future<dynamic> _rpc(
+    String method, [
+    Map<String, dynamic> params = const {},
+  ]) async {
     final headers = <String, String>{'Content-Type': 'application/json'};
     final token = _token;
     if (token != null) headers['X-Rsterm-Token'] = token;
@@ -54,23 +58,36 @@ class Bridge {
     }
     final decoded = jsonDecode(response.body);
     if (decoded is! Map || decoded['ok'] != true) {
-      throw StateError('$method: ${decoded is Map ? decoded['error'] : 'RPC failed'}');
+      throw StateError(
+        '$method: ${decoded is Map ? decoded['error'] : 'RPC failed'}',
+      );
     }
     return decoded['result'];
   }
 
   void _fire(String method, Map<String, dynamic> params) {
     unawaited(
-      _rpc(method, params).then<void>((_) {}, onError: (Object _) {}),
+      _rpc(method, params).then<void>(
+        (_) {},
+        onError: (Object error) {
+          if (method != 'logMessage') {
+            AppLog.warn(
+              'web RPC $method failed: $error',
+              target: 'rsterm::web_bridge',
+            );
+          }
+        },
+      ),
     );
-    onUserInput?.call();
+    if (method != 'logMessage') onUserInput?.call();
   }
 
   Future<BootstrapData> bootstrap() async =>
       decodeBootstrapData(await _rpc('bootstrap'));
 
-  Future<OpResult> savePrefs(PrefsData prefs) async =>
-      decodeOpResult(await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}));
+  Future<OpResult> savePrefs(PrefsData prefs) async => decodeOpResult(
+    await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}),
+  );
 
   Future<OpResult> saveConnection(ConnectionData data) async => decodeOpResult(
     await _rpc('saveConnection', {'data': encodeConnectionData(data)}),
@@ -79,8 +96,9 @@ class Bridge {
       decodeOpResult(await _rpc('deleteConnection', {'id': id}));
   Future<OpResult> toggleConnectionFavorite(String id) async =>
       decodeOpResult(await _rpc('toggleConnectionFavorite', {'id': id}));
-  Future<OpResult> saveProfile(ProfileData data) async =>
-      decodeOpResult(await _rpc('saveProfile', {'data': encodeProfileData(data)}));
+  Future<OpResult> saveProfile(ProfileData data) async => decodeOpResult(
+    await _rpc('saveProfile', {'data': encodeProfileData(data)}),
+  );
   Future<OpResult> deleteProfile(String id) async =>
       decodeOpResult(await _rpc('deleteProfile', {'id': id}));
   Future<OpResult> setDefaultProfile(String id) async =>
@@ -91,7 +109,9 @@ class Bridge {
       decodeOpResult(await _rpc('deleteUser', {'id': id}));
 
   Future<OpResult> enableDatabaseEncryption(String password) async =>
-      decodeOpResult(await _rpc('enableDatabaseEncryption', {'password': password}));
+      decodeOpResult(
+        await _rpc('enableDatabaseEncryption', {'password': password}),
+      );
   Future<OpResult> changeDatabasePassword({
     required String currentPassword,
     required String newPassword,
@@ -102,7 +122,9 @@ class Bridge {
     }),
   );
   Future<OpResult> disableDatabaseEncryption(String password) async =>
-      decodeOpResult(await _rpc('disableDatabaseEncryption', {'password': password}));
+      decodeOpResult(
+        await _rpc('disableDatabaseEncryption', {'password': password}),
+      );
 
   Future<OpResult> generateSshKey({
     required String name,
@@ -137,7 +159,11 @@ class Bridge {
     String passphrase, {
     required bool save,
   }) async => decodeOpResult(
-    await _rpc('unlockSshKey', {'id': id, 'passphrase': passphrase, 'save': save}),
+    await _rpc('unlockSshKey', {
+      'id': id,
+      'passphrase': passphrase,
+      'save': save,
+    }),
   );
   Future<OpResult> clearSshKeyPassphrase(String id) async =>
       decodeOpResult(await _rpc('clearSshKeyPassphrase', {'id': id}));
@@ -154,7 +180,11 @@ class Bridge {
     required String path,
     bool overwrite = false,
   }) async => decodeOpResult(
-    await _rpc('exportSshKey', {'id': id, 'path': path, 'overwrite': overwrite}),
+    await _rpc('exportSshKey', {
+      'id': id,
+      'path': path,
+      'overwrite': overwrite,
+    }),
   );
   Future<OpResult> exportSshKeyToSystem({
     required String id,
@@ -168,16 +198,18 @@ class Bridge {
     }),
   );
 
-  Future<OpResult> saveCommand(CommandData data) async =>
-      decodeOpResult(await _rpc('saveCommand', {'data': encodeCommandData(data)}));
+  Future<OpResult> saveCommand(CommandData data) async => decodeOpResult(
+    await _rpc('saveCommand', {'data': encodeCommandData(data)}),
+  );
   Future<OpResult> deleteCommand(String id) async =>
       decodeOpResult(await _rpc('deleteCommand', {'id': id}));
 
   Future<OpResult> connect(String connectionId) async =>
       decodeOpResult(await _rpc('connect', {'connectionId': connectionId}));
-  Future<OpResult> connectTemporary(ConnectionData data) async => decodeOpResult(
-    await _rpc('connectTemporary', {'data': encodeConnectionData(data)}),
-  );
+  Future<OpResult> connectTemporary(ConnectionData data) async =>
+      decodeOpResult(
+        await _rpc('connectTemporary', {'data': encodeConnectionData(data)}),
+      );
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,
@@ -197,8 +229,11 @@ class Bridge {
   Future<OpResult> duplicateSession(String id) async =>
       decodeOpResult(await _rpc('duplicateSession', {'id': id}));
 
-  Future<RuntimeDelta> tick() async {
-    final raw = await _rpc('webPoll', {'clientId': _clientId});
+  Future<RuntimeDelta> tick({bool editorOnly = false}) async {
+    final raw = await _rpc('webPoll', {
+      'clientId': _clientId,
+      if (editorOnly) 'editorOnly': true,
+    });
     final map = Map<String, dynamic>.from(raw as Map);
     final delta = decodeRuntimeDelta(map);
     final frames = map['frames'];
@@ -252,8 +287,10 @@ class Bridge {
 
   void sendBytes(String id, Uint8List bytes) =>
       _fire('sendBytes', {'id': id, 'bytes': bytes.toList(growable: false)});
-  void sendText(String id, String text) => _fire('sendText', {'id': id, 'text': text});
-  void paste(String id, String text) => _fire('paste', {'id': id, 'text': text});
+  void sendText(String id, String text) =>
+      _fire('sendText', {'id': id, 'text': text});
+  void paste(String id, String text) =>
+      _fire('paste', {'id': id, 'text': text});
   void resize(String id, int rows, int cols) =>
       _fire('resize', {'id': id, 'rows': rows, 'cols': cols});
   int scroll(String id, int offset) {
@@ -322,7 +359,9 @@ class Bridge {
 
   SessionFilesData? terminalFiles(String id) => _terminalFilesData[id];
   Future<OpResult> terminalFilesEnter(String id, String name) async =>
-      decodeOpResult(await _rpc('terminalFilesEnter', {'id': id, 'name': name}));
+      decodeOpResult(
+        await _rpc('terminalFilesEnter', {'id': id, 'name': name}),
+      );
   Future<OpResult> terminalFilesUp(String id) async =>
       decodeOpResult(await _rpc('terminalFilesUp', {'id': id}));
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async {
@@ -331,11 +370,15 @@ class Bridge {
   }
 
   Future<BigInt> terminalFilesDirSize(String id, String name) async =>
-      BigInt.parse('${await _rpc('terminalFilesDirSize', {'id': id, 'name': name})}');
-  Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names) async =>
-      decodeFileDragData(
-        await _rpc('terminalFilesPrepareDrag', {'id': id, 'names': names}),
+      BigInt.parse(
+        '${await _rpc('terminalFilesDirSize', {'id': id, 'name': name})}',
       );
+  Future<FileDragData> terminalFilesPrepareDrag(
+    String id,
+    List<String> names,
+  ) async => decodeFileDragData(
+    await _rpc('terminalFilesPrepareDrag', {'id': id, 'names': names}),
+  );
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -366,10 +409,17 @@ class Bridge {
       'conflict': conflict,
     }),
   );
-  Future<OpResult> terminalFilesSetPermissions(String id, String name, int mode) async =>
-      decodeOpResult(
-        await _rpc('terminalFilesSetPermissions', {'id': id, 'name': name, 'mode': mode}),
-      );
+  Future<OpResult> terminalFilesSetPermissions(
+    String id,
+    String name,
+    int mode,
+  ) async => decodeOpResult(
+    await _rpc('terminalFilesSetPermissions', {
+      'id': id,
+      'name': name,
+      'mode': mode,
+    }),
+  );
   Future<OpResult> terminalFilesSetOwner(
     String id,
     String name,
@@ -396,7 +446,9 @@ class Bridge {
   FileManagerFrame? filesFrame(String id) => _filesFramesData[id];
   int filesRevision(String id) => _filesRevisions[id] ?? 0;
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
-      decodeOpResult(await _rpc('filesNavigate', {'id': id, 'pane': pane, 'path': path}));
+      decodeOpResult(
+        await _rpc('filesNavigate', {'id': id, 'pane': pane, 'path': path}),
+      );
   Future<OpResult> filesRefresh(String id) async =>
       decodeOpResult(await _rpc('filesRefresh', {'id': id}));
   Future<FileOpenData> terminalFilesOpen(
@@ -455,9 +507,16 @@ class Bridge {
         }),
       );
 
-  Future<List<String>> filesAutocomplete(String id, String pane, String input) async =>
-      ((await _rpc('filesAutocomplete', {'id': id, 'pane': pane, 'input': input}))
-                  as List? ??
+  Future<List<String>> filesAutocomplete(
+    String id,
+    String pane,
+    String input,
+  ) async =>
+      ((await _rpc('filesAutocomplete', {
+                'id': id,
+                'pane': pane,
+                'input': input,
+              })) as List? ??
               const [])
           .map((e) => '$e')
           .toList(growable: false);
@@ -469,7 +528,8 @@ class Bridge {
     required bool caseSensitive,
     required bool showHidden,
     bool recursive = true,
-  }) async => ((await _rpc('filesSearch', {
+  }) async =>
+      ((await _rpc('filesSearch', {
                 'id': id,
                 'pane': pane,
                 'query': query,
@@ -477,8 +537,7 @@ class Bridge {
                 'caseSensitive': caseSensitive,
                 'showHidden': showHidden,
                 'recursive': recursive,
-              }))
-                  as List? ??
+              })) as List? ??
               const [])
           .map((e) => decodeFileSearchResultData(e))
           .toList(growable: false);
@@ -487,11 +546,8 @@ class Bridge {
     String id,
     String pane,
     String path,
-  ) async => ((await _rpc('filesListChildren', {
-                'id': id,
-                'pane': pane,
-                'path': path,
-              }))
+  ) async =>
+      ((await _rpc('filesListChildren', {'id': id, 'pane': pane, 'path': path}))
                   as List? ??
               const [])
           .map((e) => decodeFileEntryData(e))
@@ -501,13 +557,13 @@ class Bridge {
     String targetPane,
     String destDir,
     List<String> names,
-  ) async => ((await _rpc('filesCheckConflicts', {
+  ) async =>
+      ((await _rpc('filesCheckConflicts', {
                 'id': id,
                 'targetPane': targetPane,
                 'destDir': destDir,
                 'names': names,
-              }))
-                  as List? ??
+              })) as List? ??
               const [])
           .map((e) => '$e')
           .toList(growable: false);
@@ -515,20 +571,24 @@ class Bridge {
     String id,
     String targetPane,
     String destDir,
-  ) async => ((await _rpc('filesCheckClipboardConflicts', {
+  ) async =>
+      ((await _rpc('filesCheckClipboardConflicts', {
                 'id': id,
                 'targetPane': targetPane,
                 'destDir': destDir,
-              }))
-                  as List? ??
+              })) as List? ??
               const [])
           .map((e) => '$e')
           .toList(growable: false);
-  Future<FileDragData> filesPrepareDrag(String id, String pane, List<String> names) async =>
-      decodeFileDragData(
-        await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
-      );
-  void filesCleanupTempDir(String dir) => _fire('filesCleanupTempDir', {'dir': dir});
+  Future<FileDragData> filesPrepareDrag(
+    String id,
+    String pane,
+    List<String> names,
+  ) async => decodeFileDragData(
+    await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
+  );
+  void filesCleanupTempDir(String dir) =>
+      _fire('filesCleanupTempDir', {'dir': dir});
   Future<OpResult> filesImportExternal(
     String id,
     String pane,
@@ -580,10 +640,13 @@ class Bridge {
       'newName': newName,
     }),
   );
-  Future<OpResult> filesDelete(String id, String pane, List<String> names) async =>
-      decodeOpResult(
-        await _rpc('filesDelete', {'id': id, 'pane': pane, 'names': names}),
-      );
+  Future<OpResult> filesDelete(
+    String id,
+    String pane,
+    List<String> names,
+  ) async => decodeOpResult(
+    await _rpc('filesDelete', {'id': id, 'pane': pane, 'names': names}),
+  );
   Future<OpResult> filesSetClipboard(
     String id,
     String pane,
@@ -629,7 +692,9 @@ class Bridge {
   }
 
   Future<BigInt> filesDirSize(String id, String pane, String name) async =>
-      BigInt.parse('${await _rpc('filesDirSize', {'id': id, 'pane': pane, 'name': name})}');
+      BigInt.parse(
+        '${await _rpc('filesDirSize', {'id': id, 'pane': pane, 'name': name})}',
+      );
   Future<OpResult> filesSetPermissions(
     String id,
     String pane,
@@ -694,14 +759,17 @@ class Bridge {
       ((await _rpc('filesPollExternal', {'id': id})) as List? ?? const [])
           .map((e) => decodeExternalOpenData(e))
           .toList(growable: false);
-  Future<TextPageData> filesTextPage(String id, String editId, int pageIndex) async =>
-      decodeTextPageData(
-        await _rpc('filesTextPage', {
-          'id': id,
-          'editId': editId,
-          'pageIndex': pageIndex,
-        }),
-      );
+  Future<TextPageData> filesTextPage(
+    String id,
+    String editId,
+    int pageIndex,
+  ) async => decodeTextPageData(
+    await _rpc('filesTextPage', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+    }),
+  );
   Future<OpResult> filesTextUpdatePage(
     String id,
     String editId,
@@ -768,7 +836,11 @@ class Bridge {
     String openId, {
     bool force = false,
   }) async => decodeFileSaveResultData(
-    await _rpc('filesCommitExternal', {'id': id, 'openId': openId, 'force': force}),
+    await _rpc('filesCommitExternal', {
+      'id': id,
+      'openId': openId,
+      'force': force,
+    }),
   );
   Future<OpResult> filesTransferCancel(String id) async =>
       decodeOpResult(await _rpc('filesTransferCancel', {'id': id}));
@@ -794,10 +866,6 @@ class Bridge {
     required String target,
     required String message,
   }) async {
-    _fire('logMessage', {
-      'level': level,
-      'target': target,
-      'message': message,
-    });
+    _fire('logMessage', {'level': level, 'target': target, 'message': message});
   }
 }

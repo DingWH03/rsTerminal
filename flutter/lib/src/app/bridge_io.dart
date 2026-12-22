@@ -32,6 +32,7 @@ class Bridge {
     if (remote != null) return remote.savePrefs(prefs);
     return engine.savePrefs(prefs: prefs);
   }
+
   Future<OpResult> saveConnection(ConnectionData data) async =>
       engine.saveConnection(data: data);
   Future<OpResult> deleteConnection(String id) async =>
@@ -129,7 +130,7 @@ class Bridge {
   Future<OpResult> closeSession(String id) async => engine.closeSession(id: id);
   Future<OpResult> duplicateSession(String id) async =>
       engine.duplicateSession(id: id);
-  Future<RuntimeDelta> tick() async => engine.tick();
+  Future<RuntimeDelta> tick({bool editorOnly = false}) async => engine.tick();
 
   // ── terminal ──
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
@@ -286,10 +287,8 @@ class Bridge {
   Future<FileOpenData> takeFileOpenResult(
     String jobId, {
     bool includeContent = true,
-  }) async => engine.takeFileOpenResult(
-    jobId: jobId,
-    includeContent: includeContent,
-  );
+  }) async =>
+      engine.takeFileOpenResult(jobId: jobId, includeContent: includeContent);
   Future<OpResult> cancelFileOpen(String jobId) async =>
       engine.cancelFileOpen(jobId: jobId);
   Future<EditorSnapshotData> editorSnapshot() async {

@@ -10,6 +10,7 @@ import 'src/app/bridge.dart';
 import 'src/app/database_unlock.dart';
 import 'src/app/editor_app.dart';
 import 'src/app/editor_ipc.dart';
+import 'src/app/editor_launch.dart';
 import 'src/app/l10n.dart';
 import 'src/app/platform_services.dart';
 import 'src/app/window_chrome.dart';
@@ -17,7 +18,9 @@ import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
 
 bool _isEditorMode(List<String> args) =>
-    args.contains('--editor') || args.contains('--rsterm-editor');
+    args.contains('--editor') ||
+    args.contains('--rsterm-editor') ||
+    isEditorExecutablePath(Platform.resolvedExecutable);
 
 String? _editorEndpointArg(List<String> args) {
   for (var i = 0; i < args.length; i++) {

@@ -372,7 +372,9 @@ class AppController extends ChangeNotifier {
     if (_disposed || shuttingDown || _ticking) return;
     _ticking = true;
     try {
-      final delta = await bridge.tick();
+      final delta = await bridge.tick(
+        editorOnly: editorUiHost && !managesOpenJobs,
+      );
       if (_disposed) return;
       final active =
           delta.changedIds.isNotEmpty ||

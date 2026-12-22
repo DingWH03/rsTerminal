@@ -510,9 +510,10 @@ pub(crate) fn dispatch_rpc(
 /// Return an incremental runtime delta for one browser client cursor.
 pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
     let client_id = p_opt_str(params, "clientId").unwrap_or_else(|| "default".into());
+    let editor_only = p_bool(params, "editorOnly", false);
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
-    let file_open_jobs = ctx.engine.editor_snapshot().jobs;
+    let file_open_jobs = ctx.engine.open_jobs();
     let mut cache = ctx.cache.lock().unwrap();
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
@@ -525,65 +526,69 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
     closed_ids.sort();
     let mut changed_ids = Vec::new();
     let mut frame_values = Map::new();
-    for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
-        let Some(frame) = cache.frames.get(&session.id).cloned() else {
-            continue;
-        };
-        let previous = cursor.frame_revs.get(&session.id).copied();
-        if previous != Some(frame.revision) {
-            cursor.frame_revs.insert(session.id.clone(), frame.revision);
-            changed_ids.push(session.id.clone());
-            frame_values.insert(session.id.clone(), to_value(frame)?);
-        }
-    }
-    let terminal_ids: HashSet<String> = cache
-        .sessions
-        .iter()
-        .filter(|s| s.kind == "terminal")
-        .map(|s| s.id.clone())
-        .collect();
-    cursor.frame_revs.retain(|id, _| terminal_ids.contains(id));
     let mut terminal_files_values = Map::new();
-    for (id, (revision, data)) in &cache.terminal_files {
-        if cursor.terminal_file_revs.get(id) != Some(revision) {
-            cursor.terminal_file_revs.insert(id.clone(), *revision);
-            terminal_files_values.insert(
-                id.clone(),
-                json!({"revision": revision, "data": to_value(data)?}),
-            );
-        }
-    }
-    cursor
-        .terminal_file_revs
-        .retain(|id, _| terminal_ids.contains(id));
     let mut files_frame_values = Map::new();
-    for (id, (revision, frame)) in &cache.files_frames {
-        if cursor.files_revs.get(id) != Some(revision) {
-            cursor.files_revs.insert(id.clone(), *revision);
-            files_frame_values.insert(
-                id.clone(),
-                json!({"revision": revision, "frame": to_value(frame)?}),
-            );
-        }
-    }
-    let files_ids: HashSet<String> = cache
-        .sessions
-        .iter()
-        .filter(|s| s.kind == "files")
-        .map(|s| s.id.clone())
-        .collect();
-    cursor.files_revs.retain(|id, _| files_ids.contains(id));
     let mut monitor_values = Map::new();
-    for (id, (revision, data)) in &cache.monitors {
-        if cursor.monitor_revs.get(id) != Some(revision) {
-            cursor.monitor_revs.insert(id.clone(), *revision);
-            monitor_values.insert(
-                id.clone(),
-                json!({"revision": revision, "data": to_value(data)?}),
-            );
+    // The standalone /editor tab only needs text-edit events and docs; skip
+    // terminal frames and file-manager monitors to save bandwidth on web.
+    if !editor_only {
+        for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
+            let Some(frame) = cache.frames.get(&session.id).cloned() else {
+                continue;
+            };
+            let previous = cursor.frame_revs.get(&session.id).copied();
+            if previous != Some(frame.revision) {
+                cursor.frame_revs.insert(session.id.clone(), frame.revision);
+                changed_ids.push(session.id.clone());
+                frame_values.insert(session.id.clone(), to_value(frame)?);
+            }
         }
+        let terminal_ids: HashSet<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "terminal")
+            .map(|s| s.id.clone())
+            .collect();
+        cursor.frame_revs.retain(|id, _| terminal_ids.contains(id));
+        for (id, (revision, data)) in &cache.terminal_files {
+            if cursor.terminal_file_revs.get(id) != Some(revision) {
+                cursor.terminal_file_revs.insert(id.clone(), *revision);
+                terminal_files_values.insert(
+                    id.clone(),
+                    json!({"revision": revision, "data": to_value(data)?}),
+                );
+            }
+        }
+        cursor
+            .terminal_file_revs
+            .retain(|id, _| terminal_ids.contains(id));
+        for (id, (revision, frame)) in &cache.files_frames {
+            if cursor.files_revs.get(id) != Some(revision) {
+                cursor.files_revs.insert(id.clone(), *revision);
+                files_frame_values.insert(
+                    id.clone(),
+                    json!({"revision": revision, "frame": to_value(frame)?}),
+                );
+            }
+        }
+        let files_ids: HashSet<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "files")
+            .map(|s| s.id.clone())
+            .collect();
+        cursor.files_revs.retain(|id, _| files_ids.contains(id));
+        for (id, (revision, data)) in &cache.monitors {
+            if cursor.monitor_revs.get(id) != Some(revision) {
+                cursor.monitor_revs.insert(id.clone(), *revision);
+                monitor_values.insert(
+                    id.clone(),
+                    json!({"revision": revision, "data": to_value(data)?}),
+                );
+            }
+        }
+        cursor.monitor_revs.retain(|id, _| current_ids.contains(id));
     }
-    cursor.monitor_revs.retain(|id, _| current_ids.contains(id));
     if !cursor.initialized {
         cursor.event_seq = cache.next_event_seq;
     }

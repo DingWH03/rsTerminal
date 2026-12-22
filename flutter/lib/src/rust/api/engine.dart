@@ -394,6 +394,9 @@ abstract class Engine implements RustOpaqueInterface {
 
   Future<OpResult> openFileManager({String? connectionId, String? initialPath});
 
+  /// Cheap poll payload for active file-open jobs.
+  List<FileOpenJobData> openJobs();
+
   /// Open a local terminal with optional ad-hoc shell / working directory.
   Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
 

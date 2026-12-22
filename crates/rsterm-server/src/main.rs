@@ -23,7 +23,7 @@ mod rpc;
 mod state;
 mod static_files;
 
-use http::{parse_query, read_request, url_decode, write_response};
+use http::{parse_query, read_request, url_decode, write_response, write_response_with_headers};
 use rpc::dispatch_rpc;
 use state::{ServerContext, WebCache, refresh_cache, refresh_slow_caches};
 use static_files::{discover_web_dir, resolve_static};
@@ -289,17 +289,32 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             write_response(&mut stream, 200, "application/json", &body)
         }
         ("OPTIONS", _) => write_response(&mut stream, 204, "text/plain", &[]),
-        ("GET", _) | ("HEAD", _) => serve_static(ctx, &mut stream, &path),
+        ("GET", _) | ("HEAD", _) => serve_static(
+            ctx,
+            &mut stream,
+            &path,
+            request.headers.get("if-none-match").map(String::as_str),
+        ),
         _ => write_response(&mut stream, 404, "text/plain", b"not found"),
     }
 }
 
-fn serve_static(ctx: &ServerContext, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
-    let response = resolve_static(&ctx.web_dir, path);
-    write_response(
+fn serve_static(
+    ctx: &ServerContext,
+    stream: &mut TcpStream,
+    path: &str,
+    if_none_match: Option<&str>,
+) -> std::io::Result<()> {
+    let response = resolve_static(&ctx.web_dir, path, if_none_match);
+    let mut headers: Vec<(&str, &str)> = vec![("Cache-Control", "no-cache")];
+    if let Some(etag) = response.etag.as_deref() {
+        headers.push(("ETag", etag));
+    }
+    write_response_with_headers(
         stream,
         response.status,
         response.content_type,
         &response.body,
+        &headers,
     )
 }

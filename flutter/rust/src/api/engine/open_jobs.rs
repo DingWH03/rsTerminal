@@ -155,6 +155,17 @@ pub(super) struct EditMonitor {
     pub(super) muted: bool,
 }
 
+/// Snapshot active async open jobs in stable order without scanning sessions/docs.
+pub(super) fn open_job_snapshots(state: &State) -> Vec<FileOpenJobData> {
+    let mut jobs: Vec<FileOpenJobData> = state
+        .file_open_jobs
+        .values()
+        .map(|job| job.snapshot())
+        .collect();
+    jobs.sort_by(|a, b| a.job_id.cmp(&b.job_id));
+    jobs
+}
+
 pub(super) fn file_source_key(source: &FileSource) -> String {
     match source {
         FileSource::Local(path) => {

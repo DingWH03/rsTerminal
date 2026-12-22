@@ -17,9 +17,7 @@ if [[ "$FLUTTER_ARCH" != "x64" ]]; then
 fi
 
 SERVER_BIN="$ROOT/target/release/rsterm-server"
-if [[ ! -x "$SERVER_BIN" ]]; then
-  (cd "$ROOT" && cargo build --release -p rsterm-server)
-fi
+(cd "$ROOT" && cargo build --release -p rsterm-server)
 if [[ ! -x "$SERVER_BIN" ]]; then
   echo "error: missing $SERVER_BIN" >&2
   exit 1

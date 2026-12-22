@@ -24,13 +24,15 @@ impl Engine {
                 }
             }
         }
-        let mut jobs: Vec<FileOpenJobData> = st
-            .file_open_jobs
-            .values()
-            .map(|job| job.snapshot())
-            .collect();
-        jobs.sort_by(|a, b| a.job_id.cmp(&b.job_id));
+        let jobs = open_job_snapshots(&st);
         EditorSnapshotData { documents, jobs }
+    }
+
+    /// Cheap poll payload for active file-open jobs.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn open_jobs(&self) -> Vec<FileOpenJobData> {
+        let st = self.state.lock().unwrap();
+        open_job_snapshots(&st)
     }
 
     /// Begin opening a file from a terminal sidebar file list. Serialized per session.
