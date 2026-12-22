@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
@@ -88,7 +89,7 @@ class _EmbeddedHome extends StatelessWidget {
             child: Column(
               children: [
                 Icon(
-                  Icons.cable_outlined,
+                  AppIcons.connections,
                   size: 20,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -237,21 +238,21 @@ class _QuickActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = <_QuickActionData>[
       _QuickActionData(
-        icon: Icons.terminal_outlined,
+        icon: AppIcons.sessionsActive,
         title: l10n.t('home_local_terminal'),
         subtitle: l10n.t('home_local_terminal_desc'),
         color: const Color(0xFF3FB27F),
         onTap: () => controller.openLocalTerminal(),
       ),
       _QuickActionData(
-        icon: Icons.folder_open_outlined,
+        icon: AppIcons.filesActive,
         title: l10n.t('home_file_manager'),
         subtitle: l10n.t('home_file_manager_desc'),
         color: const Color(0xFF3B8EEA),
         onTap: () => controller.openFileManager(null),
       ),
       _QuickActionData(
-        icon: Icons.add_link,
+        icon: AppIcons.connectionsActive,
         title: l10n.t('home_new_connection'),
         subtitle: l10n.t('home_new_connection_desc'),
         color: const Color(0xFF8E7CF3),
@@ -435,7 +436,7 @@ class _NoConnectionsCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cable_outlined, size: 24, color: scheme.onSurfaceVariant),
+          Icon(AppIcons.connections, size: 24, color: scheme.onSurfaceVariant),
           const SizedBox(height: 8),
           Text(
             l10n.t('home_no_connections'),

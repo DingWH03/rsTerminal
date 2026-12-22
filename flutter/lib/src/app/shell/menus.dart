@@ -26,28 +26,28 @@ List<AnchoredMenuEntry> _appMenuEntries(
   return [
     AnchoredMenuItem(
       label: l10n.t('sidebar_home'),
-      icon: Icons.home_outlined,
+      icon: AppIcons.home,
       onSelected: onHome,
     ),
     const AnchoredMenuDivider(),
     AnchoredMenuItem(
       label: l10n.t('sidebar_tab_active'),
-      icon: Icons.layers_outlined,
+      icon: AppIcons.sessions,
       onSelected: () => onOpenSidebar(SidebarTab.active),
     ),
     AnchoredMenuItem(
       label: l10n.t('sidebar_connections'),
-      icon: Icons.cable_outlined,
+      icon: AppIcons.connections,
       onSelected: () => onOpenSidebar(SidebarTab.connections),
     ),
     AnchoredMenuItem(
       label: l10n.t('sidebar_tab_files'),
-      icon: Icons.folder_outlined,
+      icon: AppIcons.files,
       onSelected: () => onOpenSidebar(SidebarTab.files),
     ),
     AnchoredMenuItem(
       label: l10n.t('sidebar_tab_monitor'),
-      icon: Icons.monitor_heart_outlined,
+      icon: AppIcons.monitor,
       onSelected: () => onOpenSidebar(SidebarTab.monitor),
     ),
     if (controller.focusedSession?.kind == 'terminal') ...[
@@ -154,7 +154,7 @@ class _MenuBar extends StatelessWidget {
             ),
             AnchoredMenuItem(
               label: l10n.t('menu_connection_open'),
-              icon: Icons.cable_outlined,
+              icon: AppIcons.connections,
               onSelected: () => onOpenSidebar(SidebarTab.connections),
             ),
           ],
@@ -164,12 +164,12 @@ class _MenuBar extends StatelessWidget {
           entries: [
             AnchoredMenuItem(
               label: l10n.t('menu_commands_new'),
-              icon: Icons.bolt_outlined,
+              icon: AppIcons.commands,
               onSelected: () => editCommand(context, null),
             ),
             AnchoredMenuItem(
               label: l10n.t('menu_commands_manage'),
-              icon: Icons.playlist_play,
+              icon: AppIcons.commandsActive,
               onSelected: () => onOpenSidebar(SidebarTab.commands),
             ),
           ],
@@ -191,7 +191,7 @@ class _MenuBar extends StatelessWidget {
               ),
             AnchoredMenuItem(
               label: l10n.t('menu_view_terminal_status_bar'),
-              icon: Icons.monitor_heart_outlined,
+              icon: AppIcons.monitor,
               checked: terminalStatusBar,
               onSelected: onToggleTerminalStatusBar,
             ),

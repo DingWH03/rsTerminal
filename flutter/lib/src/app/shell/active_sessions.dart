@@ -63,7 +63,7 @@ class ActiveSessionsView extends StatelessWidget {
     if (controller.sessions.isEmpty) {
       return EmptyState(
         dense: true,
-        icon: Icons.layers_outlined,
+        icon: AppIcons.sessions,
         title: l10n.t('sidebar_no_sessions'),
         hint: l10n.t('open_terminal_hint'),
       );

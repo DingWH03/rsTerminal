@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_icons.dart';
 import '../../app/models.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -74,7 +75,7 @@ class CommandsView extends StatelessWidget {
           child: itemCount == 0
               ? EmptyState(
                   dense: true,
-                  icon: Icons.bolt_outlined,
+                  icon: AppIcons.commands,
                   title: l10n.t('cmd_empty'),
                   action: FilledButton.icon(
                     style: FilledButton.styleFrom(

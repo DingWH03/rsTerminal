@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app.dart';
+import '../app/app_icons.dart';
 
 class SectionCard extends StatelessWidget {
   const SectionCard({
@@ -270,13 +271,7 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-IconData connectionIcon(String type) => switch (type) {
-  'ssh' => Icons.dns_outlined,
-  'serial' => Icons.settings_input_component_outlined,
-  'ble' => Icons.bluetooth_outlined,
-  'local' => Icons.terminal_outlined,
-  _ => Icons.folder_outlined,
-};
+IconData connectionIcon(String type) => AppIcons.connection(type);
 
 Color connectionColor(BuildContext context, String type) {
   final scheme = Theme.of(context).colorScheme;
