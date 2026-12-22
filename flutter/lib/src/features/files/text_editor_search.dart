@@ -233,6 +233,14 @@ extension _TextEditorSearch on _TextEditorDocumentState {
   }
 
   void _focusSearch() {
+    final selected = searchQueryFromSelection(
+      _controller.text,
+      _controller.selection,
+    );
+    if (selected != null && selected != _searchController.text) {
+      _searchController.text = selected;
+      _clearSearchResults();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _searchFocus.requestFocus();
