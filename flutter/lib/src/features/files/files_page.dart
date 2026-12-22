@@ -8,6 +8,7 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
+import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
@@ -2480,11 +2481,21 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
+  bool _opensInInternalEditor(String openMode) {
+    final mode = openMode == 'default'
+        ? _controller.prefs.textOpenMode
+        : openMode;
+    return mode != 'external';
+  }
+
   Future<void> _openFile(
     FilePaneData pane,
     String rel, {
     String openMode = 'default',
   }) async {
+    if (standaloneEditorPageSupported && _opensInInternalEditor(openMode)) {
+      openStandaloneEditorPage();
+    }
     await _controller.openFilesEntry(
       widget.sessionId,
       pane.pane,

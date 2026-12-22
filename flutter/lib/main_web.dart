@@ -2,7 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'src/app/app.dart';
 import 'src/app/app_controller.dart';
+import 'src/app/app_log.dart';
 import 'src/app/bridge.dart';
+import 'src/app/editor_page.dart';
+import 'src/app/editor_route.dart';
+import 'src/app/standalone_editor_page.dart';
 import 'src/app/l10n.dart';
 
 Future<void> main() async {
@@ -35,16 +39,35 @@ class _WebBootGateState extends State<_WebBootGate> {
     });
     try {
       final bridge = Bridge();
+      AppLog.configure(
+        sink: (level, target, message) {
+          bridge.logMessage(
+            level: level.name,
+            target: target,
+            message: message,
+          );
+        },
+      );
+      AppLog.installFlutterErrorHandlers();
+      AppLog.info('web application starting');
       final bootstrap = await bridge.bootstrap();
       final l10n = await L10n.load(bootstrap.prefs.language);
+      final editorPage = isEditorPageRoute(Uri.base);
       final controller = AppController(
         bridge: bridge,
         bootstrap: bootstrap,
         l10n: l10n,
-        editorUiHost: true,
-        managesOpenJobs: true,
+        editorUiHost: editorPage,
+        managesOpenJobs: !editorPage,
         runtimeTicker: true,
       );
+      if (editorPage) {
+        controller.focusEditorDocument(Uri.base.queryParameters['edit']);
+        controller.startEditorWindowSync();
+      } else {
+        controller.onOpenStandaloneEditor = (editId) =>
+            openStandaloneEditorPage(editId: editId);
+      }
       if (!mounted) {
         controller.dispose();
         return;
@@ -73,7 +96,16 @@ class _WebBootGateState extends State<_WebBootGate> {
   Widget build(BuildContext context) {
     final controller = _controller;
     if (controller != null) {
-      return AppScope(controller: controller, child: const RsTermApp());
+      final editorPage = isEditorPageRoute(Uri.base);
+      final app = editorPage
+          ? RsTermMaterialApp(
+              title: controller.l10n.t('editor_window_title'),
+              themeMode: controller.themeMode,
+              isZh: controller.l10n.isZh,
+              home: const WebEditorPage(),
+            )
+          : const RsTermApp();
+      return AppScope(controller: controller, child: app);
     }
     return RsTermMaterialApp(
       title: 'RsTerminal',

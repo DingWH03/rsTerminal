@@ -615,4 +615,14 @@ class Bridge {
   int monitorRevision(String id) => engine.monitorRevision(id: id).toInt();
   Future<List<SerialPortData>> serialPorts() async => engine.serialPorts();
   Future<List<String>> scanBle() async => engine.scanBle();
+
+  Future<void> logMessage({
+    required String level,
+    required String target,
+    required String message,
+  }) async {
+    final remote = _remote;
+    if (remote != null) return;
+    await engine.logMessage(level: level, target: target, message: message);
+  }
 }

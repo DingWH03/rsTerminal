@@ -89,6 +89,16 @@ flutter --no-version-check build web -t lib/main_web.dart --release --no-wasm-dr
 ../target/release/rsterm-server --web-dir build/web
 ```
 
+## Logging
+
+Logs are persisted with size/count rotation and age-based cleanup under the
+platform config directory (`logs/rsterm.log`). Debug builds default to `debug`
+level and console output; release builds default to `info` level. Environment
+overrides: `RSTERM_LOG_LEVEL` (`error|warn|info|debug|trace`), `RSTERM_LOG_DIR`,
+`RSTERM_LOG_CONSOLE`, `RSTERM_LOG_MAX_BYTES`, `RSTERM_LOG_MAX_FILES`,
+`RSTERM_LOG_MAX_AGE_DAYS`. Flutter UI, the standalone editor IPC and the web
+server all forward into the same Rust logger.
+
 ## AppImage and Arch Linux package
 
 Build the Flutter Linux release bundle first, then package it:

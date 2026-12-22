@@ -788,4 +788,16 @@ class Bridge {
       ((await _rpc('scanBle')) as List? ?? const [])
           .map((e) => '$e')
           .toList(growable: false);
+
+  Future<void> logMessage({
+    required String level,
+    required String target,
+    required String message,
+  }) async {
+    _fire('logMessage', {
+      'level': level,
+      'target': target,
+      'message': message,
+    });
+  }
 }

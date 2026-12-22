@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'src/app/app.dart';
 import 'src/app/app_controller.dart';
+import 'src/app/app_log.dart';
 import 'src/app/bridge.dart';
 import 'src/app/database_unlock.dart';
 import 'src/app/editor_app.dart';
@@ -42,6 +43,7 @@ Future<void> main(List<String> args) async {
   NativePlatform.instance.init();
   await RustLib.init();
   if (_isEditorMode(args)) {
+    AppLog.installFlutterErrorHandlers();
     final endpoint =
         _editorEndpointArg(args) ?? editorEndpointPath(configDirPath());
     await desktopWindow.init(
@@ -84,6 +86,17 @@ Future<void> main(List<String> args) async {
     await unlocked.future;
   }
   final bridge = Bridge(createEngine());
+  AppLog.configure(
+    sink: (level, target, message) {
+      unawaited(
+        bridge
+            .logMessage(level: level.name, target: target, message: message)
+            .catchError((_) {}),
+      );
+    },
+  );
+  AppLog.installFlutterErrorHandlers();
+  AppLog.info('application starting');
   final bootstrap = await bridge.bootstrap();
   final l10n = await L10n.load(bootstrap.prefs.language);
   final externalEditor = desktopWindow.platformSupported;

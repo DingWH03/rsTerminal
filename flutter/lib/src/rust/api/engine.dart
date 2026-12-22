@@ -372,6 +372,13 @@ abstract class Engine implements RustOpaqueInterface {
   /// Discover key pairs under the local `~/.ssh` directory.
   Future<List<SystemSshKeyData>> listSystemSshKeys();
 
+  /// Forward a UI log message into the process-wide persistent logger.
+  Future<void> logMessage({
+    required String level,
+    required String target,
+    required String message,
+  });
+
   MonitorData monitor({required String id});
 
   BigInt monitorRevision({required String id});

@@ -183,6 +183,12 @@ class _MenuBar extends StatelessWidget {
               checked: sidebarVisible,
               onSelected: onToggleSidebar,
             ),
+            if (standaloneEditorPageSupported)
+              AnchoredMenuItem(
+                label: l10n.t('menu_open_editor_page'),
+                icon: Icons.edit_document,
+                onSelected: () => openStandaloneEditorPage(),
+              ),
             AnchoredMenuItem(
               label: l10n.t('menu_view_terminal_status_bar'),
               icon: Icons.monitor_heart_outlined,

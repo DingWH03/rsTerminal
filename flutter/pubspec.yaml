@@ -45,6 +45,7 @@ dependencies:
   super_drag_and_drop: ^0.9.1
   super_clipboard: ^0.9.1
   http: ^1.6.0
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

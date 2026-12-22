@@ -24,6 +24,7 @@ import '../shared/window_title_bar.dart';
 import 'app.dart';
 import 'app_controller.dart';
 import 'app_shortcuts.dart';
+import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
 import '../rust/api/types.dart';
 import 'theme.dart';

@@ -673,3 +673,31 @@ pub struct OpResult {
     pub message: Option<String>,
     pub id: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dto_json_uses_camel_case_fields() {
+        let prefs = PrefsData {
+            editor_word_wrap: true,
+            editor_search_width: 246.0,
+            terminal_status_bar: true,
+            ..PrefsData::default()
+        };
+        let value = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(value["editorWordWrap"], serde_json::json!(true));
+        assert_eq!(value["editorSearchWidth"], serde_json::json!(246.0));
+        assert!(value.get("editor_word_wrap").is_none());
+        let decoded: PrefsData = serde_json::from_value(value).unwrap();
+        assert!(decoded.editor_word_wrap);
+        let caps = AppCapabilities {
+            local_terminal: true,
+            platform: "linux".into(),
+            ..AppCapabilities::default()
+        };
+        let caps_value = serde_json::to_value(&caps).unwrap();
+        assert_eq!(caps_value["localTerminal"], serde_json::json!(true));
+    }
+}

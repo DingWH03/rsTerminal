@@ -1,23 +1,24 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::{Engine, create_engine};
 use rust_lib_rsterm::api::types::{
-    CommandData, ConnectionData, FileManagerFrame, FileOpenJobData, MonitorData, RuntimeDelta,
-    SessionFilesData, SessionInfo, TerminalFrame, TextEditEventData,
+    CommandData, ConnectionData, FileManagerFrame, MonitorData, RuntimeDelta, SessionFilesData,
+    SessionInfo, TerminalFrame, TextEditEventData,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
-const STYLE_CSS: &str = include_str!("../web/style.css");
+mod http;
+mod static_files;
+
+use http::{parse_query, read_request, url_decode, write_response};
+use static_files::resolve_static;
 
 #[derive(Default)]
 struct ClientCursor {
@@ -40,7 +41,6 @@ struct WebCache {
     terminal_files: HashMap<String, (u64, SessionFilesData)>,
     files_frames: HashMap<String, (u64, FileManagerFrame)>,
     monitors: HashMap<String, (u64, MonitorData)>,
-    jobs: Vec<FileOpenJobData>,
     has_transfers: bool,
     text_events: Vec<(u64, TextEditEventData)>,
     next_event_seq: u64,
@@ -97,6 +97,20 @@ fn main() {
     if web_dir.is_none() {
         web_dir = discover_web_dir();
     }
+    let config_dir = rust_lib_rsterm::api::engine::config_dir_path();
+    let log_dir = if config_dir.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(config_dir).join("logs"))
+    };
+    let default_level = if cfg!(debug_assertions) {
+        rsterm_logging::LogLevel::Debug
+    } else {
+        rsterm_logging::LogLevel::Info
+    };
+    if let Err(err) = rsterm_logging::init_from_env(log_dir, default_level, true) {
+        eprintln!("[log] initialization failed: {err}");
+    }
 
     let engine = Arc::new(create_engine());
     let cache = Arc::new(Mutex::new(WebCache {
@@ -107,7 +121,6 @@ fn main() {
         terminal_files: HashMap::new(),
         files_frames: HashMap::new(),
         monitors: HashMap::new(),
-        jobs: Vec::new(),
         has_transfers: false,
         text_events: Vec::new(),
         next_event_seq: 0,
@@ -146,7 +159,6 @@ fn main() {
                 }
             }
             cache.frames.retain(|id, _| terminal_ids.contains(id));
-            cache.jobs = delta.file_open_jobs;
             cache.has_transfers = delta.has_transfers;
             for event in delta.text_edit_events {
                 let seq = cache.next_event_seq.wrapping_add(1);
@@ -183,6 +195,7 @@ fn main() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("Failed to bind {bind}: {e}");
+            log::error!("failed to bind {bind}: {e}");
             std::process::exit(1);
         }
     };
@@ -192,6 +205,7 @@ fn main() {
         ""
     };
     println!("rsTerminal web server listening on http://{bind}/{url_suffix}");
+    log::info!("web server listening on http://{bind}/{url_suffix}");
     if let Some(dir) = &context.web_dir {
         println!("Serving Flutter web assets from {}", dir.display());
     }
@@ -201,11 +215,20 @@ fn main() {
                 let ctx = Arc::clone(&context);
                 thread::spawn(move || {
                     if let Err(e) = handle_connection(stream, &ctx) {
-                        eprintln!("HTTP connection error: {e}");
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::BrokenPipe
+                                | std::io::ErrorKind::UnexpectedEof
+                        ) {
+                            log::debug!("HTTP client disconnected early: {e}");
+                        } else {
+                            log::warn!("HTTP connection error: {e}");
+                        }
                     }
                 });
             }
-            Err(e) => eprintln!("Accept error: {e}"),
+            Err(e) => log::warn!("accept error: {e}"),
         }
     }
 }
@@ -296,13 +319,6 @@ fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
     cache.monitors.retain(|id, _| all_ids.contains(id));
 }
 
-struct Request {
-    method: String,
-    path: String,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
-}
-
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -312,7 +328,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
     let raw_path = request.path.split('?').next().unwrap_or("/");
     let path = url_decode(raw_path);
     let query = request.path.split_once('?').map(|(_, q)| q).unwrap_or("");
-    if path.starts_with("/api/") && !authorized(&request, query, ctx) {
+    if path.starts_with("/api/") && !http::authorized(&request, query, ctx.token.as_deref()) {
         return write_response(
             &mut stream,
             403,
@@ -387,214 +403,13 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
 }
 
 fn serve_static(ctx: &ServerContext, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
-    let relative = if path == "/" {
-        "index.html"
-    } else {
-        path.trim_start_matches('/')
-    };
-    if relative.contains("..") {
-        return write_response(stream, 400, "text/plain", b"bad path");
-    }
-    if let Some(dir) = &ctx.web_dir {
-        let file_path = Path::new(dir).join(relative);
-        if file_path.is_file() {
-            return match std::fs::read(&file_path) {
-                Ok(bytes) => write_response(stream, 200, content_type(relative), &bytes),
-                Err(e) => write_response(
-                    stream,
-                    500,
-                    "text/plain",
-                    format!("read error: {e}").as_bytes(),
-                ),
-            };
-        }
-        if path != "/" && relative != "index.html" {
-            let index = Path::new(dir).join("index.html");
-            if index.is_file()
-                && let Ok(bytes) = std::fs::read(index)
-            {
-                return write_response(stream, 200, "text/html; charset=utf-8", &bytes);
-            }
-        }
-    }
-    let embedded = match path {
-        "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
-        "/app.js" => Some(("application/javascript; charset=utf-8", APP_JS)),
-        "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
-        _ => None,
-    };
-    if let Some((content_type, body)) = embedded {
-        let html = if path == "/" || path == "/index.html" {
-            if let Some(token) = &ctx.token {
-                let token_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
-                body.replace("__RSTERM_TOKEN__", &token_json)
-            } else {
-                body.replace("__RSTERM_TOKEN__", "\"\"")
-            }
-        } else {
-            body.to_string()
-        };
-        return write_response(stream, 200, content_type, html.as_bytes());
-    }
-    write_response(stream, 404, "text/plain", b"not found")
-}
-
-fn content_type(path: &str) -> &'static str {
-    match Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-    {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "application/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" | "map" => "application/json",
-        "wasm" => "application/wasm",
-        "png" => "image/png",
-        "svg" => "image/svg+xml",
-        "ico" => "image/x-icon",
-        "ttf" => "font/ttf",
-        "otf" => "font/otf",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-fn authorized(request: &Request, query: &str, ctx: &ServerContext) -> bool {
-    let Some(token) = &ctx.token else {
-        return true;
-    };
-    if request
-        .headers
-        .get("x-rsterm-token")
-        .is_some_and(|value| value == token)
-    {
-        return true;
-    }
-    parse_query(query)
-        .get("token")
-        .is_some_and(|value| value == token)
-}
-
-fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    let header_end = loop {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        data.extend_from_slice(&buf[..n]);
-        if let Some(pos) = find_header_end(&data) {
-            break pos;
-        }
-        if data.len() > 64 * 1024 {
-            return Ok(None);
-        }
-    };
-    let header_text = String::from_utf8_lossy(&data[..header_end]).to_string();
-    let mut lines = header_text.split("\r\n");
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_string();
-    let path = parts.next().unwrap_or("/").to_string();
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((name, value)) = line.split_once(':') {
-            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
-        }
-    }
-    let content_length = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(16 * 1024 * 1024);
-    let body_start = header_end + 4;
-    let mut body = data[body_start..].to_vec();
-    while body.len() < content_length {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-    }
-    body.truncate(content_length);
-    Ok(Some(Request {
-        method,
-        path,
-        headers,
-        body,
-    }))
-}
-
-fn find_header_end(data: &[u8]) -> Option<usize> {
-    data.windows(4).position(|w| w == b"\r\n\r\n")
-}
-
-fn parse_query(query: &str) -> HashMap<String, String> {
-    query
-        .split('&')
-        .filter_map(|pair| {
-            let (key, value) = pair.split_once('=')?;
-            Some((key.to_string(), url_decode(value)))
-        })
-        .collect()
-}
-
-fn url_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                if let Ok(byte) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                    out.push(byte);
-                    i += 3;
-                } else {
-                    out.push(bytes[i]);
-                    i += 1;
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            other => {
-                out.push(other);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn write_response(
-    stream: &mut TcpStream,
-    status: u16,
-    content_type: &str,
-    body: &[u8],
-) -> std::io::Result<()> {
-    let reason = match status {
-        200 => "OK",
-        204 => "No Content",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        500 => "Internal Server Error",
-        _ => "OK",
-    };
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    if !body.is_empty() {
-        stream.write_all(body)?;
-    }
-    stream.flush()
+    let response = resolve_static(ctx.web_dir.as_deref(), path, ctx.token.as_deref());
+    write_response(
+        stream,
+        response.status,
+        response.content_type,
+        &response.body,
+    )
 }
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
@@ -1056,6 +871,15 @@ fn dispatch_rpc(ctx: &ServerContext, method: &str, params: &Value) -> Result<Val
         "monitorRevision" => to_value(engine.monitor_revision(p_str(params, "id")?)),
         "serialPorts" => to_value(engine.serial_ports()),
         "scanBle" => to_value(engine.scan_ble()),
+        "logMessage" => {
+            let level = p_str(params, "level").unwrap_or_else(|_| "info".into());
+            let target = p_opt_str(params, "target").unwrap_or_else(|| "rsterm::ui".into());
+            let message = p_str(params, "message")?;
+            let level =
+                rsterm_logging::LogLevel::parse(&level).unwrap_or(rsterm_logging::LogLevel::Info);
+            rsterm_logging::log_with_level(level, &target, &message);
+            Ok(json!(null))
+        }
         "webPoll" => web_poll(ctx, params),
         _ => return Err(format!("unknown method: {method}")),
     };
@@ -1079,6 +903,9 @@ fn dispatch_rpc(ctx: &ServerContext, method: &str, params: &Value) -> Result<Val
 
 fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
     let client_id = p_opt_str(params, "clientId").unwrap_or_else(|| "default".into());
+    // Read open jobs from the engine directly. Mirroring them through the
+    // background tick cache can resurrect a job just after takeFileOpenResult.
+    let file_open_jobs = ctx.engine.editor_snapshot().jobs;
     let mut cache = ctx.cache.lock().unwrap();
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
@@ -1174,7 +1001,7 @@ fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
         changed_ids,
         has_transfers: cache.has_transfers,
         command_completions: Vec::new(),
-        file_open_jobs: cache.jobs.clone(),
+        file_open_jobs,
         text_edit_events: events,
     };
     let mut result = to_value(delta)?;

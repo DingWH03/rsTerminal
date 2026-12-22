@@ -51,5 +51,7 @@ void main() {
     expect(zh.t('editor_switcher_no_results'), isNotEmpty);
     expect(en.t('menu_view_word_wrap'), 'Word Wrap');
     expect(zh.t('menu_view_word_wrap'), '自动换行');
+    expect(en.t('menu_open_editor_page'), 'Open Editor Page');
+    expect(zh.t('menu_open_editor_page'), '打开编辑器页面');
   });
 }

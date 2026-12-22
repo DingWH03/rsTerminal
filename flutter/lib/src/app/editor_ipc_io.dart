@@ -409,6 +409,22 @@ class RemoteEditorClient {
     }
   }
 
+  /// Forward an editor-process log line to the main process logger.
+  void logMessage({
+    required String level,
+    required String target,
+    required String message,
+  }) {
+    try {
+      _send({
+        'method': 'log_message',
+        'params': {'level': level, 'target': target, 'message': message},
+      });
+    } catch (_) {
+      // Logging must never disrupt the editor IPC session.
+    }
+  }
+
   Future<dynamic> _request(
     String method, [
     Map<String, dynamic>? params,
@@ -750,7 +766,23 @@ class EditorIpcServer {
     final params = rawParams is Map
         ? Map<dynamic, dynamic>.from(rawParams)
         : <dynamic, dynamic>{};
-    if (id == null) return;
+    if (id == null) {
+      if (conn.authenticated && method == 'log_message') {
+        final controller = _controller;
+        if (controller != null) {
+          unawaited(
+            controller.bridge
+                .logMessage(
+                  level: params['level'] as String? ?? 'info',
+                  target: params['target'] as String? ?? 'rsterm::editor',
+                  message: params['message'] as String? ?? '',
+                )
+                .catchError((_) {}),
+          );
+        }
+      }
+      return;
+    }
     if (!conn.authenticated) {
       if (method != 'hello' || params['token'] != _token) {
         conn.send({'id': id, 'ok': false, 'error': 'Unauthorized'});

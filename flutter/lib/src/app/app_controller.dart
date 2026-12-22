@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/files/editor_state.dart';
 import '../rust/api/types.dart';
+import 'app_log.dart';
 import 'app_shortcuts.dart';
 import 'bridge.dart';
 import 'editor_ipc.dart';
@@ -87,6 +88,10 @@ class AppController extends ChangeNotifier {
 
   /// UI hook for showing external file-change dialogs.
   Future<void> Function(TextEditEventData event)? onTextEditEvent;
+
+  /// Host hook used when a file should open in an external editor surface
+  /// (standalone desktop process or a separate browser editor page).
+  void Function(String? editId)? onOpenStandaloneEditor;
 
   /// Open text editor documents (keyed by Rust edit_id).
   final Map<String, EditorDocumentHandle> editorDocuments = {};
@@ -751,6 +756,19 @@ class AppController extends ChangeNotifier {
 
   String _docTabKey(String editId) => 'doc:$editId';
 
+  Future<void> _handOffToStandaloneEditor(
+    String sessionId,
+    String editId,
+  ) async {
+    final launcher = onOpenStandaloneEditor;
+    if (launcher != null) {
+      launcher(editId);
+      return;
+    }
+    EditorIpcServer.instance.rememberOpenDocument(sessionId, editId);
+    await EditorIpcServer.instance.ensureEditor(focusEditId: editId);
+  }
+
   Future<void> openTerminalFile(
     String sessionId,
     String name, {
@@ -798,11 +816,7 @@ class AppController extends ChangeNotifier {
         if (editorUiHost) {
           _addDocument(data, activate: true);
         } else {
-          EditorIpcServer.instance.rememberOpenDocument(
-            data.sessionId,
-            data.editId,
-          );
-          await EditorIpcServer.instance.ensureEditor(focusEditId: data.editId);
+          await _handOffToStandaloneEditor(data.sessionId, data.editId);
         }
       }
       return;
@@ -851,11 +865,7 @@ class AppController extends ChangeNotifier {
         if (editorUiHost) {
           _addDocument(data, activate: true);
         } else {
-          EditorIpcServer.instance.rememberOpenDocument(
-            data.sessionId,
-            data.editId,
-          );
-          await EditorIpcServer.instance.ensureEditor(focusEditId: data.editId);
+          await _handOffToStandaloneEditor(data.sessionId, data.editId);
         }
       } else if (data.kind == 'error') {
         _fail(data.message ?? l10n.t('file_open_failed'));
@@ -1247,6 +1257,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _fail(String message) {
+    AppLog.error(message, target: 'rsterm::controller');
     lastError = message;
     notifyListeners();
   }

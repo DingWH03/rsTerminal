@@ -297,6 +297,18 @@ pub fn set_data_dir(path: String) {
 pub fn create_engine() -> Engine {
     let state = SHARED_STATE.get_or_init(|| {
         ensure_platform();
+        let log_dir = rsterm_data::config_dir().map(|dir| dir.join("logs"));
+        let default_level = if cfg!(debug_assertions) {
+            rsterm_logging::LogLevel::Debug
+        } else {
+            rsterm_logging::LogLevel::Info
+        };
+        if let Err(err) =
+            rsterm_logging::init_from_env(log_dir, default_level, cfg!(debug_assertions))
+        {
+            eprintln!("[log] initialization failed: {err}");
+        }
+        log::info!("rsTerminal engine initializing");
         let persist = Persist::open();
         let prefs = rsterm_data::prefs::load_prefs();
         let profiles = persist.list_profiles();
@@ -355,6 +367,13 @@ impl Engine {
             ssh_keys: st.ssh_keys.iter().map(ssh_key_to_data).collect(),
             db_encrypted: st.persist.encryption_enabled(),
         }
+    }
+
+    /// Forward a UI log message into the process-wide persistent logger.
+    pub fn log_message(&self, level: String, target: String, message: String) {
+        let level =
+            rsterm_logging::LogLevel::parse(&level).unwrap_or(rsterm_logging::LogLevel::Info);
+        rsterm_logging::log_with_level(level, &target, &message);
     }
 
     // ───────────────────────── preferences ─────────────────────────

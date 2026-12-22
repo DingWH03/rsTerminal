@@ -8,6 +8,7 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
 import '../../app/app_controller.dart';
+import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
@@ -105,6 +106,12 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     String openMode = 'default',
   }) async {
     final controller = AppScope.of(context);
+    if (standaloneEditorPageSupported) {
+      final mode = openMode == 'default'
+          ? controller.prefs.textOpenMode
+          : openMode;
+      if (mode != 'external') openStandaloneEditorPage();
+    }
     await controller.openTerminalFile(sessionId, name, openMode: openMode);
     if (mounted) _poll();
   }
