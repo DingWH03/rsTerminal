@@ -1,14 +1,15 @@
 #!/bin/sh
 # rsterm-agent v0.2 — POSIX status reporter (compact tagged lines on stdout).
-# Started via SSH exec (no PTY), usually fed on stdin (`sh -s`) or as a /tmp file.
+# Started via SSH exec (no PTY), fed on stdin (`sh -s`) or run as a /tmp file.
 #
 # Wire (LF lines), delta tags:
 #   H a=rsterm-agent v=0.2.0
 #   S t=<unix_sec> [h=<host>] [m=<kib_t>,<kib_a>,<kib_u>] [d=<mount>,<kib_t>,<kib_a>] [c=<l1>,<l5>,<l15>] [w=<cwd>]
 # Stable tags (h/d/w) are omitted when unchanged to save bandwidth.
 
-# Re-exec under line buffering when available.
-# Only when $0 is our uploaded script — `sh -s` leaves $0 as `sh`/`/bin/sh`.
+# Re-exec under line buffering when launched from the uploaded script file.
+# `sh -s` cannot re-read stdin after starting, so ssh.rs prefixes stdbuf for
+# that path instead.
 if [ -z "${RSTERM_AGENT_BUFFERED:-}" ] && command -v stdbuf >/dev/null 2>&1; then
     case $0 in
         *rsterm-agent*)
@@ -17,29 +18,27 @@ if [ -z "${RSTERM_AGENT_BUFFERED:-}" ] && command -v stdbuf >/dev/null 2>&1; the
     esac
 fi
 
+# Keep numeric parsing and tool output independent of the login locale.
+LC_ALL=C
+export LC_ALL
+if [ -z "${PATH:-}" ]; then
+    PATH=/usr/local/bin:/usr/bin:/bin
+    export PATH
+fi
+
 INTERVAL_MS=${RSTERM_INTERVAL_MS:-1000}
 DISK_MOUNT=${RSTERM_DISK_MOUNT:-/}
 
 PREV_H=
-PREV_DT=
-PREV_DA=
-PREV_MOUNT=
-PREV_W=
 PREV_U=
+PREV_W=
 SHELL_PID=${RSTERM_SHELL_PID:-}
 
 to_u() {
-    v=$1
-    case $v in
+    case ${1:-} in
         ''|*[!0-9]*) printf '0' ;;
-        *) printf '%s' "$v" ;;
+        *) printf '%s' "$1" ;;
     esac
-}
-
-# Bytes → KiB (integer). Empty/garbage → 0.
-to_kib() {
-    b=$(to_u "$1")
-    printf '%s' $((b / 1024))
 }
 
 emit_line() {
@@ -48,19 +47,30 @@ emit_line() {
 
 emit_line 'H a=rsterm-agent v=0.2.0'
 
+# All readers below avoid awk/sed/tr forks where a shell builtin suffices; the
+# agent runs once per second even on minimal/container hosts.
+
 read_mem_kib() {
-    TOTAL=0
-    AVAIL=0
+    MEM_TOTAL=
+    MEM_AVAIL=
+    MEM_FREE=
     if [ -r /proc/meminfo ]; then
-        TOTAL=$(awk '/^MemTotal:/ {printf "%.0f", $2*1024; exit}' /proc/meminfo 2>/dev/null || echo 0)
-        AVAIL=$(awk '/^MemAvailable:/ {printf "%.0f", $2*1024; exit}' /proc/meminfo 2>/dev/null || echo 0)
-        AVAIL=$(to_u "$AVAIL")
-        if [ "$AVAIL" = "0" ]; then
-            AVAIL=$(awk '/^MemFree:/ {printf "%.0f", $2*1024; exit}' /proc/meminfo 2>/dev/null || echo 0)
+        while read -r key value _; do
+            case $key in
+                MemTotal:) MEM_TOTAL=$value ;;
+                MemAvailable:) MEM_AVAIL=$value ;;
+                MemFree:) MEM_FREE=$value ;;
+            esac
+            if [ -n "$MEM_TOTAL" ] && [ -n "$MEM_AVAIL" ]; then
+                break
+            fi
+        done < /proc/meminfo
+        if [ -z "$MEM_AVAIL" ]; then
+            MEM_AVAIL=$MEM_FREE
         fi
     fi
-    TOTAL=$(to_u "$TOTAL")
-    AVAIL=$(to_u "$AVAIL")
+    TOTAL=$(to_u "$MEM_TOTAL")
+    AVAIL=$(to_u "$MEM_AVAIL")
     USED=0
     if [ "$TOTAL" -gt 0 ] 2>/dev/null; then
         USED=$((TOTAL - AVAIL))
@@ -68,7 +78,8 @@ read_mem_kib() {
             USED=0
         fi
     fi
-    printf '%s %s %s' "$(to_kib "$TOTAL")" "$(to_kib "$AVAIL")" "$(to_kib "$USED")"
+    # /proc/meminfo values are already KiB.
+    printf '%s %s %s' "$TOTAL" "$AVAIL" "$USED"
 }
 
 read_cpu() {
@@ -76,30 +87,38 @@ read_cpu() {
     L5=0
     L15=0
     if [ -r /proc/loadavg ]; then
-        L1=$(awk '{printf "%.2f", $1}' /proc/loadavg 2>/dev/null || echo 0)
-        L5=$(awk '{printf "%.2f", $2}' /proc/loadavg 2>/dev/null || echo 0)
-        L15=$(awk '{printf "%.2f", $3}' /proc/loadavg 2>/dev/null || echo 0)
+        read -r L1 L5 L15 _ < /proc/loadavg 2>/dev/null || true
     fi
-    case $L1 in ''|*[!0-9.]* ) L1=0 ;; esac
-    case $L5 in ''|*[!0-9.]* ) L5=0 ;; esac
-    case $L15 in ''|*[!0-9.]* ) L15=0 ;; esac
+    case $L1 in ''|*[!0-9.]*) L1=0 ;; esac
+    case $L5 in ''|*[!0-9.]*) L5=0 ;; esac
+    case $L15 in ''|*[!0-9.]*) L15=0 ;; esac
     printf '%s %s %s' "$L1" "$L5" "$L15"
 }
 
 read_disk_kib() {
     MOUNT=${1:-/}
-    LINE=$(df -Pk "$MOUNT" 2>/dev/null | awk 'NR==2 {print $2" "$4; exit}')
-    TOTAL_K=$(printf '%s\n' "$LINE" | awk '{print $1}')
-    AVAIL_K=$(printf '%s\n' "$LINE" | awk '{print $2}')
-    # df -Pk already reports KiB.
-    TOTAL_K=$(to_u "$TOTAL_K")
-    AVAIL_K=$(to_u "$AVAIL_K")
+    TOTAL_K=0
+    AVAIL_K=0
+    if command -v df >/dev/null 2>&1; then
+        DF_OUT=$(df -Pk "$MOUNT" 2>/dev/null) || DF_OUT=
+        NL='
+'
+        REST=${DF_OUT#*"$NL"}
+        if [ -n "$REST" ] && [ "$REST" != "$DF_OUT" ]; then
+            DATA=${REST%%"$NL"*}
+            # shellcheck disable=SC2086
+            set -- $DATA
+            TOTAL_K=$(to_u "${2:-0}")
+            AVAIL_K=$(to_u "${4:-0}")
+        fi
+    fi
     printf '%s %s %s' "$MOUNT" "$TOTAL_K" "$AVAIL_K"
 }
 
 # Emit repeated `d=mount,total_kib,avail_kib` tokens for meaningful mounts.
 read_disks() {
     if [ -n "${RSTERM_DISK_MOUNT:-}" ]; then
+        # shellcheck disable=SC2046
         set -- $(read_disk_kib "$RSTERM_DISK_MOUNT")
         M=$1 T=$2 A=$3
         if [ "$T" -gt 0 ] 2>/dev/null; then
@@ -108,39 +127,50 @@ read_disks() {
         return
     fi
     TOKENS=
+    SEEN_DEV=
+    SEEN_MNT=
+    EMITTED=0
     if [ -r /proc/mounts ]; then
-        TOKENS=$(awk '
-          function keep(mnt, fs, opts) {
-            if (mnt == "") return 0
-            if (mnt ~ /[ \t]/) return 0
-            if (mnt != "/" && mnt !~ /^\/(home|data|mnt|media|run\/media|storage|sdcard)(\/|$)/) return 0
-            if (opts ~ /(^|,)ro(,|$)/) return 0
-            if (mnt != "/" && fs ~ /^(proc|sysfs|tmpfs|devtmpfs|devpts|cgroup|cgroup2|debugfs|tracefs|securityfs|pstore|bpf|mqueue|fusectl|configfs|autofs|hugetlbfs|selinuxfs|functionfs|nsfs|overlay|squashfs|ramfs)$/) return 0
-            return 1
-          }
-          {
-            mnt=$2; fs=$3; opts=$4;
-            if (!keep(mnt, fs, opts)) next
-            if (seen[mnt]++) next
-            print mnt
-          }' /proc/mounts | while IFS= read -r mnt; do
-            INFO=$(df -Pk "$mnt" 2>/dev/null | awk 'NR==2 {print $1" "$2" "$4; exit}')
-            DEV=$(printf '%s\n' "$INFO" | awk '{print $1}')
-            TK=$(printf '%s\n' "$INFO" | awk '{print $2}')
-            AK=$(printf '%s\n' "$INFO" | awk '{print $3}')
-            TK=$(to_u "$TK"); AK=$(to_u "$AK")
+        while read -r DEV MNT FS OPTS _; do
+            [ -n "$MNT" ] || continue
+            case $MNT in
+                /|/home|/home/*|/data|/data/*|/mnt|/mnt/*|/media|/media/*|/run/media|/run/media/*|/storage|/storage/*|/sdcard|/sdcard/*) ;;
+                *) continue ;;
+            esac
+            case ",$OPTS," in
+                *,ro,*) continue ;;
+            esac
+            if [ "$MNT" != "/" ]; then
+                case $FS in
+                    proc|sysfs|tmpfs|devtmpfs|devpts|cgroup|cgroup2|debugfs|tracefs|securityfs|pstore|bpf|mqueue|fusectl|configfs|autofs|hugetlbfs|selinuxfs|functionfs|nsfs|overlay|squashfs|ramfs) continue ;;
+                esac
+            fi
+            case " $SEEN_MNT " in
+                *" $MNT "*) continue ;;
+            esac
+            SEEN_MNT="$SEEN_MNT $MNT"
+            # shellcheck disable=SC2046
+            set -- $(read_disk_kib "$MNT")
+            MK=$1 TK=$2 AK=$3
             [ "$TK" -gt 0 ] 2>/dev/null || continue
-            case " $SEEN_DEV " in *" $DEV "*) continue ;; esac
+            case " $SEEN_DEV " in
+                *" $DEV "*) continue ;;
+            esac
             SEEN_DEV="$SEEN_DEV $DEV"
-            printf 'd=%s,%s,%s ' "$mnt" "$TK" "$AK"
+            if [ -z "$TOKENS" ]; then
+                TOKENS="d=${MK},${TK},${AK}"
+            else
+                TOKENS="${TOKENS} d=${MK},${TK},${AK}"
+            fi
             EMITTED=$((EMITTED + 1))
             [ "$EMITTED" -lt 5 ] || break
-        done)
+        done < /proc/mounts
     fi
     if [ -n "$TOKENS" ]; then
         printf '%s' "$TOKENS"
         return
     fi
+    # shellcheck disable=SC2046
     set -- $(read_disk_kib "${DISK_MOUNT:-/}")
     M=$1 T=$2 A=$3
     if [ "$T" -gt 0 ] 2>/dev/null; then
@@ -148,92 +178,128 @@ read_disks() {
     fi
 }
 
-read_cwd() {
-    pid=$(resolve_shell_pid)
-    if [ -n "$pid" ] && [ -r "/proc/${pid}/cwd" ]; then
-        CWD=$(readlink -f "/proc/${pid}/cwd" 2>/dev/null || true)
-        if [ -n "$CWD" ]; then
-            printf '%s' "$CWD"
-            return
-        fi
-        # Stale pid — rediscover next tick.
-        SHELL_PID=
-    fi
-    printf ''
-}
-
-# Prefer RSTERM_SHELL_PID; else newest same-uid shell with a controlling tty.
-# (SSH agent has no TTY; the interactive PTY shell does — started before us.)
+# Resolve the interactive shell PID (cached in SHELL_PID across ticks).
+# Must be called directly (not via command substitution) so the cache updates.
+# The SSH agent has no controlling TTY; the interactive PTY shell does.
 resolve_shell_pid() {
     if [ -n "$SHELL_PID" ] && [ -r "/proc/${SHELL_PID}/cwd" ]; then
-        printf '%s' "$SHELL_PID"
-        return
+        return 0
     fi
-    me=$(id -u 2>/dev/null || echo "")
-    [ -n "$me" ] || return
+    SHELL_PID=
+    [ -d /proc ] || return 0
+
+    me=
+    if command -v id >/dev/null 2>&1; then
+        me=$(id -u 2>/dev/null) || me=
+    fi
+    if [ -z "$me" ] && [ -r /proc/self/status ]; then
+        while read -r key value _; do
+            case $key in
+                Uid:) me=$value; break ;;
+            esac
+        done < /proc/self/status
+    fi
+    [ -n "$me" ] || return 0
+
     best=
     best_start=0
     for dir in /proc/[0-9]*; do
-        [ -d "$dir" ] || continue
-        pid=${dir#/proc/}
-        [ -r "$dir/cwd" ] || continue
-        [ -r "$dir/status" ] || continue
         [ -r "$dir/stat" ] || continue
-        uid=$(awk '/^Uid:/{print $2; exit}' "$dir/status" 2>/dev/null || echo "")
-        [ "$uid" = "$me" ] || continue
-        # Field 7 = tty_nr; 0 means no controlling terminal.
-        tty=$(awk '{print $7}' "$dir/stat" 2>/dev/null || echo 0)
-        case $tty in
-            ''|0) continue ;;
-        esac
-        # Comm is more reliable than cmdline for login shells (-bash, etc.).
-        comm=$(tr -d '\0\n' <"$dir/comm" 2>/dev/null || true)
+        line=
+        IFS= read -r line < "$dir/stat" 2>/dev/null || continue
+        # /proc/<pid>/stat: "pid (comm) state ppid pgrp session tty_nr ... starttime(22)"
+        comm=${line#*(}
+        comm=${comm%)*}
         case $comm in
             bash|zsh|fish|sh|dash|ksh|tcsh|csh) ;;
             *) continue ;;
         esac
-        start=$(awk '{print $22}' "$dir/stat" 2>/dev/null || echo 0)
-        start=$(to_u "$start")
-        if [ "$start" -ge "$best_start" ] 2>/dev/null; then
+        rest=${line##*) }
+        # shellcheck disable=SC2086
+        set -- $rest
+        tty=${5:-0}
+        case $tty in
+            ''|0) continue ;;
+        esac
+        [ -r "$dir/status" ] || continue
+        uid=
+        while read -r key value _; do
+            case $key in
+                Uid:) uid=$value; break ;;
+            esac
+        done < "$dir/status" 2>/dev/null
+        [ "$uid" = "$me" ] || continue
+        start=$(to_u "${20:-0}")
+        pid=${dir#/proc/}
+        if [ "$start" -gt "$best_start" ] 2>/dev/null || { [ "$start" -eq "$best_start" ] 2>/dev/null && [ "${best:-0}" -lt "$pid" ]; }; then
             best=$pid
             best_start=$start
         fi
     done
     if [ -n "$best" ]; then
         SHELL_PID=$best
-        printf '%s' "$best"
     fi
+    return 0
+}
+
+# Sets global CWD (empty when unknown). Called directly to preserve SHELL_PID.
+read_cwd() {
+    CWD=
+    resolve_shell_pid
+    [ -n "$SHELL_PID" ] || return 0
+    if [ -r "/proc/${SHELL_PID}/cwd" ] && command -v readlink >/dev/null 2>&1; then
+        CWD=$(readlink -f "/proc/${SHELL_PID}/cwd" 2>/dev/null) || CWD=
+        if [ -z "$CWD" ]; then
+            CWD=$(readlink "/proc/${SHELL_PID}/cwd" 2>/dev/null) || CWD=
+        fi
+    fi
+    if [ -z "$CWD" ]; then
+        # Stale pid / permission — rediscover on the next tick.
+        SHELL_PID=
+    fi
+    return 0
 }
 
 read_host() {
+    if [ -r /proc/sys/kernel/hostname ]; then
+        HOST=
+        read -r HOST < /proc/sys/kernel/hostname 2>/dev/null || true
+        if [ -n "$HOST" ]; then
+            printf '%s' "$HOST"
+            return
+        fi
+    fi
     if command -v hostname >/dev/null 2>&1; then
-        hostname 2>/dev/null | tr -d '\n\r \t' || printf 'unknown'
-    elif [ -r /proc/sys/kernel/hostname ]; then
-        tr -d '\n\r \t' </proc/sys/kernel/hostname
+        HOST=$(hostname 2>/dev/null) || HOST=
+        # shellcheck disable=SC2086
+        set -- $HOST
+        HOST=${1:-}
+        printf '%s' "${HOST:-unknown}"
     else
         printf 'unknown'
     fi
 }
 
 read_uptime() {
+    RAW=
     if [ -r /proc/uptime ]; then
-        awk '{printf "%.0f", $1; exit}' /proc/uptime 2>/dev/null || echo 0
-    else
-        printf '0'
+        read -r RAW _ < /proc/uptime 2>/dev/null || true
     fi
+    UP=${RAW%%.*}
+    to_u "$UP"
 }
 
 emit_status() {
     TS=$(date +%s 2>/dev/null || echo 0)
     TS=$(to_u "$TS")
     HOST=$(read_host)
-    CWD=$(read_cwd | tr -d '\n\r')
-    UP=$(to_u "$(read_uptime)")
+    read_cwd
+    UP=$(read_uptime)
     set -- $(read_mem_kib)
-    MT=$1 MA=$2 MU=$3
+    MT=${1:-0} MA=${2:-0} MU=${3:-0}
     set -- $(read_cpu)
-    L1=$1 L5=$2 L15=$3
-    DISK_TOKENS=$(read_disks | tr -d '\n')
+    L1=${1:-0} L5=${2:-0} L15=${3:-0}
+    DISK_TOKENS=$(read_disks)
 
     # Always send volatile tags; stable tags only on change.
     out="S t=${TS} m=${MT},${MA},${MU} c=${L1},${L5},${L15}"
