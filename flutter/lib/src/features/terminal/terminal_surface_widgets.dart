@@ -113,7 +113,11 @@ class _CellMetrics {
       textDirection: TextDirection.ltr,
     )..layout();
     final width = math.max(1.0, tp.width * profile.cellWidthScale);
-    final height = math.max(fontSize, fontSize * profile.lineSpacing * 1.28);
+    // Integer logical row height plus a tiny paint overlap avoids sub-pixel
+    // seams between adjacent background/selection rows on fractional DPRs.
+    final height = math
+        .max(fontSize, fontSize * profile.lineSpacing * 1.28)
+        .roundToDouble();
     return _CellMetrics(width, height, fontSize, fontFamily);
   }
 }
@@ -247,7 +251,7 @@ class _TerminalPainter extends CustomPainter {
               runStart * metrics.width,
               y,
               (col - runStart) * metrics.width,
-              metrics.height,
+              metrics.height + 0.5,
             ),
             Paint()..color = Color(cellBg),
           );
@@ -361,7 +365,7 @@ class _TerminalPainter extends CustomPainter {
           from * metrics.width,
           row * metrics.height,
           (to - from + 1) * metrics.width,
-          metrics.height,
+          metrics.height + 0.5,
         ),
         Paint()..color = color,
       );

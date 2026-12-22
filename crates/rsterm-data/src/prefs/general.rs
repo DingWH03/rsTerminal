@@ -36,10 +36,17 @@ pub struct GeneralPrefs {
     /// Whether long lines wrap inside the built-in editor viewport.
     #[serde(default)]
     pub editor_word_wrap: bool,
+    /// Width of the built-in editor search sidebar in logical pixels.
+    #[serde(default = "default_editor_search_width")]
+    pub editor_search_width: f32,
 }
 
 fn default_editor_font_size() -> f32 {
     12.0
+}
+
+fn default_editor_search_width() -> f32 {
+    246.0
 }
 
 fn default_true() -> bool {
@@ -56,6 +63,7 @@ impl Default for GeneralPrefs {
             editor_font_size: default_editor_font_size(),
             editor_show_search: false,
             editor_word_wrap: false,
+            editor_search_width: default_editor_search_width(),
         }
     }
 }

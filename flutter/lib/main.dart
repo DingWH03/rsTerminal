@@ -30,6 +30,13 @@ String? _editorEndpointArg(List<String> args) {
   return null;
 }
 
+String? _argAfter(List<String> args, String flag) {
+  for (var i = 0; i < args.length - 1; i++) {
+    if (args[i] == flag) return args[i + 1];
+  }
+  return null;
+}
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   NativePlatform.instance.init();
@@ -44,7 +51,11 @@ Future<void> main(List<String> args) async {
       title: 'RsTerminal Editor',
       preventClose: true,
     );
-    runApp(EditorConnectGate(endpointPath: endpoint));
+    final stdio = args.contains('--editor-stdio');
+    final token = _argAfter(args, '--editor-stdio') ?? '';
+    runApp(
+      EditorConnectGate(endpointPath: endpoint, stdio: stdio, token: token),
+    );
     return;
   }
   await desktopWindow.init();

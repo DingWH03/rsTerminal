@@ -1,0 +1,11 @@
+[package]
+name = "rsterm-server"
+version.workspace = true
+edition.workspace = true
+description = "Headless Linux web server for rsTerminal browser clients"
+license.workspace = true
+
+[dependencies]
+rust_lib_rsterm = { path = "../../flutter/rust" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -26,6 +26,7 @@ Map<String, dynamic> prefsToJson(PrefsData p) => {
   'editorFontSize': p.editorFontSize,
   'editorShowSearch': p.editorShowSearch,
   'editorWordWrap': p.editorWordWrap,
+  'editorSearchWidth': p.editorSearchWidth,
   'fileViewMode': p.fileViewMode,
   'filePaneLayout': p.filePaneLayout,
   'fileShowHidden': p.fileShowHidden,
@@ -52,6 +53,7 @@ PrefsData prefsFromJson(Map<dynamic, dynamic> m) {
     editorFontSize: (m['editorFontSize'] as num?)?.toDouble() ?? 12.0,
     editorShowSearch: m['editorShowSearch'] as bool? ?? false,
     editorWordWrap: m['editorWordWrap'] as bool? ?? false,
+    editorSearchWidth: (m['editorSearchWidth'] as num?)?.toDouble() ?? 246.0,
     fileViewMode: m['fileViewMode'] as String? ?? 'list',
     filePaneLayout: m['filePaneLayout'] as String? ?? 'dual',
     fileShowHidden: m['fileShowHidden'] as bool? ?? false,
@@ -162,6 +164,8 @@ Map<String, dynamic> searchResultToJson(TextSearchResultData r) => {
       },
   ],
   'total': r.total,
+  'offset': r.offset,
+  'limit': r.limit,
   'truncated': r.truncated,
   'error': r.error,
 };
@@ -178,6 +182,8 @@ TextSearchResultData searchResultFromJson(Map<dynamic, dynamic> m) =>
           ),
       ],
       total: (m['total'] as num?)?.toInt() ?? 0,
+      offset: (m['offset'] as num?)?.toInt() ?? 0,
+      limit: (m['limit'] as num?)?.toInt() ?? 100,
       truncated: m['truncated'] as bool? ?? false,
       error: m['error'] as String?,
     );
@@ -214,9 +220,25 @@ TextEditEventData? textEditEventFromMap(Object? raw) {
 
 /// Client used by the standalone editor process to talk to the main app.
 class RemoteEditorClient {
-  RemoteEditorClient(this.endpointPath);
+  RemoteEditorClient(this.endpointPath)
+    : _stdioInput = null,
+      _stdioOutput = null,
+      _stdioToken = null;
+
+  RemoteEditorClient.stdio({
+    required Stream<List<int>> input,
+    required IOSink output,
+    required String token,
+  }) : endpointPath = '',
+       _stdioInput = input,
+       _stdioOutput = output,
+       _stdioToken = token;
 
   final String endpointPath;
+  final Stream<List<int>>? _stdioInput;
+  final IOSink? _stdioOutput;
+  final String? _stdioToken;
+  StreamSubscription<String>? _stdioSubscription;
   Socket? _socket;
   int _nextId = 0;
   final Map<int, Completer<dynamic>> _pending = {};
@@ -252,27 +274,42 @@ class RemoteEditorClient {
 
   Future<PrefsData> connect() async {
     if (_connected) return _prefs!;
-    final raw = jsonDecode(await File(endpointPath).readAsString());
-    if (raw is! Map) throw StateError('Invalid editor endpoint');
-    final port = (raw['port'] as num).toInt();
-    final token = raw['token'] as String? ?? '';
-    final socket = await Socket.connect(
-      InternetAddress.loopbackIPv4,
-      port,
-      timeout: const Duration(seconds: 2),
-    );
-    _socket = socket;
-    socket.setOption(SocketOption.tcpNoDelay, true);
-    socket
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          _onLine,
-          onDone: _handleDisconnect,
-          onError: (_) => _handleDisconnect(),
-          cancelOnError: true,
-        );
+    String token;
+    if (_stdioInput != null) {
+      _stdioSubscription = _stdioInput
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            _onLine,
+            onDone: _handleDisconnect,
+            onError: (_) => _handleDisconnect(),
+            cancelOnError: true,
+          );
+      token = _stdioToken ?? '';
+    } else {
+      final raw = jsonDecode(await File(endpointPath).readAsString());
+      if (raw is! Map) throw StateError('Invalid editor endpoint');
+      final port = (raw['port'] as num).toInt();
+      token = raw['token'] as String? ?? '';
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(seconds: 2),
+      );
+      _socket = socket;
+      socket.setOption(SocketOption.tcpNoDelay, true);
+      socket
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            _onLine,
+            onDone: _handleDisconnect,
+            onError: (_) => _handleDisconnect(),
+            cancelOnError: true,
+          );
+    }
     final result = await _request('hello', {'token': token});
     _prefs = prefsFromJson(Map<dynamic, dynamic>.from(result as Map));
     _connected = true;
@@ -283,6 +320,8 @@ class RemoteEditorClient {
     final wasConnected = _connected;
     _connected = false;
     _socket = null;
+    _stdioSubscription?.cancel();
+    _stdioSubscription = null;
     for (final pending in _pending.values) {
       if (!pending.isCompleted) {
         pending.completeError(StateError('Editor connection closed'));
@@ -294,11 +333,18 @@ class RemoteEditorClient {
 
   void dispose() {
     _connected = false;
+    _stdioSubscription?.cancel();
+    _stdioSubscription = null;
     _socket?.destroy();
     _socket = null;
   }
 
   void _send(Map<String, dynamic> message) {
+    final stdio = _stdioOutput;
+    if (stdio != null) {
+      stdio.writeln(jsonEncode(message));
+      return;
+    }
     final socket = _socket;
     if (socket == null) throw StateError('Editor IPC disconnected');
     socket.writeln(jsonEncode(message));
@@ -367,7 +413,9 @@ class RemoteEditorClient {
     String method, [
     Map<String, dynamic>? params,
   ]) async {
-    if (_socket == null) throw StateError('Editor IPC disconnected');
+    if (_socket == null && _stdioOutput == null) {
+      throw StateError('Editor IPC disconnected');
+    }
     final id = ++_nextId;
     final completer = Completer<dynamic>();
     _pending[id] = completer;
@@ -446,6 +494,8 @@ class RemoteEditorClient {
     required bool useRegex,
     required bool allPages,
     required int pageIndex,
+    int offset = 0,
+    int limit = 100,
   }) async {
     final result = await _request('search', {
       'id': id,
@@ -456,6 +506,8 @@ class RemoteEditorClient {
       'useRegex': useRegex,
       'allPages': allPages,
       'pageIndex': pageIndex,
+      'offset': offset,
+      'limit': limit,
     });
     return searchResultFromJson(Map<dynamic, dynamic>.from(result as Map));
   }
@@ -488,13 +540,27 @@ class RemoteEditorClient {
   }
 }
 
-class _EditorClientConnection {
+abstract class _EditorConnection {
+  bool get authenticated;
+  set authenticated(bool value);
+  bool get closed;
+  set closed(bool value);
+
+  void send(Map<String, dynamic> message);
+
+  void close();
+}
+
+class _EditorClientConnection implements _EditorConnection {
   _EditorClientConnection(this.socket);
 
   final Socket socket;
+  @override
   bool authenticated = false;
+  @override
   bool closed = false;
 
+  @override
   void send(Map<String, dynamic> message) {
     if (closed) return;
     try {
@@ -504,10 +570,45 @@ class _EditorClientConnection {
     }
   }
 
+  @override
   void close() {
     closed = true;
     try {
       socket.destroy();
+    } catch (_) {}
+  }
+}
+
+/// Windows editor process connected over inheritable stdin/stdout pipes.
+/// Using pipes avoids opening a loopback TCP listener (and the Windows
+/// firewall prompt that comes with it).
+class _ProcessEditorConnection implements _EditorConnection {
+  _ProcessEditorConnection(this.process);
+
+  final Process process;
+  @override
+  bool authenticated = false;
+  @override
+  bool closed = false;
+
+  @override
+  void send(Map<String, dynamic> message) {
+    if (closed) return;
+    try {
+      process.stdin.writeln(jsonEncode(message));
+    } catch (_) {
+      closed = true;
+    }
+  }
+
+  @override
+  void close() {
+    closed = true;
+    try {
+      process.stdin.close();
+    } catch (_) {}
+    try {
+      process.kill();
     } catch (_) {}
   }
 }
@@ -523,7 +624,7 @@ class EditorIpcServer {
   ServerSocket? _server;
   String? _endpointPath;
   String? _token;
-  final Set<_EditorClientConnection> _clients = {};
+  final Set<_EditorConnection> _clients = {};
   final Set<String> _clientDocumentIds = {};
   bool _spawning = false;
   DateTime? _lastSpawnAt;
@@ -543,12 +644,18 @@ class EditorIpcServer {
         await Directory(dir).create(recursive: true);
       } catch (_) {}
     }
-    _endpointPath = editorEndpointPath(dir);
     _token = base64UrlEncode(
       Uint8List.fromList(
         List<int>.generate(32, (_) => Random.secure().nextInt(256)),
       ),
     );
+    if (Platform.isWindows) {
+      // Windows uses inherited pipes to the editor process so rsTerminal never
+      // opens a TCP listener (avoids firewall prompts).
+      _endpointPath = null;
+      return;
+    }
+    _endpointPath = editorEndpointPath(dir);
     _server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final info = jsonEncode({
       'port': _server!.port,
@@ -599,7 +706,7 @@ class EditorIpcServer {
         );
   }
 
-  void _onClosed(_EditorClientConnection conn) {
+  void _onClosed(_EditorConnection conn) {
     conn.closed = true;
     final wasRegistered = _clients.remove(conn);
     if (wasRegistered && _clients.isEmpty) {
@@ -628,7 +735,7 @@ class EditorIpcServer {
     });
   }
 
-  Future<void> _onLine(_EditorClientConnection conn, String line) async {
+  Future<void> _onLine(_EditorConnection conn, String line) async {
     if (line.isEmpty) return;
     dynamic decoded;
     try {
@@ -729,6 +836,8 @@ class EditorIpcServer {
           useRegex: params['useRegex'] as bool? ?? false,
           allPages: params['allPages'] as bool? ?? false,
           pageIndex: (params['pageIndex'] as num?)?.toInt() ?? 0,
+          offset: (params['offset'] as num?)?.toInt() ?? 0,
+          limit: (params['limit'] as num?)?.toInt() ?? 100,
         );
         return searchResultToJson(res);
       case 'reload':
@@ -837,6 +946,27 @@ class EditorIpcServer {
       final executable = (exe != null && exe.isNotEmpty)
           ? exe
           : Platform.resolvedExecutable;
+      if (Platform.isWindows) {
+        final process = await Process.start(executable, [
+          '--editor',
+          '--editor-stdio',
+          _token ?? '',
+        ]);
+        final conn = _ProcessEditorConnection(process);
+        process.stdout
+            .cast<List<int>>()
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .listen(
+              (line) => _onLine(conn, line),
+              onDone: () => _onClosed(conn),
+              onError: (_) => _onClosed(conn),
+              cancelOnError: true,
+            );
+        unawaited(process.stderr.drain<void>());
+        unawaited(process.exitCode.then((_) => _onClosed(conn)));
+        return;
+      }
       final args = <String>['--editor'];
       final endpoint = _endpointPath;
       if (endpoint != null && endpoint.isNotEmpty) args.add(endpoint);

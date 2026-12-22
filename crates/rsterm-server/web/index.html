@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RsTerminal Web</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">▣</span>
+      <span>RsTerminal <small>Web</small></span>
+    </div>
+    <div class="top-actions">
+      <select id="connectionSelect" title="Saved connections">
+        <option value="">Saved connections…</option>
+      </select>
+      <button id="connectBtn">Connect</button>
+      <button id="newTerminalBtn" class="primary">+ Local Terminal</button>
+      <button id="newFilesBtn">+ Files</button>
+      <span id="serverStatus" class="server-status">Connecting…</span>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>Sessions</span>
+        <span id="sessionCount" class="pill">0</span>
+      </div>
+      <div id="sessionList" class="session-list"></div>
+      <div class="sidebar-foot">Shared live state across all open browser tabs</div>
+    </aside>
+    <main class="main">
+      <div class="main-head">
+        <div id="activeLabel" class="active-label">No active session</div>
+        <div id="activeMeta" class="active-meta"></div>
+      </div>
+      <div id="terminalWrap" class="terminal-wrap">
+        <canvas id="terminalCanvas"></canvas>
+        <div id="filesView" class="files-view" hidden></div>
+        <div id="emptyState" class="empty-state">
+          <div class="empty-title">RsTerminal Web</div>
+          <p>Open a local terminal or connect a saved session. Every browser tab sees the same sessions.</p>
+          <button id="emptyNewBtn" class="primary">New Local Terminal</button>
+        </div>
+        <textarea id="imeInput" class="ime-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Terminal input"></textarea>
+      </div>
+      <footer class="statusbar">
+        <span id="statusLeft">Ready</span>
+        <span id="statusRight"></span>
+      </footer>
+    </main>
+  </div>
+  <script>window.RSTERM_TOKEN = __RSTERM_TOKEN__;</script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -43,6 +43,7 @@ dependencies:
   window_manager: ^0.7.2
   screen_retriever: ^0.4.2
   super_drag_and_drop: ^0.9.1
+  super_clipboard: ^0.9.1
 
 dev_dependencies:
   flutter_test:

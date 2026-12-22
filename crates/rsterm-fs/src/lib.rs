@@ -12,6 +12,7 @@ use std::time::SystemTime;
 pub struct FileEntry {
     pub name: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
     /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.

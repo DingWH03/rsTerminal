@@ -496,6 +496,7 @@ class FileDragData {
 class FileEntryData {
   final String name;
   final bool isDir;
+  final bool isSymlink;
   final BigInt size;
 
   /// Unix epoch seconds when available.
@@ -513,6 +514,7 @@ class FileEntryData {
   const FileEntryData({
     required this.name,
     required this.isDir,
+    required this.isSymlink,
     required this.size,
     this.modified,
     this.permissions,
@@ -527,6 +529,7 @@ class FileEntryData {
   int get hashCode =>
       name.hashCode ^
       isDir.hashCode ^
+      isSymlink.hashCode ^
       size.hashCode ^
       modified.hashCode ^
       permissions.hashCode ^
@@ -540,6 +543,7 @@ class FileEntryData {
           runtimeType == other.runtimeType &&
           name == other.name &&
           isDir == other.isDir &&
+          isSymlink == other.isSymlink &&
           size == other.size &&
           modified == other.modified &&
           permissions == other.permissions &&
@@ -1113,6 +1117,9 @@ class PrefsData {
   /// Whether long lines wrap in the editor viewport.
   final bool editorWordWrap;
 
+  /// Width of the editor search sidebar in logical pixels.
+  final double editorSearchWidth;
+
   /// `list` | `details` | `icons_small` | `icons_large`
   final String fileViewMode;
 
@@ -1139,6 +1146,7 @@ class PrefsData {
     required this.editorFontSize,
     required this.editorShowSearch,
     required this.editorWordWrap,
+    required this.editorSearchWidth,
     required this.fileViewMode,
     required this.filePaneLayout,
     required this.fileShowHidden,
@@ -1163,6 +1171,7 @@ class PrefsData {
       editorFontSize.hashCode ^
       editorShowSearch.hashCode ^
       editorWordWrap.hashCode ^
+      editorSearchWidth.hashCode ^
       fileViewMode.hashCode ^
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
@@ -1186,6 +1195,7 @@ class PrefsData {
           editorFontSize == other.editorFontSize &&
           editorShowSearch == other.editorShowSearch &&
           editorWordWrap == other.editorWordWrap &&
+          editorSearchWidth == other.editorSearchWidth &&
           fileViewMode == other.fileViewMode &&
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
@@ -1983,12 +1993,16 @@ class TextSearchMatchData {
 class TextSearchResultData {
   final List<TextSearchMatchData> matches;
   final int total;
+  final int offset;
+  final int limit;
   final bool truncated;
   final String? error;
 
   const TextSearchResultData({
     required this.matches,
     required this.total,
+    required this.offset,
+    required this.limit,
     required this.truncated,
     this.error,
   });
@@ -1998,7 +2012,12 @@ class TextSearchResultData {
 
   @override
   int get hashCode =>
-      matches.hashCode ^ total.hashCode ^ truncated.hashCode ^ error.hashCode;
+      matches.hashCode ^
+      total.hashCode ^
+      offset.hashCode ^
+      limit.hashCode ^
+      truncated.hashCode ^
+      error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2007,6 +2026,8 @@ class TextSearchResultData {
           runtimeType == other.runtimeType &&
           matches == other.matches &&
           total == other.total &&
+          offset == other.offset &&
+          limit == other.limit &&
           truncated == other.truncated &&
           error == other.error;
 }

@@ -1016,6 +1016,11 @@ impl Engine {
     }
 
     #[flutter_rust_bridge::frb(sync)]
+    pub fn focused_session_id(&self) -> Option<String> {
+        self.state.lock().unwrap().focused.clone()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
     pub fn close_session(&self, id: String) -> OpResult {
         let mut st = self.state.lock().unwrap();
         if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
@@ -2999,7 +3004,6 @@ impl Engine {
 
     /// Import local filesystem paths dropped from another application into a
     /// local or remote pane. Runs through the normal transfer queue.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_import_external(
         &self,
         id: String,
@@ -4244,6 +4248,8 @@ impl Engine {
         use_regex: bool,
         all_pages: bool,
         page_index: u32,
+        offset: u32,
+        limit: u32,
     ) -> TextSearchResultData {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return TextSearchResultData {
@@ -4271,16 +4277,20 @@ impl Engine {
             whole_word,
             regex: use_regex,
         };
+        let offset = offset as usize;
+        let limit = limit.clamp(1, 500) as usize;
         let mut matches = Vec::new();
         let mut total = 0u32;
         for index in page_indices {
-            if let Err(e) = search_text_page(
+            if let Err(e) = search_text_page_window(
                 &inner.pages[index],
                 index,
                 &query,
                 options,
                 &mut matches,
                 &mut total,
+                offset,
+                limit,
             ) {
                 return TextSearchResultData {
                     error: Some(e),
@@ -4289,8 +4299,10 @@ impl Engine {
             }
         }
         TextSearchResultData {
-            truncated: total as usize > matches.len(),
+            truncated: offset > 0 || offset + matches.len() < total as usize,
             total,
+            offset: offset as u32,
+            limit: limit as u32,
             matches,
             error: None,
         }
@@ -5619,6 +5631,7 @@ fn mark_pane_loading(fm: &mut FileManagerSession, pane: &str) {
 const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const TEXT_PROBE_BYTES: u64 = 64 * 1024;
 const TEXT_PAGE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(test)]
 const MAX_SEARCH_MATCHES: usize = 1000;
 
 fn split_text_pages(content: String) -> Vec<String> {
@@ -5782,6 +5795,7 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+#[cfg(test)]
 fn search_text_page(
     page: &str,
     page_index: usize,
@@ -5789,6 +5803,29 @@ fn search_text_page(
     options: TextSearchOptions,
     matches: &mut Vec<TextSearchMatchData>,
     total: &mut u32,
+) -> Result<(), String> {
+    search_text_page_window(
+        page,
+        page_index,
+        query,
+        options,
+        matches,
+        total,
+        0,
+        MAX_SEARCH_MATCHES,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_text_page_window(
+    page: &str,
+    page_index: usize,
+    query: &str,
+    options: TextSearchOptions,
+    matches: &mut Vec<TextSearchMatchData>,
+    total: &mut u32,
+    offset: usize,
+    limit: usize,
 ) -> Result<(), String> {
     if query.is_empty() {
         return Ok(());
@@ -5827,8 +5864,9 @@ fn search_text_page(
             .map(char::len_utf16)
             .sum::<usize>();
         let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
+        let match_index = *total as usize;
         *total = total.saturating_add(1);
-        if matches.len() < MAX_SEARCH_MATCHES {
+        if match_index >= offset && matches.len() < limit {
             matches.push(TextSearchMatchData {
                 page_index: page_index as u32,
                 offset: utf16_cursor as u32,
@@ -6472,6 +6510,7 @@ fn file_entry_data_named(name: &str, e: &rsterm_fs::FileEntry) -> FileEntryData 
     FileEntryData {
         name: name.to_string(),
         is_dir: e.is_dir,
+        is_symlink: e.is_symlink,
         size: e.size,
         modified: e.modified.and_then(|t| {
             t.duration_since(std::time::UNIX_EPOCH)
@@ -6711,6 +6750,7 @@ fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         editor_font_size: p.general.editor_font_size as f64,
         editor_show_search: p.general.editor_show_search,
         editor_word_wrap: p.general.editor_word_wrap,
+        editor_search_width: p.general.editor_search_width as f64,
         file_view_mode: match p.file_manager.view_mode {
             PrefsFileViewMode::List => "list",
             PrefsFileViewMode::Details => "details",
@@ -6778,6 +6818,7 @@ fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData) {
     p.general.editor_font_size = d.editor_font_size.clamp(8.0, 32.0) as f32;
     p.general.editor_show_search = d.editor_show_search;
     p.general.editor_word_wrap = d.editor_word_wrap;
+    p.general.editor_search_width = d.editor_search_width.clamp(160.0, 720.0) as f32;
     p.file_manager = FileManagerPrefs {
         view_mode: match d.file_view_mode.as_str() {
             "grid" | "icons_small" | "icons_large" => PrefsFileViewMode::Grid,

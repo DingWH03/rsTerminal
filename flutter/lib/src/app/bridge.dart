@@ -552,6 +552,8 @@ class Bridge {
     bool useRegex = false,
     required bool allPages,
     required int pageIndex,
+    int offset = 0,
+    int limit = 100,
   }) async {
     final remote = _remote;
     if (remote != null) {
@@ -564,6 +566,8 @@ class Bridge {
         useRegex: useRegex,
         allPages: allPages,
         pageIndex: pageIndex,
+        offset: offset,
+        limit: limit,
       );
     }
     return engine.filesTextSearch(
@@ -575,6 +579,8 @@ class Bridge {
       useRegex: useRegex,
       allPages: allPages,
       pageIndex: pageIndex,
+      offset: offset,
+      limit: limit,
     );
   }
 

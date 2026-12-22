@@ -13,7 +13,9 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
+import 'file_drag.dart';
 import 'file_properties_dialog.dart';
+import 'system_file_clipboard.dart';
 import 'open_with_dialog.dart';
 
 class FilesPage extends StatefulWidget {
@@ -105,7 +107,6 @@ class _FilesPageState extends State<FilesPage> {
   final Map<String, FilePaneData> _lastPanes = {};
   Timer? _externalTimer;
   bool _externalPolling = false;
-  final Set<String> _promptedExternal = {};
   String? _lastTapKey;
   DateTime? _lastTapAt;
   PointerDeviceKind? _lastDragPointerKind;
@@ -463,7 +464,7 @@ class _FilesPageState extends State<FilesPage> {
         unawaited(_setClipboard(active.pane, selected, true));
         return true;
       case 'files.paste':
-        if (frame.clipboardCount > 0) unawaited(_paste());
+        unawaited(_paste());
         return true;
       case 'files.selectAll':
         final rows = ui.searchResults != null
@@ -627,7 +628,7 @@ class _FilesPageState extends State<FilesPage> {
           child: const Icon(Icons.content_paste_outlined, size: 17),
         ),
         tooltip: l10n.t('paste'),
-        onPressed: frame.clipboardCount > 0 ? () => _paste() : null,
+        onPressed: () => _paste(),
       ),
       _ToolbarButton(
         icon: Badge(
@@ -1525,6 +1526,7 @@ class _FilesPageState extends State<FilesPage> {
         final tile = FileEntryTile(
           name: e.name,
           isDir: e.isDir,
+          isSymlink: e.isSymlink,
           modifiedLabel: formatFileTime(e.modified, l10nZh),
           modifiedTooltip: formatFileFullTime(e.modified),
           sizeLabel: _metaRight(l10n, ui, rel, e),
@@ -1713,6 +1715,7 @@ class _FilesPageState extends State<FilesPage> {
               final rowWidget = FileDetailRow(
                 name: e.name,
                 isDir: e.isDir,
+                isSymlink: e.isSymlink,
                 modifiedLabel: formatFileTime(e.modified, l10nZh),
                 modifiedTooltip: formatFileFullTime(e.modified),
                 sizeLabel: _metaRight(l10n, ui, rel, e),
@@ -1805,6 +1808,7 @@ class _FilesPageState extends State<FilesPage> {
         final tile = FileGridTile(
           name: e.name,
           isDir: e.isDir,
+          isSymlink: e.isSymlink,
           modifiedLabel: formatFileTime(e.modified, l10nZh),
           modifiedTooltip: formatFileFullTime(e.modified),
           sizeLabel: _metaRight(l10n, ui, rel, e),
@@ -1854,6 +1858,7 @@ class _FilesPageState extends State<FilesPage> {
           entry: FileEntryData(
             name: res.name,
             isDir: res.isDir,
+            isSymlink: false,
             size: res.size,
             modified: res.modified,
           ),
@@ -2019,6 +2024,7 @@ class _FilesPageState extends State<FilesPage> {
     };
     return DragItemWidget(
       allowedOperations: _dragOutOperations,
+      dragBuilder: (context, _) => FileDragPreview(names: names),
       dragItemProvider: (request) async {
         final item = DragItem(localData: payload);
         return item;
@@ -2045,56 +2051,24 @@ class _FilesPageState extends State<FilesPage> {
   ) async {
     final pane = payload['pane'] as String;
     final names = (payload['names'] as List).cast<String>();
-    try {
-      final data = await _controller.bridge.filesPrepareDrag(
-        widget.sessionId,
-        pane,
-        names,
-      );
-      if (data.error != null || data.paths.isEmpty) {
+    return configureLazyFileDrag(
+      config: config,
+      session: session,
+      names: names,
+      localData: payload,
+      prepare: () =>
+          _controller.bridge.filesPrepareDrag(widget.sessionId, pane, names),
+      cleanupTempDir: (dir) async {
+        _tempDirs.remove(dir);
+        _controller.bridge.filesCleanupTempDir(dir);
+      },
+      onTempDir: (dir) => _tempDirs.add(dir),
+      onError: (message) {
         if (mounted) {
-          _error(
-            _controller.l10n.t('fm_drag_failed', {
-              'error': data.error ?? 'empty',
-            }),
-          );
+          _error(_controller.l10n.t('fm_drag_failed', {'error': message}));
         }
-        return null;
-      }
-      if (data.tempDir != null) {
-        _tempDirs.add(data.tempDir!);
-        final temp = data.tempDir!;
-        void listener() {
-          if (session.dragCompleted.value != null) {
-            session.dragCompleted.removeListener(listener);
-            _tempDirs.remove(temp);
-            _controller.bridge.filesCleanupTempDir(temp);
-          }
-        }
-
-        session.dragCompleted.addListener(listener);
-      }
-      if (config.items.isEmpty) return null;
-      final image = config.items.first.image;
-      final items = <DragConfigurationItem>[];
-      for (var i = 0; i < data.paths.length; i++) {
-        final name = names.length == data.paths.length
-            ? names[i].split(RegExp(r'[/\\]')).last
-            : names.first.split(RegExp(r'[/\\]')).last;
-        final item = DragItem(localData: payload, suggestedName: name);
-        item.add(Formats.fileUri(Uri.file(data.paths[i])));
-        items.add(DragConfigurationItem(item: item, image: image));
-      }
-      return DragConfiguration(
-        items: items,
-        allowedOperations: _dragOutOperations(),
-      );
-    } catch (e) {
-      if (mounted) {
-        _error(_controller.l10n.t('fm_drag_failed', {'error': '$e'}));
-      }
-      return null;
-    }
+      },
+    );
   }
 
   Widget _paneDropRegion(FilePaneData pane, _PaneUi ui, Widget child) {
@@ -2534,8 +2508,8 @@ class _FilesPageState extends State<FilesPage> {
           _refreshExpanded(item.pane);
           continue;
         }
-        final key = '${item.id}:${item.signature}';
-        if (!_promptedExternal.add(key)) continue;
+        final key = '${widget.sessionId}:${item.id}:${item.signature}';
+        if (!_controller.claimExternalPrompt(key)) continue;
         if (!mounted) return;
         await _promptWriteExternal(item);
       }
@@ -2695,6 +2669,16 @@ class _FilesPageState extends State<FilesPage> {
     _poll();
   }
 
+  List<String>? _localClipboardPaths(String pane, Iterable<String> names) {
+    final frame = _frame;
+    if (frame == null || frame.mode == 'ssh_sftp' || pane == 'remote') {
+      return null;
+    }
+    final paneData = _allPanes(frame).where((p) => p.pane == pane).firstOrNull;
+    if (paneData == null) return null;
+    return [for (final name in names) _joinPath(paneData.cwd, name)];
+  }
+
   Future<void> _setClipboard(String pane, Set<String> names, bool cut) async {
     if (names.isEmpty) return;
     final res = await _controller.bridge.filesSetClipboard(
@@ -2703,7 +2687,14 @@ class _FilesPageState extends State<FilesPage> {
       names.toList(),
       cut,
     );
-    if (!res.ok) _error(res.message);
+    if (!res.ok) {
+      _error(res.message);
+      return;
+    }
+    final localPaths = _localClipboardPaths(pane, names);
+    if (localPaths != null) {
+      await SystemFileClipboard.writeFiles(localPaths, cut: cut);
+    }
     _poll();
   }
 
@@ -2714,6 +2705,42 @@ class _FilesPageState extends State<FilesPage> {
     if (panes.isEmpty) return;
     final paneData = _effectiveActive(panes);
     final pane = paneData.pane;
+    final hasInternal = frame.clipboardCount > 0;
+    final systemPaths = await SystemFileClipboard.readFiles();
+    if (!mounted) return;
+    final useExternal =
+        systemPaths.isNotEmpty &&
+        !(hasInternal &&
+            (frame.clipboardFromRemote ||
+                SystemFileClipboard.matchesLastWrite(systemPaths)));
+    if (useExternal) {
+      final names = systemPaths.map(_baseName).toList(growable: false);
+      final conflicts = await _controller.bridge.filesCheckConflicts(
+        widget.sessionId,
+        pane,
+        paneData.cwd,
+        names,
+      );
+      if (!mounted) return;
+      final policy = await _askConflictPolicy(conflicts);
+      if (policy == null) return;
+      final res = await _controller.bridge.filesImportExternal(
+        widget.sessionId,
+        pane,
+        paneData.cwd,
+        systemPaths,
+        cut: false,
+        conflict: policy,
+      );
+      if (!res.ok) _error(res.message);
+      _poll();
+      if (res.ok) _refreshExpanded(pane);
+      return;
+    }
+    if (!hasInternal) {
+      _error(_controller.l10n.t('clipboard_empty'));
+      return;
+    }
     final conflicts = await _controller.bridge.filesCheckClipboardConflicts(
       widget.sessionId,
       pane,

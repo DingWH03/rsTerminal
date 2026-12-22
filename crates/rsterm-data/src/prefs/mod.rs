@@ -100,6 +100,7 @@ impl<'de> Deserialize<'de> for Prefs {
             editor_font_size: 12.0,
             editor_show_search: false,
             editor_word_wrap: false,
+            editor_search_width: 246.0,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,

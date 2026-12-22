@@ -15,6 +15,7 @@ flutter_rust_bridge = "=2.13.0"
 log = "0.4"
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 rsterm-config = { path = "../../crates/rsterm-config" }
 rsterm-connection = { path = "../../crates/rsterm-connection" }
 rsterm-data = { path = "../../crates/rsterm-data" }

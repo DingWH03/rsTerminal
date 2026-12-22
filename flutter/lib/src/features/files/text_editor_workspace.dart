@@ -19,7 +19,8 @@ class TextEditorWorkspace extends StatefulWidget {
 
 class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
   AppController? _controller;
-  final List<TextEditEventData> _pendingEvents = [];
+  final Map<String, TextEditEventData> _pendingEvents = {};
+  String? _activeEventEditId;
   bool _eventDialogOpen = false;
 
   @override
@@ -40,15 +41,22 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
   }
 
   Future<void> _handleTextEditEvent(TextEditEventData event) async {
-    _pendingEvents.add(event);
+    // Coalesce repeated monitor notifications per document so a burst of
+    // changes produces one dialog for the latest state instead of stacking.
+    if (event.editId == _activeEventEditId) return;
+    _pendingEvents[event.editId] = event;
     if (_eventDialogOpen) return;
     _eventDialogOpen = true;
     try {
       while (mounted && _pendingEvents.isNotEmpty) {
-        final next = _pendingEvents.removeAt(0);
+        final editId = _pendingEvents.keys.first;
+        final next = _pendingEvents.remove(editId)!;
+        _activeEventEditId = editId;
         await _showExternalChangeDialog(next);
+        _activeEventEditId = null;
       }
     } finally {
+      _activeEventEditId = null;
       _eventDialogOpen = false;
     }
   }

@@ -26,9 +26,16 @@ import 'window_chrome.dart';
 /// RsTerminal instance over the local loopback protocol before creating the
 /// editor controller.
 class EditorConnectGate extends StatefulWidget {
-  const EditorConnectGate({super.key, required this.endpointPath});
+  const EditorConnectGate({
+    super.key,
+    required this.endpointPath,
+    this.stdio = false,
+    this.token = '',
+  });
 
   final String endpointPath;
+  final bool stdio;
+  final String token;
 
   @override
   State<EditorConnectGate> createState() => _EditorConnectGateState();
@@ -59,7 +66,13 @@ class _EditorConnectGateState extends State<EditorConnectGate> {
       _connecting = true;
       _error = null;
     });
-    final client = RemoteEditorClient(widget.endpointPath);
+    final client = widget.stdio
+        ? RemoteEditorClient.stdio(
+            input: stdin,
+            output: stdout,
+            token: widget.token,
+          )
+        : RemoteEditorClient(widget.endpointPath);
     try {
       final prefs = await client.connect();
       final l10n = await L10n.load(prefs.language);

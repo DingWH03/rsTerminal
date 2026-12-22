@@ -129,6 +129,11 @@ class AppController extends ChangeNotifier {
   /// Editor settings dialog open requests pushed from the main app.
   final ValueNotifier<int> settingsRequestPulse = ValueNotifier<int>(0);
 
+  final Set<String> _externalPromptKeys = <String>{};
+
+  /// Prevents duplicate remote-file change dialogs across sidebar and pages.
+  bool claimExternalPrompt(String key) => _externalPromptKeys.add(key);
+
   /// Notifies terminal surfaces that at least one terminal frame changed.
   ///
   /// Kept separate from [notifyListeners] so terminal output does not rebuild
@@ -678,6 +683,8 @@ class AppController extends ChangeNotifier {
       savePrefs(_copyPrefs(editorShowSearch: value));
   Future<void> setEditorWordWrap(bool value) =>
       savePrefs(_copyPrefs(editorWordWrap: value));
+  Future<void> setEditorSearchWidth(double width) =>
+      savePrefs(_copyPrefs(editorSearchWidth: width.clamp(160.0, 720.0)));
 
   /// Apply preferences pushed from the main app into the standalone editor.
   void applyEditorPrefs(PrefsData next) {
@@ -696,6 +703,7 @@ class AppController extends ChangeNotifier {
     double? editorFontSize,
     bool? editorShowSearch,
     bool? editorWordWrap,
+    double? editorSearchWidth,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -714,6 +722,7 @@ class AppController extends ChangeNotifier {
       editorFontSize: editorFontSize ?? prefs.editorFontSize,
       editorShowSearch: editorShowSearch ?? prefs.editorShowSearch,
       editorWordWrap: editorWordWrap ?? prefs.editorWordWrap,
+      editorSearchWidth: editorSearchWidth ?? prefs.editorSearchWidth,
       fileViewMode: fileViewMode ?? prefs.fileViewMode,
       filePaneLayout: filePaneLayout ?? prefs.filePaneLayout,
       fileShowHidden: fileShowHidden ?? prefs.fileShowHidden,

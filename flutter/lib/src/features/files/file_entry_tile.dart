@@ -107,6 +107,7 @@ class FileEntryTile extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.permissions,
     this.ownerGroup,
     this.reserveChevronGutter = true,
@@ -126,6 +127,7 @@ class FileEntryTile extends StatelessWidget {
 
   final String name;
   final bool isDir;
+  final bool isSymlink;
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
@@ -220,6 +222,15 @@ class FileEntryTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (isSymlink)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.link,
+                              size: 13,
+                              color: scheme.primary,
+                            ),
+                          ),
                         if (pathHint != null && pathHint!.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           ConstrainedBox(
@@ -348,6 +359,7 @@ class FileGridTile extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.childrenPreview = const [],
     this.selected = false,
     this.dropHover = false,
@@ -363,6 +375,7 @@ class FileGridTile extends StatelessWidget {
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
+  final bool isSymlink;
   final List<String> childrenPreview;
   final bool selected;
   final bool dropHover;
@@ -425,14 +438,36 @@ class FileGridTile extends StatelessWidget {
                         ],
                       ),
                     )
-                  : Icon(
-                      isDir
-                          ? Icons.folder_rounded
-                          : Icons.insert_drive_file_outlined,
-                      size: 34,
-                      color: isDir
-                          ? const Color(0xFFD99A2B)
-                          : scheme.onSurfaceVariant,
+                  : Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(
+                          isDir
+                              ? Icons.folder_rounded
+                              : Icons.insert_drive_file_outlined,
+                          size: 34,
+                          color: isDir
+                              ? const Color(0xFFD99A2B)
+                              : scheme.onSurfaceVariant,
+                        ),
+                        if (isSymlink)
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              padding: const EdgeInsets.all(1),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHigh,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.link,
+                                size: 12,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
             ),
             const SizedBox(height: 4),
@@ -495,6 +530,7 @@ class FileDetailRow extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.permissions,
     this.ownerGroup,
     this.reserveChevronGutter = true,
@@ -513,6 +549,7 @@ class FileDetailRow extends StatelessWidget {
 
   final String name;
   final bool isDir;
+  final bool isSymlink;
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
@@ -597,6 +634,11 @@ class FileDetailRow extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (isSymlink)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(Icons.link, size: 13, color: scheme.primary),
+                      ),
                     if (pathHint != null && pathHint!.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       ConstrainedBox(

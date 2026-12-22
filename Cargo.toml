@@ -9,6 +9,7 @@ members = [
     "crates/rsterm-config",
     "crates/rsterm-data",
     "crates/rsterm-session-core",
+    "crates/rsterm-server",
     "flutter/rust",
 ]
 

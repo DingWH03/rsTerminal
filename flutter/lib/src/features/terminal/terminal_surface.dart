@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -150,6 +151,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   TextInputConnection? _imeConnection;
   TextEditingValue _imeValue = TextEditingValue.empty;
   String _syncedImeText = '';
+  bool _imeComposing = false;
   OverlayEntry? _selectionToolbarEntry;
   bool _touchGesture = false;
   bool _touchScrolling = false;
@@ -227,7 +229,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   void _handleFocusChange() {
-    if (!_focus.hasFocus) _hideIme();
+    if (!_focus.hasFocus) {
+      _hideIme();
+      return;
+    }
+    if (Platform.isWindows) _showIme();
   }
 
   void _handleTerminalPulse() {
@@ -405,9 +411,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     return connection;
   }
 
+  bool get _supportsIme =>
+      NativePlatform.instance.isAndroid || Platform.isWindows;
+
   void _showIme() {
-    if (!NativePlatform.instance.isAndroid) return;
-    _focus.requestFocus();
+    if (!_supportsIme) return;
+    if (!_focus.hasFocus) _focus.requestFocus();
     _ensureImeConnection().show();
   }
 
@@ -417,11 +426,13 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     connection?.close();
     _imeValue = TextEditingValue.empty;
     _syncedImeText = '';
+    _imeComposing = false;
   }
 
   void _resetImeState() {
     _imeValue = TextEditingValue.empty;
     _syncedImeText = '';
+    _imeComposing = false;
     final connection = _imeConnection;
     if (connection != null && connection.attached) {
       connection.setEditingState(TextEditingValue.empty);
@@ -437,8 +448,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void updateEditingValue(TextEditingValue value) {
     _imeValue = value;
+    _imeComposing = value.composing.isValid && !value.composing.isCollapsed;
     // Do not forward pinyin/CJK candidate composition until the IME commits it.
-    if (value.composing.isValid && !value.composing.isCollapsed) return;
+    if (_imeComposing) return;
     final next = value.text;
     final old = _syncedImeText;
     if (next == old) return;
@@ -457,7 +469,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       suffix++;
     }
     final removed = old.substring(prefix, old.length - suffix);
-    final inserted = next.substring(prefix, next.length - suffix);
+    var inserted = next.substring(prefix, next.length - suffix);
+    if (Platform.isWindows) {
+      // Enter is forwarded as a terminal CR from the hardware key path.
+      inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
+    }
     if (removed.isNotEmpty) {
       final count = removed.runes.length;
       _controller.bridge.sendBytes(
@@ -493,6 +509,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.none) return;
+    if (Platform.isWindows) return;
     _controller.bridge.sendBytes(
       widget.sessionId,
       Uint8List.fromList(const [0x0d]),
@@ -1041,6 +1058,26 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final ctrl = keyboard.isControlPressed;
     final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
+    final meta = keyboard.isMetaPressed;
+    if (Platform.isWindows &&
+        (event is KeyDownEvent || event is KeyRepeatEvent)) {
+      final key = event.logicalKey;
+      final plain = !ctrl && !alt && !meta;
+      if (_imeComposing && plain) return;
+      if (plain && key == LogicalKeyboardKey.backspace) {
+        // Let the attached text input remove composed buffer text; when the
+        // buffer is empty fall through to the terminal DEL byte.
+        if (_syncedImeText.isNotEmpty) return;
+      }
+      final character = event.character;
+      if (plain &&
+          character != null &&
+          character.isNotEmpty &&
+          character.codeUnitAt(0) >= 0x20) {
+        _showIme();
+        return;
+      }
+    }
     final bytes = _encoder.encode(
       event,
       appCursorKeys: f.appCursorKeys,
@@ -1050,6 +1087,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     );
     if (bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, bytes);
+      if (Platform.isWindows &&
+          event is KeyDownEvent &&
+          (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+        _resetImeState();
+      }
       if (f.scrollOffset != 0) {
         _controller.bridge.scroll(widget.sessionId, 0);
       }
