@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
 import '../../app/models.dart';
 import '../../app/platform_services.dart';
 import '../../rust/api/types.dart';

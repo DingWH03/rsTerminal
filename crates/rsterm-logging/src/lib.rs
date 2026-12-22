@@ -1,9 +1,21 @@
 //! Persistent leveled logging for rsTerminal.
 //!
-//! Writing is asynchronous and bounded: producers format a single line and use
-//! a non-blocking `try_send`, while a background writer batches records and
-//! rotates the log file when needed. This keeps logging cheap on hot paths such
-//! as terminal rendering and file monitoring.
+//! # Design
+//!
+//! - **Non-blocking producers**: callers format a line and push it into a
+//!   bounded channel with `try_send`; a full queue drops records and reports the
+//!   dropped count instead of stalling terminal/UI threads.
+//! - **Background batching**: one writer thread batches records and flushes to
+//!   `<config>/logs/<app>.log`.
+//! - **Bounded storage**: files rotate by size, the number of retained files is
+//!   capped, and logs older than `max_age_days` are pruned on startup/rotation.
+//! - **Shared configuration**: [`LogConfig`] reads `RSTERM_LOG_*` environment
+//!   variables so debug/release defaults can be overridden without rebuilding.
+//!
+//! The logger is installed once per process through [`init`] /
+//! [`init_from_env`]; desktop, the standalone editor process and the headless
+//! web server all forward into the same implementation.
+#![warn(missing_docs)]
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -16,16 +28,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
+/// Severity threshold used by the persistent logger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
+    /// Failures that require user attention or indicate broken invariants.
     Error,
+    /// Recoverable problems and degraded behavior.
     Warn,
+    /// High-level lifecycle events (default in release builds).
     Info,
+    /// Diagnostic details useful during development (default in debug builds).
     Debug,
+    /// Very verbose tracing for narrow investigations.
     Trace,
 }
 
 impl LogLevel {
+    /// Parse a case-insensitive level name (`error`, `warn`, `info`, `debug`, `trace`).
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "error" | "err" => Some(Self::Error),
@@ -37,6 +56,7 @@ impl LogLevel {
         }
     }
 
+    /// Lowercase canonical name used in persisted log lines and environment values.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
@@ -47,6 +67,7 @@ impl LogLevel {
         }
     }
 
+    /// Convert to the `log` crate's filter level.
     pub fn to_filter(self) -> LevelFilter {
         match self {
             Self::Error => LevelFilter::Error,
@@ -88,15 +109,24 @@ pub fn log_with_level(level: LogLevel, target: &str, message: &str) {
     );
 }
 
+/// Configuration for the process-wide persistent logger.
 #[derive(Clone, Debug)]
 pub struct LogConfig {
+    /// Base file name (`<app_name>.log`); rotated files use the same prefix.
     pub app_name: String,
+    /// Log directory. `None` disables file output while keeping console output.
     pub dir: Option<PathBuf>,
+    /// Minimum severity accepted by the logger.
     pub level: LogLevel,
+    /// Whether records are mirrored to stderr in addition to the file.
     pub console: bool,
+    /// Maximum size of a single log file before rotation.
     pub max_file_bytes: u64,
+    /// Maximum number of log files including the active file.
     pub max_files: usize,
+    /// Rotated files older than this many days are deleted.
     pub max_age_days: u64,
+    /// Capacity of the non-blocking producer queue.
     pub queue_capacity: usize,
 }
 
@@ -120,6 +150,10 @@ impl Default for LogConfig {
 }
 
 impl LogConfig {
+    /// Build a configuration from defaults plus `RSTERM_LOG_*` environment overrides.
+    ///
+    /// Environment keys: `RSTERM_LOG_LEVEL`, `RSTERM_LOG_DIR`, `RSTERM_LOG_CONSOLE`,
+    /// `RSTERM_LOG_MAX_BYTES`, `RSTERM_LOG_MAX_FILES`, `RSTERM_LOG_MAX_AGE_DAYS`.
     pub fn from_env(dir: Option<PathBuf>, default_level: LogLevel, default_console: bool) -> Self {
         let mut config = Self {
             dir,
@@ -161,10 +195,12 @@ impl LogConfig {
         config
     }
 
+    /// Age threshold after which rotated files are removed.
     pub fn max_age(&self) -> Duration {
         Duration::from_secs(self.max_age_days.saturating_mul(24 * 60 * 60))
     }
 
+    /// Path of the active append-only log file, if file logging is configured.
     pub fn active_path(&self) -> Option<PathBuf> {
         self.dir
             .as_ref()
@@ -476,6 +512,7 @@ fn format_record(record: &Record<'_>) -> String {
     )
 }
 
+/// Initialize logging using [`LogConfig::from_env`].
 pub fn init_from_env(
     default_dir: Option<PathBuf>,
     default_level: LogLevel,
@@ -488,10 +525,12 @@ pub fn init_from_env(
     ))
 }
 
+/// Level configured at initialization, or [`LogLevel::Info`] if uninitialized.
 pub fn current_level() -> LogLevel {
     CURRENT_LEVEL.get().copied().unwrap_or(LogLevel::Info)
 }
 
+/// Synchronously wait until previously queued records have been written.
 pub fn flush() {
     let Some(global) = GLOBAL.get() else {
         return;
@@ -502,6 +541,7 @@ pub fn flush() {
     }
 }
 
+/// Flush queued records and join the background writer thread (if initialized).
 pub fn shutdown() {
     let Some(global) = GLOBAL.get() else {
         return;

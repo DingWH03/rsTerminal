@@ -4,7 +4,7 @@
 //! fall back to `index.html` just like a standard SPA host.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -106,6 +106,30 @@ pub fn content_type(path: &str) -> &'static str {
         "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
+}
+
+/// Locate bundled Flutter web assets next to the executable, inside an
+/// AppImage-style share prefix, or in the local development build directory.
+pub fn discover_web_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let adjacent = dir.join("web");
+        if adjacent.join("index.html").is_file() {
+            return Some(adjacent);
+        }
+        if let Some(prefix) = dir.parent() {
+            let share = prefix.join("share/rsterm-server/web");
+            if share.join("index.html").is_file() {
+                return Some(share);
+            }
+        }
+    }
+    let dev = PathBuf::from("flutter/build/web");
+    if dev.join("index.html").is_file() {
+        return Some(dev);
+    }
+    None
 }
 
 #[cfg(test)]

@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'src/app/app.dart';
-import 'src/app/app_controller.dart';
 import 'src/app/app_log.dart';
 import 'src/app/bridge.dart';
 import 'src/app/database_unlock.dart';

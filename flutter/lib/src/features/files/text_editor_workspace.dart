@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
 import '../../rust/api/types.dart';
 import 'editor_state.dart';
 import 'editor_tab_bar.dart';

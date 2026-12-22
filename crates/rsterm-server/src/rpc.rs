@@ -1,0 +1,655 @@
+//! JSON-RPC dispatch for the Flutter web bridge.
+//!
+//! Every browser-facing operation maps onto an existing [`Engine`](rust_lib_rsterm::api::engine::Engine)
+//! method so native and web clients share the same business logic. Parameter
+//! helpers keep the JSON boundary permissive about numeric/string encodings.
+
+use std::collections::HashSet;
+use std::time::Instant;
+
+use rust_lib_rsterm::api::types::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use crate::state::{ServerContext, refresh_cache};
+
+fn p_str(params: &Value, name: &str) -> Result<String, String> {
+    params
+        .get(name)
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("missing string parameter: {name}"))
+}
+
+fn p_opt_str(params: &Value, name: &str) -> Option<String> {
+    params
+        .get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+fn p_bool(params: &Value, name: &str, default: bool) -> bool {
+    params.get(name).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn p_u32(params: &Value, name: &str) -> Result<u32, String> {
+    p_u64(params, name).map(|v| v as u32)
+}
+
+fn p_u64(params: &Value, name: &str) -> Result<u64, String> {
+    match params.get(name) {
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .or_else(|| n.as_f64().map(|v| v.max(0.0) as u64))
+            .ok_or_else(|| format!("invalid number parameter: {name}")),
+        Some(Value::String(s)) => s
+            .parse::<u64>()
+            .map_err(|_| format!("invalid number parameter: {name}")),
+        Some(Value::Null) | None => Ok(0),
+        _ => Err(format!("invalid number parameter: {name}")),
+    }
+}
+
+fn p_i32(params: &Value, name: &str) -> i32 {
+    params
+        .get(name)
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+fn p_vec_str(params: &Value, name: &str) -> Vec<String> {
+    params
+        .get(name)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn p_bytes(params: &Value, name: &str) -> Vec<u8> {
+    params
+        .get(name)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n.min(255) as u8))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn p_json<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T, String> {
+    let value = params
+        .get(name)
+        .cloned()
+        .ok_or_else(|| format!("missing parameter: {name}"))?;
+    serde_json::from_value(value).map_err(|e| format!("invalid parameter {name}: {e}"))
+}
+
+fn to_value<T: Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|e| format!("serialize error: {e}"))
+}
+
+pub(crate) fn dispatch_rpc(
+    ctx: &ServerContext,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let engine = &ctx.engine;
+    let result: Result<Value, String> = match method {
+        "bootstrap" => to_value(engine.bootstrap()),
+        "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
+        "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
+        "deleteConnection" => to_value(engine.delete_connection(p_str(params, "id")?)),
+        "toggleConnectionFavorite" => {
+            to_value(engine.toggle_connection_favorite(p_str(params, "id")?))
+        }
+        "saveProfile" => to_value(engine.save_profile(p_json(params, "data")?)),
+        "deleteProfile" => to_value(engine.delete_profile(p_str(params, "id")?)),
+        "setDefaultProfile" => to_value(engine.set_default_profile(p_str(params, "id")?)),
+        "saveUser" => to_value(engine.save_user(p_json(params, "data")?)),
+        "deleteUser" => to_value(engine.delete_user(p_str(params, "id")?)),
+        "enableDatabaseEncryption" => {
+            to_value(engine.enable_database_encryption(p_str(params, "password")?))
+        }
+        "changeDatabasePassword" => to_value(engine.change_database_password(
+            p_str(params, "currentPassword")?,
+            p_str(params, "newPassword")?,
+        )),
+        "disableDatabaseEncryption" => {
+            to_value(engine.disable_database_encryption(p_str(params, "password")?))
+        }
+        "generateSshKey" => to_value(engine.generate_ssh_key(
+            p_str(params, "name")?,
+            p_str(params, "algorithm")?,
+            p_opt_str(params, "passphrase"),
+            p_bool(params, "savePassphrase", false),
+        )),
+        "importSshKey" => to_value(engine.import_ssh_key(
+            p_str(params, "name")?,
+            p_str(params, "path")?,
+            p_opt_str(params, "passphrase"),
+            p_bool(params, "savePassphrase", false),
+        )),
+        "unlockSshKey" => to_value(engine.unlock_ssh_key(
+            p_str(params, "id")?,
+            p_str(params, "passphrase")?,
+            p_bool(params, "save", false),
+        )),
+        "clearSshKeyPassphrase" => to_value(engine.clear_ssh_key_passphrase(p_str(params, "id")?)),
+        "listSystemSshKeys" => to_value(engine.list_system_ssh_keys()),
+        "renameSshKey" => {
+            to_value(engine.rename_ssh_key(p_str(params, "id")?, p_str(params, "name")?))
+        }
+        "deleteSshKey" => to_value(engine.delete_ssh_key(p_str(params, "id")?)),
+        "exportSshKey" => to_value(engine.export_ssh_key(
+            p_str(params, "id")?,
+            p_str(params, "path")?,
+            p_bool(params, "overwrite", false),
+        )),
+        "exportSshKeyToSystem" => to_value(engine.export_ssh_key_to_system(
+            p_str(params, "id")?,
+            p_str(params, "filename")?,
+            p_bool(params, "overwrite", false),
+        )),
+        "saveCommand" => to_value(engine.save_command(p_json::<CommandData>(params, "data")?)),
+        "deleteCommand" => to_value(engine.delete_command(p_str(params, "id")?)),
+        "connect" => to_value(engine.connect(p_str(params, "connectionId")?)),
+        "connectTemporary" => {
+            to_value(engine.connect_temporary(p_json::<ConnectionData>(params, "data")?))
+        }
+        "openLocalTerminal" => to_value(
+            engine.open_local_terminal(p_opt_str(params, "shell"), p_opt_str(params, "workingDir")),
+        ),
+        "sessions" => to_value(engine.sessions()),
+        "focusSession" => {
+            engine.focus_session(p_str(params, "id")?);
+            Ok(json!(null))
+        }
+        "focusedSessionId" => to_value(engine.focused_session_id()),
+        "closeSession" => to_value(engine.close_session(p_str(params, "id")?)),
+        "duplicateSession" => to_value(engine.duplicate_session(p_str(params, "id")?)),
+        "tick" => to_value(engine.tick()),
+        "terminalFrame" => to_value(engine.terminal_frame(p_str(params, "id")?)),
+        "terminalFilesRevision" => to_value(engine.terminal_files_revision(p_str(params, "id")?)),
+        "sendBytes" => {
+            engine.send_bytes(p_str(params, "id")?, p_bytes(params, "bytes"));
+            Ok(json!(null))
+        }
+        "sendText" => {
+            engine.send_text(p_str(params, "id")?, p_str(params, "text")?);
+            Ok(json!(null))
+        }
+        "paste" => {
+            engine.paste(p_str(params, "id")?, p_str(params, "text")?);
+            Ok(json!(null))
+        }
+        "resize" => {
+            engine.resize(
+                p_str(params, "id")?,
+                p_u32(params, "rows")?,
+                p_u32(params, "cols")?,
+            );
+            Ok(json!(null))
+        }
+        "scroll" => to_value(engine.scroll(p_str(params, "id")?, p_u32(params, "offset")?)),
+        "switchPort" => {
+            engine.switch_port(p_str(params, "id")?, p_u32(params, "port")?);
+            Ok(json!(null))
+        }
+        "selectionText" => to_value(engine.selection_text(
+            p_str(params, "id")?,
+            p_u32(params, "startLine")?,
+            p_u32(params, "startCol")?,
+            p_u32(params, "endLine")?,
+            p_u32(params, "endCol")?,
+        )),
+        "sendMouse" => {
+            engine.send_mouse(
+                p_str(params, "id")?,
+                p_u32(params, "button")?,
+                p_u32(params, "col")?,
+                p_u32(params, "row")?,
+                p_bool(params, "release", false),
+                p_bool(params, "motion", false),
+            );
+            Ok(json!(null))
+        }
+        "sendWheel" => {
+            engine.send_wheel(p_str(params, "id")?, p_i32(params, "delta"));
+            Ok(json!(null))
+        }
+        "editorSnapshot" => to_value(engine.editor_snapshot()),
+        "beginTerminalFileOpen" => to_value(engine.begin_terminal_file_open(
+            p_str(params, "id")?,
+            p_str(params, "name")?,
+            p_str(params, "openMode")?,
+        )),
+        "beginFilesOpen" => to_value(engine.begin_files_open(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+            p_str(params, "openMode")?,
+        )),
+        "takeFileOpenResult" => to_value(engine.take_file_open_result(
+            p_str(params, "jobId")?,
+            p_bool(params, "includeContent", true),
+        )),
+        "cancelFileOpen" => to_value(engine.cancel_file_open(p_str(params, "jobId")?)),
+        "muteTextEditMonitor" => to_value(
+            engine.mute_text_edit_monitor(p_str(params, "sessionId")?, p_str(params, "editId")?),
+        ),
+        "terminalFiles" => to_value(engine.terminal_files(p_str(params, "id")?)),
+        "terminalFilesOpen" => to_value(engine.terminal_files_open(
+            p_str(params, "id")?,
+            p_str(params, "name")?,
+            p_bool(params, "withChooser", false),
+        )),
+        "terminalFilesEnter" => {
+            to_value(engine.terminal_files_enter(p_str(params, "id")?, p_str(params, "name")?))
+        }
+        "terminalFilesUp" => to_value(engine.terminal_files_up(p_str(params, "id")?)),
+        "terminalFilesInfo" => {
+            to_value(engine.terminal_files_info(p_str(params, "id")?, p_str(params, "name")?))
+        }
+        "terminalFilesSetPermissions" => to_value(engine.terminal_files_set_permissions(
+            p_str(params, "id")?,
+            p_str(params, "name")?,
+            p_u32(params, "mode")?,
+        )),
+        "terminalFilesDirSize" => {
+            to_value(engine.terminal_files_dir_size(p_str(params, "id")?, p_str(params, "name")?))
+        }
+        "terminalFilesPrepareDrag" => to_value(
+            engine.terminal_files_prepare_drag(p_str(params, "id")?, p_vec_str(params, "names")),
+        ),
+        "terminalFilesImportExternal" => to_value(engine.terminal_files_import_external(
+            p_str(params, "id")?,
+            p_str(params, "destDir")?,
+            p_vec_str(params, "paths"),
+            p_bool(params, "cut", false),
+            p_str(params, "conflict")?,
+        )),
+        "terminalFilesMoveCopy" => to_value(engine.terminal_files_move_copy(
+            p_str(params, "id")?,
+            p_vec_str(params, "names"),
+            p_str(params, "destDir")?,
+            p_bool(params, "cut", false),
+            p_str(params, "conflict")?,
+        )),
+        "terminalFilesSetOwner" => to_value(engine.terminal_files_set_owner(
+            p_str(params, "id")?,
+            p_str(params, "name")?,
+            p_str(params, "owner")?,
+            p_str(params, "group")?,
+        )),
+        "openFileManager" => to_value(engine.open_file_manager(
+            p_opt_str(params, "connectionId"),
+            p_opt_str(params, "initialPath"),
+        )),
+        "filesFrame" => to_value(engine.files_frame(p_str(params, "id")?)),
+        "filesRevision" => to_value(engine.files_revision(p_str(params, "id")?)),
+        "filesNavigate" => to_value(engine.files_navigate(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "path")?,
+        )),
+        "filesRefresh" => to_value(engine.files_refresh(p_str(params, "id")?)),
+        "filesAutocomplete" => to_value(engine.files_autocomplete(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "input")?,
+        )),
+        "filesSearch" => to_value(engine.files_search(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "query")?,
+            p_bool(params, "regex", false),
+            p_bool(params, "caseSensitive", false),
+            p_bool(params, "showHidden", false),
+            p_bool(params, "recursive", true),
+        )),
+        "filesSearchCancel" => to_value(engine.files_search_cancel(p_str(params, "id")?)),
+        "filesListChildren" => to_value(engine.files_list_children(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "path")?,
+        )),
+        "filesCheckConflicts" => to_value(engine.files_check_conflicts(
+            p_str(params, "id")?,
+            p_str(params, "targetPane")?,
+            p_str(params, "destDir")?,
+            p_vec_str(params, "names"),
+        )),
+        "filesCheckClipboardConflicts" => to_value(engine.files_check_clipboard_conflicts(
+            p_str(params, "id")?,
+            p_str(params, "targetPane")?,
+            p_str(params, "destDir")?,
+        )),
+        "filesImportExternal" => to_value(engine.files_import_external(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "destDir")?,
+            p_vec_str(params, "paths"),
+            p_bool(params, "cut", false),
+            p_str(params, "conflict")?,
+        )),
+        "filesPrepareDrag" => to_value(engine.files_prepare_drag(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_vec_str(params, "names"),
+        )),
+        "filesCleanupTempDir" => to_value(engine.files_cleanup_temp_dir(p_str(params, "dir")?)),
+        "filesSetOptions" => to_value(engine.files_set_options(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "sortKey")?,
+            p_bool(params, "sortAsc", true),
+            p_bool(params, "showHidden", false),
+            p_str(params, "filter")?,
+        )),
+        "filesCreateDir" => to_value(engine.files_create_dir(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+        )),
+        "filesRename" => to_value(engine.files_rename(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "oldName")?,
+            p_str(params, "newName")?,
+        )),
+        "filesDelete" => to_value(engine.files_delete(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_vec_str(params, "names"),
+        )),
+        "filesSetClipboard" => to_value(engine.files_set_clipboard(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_vec_str(params, "names"),
+            p_bool(params, "cut", false),
+        )),
+        "filesPaste" => to_value(engine.files_paste(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "conflict")?,
+        )),
+        "filesPasteInto" => to_value(engine.files_paste_into(
+            p_str(params, "id")?,
+            p_str(params, "sourcePane")?,
+            p_vec_str(params, "names"),
+            p_str(params, "targetPane")?,
+            p_str(params, "destDir")?,
+            p_bool(params, "cut", false),
+            p_str(params, "conflict")?,
+        )),
+        "filesInfo" => to_value(engine.files_info(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+        )),
+        "filesDirSize" => to_value(engine.files_dir_size(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+        )),
+        "filesSetPermissions" => to_value(engine.files_set_permissions(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+            p_u32(params, "mode")?,
+        )),
+        "filesSetOwner" => to_value(engine.files_set_owner(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+            p_str(params, "owner")?,
+            p_str(params, "group")?,
+        )),
+        "filesOpen" => to_value(engine.files_open(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+            p_bool(params, "withChooser", false),
+        )),
+        "filesSaveText" => to_value(engine.files_save_text(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_str(params, "name")?,
+            p_str(params, "content")?,
+            p_u64(params, "expectedSize")?,
+            p_str(params, "expectedModified")?,
+            p_bool(params, "force", false),
+        )),
+        "filesPollExternal" => to_value(engine.files_poll_external(p_str(params, "id")?)),
+        "filesCommitExternal" => to_value(engine.files_commit_external(
+            p_str(params, "id")?,
+            p_str(params, "openId")?,
+            p_bool(params, "force", false),
+        )),
+        "filesTextPage" => to_value(engine.files_text_page(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u32(params, "pageIndex")?,
+        )),
+        "filesTextUpdatePage" => to_value(engine.files_text_update_page(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u32(params, "pageIndex")?,
+            p_str(params, "content")?,
+        )),
+        "filesTextSave" => to_value(engine.files_text_save(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u64(params, "expectedSize")?,
+            p_str(params, "expectedModified")?,
+            p_bool(params, "force", false),
+        )),
+        "filesTextClose" => {
+            to_value(engine.files_text_close(p_str(params, "id")?, p_str(params, "editId")?))
+        }
+        "filesTextSearch" => to_value(engine.files_text_search(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_str(params, "query")?,
+            p_bool(params, "caseSensitive", false),
+            p_bool(params, "wholeWord", false),
+            p_bool(params, "useRegex", false),
+            p_bool(params, "allPages", false),
+            p_u32(params, "pageIndex")?,
+            p_u32(params, "offset")?,
+            p_u32(params, "limit")?,
+        )),
+        "filesTextReload" => {
+            to_value(engine.files_text_reload(p_str(params, "id")?, p_str(params, "editId")?))
+        }
+        "filesTransferCancel" => to_value(engine.files_transfer_cancel(p_str(params, "id")?)),
+        "filesTransferClear" => to_value(engine.files_transfer_clear(p_str(params, "id")?)),
+        "filesTransferRetry" => to_value(engine.files_transfer_retry(p_str(params, "id")?)),
+        "monitor" => to_value(engine.monitor(p_str(params, "id")?)),
+        "monitorRevision" => to_value(engine.monitor_revision(p_str(params, "id")?)),
+        "serialPorts" => to_value(engine.serial_ports()),
+        "scanBle" => to_value(engine.scan_ble()),
+        "logMessage" => {
+            let level = p_str(params, "level").unwrap_or_else(|_| "info".into());
+            let target = p_opt_str(params, "target").unwrap_or_else(|| "rsterm::ui".into());
+            let message = p_str(params, "message")?;
+            let level =
+                rsterm_logging::LogLevel::parse(&level).unwrap_or(rsterm_logging::LogLevel::Info);
+            rsterm_logging::log_with_level(level, &target, &message);
+            Ok(json!(null))
+        }
+        "webPoll" => web_poll(ctx, params),
+        _ => return Err(format!("unknown method: {method}")),
+    };
+    let result = result?;
+    if matches!(
+        method,
+        "openLocalTerminal"
+            | "connect"
+            | "connectTemporary"
+            | "closeSession"
+            | "duplicateSession"
+            | "openFileManager"
+            | "filesNavigate"
+            | "filesRefresh"
+            | "savePrefs"
+    ) {
+        refresh_cache(&ctx.engine, &ctx.cache);
+    }
+    Ok(result)
+}
+
+/// Return an incremental runtime delta for one browser client cursor.
+pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
+    let client_id = p_opt_str(params, "clientId").unwrap_or_else(|| "default".into());
+    // Read open jobs from the engine directly. Mirroring them through the
+    // background tick cache can resurrect a job just after takeFileOpenResult.
+    let file_open_jobs = ctx.engine.editor_snapshot().jobs;
+    let mut cache = ctx.cache.lock().unwrap();
+    let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
+    let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
+    let session_changed = !cursor.initialized || cursor.session_version != cache.session_version;
+    let mut closed_ids: Vec<String> = cursor
+        .known_sessions
+        .difference(&current_ids)
+        .cloned()
+        .collect();
+    closed_ids.sort();
+    let mut changed_ids = Vec::new();
+    let mut frame_values = Map::new();
+    for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
+        let Some(frame) = cache.frames.get(&session.id).cloned() else {
+            continue;
+        };
+        let previous = cursor.frame_revs.get(&session.id).copied();
+        if previous != Some(frame.revision) {
+            cursor.frame_revs.insert(session.id.clone(), frame.revision);
+            changed_ids.push(session.id.clone());
+            frame_values.insert(session.id.clone(), to_value(frame)?);
+        }
+    }
+    let terminal_ids: HashSet<String> = cache
+        .sessions
+        .iter()
+        .filter(|s| s.kind == "terminal")
+        .map(|s| s.id.clone())
+        .collect();
+    cursor.frame_revs.retain(|id, _| terminal_ids.contains(id));
+    let mut terminal_files_values = Map::new();
+    for (id, (revision, data)) in &cache.terminal_files {
+        if cursor.terminal_file_revs.get(id) != Some(revision) {
+            cursor.terminal_file_revs.insert(id.clone(), *revision);
+            terminal_files_values.insert(
+                id.clone(),
+                json!({"revision": revision, "data": to_value(data)?}),
+            );
+        }
+    }
+    cursor
+        .terminal_file_revs
+        .retain(|id, _| terminal_ids.contains(id));
+    let mut files_frame_values = Map::new();
+    for (id, (revision, frame)) in &cache.files_frames {
+        if cursor.files_revs.get(id) != Some(revision) {
+            cursor.files_revs.insert(id.clone(), *revision);
+            files_frame_values.insert(
+                id.clone(),
+                json!({"revision": revision, "frame": to_value(frame)?}),
+            );
+        }
+    }
+    let files_ids: HashSet<String> = cache
+        .sessions
+        .iter()
+        .filter(|s| s.kind == "files")
+        .map(|s| s.id.clone())
+        .collect();
+    cursor.files_revs.retain(|id, _| files_ids.contains(id));
+    let mut monitor_values = Map::new();
+    for (id, (revision, data)) in &cache.monitors {
+        if cursor.monitor_revs.get(id) != Some(revision) {
+            cursor.monitor_revs.insert(id.clone(), *revision);
+            monitor_values.insert(
+                id.clone(),
+                json!({"revision": revision, "data": to_value(data)?}),
+            );
+        }
+    }
+    cursor.monitor_revs.retain(|id, _| current_ids.contains(id));
+    if !cursor.initialized {
+        cursor.event_seq = cache.next_event_seq;
+    }
+    let events: Vec<TextEditEventData> = cache
+        .text_events
+        .iter()
+        .filter(|(seq, _)| *seq > cursor.event_seq)
+        .map(|(_, event)| event.clone())
+        .collect();
+    if let Some((last, _)) = cache.text_events.last() {
+        cursor.event_seq = *last;
+    }
+    let sessions_changed = session_changed;
+    let delta = RuntimeDelta {
+        sessions: if sessions_changed {
+            cache.sessions.clone()
+        } else {
+            Vec::new()
+        },
+        sessions_changed,
+        closed_ids,
+        changed_ids,
+        has_transfers: cache.has_transfers,
+        command_completions: Vec::new(),
+        file_open_jobs,
+        text_edit_events: events,
+    };
+    let mut result = to_value(delta)?;
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("frames".into(), Value::Object(frame_values));
+        obj.insert("terminalFiles".into(), Value::Object(terminal_files_values));
+        obj.insert("filesFrames".into(), Value::Object(files_frame_values));
+        obj.insert("monitors".into(), Value::Object(monitor_values));
+    }
+    cursor.initialized = true;
+    cursor.session_version = cache.session_version;
+    cursor.known_sessions = current_ids;
+    cursor.last_seen = Some(Instant::now());
+    cache.clients.insert(client_id, cursor);
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameter_helpers_accept_permissive_json_shapes() {
+        let params = json!({
+            "text": "hello",
+            "number": "42",
+            "float": 7.9,
+            "flag": true,
+            "list": ["a", "b", 3],
+            "bytes": [1, 255, 300],
+            "payload": {"ok": true}
+        });
+        assert_eq!(p_str(&params, "text").unwrap(), "hello");
+        assert_eq!(p_opt_str(&params, "missing"), None);
+        assert_eq!(p_u64(&params, "number").unwrap(), 42);
+        assert_eq!(p_u32(&params, "float").unwrap(), 7);
+        assert!(p_bool(&params, "flag", false));
+        assert_eq!(p_vec_str(&params, "list"), vec!["a", "b"]);
+        assert_eq!(p_bytes(&params, "bytes"), vec![1, 255, 255]);
+        let value: Value = p_json(&params, "payload").unwrap();
+        assert_eq!(value["ok"], json!(true));
+        assert!(p_str(&params, "missing").is_err());
+    }
+}

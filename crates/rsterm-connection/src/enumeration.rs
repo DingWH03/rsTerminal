@@ -1,4 +1,4 @@
-//! Device enumeration — delegates to the active [`Platform`] implementation.
+//! Device enumeration — delegates to the active platform implementation.
 //!
 //! These are thin wrappers so callers don't need to import the platform
 //! trait directly for simple device scans.

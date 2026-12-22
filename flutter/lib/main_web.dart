@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'src/app/app.dart';
-import 'src/app/app_controller.dart';
 import 'src/app/app_log.dart';
 import 'src/app/bridge.dart';
 import 'src/app/editor_page.dart';

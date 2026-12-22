@@ -1,0 +1,271 @@
+part of 'terminal_surface.dart';
+
+// ignore_for_file: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+
+/// Terminal focus, blink timers, selection toolbar, polling, bell and resize handling.
+extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
+  void _handleFocusChange() {
+    if (!_focus.hasFocus) {
+      _hideIme();
+      return;
+    }
+    if (appIsWindows) _showIme();
+  }
+
+  void _handleTerminalPulse() {
+    if (mounted) _poll();
+  }
+
+  void _syncBlinkTimer(ProfileData profile) {
+    if (!profile.cursorStyle.contains('blink')) {
+      _blinkTimer?.cancel();
+      _blinkTimer = null;
+      return;
+    }
+    if (_blinkTimer != null) return;
+    _scheduleBlink();
+  }
+
+  void _scheduleBlink() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final wait = 530 - (now % 530);
+    _blinkTimer = Timer(Duration(milliseconds: wait + 8), () {
+      _blinkTimer = null;
+      if (!mounted) return;
+      if (_profileSnapshot?.cursorStyle.contains('blink') != true) return;
+      if (!_controller.taskSwitcherOpen) setState(() {});
+      if (_selectionToolbarEntry != null) {
+        _selectionToolbarEntry!.markNeedsBuild();
+      }
+      _scheduleBlink();
+    });
+  }
+
+  void _scheduleRetry() {
+    if (!mounted || _retryTimer != null) return;
+    _retryTimer = Timer(const Duration(milliseconds: 60), () {
+      _retryTimer = null;
+      if (mounted) _poll();
+    });
+  }
+
+  void _scheduleLabelClear() {
+    _labelTimer?.cancel();
+    _labelTimer = null;
+    final now = DateTime.now();
+    DateTime? earliest;
+    for (final until in [_sizeLabelUntil, _zoomLabelUntil]) {
+      if (until == null || !until.isAfter(now)) continue;
+      if (earliest == null || until.isBefore(earliest)) earliest = until;
+    }
+    if (earliest == null) return;
+    final wait = earliest.difference(now) + const Duration(milliseconds: 20);
+    _labelTimer = Timer(wait, () {
+      _labelTimer = null;
+      if (!mounted) return;
+      setState(() {});
+      _scheduleLabelClear();
+    });
+  }
+
+  void _removeSelectionToolbar() {
+    final entry = _selectionToolbarEntry;
+    _selectionToolbarEntry = null;
+    if (entry != null && entry.mounted) {
+      entry.remove();
+    }
+  }
+
+  void _syncSelectionToolbar() {
+    if (!_touchUi || !_showHandles || _selectionRange == null) {
+      _removeSelectionToolbar();
+      return;
+    }
+    final entry = _selectionToolbarEntry;
+    if (entry != null) {
+      if (entry.mounted) entry.markNeedsBuild();
+      return;
+    }
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final next = OverlayEntry(builder: _buildSelectionToolbar);
+    _selectionToolbarEntry = next;
+    overlay.insert(next);
+  }
+
+  TextSelectionToolbarAnchors? _selectionToolbarAnchors(
+    TerminalFrame frame,
+    ProfileData profile,
+    (CellPos, CellPos) range,
+  ) {
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final startRow = range.$1.line - frame.viewportStart;
+    final endRow = range.$2.line - frame.viewportStart;
+    final firstRow = startRow.clamp(0, frame.rows - 1);
+    final lastRow = endRow.clamp(0, frame.rows - 1);
+    final startVisible = startRow >= 0 && startRow < frame.rows;
+    final endVisible = endRow >= 0 && endRow < frame.rows;
+    final startCol = startVisible ? range.$1.col : 0;
+    final endCol = endVisible ? range.$2.col : frame.cols - 1;
+    final left = (startCol * metrics.width).clamp(0.0, box.size.width);
+    final right = ((endCol + 1) * metrics.width).clamp(0.0, box.size.width);
+    final top = (firstRow * metrics.height).clamp(0.0, box.size.height);
+    final bottom = ((lastRow + 1) * metrics.height).clamp(0.0, box.size.height);
+    if (left >= right || top >= bottom) return null;
+    final centerX = (left + right) / 2;
+    return TextSelectionToolbarAnchors(
+      primaryAnchor: box.localToGlobal(Offset(centerX, top)),
+      secondaryAnchor: box.localToGlobal(Offset(centerX, bottom)),
+    );
+  }
+
+  Widget _buildSelectionToolbar(BuildContext overlayContext) {
+    if (!mounted || !_showHandles) return const SizedBox.shrink();
+    final frame = _frame;
+    final range = _selectionRange;
+    if (frame == null || range == null) return const SizedBox.shrink();
+    final controller = AppScope.of(overlayContext);
+    final session = controller.sessionById(widget.sessionId);
+    final profile = controller.profileById(session?.profileId);
+    if (profile == null) return const SizedBox.shrink();
+    final anchors = _selectionToolbarAnchors(frame, profile, range);
+    if (anchors == null) return const SizedBox.shrink();
+    final l10n = controller.l10n;
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: anchors,
+      buttonItems: [
+        ContextMenuButtonItem(
+          label: l10n.t('copy'),
+          onPressed: () {
+            widget.onCopy?.call();
+            _clearSelection();
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('paste'),
+          onPressed: () {
+            _removeSelectionToolbar();
+            widget.onPaste?.call();
+            _clearSelection();
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('select_all'),
+          onPressed: () {
+            _selectAll(frame, touch: true);
+          },
+        ),
+        ContextMenuButtonItem(
+          label: l10n.t('clear_selection'),
+          onPressed: _clearSelection,
+        ),
+      ],
+    );
+  }
+
+  TextInputConnection _ensureImeConnection() {
+    final existing = _imeConnection;
+    if (existing != null && existing.attached) return existing;
+    final connection = TextInput.attach(
+      this,
+      const TextInputConfiguration(
+        inputType: TextInputType.multiline,
+        inputAction: TextInputAction.newline,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableInteractiveSelection: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+      ),
+    );
+    connection.setEditingState(TextEditingValue.empty);
+    _imeConnection = connection;
+    _imeValue = TextEditingValue.empty;
+    _syncedImeText = '';
+    return connection;
+  }
+
+  TerminalFrame? _fetch() {
+    try {
+      return _controller.bridge.terminalFrame(widget.sessionId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  ProfileData? _profile() {
+    final session = _controller.sessionById(widget.sessionId);
+    return _controller.profileById(session?.profileId);
+  }
+
+  void _poll({bool force = false}) {
+    if (!mounted) return;
+    if (_controller.taskSwitcherOpen && !force) return;
+    final controllerRevision =
+        _controller.terminalRevisions[widget.sessionId] ?? 0;
+    final revisionChanged = controllerRevision != _lastControllerRevision;
+    if (!force && _frame != null && !revisionChanged) return;
+    final frame = _fetch();
+    if (frame == null) {
+      _scheduleRetry();
+      return;
+    }
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final profile = _profile();
+    if (profile != null &&
+        _lastBellSeq != null &&
+        frame.bellSeq != _lastBellSeq) {
+      _ringBell(profile);
+    }
+    _lastBellSeq = frame.bellSeq;
+    _lastControllerRevision = controllerRevision;
+
+    final frameChanged = frame.revision != _lastRevision;
+    if (frameChanged || force) {
+      setState(() {
+        if (frameChanged) {
+          _lastRevision = frame.revision;
+          _frame = frame;
+          if (_frame!.rows != _lastRows || _frame!.cols != _lastCols) {
+            _lastRows = _frame!.rows;
+            _lastCols = _frame!.cols;
+          }
+        }
+      });
+      if (_selectionToolbarEntry != null) {
+        _selectionToolbarEntry!.markNeedsBuild();
+      }
+    }
+  }
+
+  void _ringBell(ProfileData profile) {
+    final mode = profile.bell;
+    final visual = mode == 'visual' || mode == 'both';
+    final audible = mode == 'audible' || mode == 'both';
+    if (audible) {
+      SystemSound.play(SystemSoundType.alert).catchError((_) {});
+    }
+    if (visual) {
+      _bellTimer?.cancel();
+      setState(() => _bellFlash = true);
+      _bellTimer = Timer(const Duration(milliseconds: 110), () {
+        if (mounted) setState(() => _bellFlash = false);
+      });
+    }
+  }
+
+  void _applyResize(int rows, int cols) {
+    if (rows == _lastRows && cols == _lastCols) return;
+    _lastRows = rows;
+    _lastCols = cols;
+    _controller.bridge.resize(widget.sessionId, rows, cols);
+    final now = DateTime.now();
+    _sizeLabel = '$cols×$rows';
+    _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
+    _scheduleLabelClear();
+    _poll(force: true);
+  }
+}

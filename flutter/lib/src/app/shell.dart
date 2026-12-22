@@ -22,7 +22,6 @@ import '../shared/scroll_behavior.dart';
 import '../shared/widgets.dart';
 import '../shared/window_title_bar.dart';
 import 'app.dart';
-import 'app_controller.dart';
 import 'app_shortcuts.dart';
 import 'platform_info.dart';
 import 'standalone_editor_page.dart';

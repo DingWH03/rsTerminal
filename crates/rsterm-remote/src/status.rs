@@ -201,7 +201,7 @@ impl SessionMetrics {
         self.apply_agent_status_ex(patch, false);
     }
 
-    /// Like [`apply_agent_status`], but `disk_present` controls whether an empty
+    /// Like [`Self::apply_agent_status`], but `disk_present` controls whether an empty
     /// `disk` vector clears the previous disk list (legacy JSON) or is ignored (delta).
     pub fn apply_agent_status_ex(&self, patch: RemoteStatus, disk_present: bool) {
         let mut g = self.inner.lock().unwrap();

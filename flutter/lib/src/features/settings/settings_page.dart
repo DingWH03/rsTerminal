@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
-import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/editor_ipc.dart';
 import '../../app/platform_info.dart';

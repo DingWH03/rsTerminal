@@ -1,3 +1,9 @@
+//! Incremental parser for printable text, UTF-8 and ANSI/VT escape sequences.
+//!
+//! Bytes are accumulated in small internal buffers so sequences split across
+//! reads are still decoded correctly; callbacks are delivered through
+//! [`TermHandler`].
+
 #[derive(Debug, Clone)]
 pub enum TermEvent {
     /// Send response string to host (e.g. answer to `CSI 18 t`).

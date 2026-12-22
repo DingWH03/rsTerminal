@@ -152,7 +152,12 @@ read `VERSION` directly.
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
+
+Rust documentation lives alongside the code: crate/module docs use `//!`,
+public APIs and DTOs use `///`, and `rsterm-logging` enables
+`#![warn(missing_docs)]` to keep its public surface documented.
 
 ## Flutter checks
 

@@ -13,6 +13,8 @@ import 'shell.dart';
 import 'theme.dart';
 import 'window_chrome.dart';
 
+export 'app_controller.dart';
+
 class AppScope extends InheritedNotifier<AppController> {
   const AppScope({
     super.key,

@@ -1,0 +1,116 @@
+//! Projection caches that keep browser polls cheap without duplicating engine
+//! ownership. The engine remains the single source of session state; the cache
+//! only tracks revisions and recently emitted frames.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use rust_lib_rsterm::api::engine::Engine;
+use rust_lib_rsterm::api::types::{
+    FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TerminalFrame, TextEditEventData,
+};
+
+#[derive(Default)]
+/// Incremental poll cursor for one browser tab.
+pub(crate) struct ClientCursor {
+    pub(crate) initialized: bool,
+    pub(crate) session_version: u64,
+    pub(crate) known_sessions: HashSet<String>,
+    pub(crate) frame_revs: HashMap<String, u64>,
+    pub(crate) terminal_file_revs: HashMap<String, u64>,
+    pub(crate) files_revs: HashMap<String, u64>,
+    pub(crate) monitor_revs: HashMap<String, u64>,
+    pub(crate) event_seq: u64,
+    pub(crate) last_seen: Option<Instant>,
+}
+
+/// Server-side projection of the Rust engine consumed by web clients.
+pub(crate) struct WebCache {
+    pub(crate) sessions: Vec<SessionInfo>,
+    pub(crate) session_version: u64,
+    pub(crate) focused: Option<String>,
+    pub(crate) frames: HashMap<String, TerminalFrame>,
+    pub(crate) terminal_files: HashMap<String, (u64, SessionFilesData)>,
+    pub(crate) files_frames: HashMap<String, (u64, FileManagerFrame)>,
+    pub(crate) monitors: HashMap<String, (u64, MonitorData)>,
+    pub(crate) has_transfers: bool,
+    pub(crate) text_events: Vec<(u64, TextEditEventData)>,
+    pub(crate) next_event_seq: u64,
+    pub(crate) clients: HashMap<String, ClientCursor>,
+}
+
+/// Shared HTTP/RPC server dependencies.
+pub(crate) struct ServerContext {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) cache: Arc<Mutex<WebCache>>,
+    pub(crate) web_dir: Option<PathBuf>,
+    pub(crate) token: Option<String>,
+}
+
+/// Refresh session/frame projections immediately after a mutating command.
+pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) {
+    let sessions = engine.sessions();
+    let mut cache = cache.lock().unwrap();
+    if cache.sessions.len() != sessions.len()
+        || cache.sessions.iter().zip(sessions.iter()).any(|(a, b)| {
+            a.id != b.id || a.state != b.state || a.title != b.title || a.label != b.label
+        })
+    {
+        cache.session_version = cache.session_version.wrapping_add(1);
+    }
+    cache.sessions = sessions.clone();
+    cache.focused = engine.focused_session_id();
+    for session in sessions.iter().filter(|s| s.kind == "terminal") {
+        if let Some(frame) = engine.terminal_frame(session.id.clone()) {
+            cache.frames.insert(session.id.clone(), frame);
+        }
+    }
+    refresh_slow_caches(engine, &mut cache);
+}
+
+/// Refresh file listings, file-manager frames and monitor snapshots.
+pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
+    let sessions = cache.sessions.clone();
+    let terminal_ids: HashSet<String> = sessions
+        .iter()
+        .filter(|s| s.kind == "terminal")
+        .map(|s| s.id.clone())
+        .collect();
+    let files_ids: HashSet<String> = sessions
+        .iter()
+        .filter(|s| s.kind == "files")
+        .map(|s| s.id.clone())
+        .collect();
+    let all_ids: HashSet<String> = sessions.iter().map(|s| s.id.clone()).collect();
+    for id in &terminal_ids {
+        let revision = engine.terminal_files_revision(id.clone());
+        if cache.terminal_files.get(id).map(|entry| entry.0) != Some(revision)
+            && let Some(data) = engine.terminal_files(id.clone())
+        {
+            cache.terminal_files.insert(id.clone(), (revision, data));
+        }
+    }
+    for id in &files_ids {
+        let revision = engine.files_revision(id.clone());
+        if cache.files_frames.get(id).map(|entry| entry.0) != Some(revision)
+            && let Some(frame) = engine.files_frame(id.clone())
+        {
+            cache.files_frames.insert(id.clone(), (revision, frame));
+        }
+    }
+    for id in &all_ids {
+        let revision = engine.monitor_revision(id.clone());
+        if cache.monitors.get(id).map(|entry| entry.0) != Some(revision) {
+            cache
+                .monitors
+                .insert(id.clone(), (revision, engine.monitor(id.clone())));
+        }
+    }
+    cache
+        .terminal_files
+        .retain(|id, _| terminal_ids.contains(id));
+    cache.files_frames.retain(|id, _| files_ids.contains(id));
+    cache.monitors.retain(|id, _| all_ids.contains(id));
+}

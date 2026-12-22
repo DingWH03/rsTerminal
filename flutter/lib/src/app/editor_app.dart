@@ -11,7 +11,6 @@ import '../features/files/text_editor_workspace.dart';
 import '../features/settings/settings_page.dart';
 import '../rust/api/types.dart';
 import 'app.dart';
-import 'app_controller.dart';
 import 'editor_chrome.dart';
 import 'app_log.dart';
 import 'bridge.dart';
