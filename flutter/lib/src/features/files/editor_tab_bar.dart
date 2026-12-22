@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_tokens.dart';
+
 import '../../app/l10n.dart';
 
 class EditorTabItem {
@@ -257,8 +259,8 @@ class _EditorTabBarState extends State<EditorTabBar> {
                         key: ValueKey('editor-tab-dirty-${item.id}'),
                         width: 6.5,
                         height: 6.5,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFD99A2B),
+                        decoration: BoxDecoration(
+                          color: AppColors.of(context).warning,
                           shape: BoxShape.circle,
                         ),
                       ),

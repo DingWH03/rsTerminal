@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -236,26 +237,27 @@ class _QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final items = <_QuickActionData>[
       _QuickActionData(
         icon: AppIcons.sessionsActive,
         title: l10n.t('home_local_terminal'),
         subtitle: l10n.t('home_local_terminal_desc'),
-        color: const Color(0xFF3FB27F),
+        color: colors.success,
         onTap: () => controller.openLocalTerminal(),
       ),
       _QuickActionData(
         icon: AppIcons.filesActive,
         title: l10n.t('home_file_manager'),
         subtitle: l10n.t('home_file_manager_desc'),
-        color: const Color(0xFF3B8EEA),
+        color: colors.info,
         onTap: () => controller.openFileManager(null),
       ),
       _QuickActionData(
         icon: AppIcons.connectionsActive,
         title: l10n.t('home_new_connection'),
         subtitle: l10n.t('home_new_connection_desc'),
-        color: const Color(0xFF8E7CF3),
+        color: colors.accent,
         onTap: () => editConnection(context, null),
       ),
       if (controller.sessions.isNotEmpty)
@@ -263,7 +265,7 @@ class _QuickActions extends StatelessWidget {
           icon: Icons.layers_outlined,
           title: l10n.t('sidebar_tab_active'),
           subtitle: l10n.t('home_active_desc'),
-          color: const Color(0xFFD99A2B),
+          color: colors.warning,
           onTap: () {
             final id = controller.activeSessionId;
             if (id != null) {
@@ -609,9 +611,9 @@ class _ConnectionCard extends StatelessWidget {
                             Padding(
                               padding: const EdgeInsets.only(left: 3),
                               child: Icon(
-                                Icons.star,
+                                Icons.star_rounded,
                                 size: compact ? 11 : 13,
-                                color: const Color(0xFFD99A2B),
+                                color: AppColors.of(context).warning,
                               ),
                             ),
                         ],

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
+
 /// Shared anchored dropdown menu used by the app menu bar and file manager.
 sealed class AnchoredMenuEntry {
   const AnchoredMenuEntry();
@@ -120,13 +122,13 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 140),
-      reverseDuration: const Duration(milliseconds: 100),
+      duration: kMotionNormal,
+      reverseDuration: kMotionReverse,
     );
     _curve = CurvedAnimation(
       parent: _controller,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInQuad,
+      curve: kMotionCurve,
+      reverseCurve: kMotionReverseCurve,
     );
   }
 
@@ -266,8 +268,10 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
               onTap: _toggle,
               onSecondaryTap: _toggle,
               borderRadius: radius,
-              child: Container(
+              child: AnimatedContainer(
                 key: _anchorKey,
+                duration: kMotionFast,
+                curve: kMotionCurve,
                 decoration: BoxDecoration(
                   color: highlight,
                   borderRadius: radius,
@@ -372,13 +376,13 @@ class _AnchoredMenuPopupState extends State<_AnchoredMenuPopup>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 140),
-      reverseDuration: const Duration(milliseconds: 100),
+      duration: kMotionNormal,
+      reverseDuration: kMotionReverse,
     );
     _curve = CurvedAnimation(
       parent: _controller,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInQuad,
+      curve: kMotionCurve,
+      reverseCurve: kMotionReverseCurve,
     );
     HardwareKeyboard.instance.addHandler(_handleKey);
     _controller.forward(from: 0);

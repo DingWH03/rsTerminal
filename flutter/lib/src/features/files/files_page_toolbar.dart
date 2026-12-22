@@ -19,29 +19,29 @@ extension _FilesPageToolbar on _FilesPageState {
         .length;
     final navButtons = <Widget>[
       _ToolbarButton(
-        icon: Icon(Icons.arrow_back, size: 18),
+        icon: Icon(Icons.arrow_back_rounded, size: AppSizes.toolbarIcon),
         tooltip: l10n.t('fm_history_back'),
         onPressed: _canGoBack(ui) ? () => _goHistory(active, ui, -1) : null,
       ),
       _ToolbarButton(
-        icon: Icon(Icons.arrow_forward, size: 18),
+        icon: Icon(Icons.arrow_forward_rounded, size: AppSizes.toolbarIcon),
         tooltip: l10n.t('fm_history_forward'),
         onPressed: _canGoForward(ui) ? () => _goHistory(active, ui, 1) : null,
       ),
       _ToolbarButton(
-        icon: Icon(Icons.arrow_upward, size: 18),
+        icon: Icon(Icons.arrow_upward_rounded, size: AppSizes.toolbarIcon),
         tooltip: l10n.t('parent_folder'),
         onPressed: () => _navigateUp(active.pane),
       ),
       _ToolbarButton(
-        icon: Icon(Icons.refresh, size: 18),
+        icon: Icon(Icons.refresh_rounded, size: AppSizes.toolbarIcon),
         tooltip: l10n.t('refresh'),
         onPressed: () => _refresh(),
       ),
     ];
     final actionButtons = <Widget>[
       _ToolbarButton(
-        icon: Icon(Icons.create_new_folder_outlined, size: 18),
+        icon: Icon(Icons.create_new_folder_rounded, size: AppSizes.toolbarIcon),
         tooltip: l10n.t('fm_create_folder'),
         onPressed: () => _createFolder(),
       ),
@@ -49,7 +49,10 @@ extension _FilesPageToolbar on _FilesPageState {
         icon: Badge(
           isLabelVisible: frame.clipboardCount > 0,
           label: Text('${frame.clipboardCount}'),
-          child: const Icon(Icons.content_paste_outlined, size: 17),
+          child: const Icon(
+            Icons.content_paste_rounded,
+            size: AppSizes.toolbarIcon,
+          ),
         ),
         tooltip: l10n.t('paste'),
         onPressed: () => _paste(),
@@ -58,7 +61,10 @@ extension _FilesPageToolbar on _FilesPageState {
         icon: Badge(
           isLabelVisible: activeCount > 0,
           label: Text('$activeCount'),
-          child: const Icon(Icons.swap_vert, size: 18),
+          child: const Icon(
+            Icons.swap_vert_rounded,
+            size: AppSizes.toolbarIcon,
+          ),
         ),
         tooltip: l10n.t('fm_transfer_tasks'),
         onPressed: () => _showTransferQueue(frame),
@@ -103,7 +109,7 @@ extension _FilesPageToolbar on _FilesPageState {
   ) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 32,
+      height: AppSizes.inputHeight,
       child: TextField(
         key: ValueKey('search-${pane.pane}'),
         controller: ui.search,
@@ -114,7 +120,7 @@ extension _FilesPageToolbar on _FilesPageState {
           isDense: true,
           hintText: l10n.t('fm_search_hint'),
           hintStyle: const TextStyle(fontSize: 11.5),
-          prefixIcon: const Icon(Icons.search, size: 16),
+          prefixIcon: const Icon(Icons.search_rounded, size: 17),
           prefixIconConstraints: const BoxConstraints(
             minWidth: 28,
             minHeight: 30,
@@ -141,7 +147,7 @@ extension _FilesPageToolbar on _FilesPageState {
                 )
               else if (ui.search.text.isNotEmpty || ui.searchResults != null)
                 _iconTap(
-                  Icons.close,
+                  Icons.close_rounded,
                   l10n.t('fm_search_clear'),
                   () => _clearSearch(pane, ui),
                 ),
@@ -176,8 +182,8 @@ extension _FilesPageToolbar on _FilesPageState {
                   width: 30,
                   height: 30,
                   child: Icon(
-                    Icons.tune,
-                    size: 16,
+                    Icons.tune_rounded,
+                    size: 17,
                     color: ui.recursive || ui.regex || ui.caseSensitive
                         ? scheme.primary
                         : null,
@@ -197,11 +203,11 @@ extension _FilesPageToolbar on _FilesPageState {
     return Tooltip(
       message: tooltip,
       child: InkWell(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(AppRadii.small),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: Icon(icon, size: 16),
+          padding: const EdgeInsets.all(5),
+          child: Icon(icon, size: 17),
         ),
       ),
     );
@@ -215,7 +221,9 @@ extension _FilesPageToolbar on _FilesPageState {
     final list = !grid && !details;
     final single = prefs.filePaneLayout == 'single';
     final scheme = Theme.of(context).colorScheme;
-    final sortArrow = ui.sortAsc ? Icons.arrow_upward : Icons.arrow_downward;
+    final sortArrow = ui.sortAsc
+        ? Icons.arrow_upward_rounded
+        : Icons.arrow_downward_rounded;
     AnchoredMenuItem sortEntry(String key, String label) => AnchoredMenuItem(
       label: label,
       leading: ui.sortKey == key
@@ -267,9 +275,11 @@ extension _FilesPageToolbar on _FilesPageState {
         ),
       ],
       child: SizedBox(
-        width: 32,
-        height: 32,
-        child: Center(child: Icon(Icons.tune, size: 18)),
+        width: AppSizes.toolbarButton,
+        height: AppSizes.toolbarButton,
+        child: Center(
+          child: Icon(Icons.tune_rounded, size: AppSizes.iconLarge),
+        ),
       ),
     );
   }
@@ -296,29 +306,36 @@ extension _FilesPageToolbar on _FilesPageState {
           ),
           const SizedBox(width: 6),
           _ToolbarButton(
-            icon: Icon(Icons.copy, size: 18),
+            icon: Icon(Icons.copy_rounded, size: AppSizes.toolbarIcon),
             tooltip: l10n.t('copy'),
             onPressed: () => _setClipboard(pane.pane, selected, false),
           ),
           _ToolbarButton(
-            icon: Icon(Icons.content_cut, size: 18),
+            icon: Icon(Icons.content_cut_rounded, size: AppSizes.toolbarIcon),
             tooltip: l10n.t('cut'),
             onPressed: () => _setClipboard(pane.pane, selected, true),
           ),
           if (single != null)
             _ToolbarButton(
-              icon: Icon(Icons.drive_file_rename_outline, size: 18),
+              icon: Icon(
+                Icons.drive_file_rename_outline_rounded,
+                size: AppSizes.toolbarIcon,
+              ),
               tooltip: l10n.t('rename'),
               onPressed: () => _rename(pane.pane, single),
             ),
           _ToolbarButton(
-            icon: Icon(Icons.delete_outline, size: 18),
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: AppSizes.toolbarIcon,
+              color: AppColors.of(context).danger,
+            ),
             tooltip: l10n.t('delete'),
             onPressed: () => _delete(pane.pane, selected.toList()),
           ),
           const Spacer(),
           _ToolbarButton(
-            icon: Icon(Icons.close, size: 18),
+            icon: Icon(Icons.close_rounded, size: AppSizes.toolbarIcon),
             tooltip: l10n.t('clear_selection'),
             onPressed: () => setState(() => selected.clear()),
           ),

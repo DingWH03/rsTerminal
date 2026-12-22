@@ -119,23 +119,23 @@ class _SidebarTabs extends StatelessWidget {
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
                       hoverColor: scheme.onSurface.withValues(alpha: .06),
                       onTap: () => onChanged(value),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 140),
-                        curve: Curves.easeOutCubic,
-                        width: 32,
-                        height: 30,
+                        duration: kMotionNormal,
+                        curve: kMotionCurve,
+                        width: AppSizes.sidebarTabWidth,
+                        height: AppSizes.sidebarTabHeight,
                         decoration: BoxDecoration(
                           color: tab == value
                               ? scheme.secondaryContainer
                               : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(AppRadii.pill),
                         ),
                         child: Icon(
                           tab == value ? activeIcon : icon,
-                          size: 18,
+                          size: AppSizes.sidebarTabIcon,
                           color: tab == value
                               ? scheme.onSecondaryContainer
                               : scheme.onSurfaceVariant,

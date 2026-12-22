@@ -89,12 +89,17 @@ class _ToolbarButton extends StatelessWidget {
       onPressed: onPressed,
       icon: icon,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+      constraints: const BoxConstraints.tightFor(
+        width: AppSizes.toolbarButton,
+        height: AppSizes.toolbarButton,
+      ),
       style: IconButton.styleFrom(
-        minimumSize: const Size(30, 30),
+        minimumSize: const Size(AppSizes.toolbarButton, AppSizes.toolbarButton),
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
       ),
     );
   }

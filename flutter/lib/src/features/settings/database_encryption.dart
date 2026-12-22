@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_tokens.dart';
+
 import '../../app/app_controller.dart';
 import '../../shared/widgets.dart';
 
@@ -34,7 +36,7 @@ class DatabaseEncryptionSection extends StatelessWidget {
                       : 'settings_db_encryption_off',
                 ),
                 color: enabled
-                    ? const Color(0xFF3FB27F)
+                    ? AppColors.of(context).success
                     : scheme.onSurfaceVariant,
               ),
             ],

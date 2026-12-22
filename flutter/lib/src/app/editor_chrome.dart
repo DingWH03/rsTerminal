@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/files/editor_state.dart';
 import '../features/settings/settings_page.dart';
 import '../shared/anchored_menu.dart';
+import '../shared/motion.dart';
 import '../shared/window_title_bar.dart';
 import 'app_controller.dart';
 import 'app_shortcuts.dart';
@@ -476,7 +477,7 @@ Future<void> showEditorFileSwitcher(
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: .16),
-    transitionDuration: const Duration(milliseconds: 160),
+    transitionDuration: kMotionNormal,
     pageBuilder: (dialogContext, _, _) => SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
@@ -491,7 +492,7 @@ Future<void> showEditorFileSwitcher(
       ),
     ),
     transitionBuilder: (context, animation, _, child) {
-      final t = Curves.easeOutCubic.transform(animation.value);
+      final t = kMotionCurve.transform(animation.value);
       return Opacity(
         opacity: t,
         child: Transform.scale(

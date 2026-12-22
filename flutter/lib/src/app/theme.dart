@@ -3,6 +3,7 @@ import 'platform_info.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../shared/motion.dart';
+import 'app_tokens.dart';
 
 /// Keep CJK glyphs on one consistent family on every platform. On Windows
 /// mixed fallback selection (Segoe UI vs. DejaVuSansMono) previously caused
@@ -20,8 +21,7 @@ List<String> get appFontFamilyFallback {
   return const [];
 }
 
-String? get appDefaultFontFamily =>
-    appIsWindows ? 'Microsoft YaHei UI' : null;
+String? get appDefaultFontFamily => appIsWindows ? 'Microsoft YaHei UI' : null;
 
 /// Material 3 theme for RsTerminal.
 ///
@@ -29,7 +29,7 @@ String? get appDefaultFontFamily =>
 /// while giving the Flutter app a consistent, modern surface hierarchy.
 ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
   final scheme = ColorScheme.fromSeed(
-    seedColor: seed ?? const Color(0xFF3B8EEA),
+    seedColor: seed ?? AppColors.seed,
     brightness: brightness,
   );
   final base = ThemeData(
@@ -41,7 +41,11 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
     fontFamily: appDefaultFontFamily,
     fontFamilyFallback: appFontFamilyFallback,
   );
+  final colors = brightness == Brightness.dark
+      ? AppColors.dark
+      : AppColors.light;
   return base.copyWith(
+    extensions: [colors],
     scaffoldBackgroundColor: scheme.surface,
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
@@ -105,14 +109,45 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
+        minimumSize: const Size(0, AppSizes.inputHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
+        minimumSize: const Size(0, AppSizes.inputHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
+        minimumSize: const Size(0, AppSizes.toolbarButton),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: const Size(AppSizes.toolbarButton, AppSizes.toolbarButton),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.control),
+        ),
       ),
     ),
     chipTheme: base.chipTheme.copyWith(

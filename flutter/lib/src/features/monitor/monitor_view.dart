@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 import '../../rust/api/types.dart';
 import '../../shared/scroll_behavior.dart';
 import '../../shared/widgets.dart';
@@ -150,10 +151,7 @@ class _MonitorViewState extends State<MonitorView> {
                   if (status != null) ...[
                     _MetricRow(
                       label: l10n.t('sidebar_monitor_cpu'),
-                      valueColor:
-                          Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFF4A9BF0)
-                          : const Color(0xFF2F7FD6),
+                      valueColor: AppColors.of(context).info,
                       value: status.cpuUsagePercent != null
                           ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
                           : status.cpuLoad1.toStringAsFixed(2),
@@ -168,10 +166,7 @@ class _MonitorViewState extends State<MonitorView> {
                     const SizedBox(height: 6),
                     _MetricRow(
                       label: l10n.t('sidebar_monitor_mem'),
-                      valueColor:
-                          Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFF45C08A)
-                          : const Color(0xFF2E9A6C),
+                      valueColor: AppColors.of(context).success,
                       value:
                           '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
                       detail: status.memTotal == BigInt.zero
@@ -215,7 +210,7 @@ class _MonitorViewState extends State<MonitorView> {
                 height: 56,
                 child: _Sparkline(
                   values: history.map((p) => p.load1).toList(),
-                  color: const Color(0xFF3B8EEA),
+                  color: AppColors.of(context).info,
                 ),
               ),
             ),
@@ -227,7 +222,7 @@ class _MonitorViewState extends State<MonitorView> {
                 height: 56,
                 child: _Sparkline(
                   values: history.map((p) => p.memUsedRatio).toList(),
-                  color: const Color(0xFF3FB27F),
+                  color: AppColors.of(context).success,
                   maxValue: 1,
                 ),
               ),
@@ -278,7 +273,7 @@ class _DiskUsageRow extends StatelessWidget {
     final color = ratio >= .9
         ? scheme.error
         : ratio >= .75
-        ? const Color(0xFFD99A2B)
+        ? AppColors.of(context).warning
         : scheme.primary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

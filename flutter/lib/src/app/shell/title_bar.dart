@@ -119,10 +119,11 @@ class _ActiveWindowTitle extends StatelessWidget {
         ),
       );
     } else {
+      final colors = AppColors.of(context);
       final stateColor = session.state == 'connected'
-          ? const Color(0xFF3FB27F)
+          ? colors.success
           : session.state == 'connecting'
-          ? const Color(0xFFD99A2B)
+          ? colors.warning
           : scheme.error;
       final iconColor = session.kind == 'files'
           ? scheme.primary

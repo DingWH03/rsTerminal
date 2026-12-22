@@ -78,11 +78,12 @@ class ActiveSessionsView extends StatelessWidget {
         final scheme = Theme.of(context).colorScheme;
         final stateDisconnected =
             s.state == 'error' || s.state == 'lost' || s.state == 'closed';
+        final colors = AppColors.of(context);
         final color = s.state == 'connected'
-            ? const Color(0xFF3FB27F)
+            ? colors.success
             : stateDisconnected
             ? scheme.error
-            : const Color(0xFFD99A2B);
+            : colors.warning;
         final subtitle = s.state == 'connected'
             ? (s.cwd ?? s.connType)
             : l10n.t(s.state == 'connecting' ? 'connecting' : 'disconnected');

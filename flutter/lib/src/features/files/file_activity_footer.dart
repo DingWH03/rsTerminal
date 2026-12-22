@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_tokens.dart';
+
 import '../../app/l10n.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart';
@@ -344,7 +346,7 @@ class FileActivityFooter extends StatelessWidget {
                 color: ratio >= 0.9
                     ? scheme.error
                     : ratio >= 0.75
-                    ? const Color(0xFFD99A2B)
+                    ? AppColors.of(context).warning
                     : scheme.primary,
               ),
             ),

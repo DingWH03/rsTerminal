@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 
 /// Compact modified time for the two-line file row. Full timestamp is shown in
 /// a tooltip.
@@ -159,7 +160,9 @@ class FileEntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final iconColor = isDir ? const Color(0xFFD99A2B) : scheme.onSurfaceVariant;
+    final iconColor = isDir
+        ? AppColors.of(context).warning
+        : scheme.onSurfaceVariant;
     final bg = dropHover
         ? scheme.primary.withValues(alpha: .18)
         : selected
@@ -196,7 +199,9 @@ class FileEntryTile extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
                     child: Icon(
-                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : Icons.chevron_right_rounded,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -205,9 +210,7 @@ class FileEntryTile extends StatelessWidget {
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
               Icon(
-                isDir
-                    ? Icons.folder_outlined
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 size: 17,
                 color: iconColor,
               ),
@@ -281,7 +284,8 @@ class FileEntryTile extends StatelessWidget {
                                 if (permissions != null &&
                                     permissions!.isNotEmpty)
                                   permissions!,
-                                if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                                if (ownerGroup != null &&
+                                    ownerGroup!.isNotEmpty)
                                   ownerGroup!,
                               ].join('  '),
                               maxLines: 1,
@@ -456,7 +460,7 @@ class FileGridTile extends StatelessWidget {
                               : Icons.insert_drive_file_outlined,
                           size: 34,
                           color: isDir
-                              ? const Color(0xFFD99A2B)
+                              ? AppColors.of(context).warning
                               : scheme.onSurfaceVariant,
                         ),
                         if (isSymlink)
@@ -611,7 +615,9 @@ class FileDetailRow extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
                     child: Icon(
-                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : Icons.chevron_right_rounded,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -620,12 +626,10 @@ class FileDetailRow extends StatelessWidget {
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
               Icon(
-                isDir
-                    ? Icons.folder_outlined
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 size: 16,
                 color: isDir
-                    ? const Color(0xFFD99A2B)
+                    ? AppColors.of(context).warning
                     : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 5),
@@ -646,7 +650,11 @@ class FileDetailRow extends StatelessWidget {
                     if (isSymlink)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Icon(Icons.link, size: 13, color: scheme.primary),
+                        child: Icon(
+                          Icons.link,
+                          size: 13,
+                          color: scheme.primary,
+                        ),
                       ),
                     if (pathHint != null && pathHint!.isNotEmpty) ...[
                       const SizedBox(width: 8),

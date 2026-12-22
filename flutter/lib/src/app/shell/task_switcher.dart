@@ -1,7 +1,7 @@
 part of '../shell.dart';
 
-const Duration _kSwitcherEnterDuration = Duration(milliseconds: 250);
-const Duration _kSwitcherReverseDuration = Duration(milliseconds: 190);
+const Duration _kSwitcherEnterDuration = kMotionSlow;
+const Duration _kSwitcherReverseDuration = kMotionNormal;
 
 enum _SwitcherPhase { idle, entering, open, dismissing, expanding }
 
@@ -137,8 +137,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     );
     _curve = CurvedAnimation(
       parent: _anim,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: kMotionCurve,
+      reverseCurve: kMotionReverseCurve,
     );
     _anim.addStatusListener(_handleAnimStatus);
     widget.controller.addListener(_handleControllerChanged);
@@ -607,10 +607,11 @@ class _TaskCardState extends State<_TaskCard> {
     final l10n = widget.controller.l10n;
     final active = widget.active;
     final highlighted = active || _hover;
+    final colors = AppColors.of(context);
     final stateColor = session.state == 'connected'
-        ? const Color(0xFF3FB27F)
+        ? colors.success
         : session.state == 'connecting'
-        ? const Color(0xFFD99A2B)
+        ? colors.warning
         : scheme.error;
     final kindColor = session.kind == 'files'
         ? scheme.primary
@@ -931,7 +932,7 @@ class _FilesThumbnail extends StatelessWidget {
                                   : Icons.insert_drive_file_outlined,
                               size: 10,
                               color: entry.isDir
-                                  ? const Color(0xFFD99A2B)
+                                  ? AppColors.of(context).warning
                                   : scheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 4),
