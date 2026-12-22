@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app.dart';
+import '../app/app_icons.dart';
+import '../app/app_tokens.dart';
 
 class SectionCard extends StatelessWidget {
   const SectionCard({
@@ -270,21 +272,16 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-IconData connectionIcon(String type) => switch (type) {
-  'ssh' => Icons.dns_outlined,
-  'serial' => Icons.settings_input_component_outlined,
-  'ble' => Icons.bluetooth_outlined,
-  'local' => Icons.terminal_outlined,
-  _ => Icons.folder_outlined,
-};
+IconData connectionIcon(String type) => AppIcons.connection(type);
 
 Color connectionColor(BuildContext context, String type) {
   final scheme = Theme.of(context).colorScheme;
+  final colors = AppColors.of(context);
   return switch (type) {
-    'ssh' => const Color(0xFF3B8EEA),
-    'serial' => const Color(0xFFD99A2B),
-    'ble' => const Color(0xFF4C9BE8),
-    'local' => const Color(0xFF3FB27F),
+    'ssh' => colors.info,
+    'serial' => colors.warning,
+    'ble' => colors.ble,
+    'local' => colors.success,
     _ => scheme.primary,
   };
 }

@@ -119,10 +119,11 @@ class _ActiveWindowTitle extends StatelessWidget {
         ),
       );
     } else {
+      final colors = AppColors.of(context);
       final stateColor = session.state == 'connected'
-          ? const Color(0xFF3FB27F)
+          ? colors.success
           : session.state == 'connecting'
-          ? const Color(0xFFD99A2B)
+          ? colors.warning
           : scheme.error;
       final iconColor = session.kind == 'files'
           ? scheme.primary
@@ -226,6 +227,7 @@ class _DesktopTitleBar extends StatelessWidget {
     required this.onToggleTaskSwitcher,
     required this.terminalFullscreen,
     required this.onToggleFullscreen,
+    this.showWindowControls = true,
   });
 
   final bool wide;
@@ -239,6 +241,7 @@ class _DesktopTitleBar extends StatelessWidget {
   final VoidCallback onToggleTaskSwitcher;
   final bool terminalFullscreen;
   final VoidCallback onToggleFullscreen;
+  final bool showWindowControls;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +321,8 @@ class _DesktopTitleBar extends StatelessWidget {
               buttonSize: 28,
             ),
             const SizedBox(width: 2),
-            WindowControlButtons(l10n: l10n, onClose: onClose),
+            if (showWindowControls)
+              WindowControlButtons(l10n: l10n, onClose: onClose),
           ],
         ),
       ),

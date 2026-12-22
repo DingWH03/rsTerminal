@@ -15,6 +15,7 @@ pub enum SftpStatus {
 pub struct SftpDirEntry {
     pub name: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
     pub permissions: Option<u32>,

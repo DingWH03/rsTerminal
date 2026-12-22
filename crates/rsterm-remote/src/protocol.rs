@@ -368,25 +368,47 @@ fn kib_to_bytes(s: &str) -> Result<u64, String> {
     Ok(kib.saturating_mul(1024))
 }
 
-/// Feed byte chunks into a line buffer; returns completed frames.
+/// Feed raw byte chunks into a line buffer and collect every valid frame.
+///
+/// Chunks may split anywhere — including inside a multi-byte UTF-8 sequence —
+/// so bytes are buffered until a full LF-terminated line is available and only
+/// then decoded (lossily). A malformed line is reported but does not discard
+/// other frames in the same chunk or wedge subsequent reads.
 pub fn push_bytes(
-    buf: &mut String,
+    buf: &mut Vec<u8>,
     data: &[u8],
     out: &mut Vec<AgentToClient>,
 ) -> Result<(), String> {
-    let chunk = std::str::from_utf8(data).map_err(|e| e.to_string())?;
-    buf.push_str(chunk);
-    while let Some(idx) = buf.find('\n') {
-        let line: String = buf.drain(..=idx).collect();
-        let line = line.trim_end_matches(['\r', '\n']);
-        if let Some(msg) = parse_agent_line(line)? {
-            out.push(msg);
+    buf.extend_from_slice(data);
+    let mut first_error: Option<String> = None;
+    while let Some(idx) = buf.iter().position(|&b| b == b'\n') {
+        let line_bytes: Vec<u8> = buf.drain(..=idx).collect();
+        let mut end = line_bytes.len();
+        while end > 0 && matches!(line_bytes[end - 1], b'\r' | b'\n') {
+            end -= 1;
         }
-        if buf.len() > MAX_FRAME_BYTES {
-            return Err("agent line buffer overflow".into());
+        let line = String::from_utf8_lossy(&line_bytes[..end]);
+        match parse_agent_line(&line) {
+            Ok(Some(msg)) => out.push(msg),
+            Ok(None) => {}
+            Err(e) => {
+                if first_error.is_none() {
+                    let preview: String = line.chars().take(120).collect();
+                    first_error = Some(format!("{e} (line={preview:?})"));
+                }
+            }
         }
     }
-    Ok(())
+    if buf.len() > MAX_FRAME_BYTES {
+        buf.clear();
+        if first_error.is_none() {
+            first_error = Some("agent line buffer overflow".into());
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -470,11 +492,57 @@ mod tests {
 
     #[test]
     fn push_bytes_splits_tagged_lines() {
-        let mut buf = String::new();
+        let mut buf = Vec::new();
         let mut out = Vec::new();
         push_bytes(&mut buf, b"H a=a v=1", &mut out).unwrap();
         assert!(out.is_empty());
         push_bytes(&mut buf, b"\nS t=1 m=1,1,0 c=0,0,0\n", &mut out).unwrap();
         assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn push_bytes_handles_split_multibyte_utf8() {
+        let line = "S t=1 m=1,1,0 c=0,0,0 w=/home/\u{7528}\u{6237}\n".as_bytes();
+        let split = line.iter().position(|b| *b >= 0x80).unwrap() + 1;
+        let mut buf = Vec::new();
+        let mut out = Vec::new();
+        push_bytes(&mut buf, &line[..split], &mut out).unwrap();
+        assert!(out.is_empty());
+        push_bytes(&mut buf, &line[split..], &mut out).unwrap();
+        let st = out[0].clone().into_remote_status().unwrap();
+        assert_eq!(st.cwd.as_deref(), Some("/home/\u{7528}\u{6237}"));
+    }
+
+    #[test]
+    fn push_bytes_keeps_frames_around_bad_lines() {
+        let mut buf = Vec::new();
+        let mut out = Vec::new();
+        let err = push_bytes(
+            &mut buf,
+            b"H a=a v=1\nstderr noise\nS t=1 m=1,1,0 c=0,0,0\n",
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("stderr noise"), "{err}");
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], AgentToClient::Hello { .. }));
+        assert!(matches!(out[1], AgentToClient::Status { .. }));
+
+        out.clear();
+        push_bytes(&mut buf, b"S t=2 m=1,1,0 c=0,0,0\n", &mut out).unwrap();
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn push_bytes_drops_oversized_unterminated_buffer() {
+        let mut buf = Vec::new();
+        let mut out = Vec::new();
+        let junk = vec![b'x'; MAX_FRAME_BYTES + 8];
+        let err = push_bytes(&mut buf, &junk, &mut out).unwrap_err();
+        assert!(err.contains("overflow"), "{err}");
+        assert!(buf.is_empty());
+
+        push_bytes(&mut buf, b"S t=1 m=1,1,0 c=0,0,0\n", &mut out).unwrap();
+        assert_eq!(out.len(), 1);
     }
 }

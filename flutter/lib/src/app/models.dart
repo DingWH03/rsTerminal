@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show PlatformInt64, PlatformInt64Util;
+
 import '../rust/api/types.dart';
 
 extension ConnectionDataX on ConnectionData {
@@ -166,7 +169,7 @@ extension CommandDataX on CommandData {
     String? name,
     String? command,
     bool? autoExecute,
-    int? sortOrder,
+    PlatformInt64? sortOrder,
   }) {
     return CommandData(
       id: id ?? this.id,
@@ -187,6 +190,8 @@ extension PrefsDataX on PrefsData {
     String? textOpenMode,
     double? editorFontSize,
     bool? editorShowSearch,
+    bool? editorWordWrap,
+    double? editorSearchWidth,
     String? fileViewMode,
     String? filePaneLayout,
     bool? fileShowHidden,
@@ -205,6 +210,8 @@ extension PrefsDataX on PrefsData {
       textOpenMode: textOpenMode ?? this.textOpenMode,
       editorFontSize: editorFontSize ?? this.editorFontSize,
       editorShowSearch: editorShowSearch ?? this.editorShowSearch,
+      editorWordWrap: editorWordWrap ?? this.editorWordWrap,
+      editorSearchWidth: editorSearchWidth ?? this.editorSearchWidth,
       fileViewMode: fileViewMode ?? this.fileViewMode,
       filePaneLayout: filePaneLayout ?? this.filePaneLayout,
       fileShowHidden: fileShowHidden ?? this.fileShowHidden,
@@ -253,7 +260,7 @@ CommandData newCommand() => CommandData(
   name: '',
   command: '',
   autoExecute: false,
-  sortOrder: 0,
+  sortOrder: PlatformInt64Util.from(0),
 );
 
 ProfileData newProfile() {

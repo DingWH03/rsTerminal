@@ -1,0 +1,391 @@
+//! Session lifecycle: connecting, opening terminals/file managers, focus and teardown.
+
+use super::*;
+
+impl Engine {
+    // ───────────────────────── sessions ─────────────────────────
+
+    pub fn connect(&self, connection_id: String) -> OpResult {
+        let (config, profile, auth_user, ssh_key) = {
+            let st = self.state.lock().unwrap();
+            let Some(config) = st
+                .connections
+                .iter()
+                .find(|c| c.id == connection_id)
+                .cloned()
+            else {
+                return err_result("connection not found");
+            };
+            let profile = resolve_profile_or_default(&st.profiles, config.profile_id.as_deref());
+            let auth_user = config
+                .auth_user_id
+                .as_ref()
+                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned());
+            let ssh_key = auth_user
+                .as_ref()
+                .and_then(|user| user.ssh_key_id.as_ref())
+                .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
+            (config, profile, auth_user, ssh_key)
+        };
+        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+            Ok(opened) => {
+                let active = build_active_session(opened, &config, &profile);
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                st.sessions_dirty = true;
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Connect using ad-hoc parameters without saving a connection.
+    pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
+        let (config, profile, auth_user, ssh_key) = {
+            let st = self.state.lock().unwrap();
+            let mut config = connection_from_data(&data);
+            if config.conn_type == ConnectionType::Ssh
+                && data.auth_user_id.is_none()
+                && config
+                    .ssh_user
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
+                return err_result("SSH username is required");
+            }
+            config.id = uuid::Uuid::new_v4().to_string();
+            if config.name.trim().is_empty() {
+                config.name = match config.conn_type {
+                    ConnectionType::Ssh => config
+                        .ssh_host
+                        .clone()
+                        .filter(|host| !host.trim().is_empty())
+                        .unwrap_or_else(|| "SSH".to_string()),
+                    ConnectionType::Local => "Local Terminal".to_string(),
+                    ConnectionType::Serial => config
+                        .serial_port
+                        .clone()
+                        .unwrap_or_else(|| "Serial".to_string()),
+                    ConnectionType::Ble => config
+                        .ble_device
+                        .clone()
+                        .unwrap_or_else(|| "BLE".to_string()),
+                };
+            }
+            if config.env_vars.is_empty() {
+                config.env_vars = match config.conn_type {
+                    ConnectionType::Local => default_local_env_vars(),
+                    ConnectionType::Ssh => default_ssh_env_vars(),
+                    _ => HashMap::new(),
+                };
+            }
+            let profile = resolve_profile_or_default(&st.profiles, config.profile_id.as_deref());
+            let auth_user = config
+                .auth_user_id
+                .as_ref()
+                .and_then(|id| st.users.iter().find(|u| u.id == *id).cloned());
+            let ssh_key = auth_user
+                .as_ref()
+                .and_then(|user| user.ssh_key_id.as_ref())
+                .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
+            (config, profile, auth_user, ssh_key)
+        };
+        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+            Ok(opened) => {
+                let mut active = build_active_session(opened, &config, &profile);
+                active.core.saved_conn_id = None;
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                st.sessions_dirty = true;
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Open a local terminal with optional ad-hoc shell / working directory.
+    pub fn open_local_terminal(
+        &self,
+        shell: Option<String>,
+        working_dir: Option<String>,
+    ) -> OpResult {
+        let (profile, saved_local) = {
+            let st = self.state.lock().unwrap();
+            let saved = if shell.is_none() && working_dir.is_none() {
+                st.connections
+                    .iter()
+                    .find(|c| c.conn_type == ConnectionType::Local)
+                    .cloned()
+            } else {
+                None
+            };
+            (resolve_profile_or_default(&st.profiles, None), saved)
+        };
+        let mut config = saved_local.unwrap_or_else(|| {
+            let mut config = SavedConnection::new_local("Local Terminal", shell.as_deref());
+            // Ad-hoc configs are not persisted; don't pretend they have a saved id.
+            config.id.clear();
+            config
+        });
+        if let Some(shell) = shell {
+            config.shell = Some(shell);
+        }
+        if let Some(dir) = working_dir {
+            config.working_dir = Some(dir);
+        }
+        match open_terminal(&config, &profile, None, None) {
+            Ok(opened) => {
+                let mut active = build_active_session(opened, &config, &profile);
+                if config.id.is_empty() {
+                    active.core.saved_conn_id = None;
+                }
+                let id = active.core.id.clone();
+                let mut st = self.state.lock().unwrap();
+                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                st.focused = Some(id.clone());
+                st.sessions_dirty = true;
+                OpResult {
+                    ok: true,
+                    message: None,
+                    id: Some(id),
+                }
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn sessions(&self) -> Vec<SessionInfo> {
+        let st = self.state.lock().unwrap();
+        st.sessions.iter().map(session_info).collect()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn focus_session(&self, id: String) {
+        let mut st = self.state.lock().unwrap();
+        if st.sessions.iter().any(|s| session_id(s) == id) {
+            st.focused = Some(id);
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn focused_session_id(&self) -> Option<String> {
+        self.state.lock().unwrap().focused.clone()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn close_session(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
+            let mut edit_ids = Vec::new();
+            if let SessionEntry::Terminal(t) = &st.sessions[pos] {
+                t.core.handle.close();
+                for open in &t.core.external_opens {
+                    if !open.temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+                    }
+                }
+                edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
+            }
+            if let SessionEntry::Files(fm) = &st.sessions[pos] {
+                for open in &fm.external_opens {
+                    if !open.temp_dir.as_os_str().is_empty() {
+                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+                    }
+                }
+                edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
+            }
+            for edit_id in edit_ids {
+                st.edit_monitors.remove(&edit_id);
+            }
+            st.sessions.remove(pos);
+            st.sessions_dirty = true;
+            if st.focused.as_deref() == Some(id.as_str()) {
+                st.focused = st.sessions.first().map(session_id);
+            }
+            ok_result()
+        } else {
+            err_result("session not found")
+        }
+    }
+
+    pub fn duplicate_session(&self, id: String) -> OpResult {
+        let plan = {
+            let st = self.state.lock().unwrap();
+            st.sessions
+                .iter()
+                .find(|s| session_id(s) == id)
+                .map(|s| match s {
+                    SessionEntry::Terminal(t) => {
+                        (t.core.saved_conn_id.clone(), Some(t.core.conn_type), false)
+                    }
+                    SessionEntry::Files(f) => (f.saved_conn_id.clone(), None, true),
+                })
+        };
+        match plan {
+            Some((Some(conn_id), _, _)) => self.connect(conn_id),
+            Some((None, Some(ConnectionType::Local), false)) => {
+                self.open_local_terminal(None, None)
+            }
+            Some((None, _, true)) => self.open_file_manager(None, None),
+            _ => err_result("session has no saved connection"),
+        }
+    }
+
+    /// Advance every session and report changes. Flutter calls this on a timer.
+    pub fn tick(&self) -> RuntimeDelta {
+        let mut st = self.state.lock().unwrap();
+        let State {
+            sessions,
+            focused,
+            frame_seq,
+            sessions_dirty,
+            command_finish_seen,
+            connections,
+            users,
+            ssh_keys,
+            prefs,
+            file_open_jobs,
+            edit_monitors,
+            ..
+        } = &mut *st;
+        let mut changed_ids = Vec::new();
+        let mut closed_ids = Vec::new();
+        let mut command_completions = Vec::new();
+        let mut has_transfers = false;
+        let connections: &[SavedConnection] = connections;
+        let users: &[AuthUser] = users;
+        let ssh_keys: &[SshKey] = ssh_keys;
+        let mut any_terminal_changed = false;
+        let has_local_terminal = sessions.iter().any(|s| {
+            matches!(
+                s,
+                SessionEntry::Terminal(t) if t.core.conn_type == ConnectionType::Local
+            )
+        });
+        let local_status = if has_local_terminal {
+            rsterm_remote::sample_local_status()
+        } else {
+            None
+        };
+
+        for entry in sessions.iter_mut() {
+            match entry {
+                SessionEntry::Terminal(term) => {
+                    if term.core.conn_type == ConnectionType::Local
+                        && let Some(status) = local_status.clone()
+                    {
+                        term.core.metrics.apply_agent_status(status);
+                    }
+                    let mut action = ConnectionViewAction::None;
+                    let mut changed = false;
+                    while drain_connection(term, &mut action) {
+                        changed = true;
+                    }
+                    match action {
+                        ConnectionViewAction::CloseSession => {
+                            closed_ids.push(term.core.id.clone());
+                        }
+                        ConnectionViewAction::Reconnect(conn_id) => {
+                            changed =
+                                reconnect_terminal(term, &conn_id, connections, users, ssh_keys)
+                                    || changed;
+                        }
+                        _ => {}
+                    }
+                    tick_session_files(term, connections, users, ssh_keys);
+                    let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
+                    let previous = command_finish_seen.get(&term.core.id).copied().unwrap_or(0);
+                    if finish_seq > previous {
+                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
+                        command_completions.push(CommandCompletion {
+                            session_id: term.core.id.clone(),
+                            label: term.tab_label(),
+                            conn_type: term.core.conn_type.as_str().to_string(),
+                            exit_status: term.core.terminal.screen.semantic.last_exit_status,
+                            cwd: term.core.terminal.screen.cwd.clone(),
+                        });
+                    } else if finish_seq < previous {
+                        // A port switch replaces the active Terminal instance.
+                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
+                    }
+                    if changed {
+                        changed_ids.push(term.core.id.clone());
+                        any_terminal_changed = true;
+                    }
+                }
+                SessionEntry::Files(fm) => {
+                    let mut changed = refresh_file_panes(fm);
+                    if fm.transfer.is_busy() {
+                        has_transfers = true;
+                        changed = true;
+                    }
+                    if let Some(done) = fm.transfer.poll() {
+                        apply_transfer_done(fm, done);
+                        refresh_file_panes(fm);
+                        changed = true;
+                    }
+                    if changed {
+                        fm.revision = fm.revision.wrapping_add(1);
+                    }
+                }
+            }
+        }
+
+        if any_terminal_changed {
+            *frame_seq = frame_seq.wrapping_add(1);
+            *sessions_dirty = true;
+        }
+
+        if !closed_ids.is_empty() {
+            sessions.retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
+            *sessions_dirty = true;
+            if let Some(current) = focused.clone()
+                && closed_ids.contains(&current)
+            {
+                *focused = sessions.first().map(session_id);
+            }
+            for id in &closed_ids {
+                command_finish_seen.remove(id);
+            }
+        }
+
+        let file_open_jobs_data: Vec<FileOpenJobData> =
+            file_open_jobs.values().map(|job| job.snapshot()).collect();
+        let text_edit_events =
+            poll_text_edit_monitors(sessions, edit_monitors, prefs.general.monitor_remote_files);
+
+        let sessions_changed = *sessions_dirty;
+        let sessions_data = if sessions_changed {
+            *sessions_dirty = false;
+            sessions.iter().map(session_info).collect()
+        } else {
+            Vec::new()
+        };
+
+        RuntimeDelta {
+            sessions: sessions_data,
+            sessions_changed,
+            closed_ids,
+            changed_ids,
+            has_transfers,
+            command_completions,
+            file_open_jobs: file_open_jobs_data,
+            text_edit_events,
+        }
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "rsterm-logging"
+version.workspace = true
+edition.workspace = true
+description = "Persistent, leveled, rotating logging for rsTerminal"
+license.workspace = true
+
+[dependencies]
+log = "0.4"

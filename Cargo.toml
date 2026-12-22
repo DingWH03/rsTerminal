@@ -9,11 +9,13 @@ members = [
     "crates/rsterm-config",
     "crates/rsterm-data",
     "crates/rsterm-session-core",
+    "crates/rsterm-logging",
+    "crates/rsterm-server",
     "flutter/rust",
 ]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.2.2"
 edition = "2024"
 license = "MIT"
 
@@ -26,6 +28,7 @@ rsterm-connection = { path = "crates/rsterm-connection" }
 rsterm-fs = { path = "crates/rsterm-fs" }
 rsterm-config = { path = "crates/rsterm-config" }
 rsterm-data = { path = "crates/rsterm-data" }
+rsterm-logging = { path = "crates/rsterm-logging" }
 
 [profile.release]
 strip = "symbols"

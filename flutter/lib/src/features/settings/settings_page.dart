@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -7,9 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
-import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/editor_ipc.dart';
+import '../../app/platform_info.dart';
 import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';

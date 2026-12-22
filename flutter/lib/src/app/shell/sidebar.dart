@@ -15,7 +15,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Column(
         children: [
           _SidebarTabs(tab: tab, onChanged: onTabChanged),
@@ -64,56 +64,86 @@ class _SidebarTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppScope.l10n(context);
     final items = [
-      (SidebarTab.home, Icons.home_outlined, l10n.t('sidebar_home')),
-      (SidebarTab.active, Icons.layers_outlined, l10n.t('sidebar_tab_active')),
+      (
+        SidebarTab.home,
+        AppIcons.home,
+        AppIcons.homeActive,
+        l10n.t('sidebar_home'),
+      ),
+      (
+        SidebarTab.active,
+        AppIcons.sessions,
+        AppIcons.sessionsActive,
+        l10n.t('sidebar_tab_active'),
+      ),
       (
         SidebarTab.connections,
-        Icons.cable_outlined,
+        AppIcons.connections,
+        AppIcons.connectionsActive,
         l10n.t('sidebar_tab_connections'),
       ),
       (
         SidebarTab.commands,
-        Icons.bolt_outlined,
+        AppIcons.commands,
+        AppIcons.commandsActive,
         l10n.t('sidebar_tab_commands'),
       ),
-      (SidebarTab.files, Icons.folder_outlined, l10n.t('sidebar_tab_files')),
+      (
+        SidebarTab.files,
+        AppIcons.files,
+        AppIcons.filesActive,
+        l10n.t('sidebar_tab_files'),
+      ),
       (
         SidebarTab.monitor,
-        Icons.monitor_heart_outlined,
+        AppIcons.monitor,
+        AppIcons.monitorActive,
         l10n.t('sidebar_tab_monitor'),
       ),
     ];
     final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       child: Row(
         children: [
-          for (final (value, icon, label) in items)
+          for (final (value, icon, activeIcon, label) in items)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1),
               child: Tooltip(
                 message: label,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(9),
-                  onTap: () => onChanged(value),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tab == value
-                          ? scheme.secondaryContainer
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Icon(
-                      icon,
-                      size: 17,
-                      color: tab == value
-                          ? scheme.onSecondaryContainer
-                          : scheme.onSurfaceVariant,
+                child: Semantics(
+                  button: true,
+                  selected: tab == value,
+                  label: label,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
+                      hoverColor: scheme.onSurface.withValues(alpha: .06),
+                      onTap: () => onChanged(value),
+                      child: AnimatedContainer(
+                        duration: kMotionNormal,
+                        curve: kMotionCurve,
+                        width: AppSizes.sidebarTabWidth,
+                        height: AppSizes.sidebarTabHeight,
+                        decoration: BoxDecoration(
+                          // Keep the same RGB with alpha 0 when idle; lerping to
+                          // Colors.transparent (transparent black) darkens the
+                          // pill mid-transition and looks like a dim flash.
+                          color: tab == value
+                              ? scheme.secondaryContainer
+                              : scheme.secondaryContainer.withValues(alpha: 0),
+                          borderRadius: BorderRadius.circular(AppRadii.pill),
+                        ),
+                        child: Icon(
+                          tab == value ? activeIcon : icon,
+                          size: AppSizes.sidebarTabIcon,
+                          color: tab == value
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
                   ),
                 ),

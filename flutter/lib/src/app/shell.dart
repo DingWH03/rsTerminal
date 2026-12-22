@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:window_manager/legacy.dart' show DragToResizeArea;
 
 import '../features/commands/commands_view.dart';
 import '../features/connections/connection_editor.dart';
@@ -21,10 +22,14 @@ import '../shared/anchored_menu.dart';
 import '../shared/disconnected_overlay.dart';
 import '../shared/scroll_behavior.dart';
 import '../shared/widgets.dart';
+import '../shared/motion.dart';
 import '../shared/window_title_bar.dart';
 import 'app.dart';
-import 'app_controller.dart';
+import 'app_icons.dart';
+import 'app_tokens.dart';
 import 'app_shortcuts.dart';
+import 'platform_info.dart';
+import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
 import '../rust/api/types.dart';
 import 'theme.dart';
@@ -372,37 +377,39 @@ class _RootShellState extends State<RootShell> {
           ),
         ),
       );
-    } else if (desktop) {
-      scaffold = DragToResizeArea(
-        resizeEdgeSize: 4,
-        child: Column(
-          children: [
-            _DesktopTitleBar(
-              wide: wide,
-              onHome: () => _openSidebarTab(SidebarTab.home, openDrawer: !wide),
-              onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
-              onOpenDrawer: _openDrawer,
-              onClose: () => _closeWindow(controller),
-              sidebarVisible: _sidebarVisible,
-              onToggleSidebar: () =>
-                  setState(() => _sidebarVisible = !_sidebarVisible),
-              taskSwitcherOpen: _taskSwitcherOpen,
-              onToggleTaskSwitcher: _handleTitleTap,
-              terminalFullscreen: _terminalFullscreen,
-              onToggleFullscreen: () => unawaited(_toggleTerminalFullscreen()),
-            ),
-            Expanded(
-              child: Scaffold(
-                key: _scaffoldKey,
-                drawer: wide
-                    ? null
-                    : Drawer(width: 268, child: SafeArea(child: sidebar)),
-                body: SafeArea(top: false, child: body),
-              ),
-            ),
-          ],
-        ),
+    } else if (desktop || appIsWeb) {
+      final titleBar = _DesktopTitleBar(
+        wide: wide,
+        onHome: () => _openSidebarTab(SidebarTab.home, openDrawer: !wide),
+        onOpenSidebar: (tab) => _openSidebarTab(tab, openDrawer: !wide),
+        onOpenDrawer: _openDrawer,
+        onClose: () => _closeWindow(controller),
+        sidebarVisible: _sidebarVisible,
+        onToggleSidebar: () =>
+            setState(() => _sidebarVisible = !_sidebarVisible),
+        taskSwitcherOpen: _taskSwitcherOpen,
+        onToggleTaskSwitcher: _handleTitleTap,
+        terminalFullscreen: _terminalFullscreen,
+        onToggleFullscreen: () => unawaited(_toggleTerminalFullscreen()),
+        showWindowControls: desktop,
       );
+      final shell = Column(
+        children: [
+          titleBar,
+          Expanded(
+            child: Scaffold(
+              key: _scaffoldKey,
+              drawer: wide
+                  ? null
+                  : Drawer(width: 268, child: SafeArea(child: sidebar)),
+              body: SafeArea(top: false, child: body),
+            ),
+          ),
+        ],
+      );
+      scaffold = desktop
+          ? DesktopResizeArea(resizeEdgeSize: 4, child: shell)
+          : shell;
     } else {
       scaffold = Scaffold(
         key: _scaffoldKey,
@@ -427,7 +434,7 @@ class _RootShellState extends State<RootShell> {
         children: [
           Positioned.fill(child: scaffold),
           Positioned(
-            top: desktop && !fullscreen ? 42 : 54,
+            top: (desktop || appIsWeb) && !fullscreen ? 42 : 54,
             right: 12,
             child: SafeArea(
               child: OpenJobsProgressCard(

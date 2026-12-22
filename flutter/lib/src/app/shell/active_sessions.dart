@@ -63,7 +63,7 @@ class ActiveSessionsView extends StatelessWidget {
     if (controller.sessions.isEmpty) {
       return EmptyState(
         dense: true,
-        icon: Icons.layers_outlined,
+        icon: AppIcons.sessions,
         title: l10n.t('sidebar_no_sessions'),
         hint: l10n.t('open_terminal_hint'),
       );
@@ -78,11 +78,12 @@ class ActiveSessionsView extends StatelessWidget {
         final scheme = Theme.of(context).colorScheme;
         final stateDisconnected =
             s.state == 'error' || s.state == 'lost' || s.state == 'closed';
+        final colors = AppColors.of(context);
         final color = s.state == 'connected'
-            ? const Color(0xFF3FB27F)
+            ? colors.success
             : stateDisconnected
             ? scheme.error
-            : const Color(0xFFD99A2B);
+            : colors.warning;
         final subtitle = s.state == 'connected'
             ? (s.cwd ?? s.connType)
             : l10n.t(s.state == 'connecting' ? 'connecting' : 'disconnected');

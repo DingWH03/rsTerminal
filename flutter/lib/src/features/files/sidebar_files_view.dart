@@ -7,11 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
+import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
+import 'file_drag.dart';
 import 'file_entry_tile.dart';
 import 'file_properties_dialog.dart';
 import 'open_with_dialog.dart';
@@ -27,7 +28,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   Timer? _timer;
   Timer? _externalTimer;
   bool _externalPolling = false;
-  final Set<String> _promptedExternal = {};
   String? _sessionId;
   int _revision = -1;
   SessionFilesData? _data;
@@ -105,6 +105,12 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     String openMode = 'default',
   }) async {
     final controller = AppScope.of(context);
+    if (standaloneEditorPageSupported) {
+      final mode = openMode == 'default'
+          ? controller.prefs.textOpenMode
+          : openMode;
+      if (mode != 'external') openStandaloneEditorPage();
+    }
     await controller.openTerminalFile(sessionId, name, openMode: openMode);
     if (mounted) _poll();
   }
@@ -124,8 +130,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           _poll();
           continue;
         }
-        final key = '${item.id}:${item.signature}';
-        if (!_promptedExternal.add(key)) continue;
+        final key = '$id:${item.id}:${item.signature}';
+        if (!controller.claimExternalPrompt(key)) continue;
         if (!mounted) return;
         await _promptWriteExternal(id, item);
       }
@@ -336,14 +342,45 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       'name': name,
       'names': [name],
     };
-    return DragItemWidget(
-      allowedOperations: _dragOutOperations,
-      dragItemProvider: (_) async => DragItem(localData: payload),
-      child: DraggableWidget(
+    return Builder(
+      builder: (context) => BaseDraggableWidget(
+        hitTestBehavior: HitTestBehavior.translucent,
         isLocationDraggable: (_) =>
             _lastDragPointerKind != PointerDeviceKind.touch,
-        onDragConfiguration: (config, session) =>
-            _configureDrag(config, session, sessionId, name, payload),
+        dragConfiguration: (position, session) async {
+          final sessionInfo = controller.sessionById(sessionId);
+          final local = sessionInfo?.connType == 'local';
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          return configureFileDrag(
+            context: context,
+            position: position,
+            devicePixelRatio: dpr,
+            session: session,
+            names: [name],
+            localData: payload,
+            allowedOperations: _dragOutOperations(),
+            prepare: () {
+              if (local) {
+                return FileDragData(paths: [_joinSidebarPath(cwd, name)]);
+              }
+              return controller.bridge.terminalFilesPrepareDrag(sessionId, [
+                name,
+              ]);
+            },
+            cleanupTempDir: (dir) async {
+              _tempDirs.remove(dir);
+              controller.bridge.filesCleanupTempDir(dir);
+            },
+            onTempDir: (dir) => _tempDirs.add(dir),
+            onError: (message) {
+              if (mounted) {
+                _showError(
+                  controller.l10n.t('fm_drag_failed', {'error': message}),
+                );
+              }
+            },
+          );
+        },
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) => _lastDragPointerKind = event.kind,
@@ -351,58 +388,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         ),
       ),
     );
-  }
-
-  Future<DragConfiguration?> _configureDrag(
-    DragConfiguration config,
-    DragSession session,
-    String sessionId,
-    String name,
-    Map<String, dynamic> payload,
-  ) async {
-    if (!mounted) return null;
-    final controller = AppScope.of(context);
-    try {
-      final data = await controller.bridge.terminalFilesPrepareDrag(sessionId, [
-        name,
-      ]);
-      if (data.error != null || data.paths.isEmpty) {
-        _showError(
-          controller.l10n.t('fm_drag_failed', {'error': data.error ?? 'empty'}),
-        );
-        return null;
-      }
-      if (data.tempDir != null) {
-        _tempDirs.add(data.tempDir!);
-        final temp = data.tempDir!;
-        void listener() {
-          if (session.dragCompleted.value != null) {
-            session.dragCompleted.removeListener(listener);
-            _tempDirs.remove(temp);
-            controller.bridge.filesCleanupTempDir(temp);
-          }
-        }
-
-        session.dragCompleted.addListener(listener);
-      }
-      if (config.items.isEmpty) return null;
-      final image = config.items.first.image;
-      final items = <DragConfigurationItem>[];
-      for (var i = 0; i < data.paths.length; i++) {
-        final item = DragItem(localData: payload, suggestedName: name);
-        item.add(Formats.fileUri(Uri.file(data.paths[i])));
-        items.add(DragConfigurationItem(item: item, image: image));
-      }
-      return DragConfiguration(
-        items: items,
-        allowedOperations: _dragOutOperations(),
-      );
-    } catch (e) {
-      if (mounted) {
-        _showError(controller.l10n.t('fm_drag_failed', {'error': '$e'}));
-      }
-      return null;
-    }
   }
 
   Widget _wrapDropRegion(
@@ -710,6 +695,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                           Widget tile = FileEntryTile(
                             name: e.name,
                             isDir: e.isDir,
+                            isSymlink: e.isSymlink,
                             modifiedLabel: formatFileTime(
                               e.modified,
                               l10n.isZh,

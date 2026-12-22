@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
+import '../../app/app_tokens.dart';
+import '../../app/app_icons.dart';
 import '../../app/models.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -75,7 +76,7 @@ class CommandsView extends StatelessWidget {
           child: itemCount == 0
               ? EmptyState(
                   dense: true,
-                  icon: Icons.bolt_outlined,
+                  icon: AppIcons.commands,
                   title: l10n.t('cmd_empty'),
                   action: FilledButton.icon(
                     style: FilledButton.styleFrom(
@@ -161,9 +162,9 @@ class CommandsView extends StatelessWidget {
                             ),
                             child: Row(
                               children: [
-                                const Icon(
-                                  Icons.bolt,
-                                  color: Color(0xFFD99A2B),
+                                Icon(
+                                  AppIcons.commandsActive,
+                                  color: AppColors.of(context).warning,
                                   size: 16,
                                 ),
                                 const SizedBox(width: 6),

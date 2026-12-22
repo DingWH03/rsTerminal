@@ -44,6 +44,11 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+      - name: cargo doc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps
+
       - name: Flutter pub get
         working-directory: flutter
         run: flutter --no-version-check pub get

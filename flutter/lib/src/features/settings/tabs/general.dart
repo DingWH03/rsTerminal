@@ -114,7 +114,7 @@ class _GeneralSettings extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         DatabaseEncryptionSection(controller: controller),
-        if (Platform.isAndroid) ...[
+        if (appIsAndroid) ...[
           const SizedBox(height: 10),
           SectionCard(
             padding: EdgeInsets.zero,

@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
+import '../../app/app_tokens.dart';
+import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
@@ -89,7 +90,7 @@ class _EmbeddedHome extends StatelessWidget {
             child: Column(
               children: [
                 Icon(
-                  Icons.cable_outlined,
+                  AppIcons.connections,
                   size: 20,
                   color: scheme.onSurfaceVariant,
                 ),
@@ -125,9 +126,9 @@ class _WorkspaceHome extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxContentWidth = math.min(920.0, constraints.maxWidth - 48);
-        final availableHeight = math.max(0.0, constraints.maxHeight - 48);
+        final availableHeight = math.max(0.0, constraints.maxHeight - 40);
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: availableHeight,
@@ -141,11 +142,11 @@ class _WorkspaceHome extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _HomeHero(l10n: l10n),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 22),
                     _HomeSectionLabel(label: l10n.t('home_quick_start')),
                     const SizedBox(height: 10),
                     _QuickActions(controller: controller, l10n: l10n),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     _SavedConnectionsHeader(
                       l10n: l10n,
                       count: connections.length,
@@ -178,19 +179,19 @@ class _HomeHero extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 56,
-          height: 56,
+          width: 52,
+          height: 52,
           decoration: BoxDecoration(
             color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(15),
           ),
           child: Icon(
             Icons.terminal_rounded,
-            size: 30,
+            size: 28,
             color: scheme.onPrimaryContainer,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
           'RsTerminal',
           style: Theme.of(context).textTheme.headlineSmall
@@ -236,26 +237,27 @@ class _QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final items = <_QuickActionData>[
       _QuickActionData(
-        icon: Icons.terminal_outlined,
+        icon: AppIcons.sessionsActive,
         title: l10n.t('home_local_terminal'),
         subtitle: l10n.t('home_local_terminal_desc'),
-        color: const Color(0xFF3FB27F),
+        color: colors.success,
         onTap: () => controller.openLocalTerminal(),
       ),
       _QuickActionData(
-        icon: Icons.folder_open_outlined,
+        icon: AppIcons.filesActive,
         title: l10n.t('home_file_manager'),
         subtitle: l10n.t('home_file_manager_desc'),
-        color: const Color(0xFF3B8EEA),
+        color: colors.info,
         onTap: () => controller.openFileManager(null),
       ),
       _QuickActionData(
-        icon: Icons.add_link,
+        icon: AppIcons.connectionsActive,
         title: l10n.t('home_new_connection'),
         subtitle: l10n.t('home_new_connection_desc'),
-        color: const Color(0xFF8E7CF3),
+        color: colors.accent,
         onTap: () => editConnection(context, null),
       ),
       if (controller.sessions.isNotEmpty)
@@ -263,7 +265,7 @@ class _QuickActions extends StatelessWidget {
           icon: Icons.layers_outlined,
           title: l10n.t('sidebar_tab_active'),
           subtitle: l10n.t('home_active_desc'),
-          color: const Color(0xFFD99A2B),
+          color: colors.warning,
           onTap: () {
             final id = controller.activeSessionId;
             if (id != null) {
@@ -281,7 +283,7 @@ class _QuickActions extends StatelessWidget {
             ? 2
             : 1;
         final columns = math.min(items.length, maxColumns);
-        const spacing = 12.0;
+        const spacing = 10.0;
         final tileWidth = (width - spacing * (columns - 1)) / columns;
         return Wrap(
           spacing: spacing,
@@ -324,7 +326,7 @@ class _QuickAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 106,
+      height: 94,
       child: Material(
         color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
@@ -335,16 +337,16 @@ class _QuickAction extends StatelessWidget {
         child: InkWell(
           onTap: data.onTap,
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 34,
-                  height: 34,
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
                     color: data.color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(data.icon, size: 18, color: data.color),
                 ),
@@ -436,7 +438,7 @@ class _NoConnectionsCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cable_outlined, size: 24, color: scheme.onSurfaceVariant),
+          Icon(AppIcons.connections, size: 24, color: scheme.onSurfaceVariant),
           const SizedBox(height: 8),
           Text(
             l10n.t('home_no_connections'),
@@ -609,9 +611,9 @@ class _ConnectionCard extends StatelessWidget {
                             Padding(
                               padding: const EdgeInsets.only(left: 3),
                               child: Icon(
-                                Icons.star,
+                                Icons.star_rounded,
                                 size: compact ? 11 : 13,
-                                color: const Color(0xFFD99A2B),
+                                color: AppColors.of(context).warning,
                               ),
                             ),
                         ],

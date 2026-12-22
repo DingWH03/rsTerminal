@@ -14,16 +14,38 @@ pub fn open_file(path: &Path, choose_app: bool) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        let mut cmd = if choose_app {
-            let mut c = Command::new("rundll32.exe");
-            c.arg("shell32.dll,OpenAs_RunDLL").arg(path_str.as_ref());
-            c
-        } else {
-            let mut c = Command::new("cmd");
-            c.args(["/C", "start", "", path_str.as_ref()]);
-            c
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        if choose_app {
+            let mut cmd = Command::new("rundll32.exe");
+            cmd.arg("shell32.dll,OpenAs_RunDLL").arg(path_str.as_ref());
+            return spawn_detached(&mut cmd);
+        }
+        let path_wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                path_wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
         };
-        return spawn_detached(&mut cmd);
+        if result as isize <= 32 {
+            return Err(format!(
+                "Failed to open file with default application ({})",
+                result as isize
+            ));
+        }
+        return Ok(());
     }
 
     #[cfg(target_os = "macos")]

@@ -26,7 +26,7 @@ class _EmptyPane extends StatelessWidget {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     return EmptyState(
-      icon: Icons.layers_outlined,
+      icon: AppIcons.sessions,
       title: l10n.t('empty_pane'),
       hint: l10n.t('open_terminal_hint'),
       action: FilledButton.icon(

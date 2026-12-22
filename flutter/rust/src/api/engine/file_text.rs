@@ -1,0 +1,456 @@
+//! Text file detection, paging, search, decoding and edit-session helpers.
+
+use super::*;
+
+pub(super) const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
+pub(super) const TEXT_PROBE_BYTES: u64 = 64 * 1024;
+pub(super) const TEXT_PAGE_BYTES: usize = 128 * 1024;
+#[cfg(test)]
+pub(super) const MAX_SEARCH_MATCHES: usize = 1000;
+
+pub(super) fn split_text_pages(content: String) -> Vec<String> {
+    if content.is_empty() {
+        return vec![String::new()];
+    }
+    let mut pages = Vec::new();
+    let mut start = 0usize;
+    while start < content.len() {
+        let mut end = (start + TEXT_PAGE_BYTES).min(content.len());
+        if end < content.len() {
+            while end > start && !content.is_char_boundary(end) {
+                end -= 1;
+            }
+            let floor = start + TEXT_PAGE_BYTES.saturating_sub(64 * 1024).max(1);
+            if end > floor
+                && let Some(pos) = content[start..end].rfind('\n')
+            {
+                let cut = start + pos + 1;
+                if cut > start && cut <= end {
+                    end = cut;
+                }
+            }
+        }
+        if end <= start {
+            break;
+        }
+        pages.push(content[start..end].to_string());
+        start = end;
+    }
+    if pages.is_empty() {
+        pages.push(String::new());
+    }
+    pages
+}
+
+pub(super) fn poll_external_opens(
+    opens: &mut [ExternalOpenState],
+    out: &mut Vec<ExternalOpenData>,
+    changed_panes: &mut Vec<String>,
+) {
+    for open in opens {
+        let (modified, signature) = match local_file_sig(&open.local_path) {
+            Ok(sig) => {
+                let changed = open
+                    .local_baseline
+                    .as_ref()
+                    .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
+                (changed, sig_string(&sig))
+            }
+            Err(_) => (false, String::new()),
+        };
+        if modified
+            && !open.remote
+            && let Ok(sig) = local_file_sig(&open.local_path)
+        {
+            // Local external files are edited in place; acknowledge the change
+            // once so the UI refreshes the pane without prompting.
+            open.local_baseline = Some(sig);
+            changed_panes.push(open.pane.clone());
+        }
+        out.push(ExternalOpenData {
+            id: open.id.clone(),
+            pane: open.pane.clone(),
+            name: open.name.clone(),
+            local_path: open.local_path.display().to_string(),
+            remote: open.remote,
+            modified,
+            signature,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_text_edit(
+    pane: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> (TextEditState, u32, String) {
+    let pages = split_text_pages(content);
+    let first_page = pages.first().cloned().unwrap_or_default();
+    let page_count = pages.len() as u32;
+    let edit_id = uuid::Uuid::new_v4().to_string();
+    let state = TextEditState {
+        id: edit_id.clone(),
+        pane: pane.to_string(),
+        name: name.to_string(),
+        remote,
+        path,
+        client,
+        inner: Arc::new(Mutex::new(TextEditInner {
+            pages,
+            size,
+            modified,
+        })),
+    };
+    (state, page_count, first_page)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn register_text_edit(
+    state: &Mutex<State>,
+    id: &str,
+    pane: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> Result<(String, u32, String), String> {
+    let (edit, page_count, first_page) =
+        build_text_edit(pane, name, remote, path, client, content, size, modified);
+    let edit_id = edit.id.clone();
+    let mut st = state.lock().unwrap();
+    let Some(fm) = find_files_mut(&mut st.sessions, id) else {
+        return Err("file session not found".into());
+    };
+    fm.text_edits.push(edit);
+    Ok((edit_id, page_count, first_page))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn register_terminal_text_edit(
+    state: &Mutex<State>,
+    id: &str,
+    name: &str,
+    remote: bool,
+    path: String,
+    client: Option<Arc<SftpClient>>,
+    content: String,
+    size: u64,
+    modified: String,
+) -> Result<(String, u32, String), String> {
+    let (edit, page_count, first_page) = build_text_edit(
+        "terminal", name, remote, path, client, content, size, modified,
+    );
+    let edit_id = edit.id.clone();
+    let mut st = state.lock().unwrap();
+    let Some(term) = find_terminal_mut(&mut st.sessions, id) else {
+        return Err("terminal session not found".into());
+    };
+    term.core.text_edits.push(edit);
+    Ok((edit_id, page_count, first_page))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TextSearchOptions {
+    pub(super) case_sensitive: bool,
+    pub(super) whole_word: bool,
+    pub(super) regex: bool,
+}
+
+pub(super) fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+#[cfg(test)]
+pub(super) fn search_text_page(
+    page: &str,
+    page_index: usize,
+    query: &str,
+    options: TextSearchOptions,
+    matches: &mut Vec<TextSearchMatchData>,
+    total: &mut u32,
+) -> Result<(), String> {
+    search_text_page_window(
+        page,
+        page_index,
+        query,
+        options,
+        matches,
+        total,
+        0,
+        MAX_SEARCH_MATCHES,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn search_text_page_window(
+    page: &str,
+    page_index: usize,
+    query: &str,
+    options: TextSearchOptions,
+    matches: &mut Vec<TextSearchMatchData>,
+    total: &mut u32,
+    offset: usize,
+    limit: usize,
+) -> Result<(), String> {
+    if query.is_empty() {
+        return Ok(());
+    }
+    let raw_pattern = if options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let pattern = if options.case_sensitive {
+        raw_pattern
+    } else {
+        format!("(?i){raw_pattern}")
+    };
+    let re = regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
+    let mut byte_cursor = 0usize;
+    let mut utf16_cursor = 0usize;
+    for m in re.find_iter(page) {
+        let start = m.start();
+        let end = m.end();
+        if start == end {
+            continue;
+        }
+        if options.whole_word {
+            let before_word = page[..start].chars().next_back().is_some_and(is_word_char);
+            let after_word = page[end..].chars().next().is_some_and(is_word_char);
+            if before_word || after_word {
+                continue;
+            }
+        }
+        if start < byte_cursor {
+            continue;
+        }
+        utf16_cursor += page[byte_cursor..start]
+            .chars()
+            .map(char::len_utf16)
+            .sum::<usize>();
+        let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
+        let match_index = *total as usize;
+        *total = total.saturating_add(1);
+        if match_index >= offset && matches.len() < limit {
+            matches.push(TextSearchMatchData {
+                page_index: page_index as u32,
+                offset: utf16_cursor as u32,
+                length: match_len as u32,
+                preview: text_line_preview(page, start),
+            });
+        }
+        utf16_cursor += match_len;
+        byte_cursor = end;
+    }
+    Ok(())
+}
+
+pub(super) fn text_line_preview(page: &str, byte_index: usize) -> String {
+    let line_start = page[..byte_index].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let line_end = page[byte_index..]
+        .find('\n')
+        .map(|p| byte_index + p)
+        .unwrap_or(page.len());
+    let line = page[line_start..line_end].trim_end_matches('\r');
+    if line.chars().count() > 140 {
+        format!("{}…", line.chars().take(139).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
+
+pub(super) fn split_stem_ext(name: &str) -> (String, String) {
+    if let Some(dot) = name.rfind('.')
+        && dot > 0
+        && dot + 1 < name.len()
+    {
+        return (name[..dot].to_string(), name[dot..].to_string());
+    }
+    (name.to_string(), String::new())
+}
+
+pub(super) enum FileSource {
+    Local(PathBuf),
+    Remote(Arc<SftpClient>, String),
+}
+
+pub(super) fn resolve_file_source(
+    fm: &FileManagerSession,
+    pane: &str,
+    name: &str,
+) -> Result<FileSource, String> {
+    match pane_kind(pane) {
+        Some(FileActivePane::Remote) => {
+            let remote = fm
+                .remote
+                .as_ref()
+                .ok_or_else(|| "no remote pane".to_string())?;
+            Ok(FileSource::Remote(
+                Arc::clone(&remote.client),
+                join_remote(&remote.cwd, name),
+            ))
+        }
+        Some(FileActivePane::LeftLocal) => {
+            let left = fm
+                .left_local
+                .as_ref()
+                .ok_or_else(|| "no left pane".to_string())?;
+            Ok(FileSource::Local(local_fs::join_path(&left.cwd, name)))
+        }
+        Some(FileActivePane::Right) => {
+            Ok(FileSource::Local(local_fs::join_path(&fm.right.cwd, name)))
+        }
+        None => Err("unknown pane".into()),
+    }
+}
+
+pub(super) fn looks_binary_bytes(bytes: &[u8]) -> bool {
+    if bytes.contains(&0) {
+        return true;
+    }
+    let total = bytes.len();
+    if total == 0 {
+        return false;
+    }
+    let control = bytes
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t'))
+        .count();
+    control * 20 > total
+}
+
+pub(super) fn resolve_terminal_file_source(
+    term: &ActiveSession,
+    name: &str,
+) -> Result<FileSource, String> {
+    let cwd = term
+        .core
+        .files
+        .effective_cwd()
+        .ok_or_else(|| "current directory not ready".to_string())?
+        .to_string();
+    match term.core.conn_type {
+        ConnectionType::Local => Ok(FileSource::Local(local_fs::join_path(
+            Path::new(&cwd),
+            name,
+        ))),
+        ConnectionType::Ssh => {
+            let client = term
+                .core
+                .session_sftp
+                .clone()
+                .ok_or_else(|| "SFTP not connected".to_string())?;
+            Ok(FileSource::Remote(client, join_remote(&cwd, name)))
+        }
+        _ => Err("this session has no filesystem".into()),
+    }
+}
+
+pub(super) fn decode_text_file(bytes: Vec<u8>) -> Option<String> {
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return None;
+    }
+    let mut text = String::from_utf8(bytes).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
+    if text.starts_with('\u{feff}') {
+        text.replace_range(0..'\u{feff}'.len_utf8(), "");
+    }
+    Some(text)
+}
+
+pub(super) fn read_local_text(path: &Path, size: u64) -> Result<Option<String>, String> {
+    use std::io::Read;
+    if size > MAX_TEXT_FILE_BYTES {
+        return Ok(None);
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let probe_len = size.min(TEXT_PROBE_BYTES) as usize;
+    let mut bytes = vec![0u8; probe_len];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    if looks_binary_bytes(&bytes) {
+        return Ok(None);
+    }
+    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(decode_text_file(bytes))
+}
+
+pub(super) fn read_remote_text(
+    client: &SftpClient,
+    path: &str,
+    size: u64,
+) -> Result<Option<String>, String> {
+    if size > MAX_TEXT_FILE_BYTES {
+        return Ok(None);
+    }
+    if size <= TEXT_PROBE_BYTES {
+        let bytes = if size == 0 {
+            Vec::new()
+        } else {
+            client.read_bytes(path, size)?
+        };
+        if looks_binary_bytes(&bytes) {
+            return Ok(None);
+        }
+        return Ok(decode_text_file(bytes));
+    }
+    let probe = client.read_bytes(path, TEXT_PROBE_BYTES)?;
+    if looks_binary_bytes(&probe) {
+        return Ok(None);
+    }
+    let bytes = client.read_bytes(path, size)?;
+    Ok(decode_text_file(bytes))
+}
+
+pub(super) fn local_file_meta(path: &Path) -> Result<(u64, String), String> {
+    let info = entry_info::local_entry_info(path)?;
+    Ok((info.size, info.modified))
+}
+
+pub(super) fn remote_file_meta(client: &SftpClient, path: &str) -> Result<(u64, String), String> {
+    let info = client.entry_info(path)?;
+    Ok((info.size, info.modified))
+}
+
+pub(super) fn local_file_sig(path: &Path) -> Result<(u64, Option<std::time::SystemTime>), String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    Ok((meta.len(), meta.modified().ok()))
+}
+
+pub(super) fn sig_string(sig: &(u64, Option<std::time::SystemTime>)) -> String {
+    let nanos = sig
+        .1
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}:{nanos}", sig.0)
+}
+
+pub(super) fn file_open_error(pane: &str, name: &str, message: &str) -> FileOpenData {
+    FileOpenData {
+        kind: "error".into(),
+        pane: pane.to_string(),
+        name: name.to_string(),
+        message: Some(message.to_string()),
+        ..Default::default()
+    }
+}
+
+pub(super) fn save_error(message: &str) -> FileSaveResultData {
+    FileSaveResultData {
+        ok: false,
+        conflict: false,
+        message: Some(message.to_string()),
+        ..Default::default()
+    }
+}

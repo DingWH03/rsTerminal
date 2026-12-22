@@ -339,9 +339,10 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
         if meta.group.as_deref().is_none_or(str::is_empty) && meta.gid.is_some() {
             need_groups = true;
         }
-        raw.push((name, meta));
+        let is_symlink = meta.is_symlink();
+        raw.push((name, meta, is_symlink));
     }
-    for (name, meta) in &mut raw {
+    for (name, meta, _) in &mut raw {
         if meta.is_symlink() {
             let full = if path == "/" {
                 format!("/{name}")
@@ -358,10 +359,11 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
         ids = load_remote_ids(sftp).await;
     }
     let mut entries = Vec::with_capacity(raw.len());
-    for (name, meta) in raw {
+    for (name, meta, is_symlink) in raw {
         entries.push(SftpDirEntry {
             name,
             is_dir: meta.is_dir(),
+            is_symlink,
             size: meta.len(),
             modified: metadata_mtime(&meta),
             permissions: meta.permissions,

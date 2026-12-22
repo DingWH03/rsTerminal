@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'key_encoder.dart';
 import 'terminal_status_bar.dart';

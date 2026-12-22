@@ -1,0 +1,142 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rsterm/src/app/web_json_codec.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+void main() {
+  test('prefs DTO round-trips through camelCase JSON', () {
+    final prefs = PrefsData(
+      language: 'zh_cn',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: true,
+      textOpenMode: 'internal',
+      editorFontSize: 13.5,
+      editorShowSearch: true,
+      editorWordWrap: true,
+      editorSearchWidth: 280,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: true,
+      terminalStatusBar: false,
+      fileDragMode: 'move',
+      paneAccentColors: Uint32List.fromList([0xff112233, 0xff445566]),
+      functionPaneWidth: 320,
+      configDir: '/home/user/.config/rsterm',
+      shortcuts: const [ShortcutData(action: 'copy', chord: 'Ctrl+C')],
+    );
+    final json = encodePrefsData(prefs);
+    expect(json['editorWordWrap'], isTrue);
+    expect(json['paneAccentColors'], [0xff112233, 0xff445566]);
+    expect(json.containsKey('editor_word_wrap'), isFalse);
+    final decoded = decodePrefsData(json);
+    expect(decoded.language, prefs.language);
+    expect(decoded.uiTheme, prefs.uiTheme);
+    expect(decoded.editorFontSize, 13.5);
+    expect(decoded.editorShowSearch, isTrue);
+    expect(decoded.editorWordWrap, isTrue);
+    expect(decoded.editorSearchWidth, 280);
+    expect(decoded.terminalStatusBar, isFalse);
+    expect(decoded.fileDragMode, 'move');
+    expect(decoded.paneAccentColors.toList(), [0xff112233, 0xff445566]);
+    expect(decoded.functionPaneWidth, 320);
+    expect(decoded.shortcuts.single.action, 'copy');
+    expect(decoded.shortcuts.single.chord, 'Ctrl+C');
+  });
+
+  test('runtime delta decodes server extra maps and typed fields', () {
+    final json = <String, dynamic>{
+      'sessionsChanged': true,
+      'sessions': [
+        {
+          'id': 's1',
+          'kind': 'terminal',
+          'title': 'Local',
+          'label': 'bash',
+          'state': 'running',
+          'connType': 'local',
+          'focused': true,
+        },
+      ],
+      'closedIds': ['old'],
+      'changedIds': ['s1'],
+      'hasTransfers': false,
+      'commandCompletions': [],
+      'fileOpenJobs': [],
+      'textEditEvents': [],
+    };
+    final delta = decodeRuntimeDelta(json);
+    expect(delta.sessionsChanged, isTrue);
+    expect(delta.sessions.single.id, 's1');
+    expect(delta.closedIds, ['old']);
+    expect(delta.changedIds, ['s1']);
+  });
+
+  test('file open and text page DTOs preserve 64-bit sizes', () {
+    final open = FileOpenData(
+      kind: 'text',
+      sessionId: 's1',
+      pane: 'left',
+      name: 'a.log',
+      localPath: '/tmp/a.log',
+      content: 'hello',
+      size: BigInt.parse('1234567890123'),
+      modified: '1700000000',
+      remote: true,
+      openId: 'o1',
+      editId: 'e1',
+      pageCount: 4,
+      pageSize: 131072,
+      message: null,
+    );
+    expect(decodeFileOpenData(encodeFileOpenData(open)), open);
+    final page = TextPageData(
+      index: 2,
+      pageCount: 4,
+      content: 'line 1\nline 2\n',
+      size: BigInt.parse('1234567890123'),
+      modified: '1700000000',
+      error: null,
+    );
+    final pageJson = encodeTextPageData(page);
+    expect(pageJson['size'], '1234567890123');
+    expect(decodeTextPageData(pageJson), page);
+  });
+
+  test('every generated DTO has a complete camelCase codec', () {
+    final types = File('lib/src/rust/api/types.dart').readAsStringSync();
+    final codec = File('lib/src/app/web_json_codec.dart').readAsStringSync();
+    final classPattern = RegExp(
+      r'^class (\w+) \{([\s\S]*?)^\}',
+      multiLine: true,
+    );
+    var checked = 0;
+    for (final match in classPattern.allMatches(types)) {
+      final name = match.group(1)!;
+      final body = match.group(2)!;
+      expect(
+        codec.contains('decode$name(Object? raw)'),
+        isTrue,
+        reason: '$name is missing decode$name',
+      );
+      final encodeMatch = RegExp(
+        'Map<String, dynamic> encode$name\\($name value\\) => \\{([\\s\\S]*?)^\\};',
+        multiLine: true,
+      ).firstMatch(codec);
+      expect(encodeMatch, isNotNull, reason: '$name is missing encode$name');
+      final fields = RegExp(
+        r'^  final [^;]+? (\w+);',
+        multiLine: true,
+      ).allMatches(body).map((m) => m.group(1)!).toSet();
+      final keys = RegExp(r"'(\w+)':")
+          .allMatches(encodeMatch!.group(1)!)
+          .map((m) => m.group(1)!)
+          .toSet();
+      expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
+      checked++;
+    }
+    expect(checked, 45);
+  });
+}
