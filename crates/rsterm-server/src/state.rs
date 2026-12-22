@@ -45,7 +45,7 @@ pub(crate) struct WebCache {
 pub(crate) struct ServerContext {
     pub(crate) engine: Arc<Engine>,
     pub(crate) cache: Arc<Mutex<WebCache>>,
-    pub(crate) web_dir: Option<PathBuf>,
+    pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
 }
 

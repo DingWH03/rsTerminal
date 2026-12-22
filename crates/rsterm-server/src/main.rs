@@ -3,7 +3,7 @@
 //!
 //! Module layout:
 //! - [`http`]: minimal HTTP/1.1 parsing, auth and response writing.
-//! - [`static_files`]: embedded fallback assets, Flutter web SPA routing.
+//! - [`static_files`]: Flutter web bundle discovery and SPA routing.
 //! - [`state`]: shared projection cache and server context.
 //! - [`rpc`]: JSON-RPC dispatch and incremental poll payload projection.
 //! - this module: CLI startup, background tick and connection routing.
@@ -68,9 +68,12 @@ fn main() {
             }
         }
     }
-    if web_dir.is_none() {
-        web_dir = discover_web_dir();
-    }
+    let Some(web_dir) = web_dir.or_else(discover_web_dir) else {
+        eprintln!(
+            "error: Flutter web assets not found. Build them with `flutter build web -t lib/main_web.dart --release --no-web-resources-cdn` or pass --web-dir DIR."
+        );
+        std::process::exit(2);
+    };
     let config_dir = rust_lib_rsterm::api::engine::config_dir_path();
     let log_dir = if config_dir.is_empty() {
         None
@@ -180,9 +183,10 @@ fn main() {
     };
     println!("rsTerminal web server listening on http://{bind}/{url_suffix}");
     log::info!("web server listening on http://{bind}/{url_suffix}");
-    if let Some(dir) = &context.web_dir {
-        println!("Serving Flutter web assets from {}", dir.display());
-    }
+    println!(
+        "Serving Flutter web assets from {}",
+        context.web_dir.display()
+    );
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
@@ -291,7 +295,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
 }
 
 fn serve_static(ctx: &ServerContext, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
-    let response = resolve_static(ctx.web_dir.as_deref(), path, ctx.token.as_deref());
+    let response = resolve_static(&ctx.web_dir, path);
     write_response(
         stream,
         response.status,

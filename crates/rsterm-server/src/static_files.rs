@@ -1,14 +1,11 @@
-//! Static asset routing for the embedded legacy fallback and Flutter web build.
+//! Static asset routing for the Flutter web build.
 //!
-//! Flutter's `/editor` entry point is a client-side route, so unknown paths
-//! fall back to `index.html` just like a standard SPA host.
+//! The server serves the compiled Flutter web bundle only; there is no second
+//! hand-written client. Flutter's `/editor` entry point is a client-side route,
+//! so unknown asset paths fall back to `index.html` like a standard SPA host.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
-const STYLE_CSS: &str = include_str!("../web/style.css");
 
 pub struct StaticResponse {
     pub status: u16,
@@ -24,7 +21,8 @@ fn text(status: u16, body: impl Into<Vec<u8>>) -> StaticResponse {
     }
 }
 
-pub fn resolve_static(web_dir: Option<&Path>, path: &str, token: Option<&str>) -> StaticResponse {
+/// Resolve a request path against the Flutter web bundle.
+pub fn resolve_static(web_dir: &Path, path: &str) -> StaticResponse {
     let is_index_route = matches!(path, "/" | "/index.html" | "/editor" | "/editor/");
     let relative = if is_index_route {
         "index.html"
@@ -34,53 +32,31 @@ pub fn resolve_static(web_dir: Option<&Path>, path: &str, token: Option<&str>) -
     if relative.contains("..") {
         return text(400, "bad path");
     }
-    if let Some(dir) = web_dir {
-        let file_path = dir.join(relative);
-        if file_path.is_file() {
-            return match fs::read(&file_path) {
-                Ok(bytes) => StaticResponse {
-                    status: 200,
-                    content_type: content_type(relative),
-                    body: bytes,
-                },
-                Err(e) => text(500, format!("read error: {e}")),
+    let file_path = web_dir.join(relative);
+    if file_path.is_file() {
+        return match fs::read(&file_path) {
+            Ok(bytes) => StaticResponse {
+                status: 200,
+                content_type: content_type(relative),
+                body: bytes,
+            },
+            Err(e) => text(500, format!("read error: {e}")),
+        };
+    }
+    if !is_index_route {
+        let index = web_dir.join("index.html");
+        if index.is_file()
+            && let Ok(bytes) = fs::read(index)
+        {
+            return StaticResponse {
+                status: 200,
+                content_type: "text/html; charset=utf-8",
+                body: bytes,
             };
         }
-        if !is_index_route {
-            let index = dir.join("index.html");
-            if index.is_file()
-                && let Ok(bytes) = fs::read(index)
-            {
-                return StaticResponse {
-                    status: 200,
-                    content_type: "text/html; charset=utf-8",
-                    body: bytes,
-                };
-            }
-        }
     }
-    let embedded = match path {
-        "/" | "/index.html" | "/editor" | "/editor/" => {
-            Some(("text/html; charset=utf-8", INDEX_HTML))
-        }
-        "/app.js" => Some(("application/javascript; charset=utf-8", APP_JS)),
-        "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS)),
-        _ => None,
-    };
-    if let Some((content_type, body)) = embedded {
-        let body = if matches!(path, "/" | "/index.html" | "/editor" | "/editor/") {
-            let token_json = token
-                .map(|value| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into()))
-                .unwrap_or_else(|| "\"\"".into());
-            body.replace("__RSTERM_TOKEN__", &token_json)
-        } else {
-            body.to_string()
-        };
-        return StaticResponse {
-            status: 200,
-            content_type,
-            body: body.into_bytes(),
-        };
+    if !web_dir.join("index.html").is_file() {
+        return text(404, "Flutter web assets not found (missing index.html)");
     }
     text(404, "not found")
 }
@@ -135,7 +111,6 @@ pub fn discover_web_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -156,29 +131,29 @@ mod tests {
     #[test]
     fn serves_flutter_assets_and_spa_routes() {
         let dir = temp_web_dir();
-        let root = resolve_static(Some(&dir), "/", None);
+        let root = resolve_static(&dir, "/");
         assert_eq!(root.status, 200);
         assert_eq!(root.body, b"<html>flutter index</html>");
         assert!(root.content_type.starts_with("text/html"));
 
-        let editor = resolve_static(Some(&dir), "/editor", None);
+        let editor = resolve_static(&dir, "/editor");
         assert_eq!(editor.status, 200);
         assert_eq!(editor.body, b"<html>flutter index</html>");
 
-        let unknown = resolve_static(Some(&dir), "/editor/", None);
-        assert_eq!(unknown.status, 200);
-        assert_eq!(unknown.body, b"<html>flutter index</html>");
+        let trailing = resolve_static(&dir, "/editor/");
+        assert_eq!(trailing.status, 200);
+        assert_eq!(trailing.body, b"<html>flutter index</html>");
 
-        let script = resolve_static(Some(&dir), "/main.dart.js", None);
+        let script = resolve_static(&dir, "/main.dart.js");
         assert_eq!(script.status, 200);
         assert_eq!(script.content_type, "application/javascript; charset=utf-8");
         assert_eq!(script.body, b"console.log('app')");
 
-        let wasm = resolve_static(Some(&dir), "/canvaskit/canvaskit.wasm", None);
+        let wasm = resolve_static(&dir, "/canvaskit/canvaskit.wasm");
         assert_eq!(wasm.content_type, "application/wasm");
         assert_eq!(wasm.body, b"wasm");
 
-        let fallback = resolve_static(Some(&dir), "/some/deep/route", None);
+        let fallback = resolve_static(&dir, "/some/deep/route");
         assert_eq!(fallback.status, 200);
         assert_eq!(fallback.body, b"<html>flutter index</html>");
 
@@ -186,22 +161,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_traversal_and_supports_embedded_fallback() {
+    fn rejects_traversal_and_reports_missing_bundle() {
         let dir = temp_web_dir();
-        assert_eq!(resolve_static(Some(&dir), "/../secret", None).status, 400);
+        assert_eq!(resolve_static(&dir, "/../secret").status, 400);
         let empty = std::env::temp_dir().join(format!(
             "rsterm-server-empty-{}-{}",
             std::process::id(),
             NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&empty).unwrap();
-        let missing = resolve_static(Some(&empty), "/missing", None);
+        let missing = resolve_static(&empty, "/missing");
         assert_eq!(missing.status, 404);
+        let body = String::from_utf8(missing.body).unwrap();
+        assert!(body.contains("missing index.html"), "{body}");
         let _ = fs::remove_dir_all(empty);
-        let index = resolve_static(None, "/editor", Some("tok\"en"));
-        assert_eq!(index.status, 200);
-        let body = String::from_utf8(index.body).unwrap();
-        assert!(body.contains("tok\\\"en"), "token should be JSON-encoded");
         let _ = fs::remove_dir_all(dir);
     }
 
