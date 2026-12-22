@@ -470,17 +470,19 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
             final ty =
                 target.top + (target.height - fullRect.height * cover) / 2;
             final offset = Offset(tx * t, ty * t);
-            final opacity = !_active
-                ? 1.0
-                : t < .86
-                ? 1.0
-                : (1.0 - (t - .86) / .14).clamp(0.0, 1.0);
             final matrix = Matrix4.identity()
               ..setEntry(0, 0, scale)
               ..setEntry(1, 1, scale)
               ..setEntry(0, 3, offset.dx)
               ..setEntry(1, 3, offset.dy);
             final clipping = _active && t > 0;
+            // Cross-fade only during the last 14% of the zoom so the window
+            // settles into its task card without a second grid animation.
+            final opacity = !_active
+                ? 1.0
+                : t < .86
+                ? 1.0
+                : (1.0 - (t - .86) / .14).clamp(0.0, 1.0);
             return Opacity(
               opacity: opacity,
               child: ClipPath(
@@ -510,51 +512,12 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                   onTap: () {
                     if (_phase == _SwitcherPhase.open) dismiss();
                   },
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      AnimatedBuilder(
-                        animation: _curve,
-                        builder: (context, _) {
-                          final t = Curves.easeOut.transform(
-                            ((_active ? _curve.value : 0.0).clamp(0.0, 1.0) *
-                                    1.7)
-                                .clamp(0.0, 1.0),
-                          );
-                          return Opacity(
-                            opacity: t,
-                            child: ColoredBox(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerLowest,
-                            ),
-                          );
-                        },
-                      ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          ignoring: _phase != _SwitcherPhase.open,
-                          child: AnimatedBuilder(
-                            animation: _curve,
-                            builder: (context, child) {
-                              final t = _curve.value.clamp(0.0, 1.0);
-                              final opacity = Curves.easeOut.transform(
-                                ((t - 0.12) / 0.88).clamp(0.0, 1.0),
-                              );
-                              return Opacity(
-                                opacity: opacity,
-                                child: Transform.scale(
-                                  scale:
-                                      0.96 + 0.04 * Curves.easeOut.transform(t),
-                                  child: child,
-                                ),
-                              );
-                            },
-                            child: grid,
-                          ),
-                        ),
-                      ),
-                    ],
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surfaceContainerLowest,
+                    child: IgnorePointer(
+                      ignoring: _phase != _SwitcherPhase.open,
+                      child: grid,
+                    ),
                   ),
                 ),
               ),
