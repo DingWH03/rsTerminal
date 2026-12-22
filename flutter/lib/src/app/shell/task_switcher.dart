@@ -118,7 +118,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   late final AnimationController _anim;
   late final CurvedAnimation _curve;
   final GlobalKey _rootKey = GlobalKey();
+  final GlobalKey _workspaceBoundaryKey = GlobalKey();
   final Map<String, GlobalKey> _cardKeys = {};
+  final Map<String, GlobalKey> _previewKeys = {};
+  final Map<String, ui.Image> _previewSnapshots = {};
   final Map<String, TerminalFrame> _terminalFrames = {};
   final Map<String, int> _terminalRevisions = {};
   final Map<String, FileManagerFrame> _fileFrames = {};
@@ -144,7 +147,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     widget.controller.addListener(_handleControllerChanged);
     HardwareKeyboard.instance.addHandler(_handleKey);
     _syncPreviews();
-    if (widget.open) _startOpening();
+    if (widget.open) unawaited(_startOpening());
   }
 
   @override
@@ -156,7 +159,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       _syncPreviews();
     }
     if (widget.open && !_active) {
-      _startOpening();
+      unawaited(_startOpening());
     } else if (!widget.open && _active) {
       _resetNow();
     }
@@ -170,12 +173,17 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     HardwareKeyboard.instance.removeHandler(_handleKey);
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
+    for (final image in _previewSnapshots.values) {
+      image.dispose();
+    }
+    _previewSnapshots.clear();
     _curve.dispose();
     _anim.dispose();
     super.dispose();
   }
 
-  void _startOpening() {
+  Future<void> _startOpening() async {
+    if (_active) return;
     _active = true;
     _phase = _SwitcherPhase.entering;
     _animCardRect = null;
@@ -187,7 +195,46 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     );
     _anim.stop();
     _anim.value = 0;
+    // Capture the live workspace before it starts shrinking so the active task
+    // card morphs from an exact snapshot (especially important for the file
+    // manager, whose real toolbar/layout differs from the static fallback).
+    await WidgetsBinding.instance.endOfFrame;
+    await _captureActiveSnapshot();
+    if (!mounted || !_active || _phase != _SwitcherPhase.entering) return;
+    final activeId = widget.controller.activeSessionId;
+    final previewRect = activeId == null ? null : _previewRect(activeId);
+    if (previewRect != null) {
+      setState(() => _animCardRect = previewRect);
+    }
     _anim.forward();
+  }
+
+  Future<void> _captureActiveSnapshot() async {
+    final id = widget.controller.activeSessionId;
+    if (id == null) return;
+    final boundary =
+        _workspaceBoundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
+    if (boundary == null || !boundary.hasSize) return;
+    try {
+      final image = await boundary.toImage(pixelRatio: 1.0);
+      if (!mounted) {
+        image.dispose();
+        return;
+      }
+      final old = _previewSnapshots.remove(id);
+      old?.dispose();
+      _previewSnapshots[id] = image;
+      while (_previewSnapshots.length > 8) {
+        final oldest = _previewSnapshots.keys.first;
+        _previewSnapshots.remove(oldest)?.dispose();
+      }
+      if (mounted && _active && _phase == _SwitcherPhase.entering) {
+        setState(() {});
+      }
+    } catch (_) {
+      // Snapshot is an optimization; fall back to generated thumbnails.
+    }
   }
 
   void _stopRefreshTimer() {
@@ -253,11 +300,18 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     final controller = widget.controller;
     final ids = controller.sessions.map((s) => s.id).toSet();
     _cardKeys.removeWhere((id, _) => !ids.contains(id));
+    _previewKeys.removeWhere((id, _) => !ids.contains(id));
     _terminalFrames.removeWhere((id, _) => !ids.contains(id));
     _terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     _fileFrames.removeWhere((id, _) => !ids.contains(id));
+    _previewSnapshots.removeWhere((id, image) {
+      if (ids.contains(id)) return false;
+      image.dispose();
+      return true;
+    });
     for (final session in controller.sessions) {
       _cardKeys.putIfAbsent(session.id, GlobalKey.new);
+      _previewKeys.putIfAbsent(session.id, GlobalKey.new);
       if (session.kind == 'terminal') {
         if (!_terminalFrames.containsKey(session.id)) {
           final frame = controller.bridge.terminalFrame(session.id);
@@ -296,13 +350,17 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     }
   }
 
-  Rect? _cardRect(String id) {
-    final cardContext = _cardKeys[id]?.currentContext;
+  Rect? _previewRect(String id) {
+    final previewContext = _previewKeys[id]?.currentContext;
     final rootBox = _rootKey.currentContext?.findRenderObject() as RenderBox?;
-    final cardBox = cardContext?.findRenderObject() as RenderBox?;
-    if (cardBox == null || rootBox == null || !cardBox.hasSize) return null;
-    final topLeft = rootBox.globalToLocal(cardBox.localToGlobal(Offset.zero));
-    return topLeft & cardBox.size;
+    final previewBox = previewContext?.findRenderObject() as RenderBox?;
+    if (previewBox == null || rootBox == null || !previewBox.hasSize) {
+      return null;
+    }
+    final topLeft = rootBox.globalToLocal(
+      previewBox.localToGlobal(Offset.zero),
+    );
+    return topLeft & previewBox.size;
   }
 
   void dismiss() {
@@ -313,7 +371,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     }
     _stopRefreshTimer();
     final activeId = widget.controller.activeSessionId;
-    final rect = activeId == null ? null : _cardRect(activeId);
+    final rect = activeId == null ? null : _previewRect(activeId);
     setState(() {
       _phase = _SwitcherPhase.dismissing;
       if (rect != null) _animCardRect = rect;
@@ -323,7 +381,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 
   Future<void> _selectSession(String id) async {
     if (!_active || _phase != _SwitcherPhase.open) return;
-    final rect = _cardRect(id);
+    final rect = _previewRect(id);
     if (rect == null) return;
     _stopRefreshTimer();
     setState(() {
@@ -350,6 +408,14 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   Widget _previewFor(SessionInfo session, AppController controller) {
+    final snapshot = _previewSnapshots[session.id];
+    if (snapshot != null) {
+      return RawImage(
+        image: snapshot,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+      );
+    }
     if (session.kind == 'files') {
       return _FilesThumbnail(frame: _fileFrames[session.id]);
     }
@@ -400,6 +466,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                     height: layout.cardHeight,
                     child: _TaskCard(
                       key: _cardKeys[sessions[i].id],
+                      previewKey: _previewKeys[sessions[i].id]!,
                       controller: controller,
                       session: sessions[i],
                       number: i + 1,
@@ -443,13 +510,6 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
           constraints.maxHeight,
           sessions.length,
         );
-        if (_active &&
-            _phase == _SwitcherPhase.entering &&
-            _animCardRect == null) {
-          final activeId = controller.activeSessionId;
-          final index = sessions.indexWhere((s) => s.id == activeId);
-          _animCardRect = index >= 0 ? layout.cardRect(index) : fullRect;
-        }
         final grid = _buildGrid(context, layout, sessions, controller);
         final workspaceLayer = AnimatedBuilder(
           animation: _curve,
@@ -498,7 +558,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
               ),
             );
           },
-          child: RepaintBoundary(child: widget.child),
+          child: RepaintBoundary(
+            key: _workspaceBoundaryKey,
+            child: widget.child,
+          ),
         );
         return Stack(
           key: _rootKey,
@@ -535,6 +598,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 class _TaskCard extends StatefulWidget {
   const _TaskCard({
     super.key,
+    this.previewKey,
     required this.controller,
     required this.session,
     required this.number,
@@ -546,6 +610,7 @@ class _TaskCard extends StatefulWidget {
     this.onSecondaryTapDown,
   });
 
+  final GlobalKey? previewKey;
   final AppController controller;
   final SessionInfo session;
   final int number;
@@ -611,7 +676,12 @@ class _TaskCardState extends State<_TaskCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: widget.preview),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: widget.previewKey,
+                        child: widget.preview,
+                      ),
+                    ),
                     Container(
                       padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
                       color: scheme.surfaceContainerHigh,
