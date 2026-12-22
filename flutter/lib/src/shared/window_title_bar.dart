@@ -140,11 +140,10 @@ class _WindowButtonState extends State<_WindowButton> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final bg = _hover
-        ? (widget.danger
-              ? AppColors.of(context).danger
-              : scheme.surfaceContainerHighest)
-        : Colors.transparent;
+    final hoverBg = widget.danger
+        ? AppColors.of(context).danger
+        : scheme.surfaceContainerHighest;
+    final bg = _hover ? hoverBg : hoverBg.withValues(alpha: 0);
     final fg = _hover && widget.danger ? Colors.white : scheme.onSurfaceVariant;
     return Tooltip(
       message: widget.tooltip,

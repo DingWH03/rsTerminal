@@ -251,7 +251,7 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
         ? scheme.onSurface.withValues(alpha: .10)
         : _hovered
         ? scheme.onSurface.withValues(alpha: .06)
-        : Colors.transparent;
+        : scheme.onSurface.withValues(alpha: 0);
     return TapRegion(
       groupId: _tapGroup,
       behavior: HitTestBehavior.opaque,

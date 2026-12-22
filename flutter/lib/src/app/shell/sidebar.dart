@@ -128,9 +128,12 @@ class _SidebarTabs extends StatelessWidget {
                         width: AppSizes.sidebarTabWidth,
                         height: AppSizes.sidebarTabHeight,
                         decoration: BoxDecoration(
+                          // Keep the same RGB with alpha 0 when idle; lerping to
+                          // Colors.transparent (transparent black) darkens the
+                          // pill mid-transition and looks like a dim flash.
                           color: tab == value
                               ? scheme.secondaryContainer
-                              : Colors.transparent,
+                              : scheme.secondaryContainer.withValues(alpha: 0),
                           borderRadius: BorderRadius.circular(AppRadii.pill),
                         ),
                         child: Icon(
