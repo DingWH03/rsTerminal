@@ -1,7 +1,7 @@
 part of '../shell.dart';
 
-const Duration _kSwitcherEnterDuration = Duration(milliseconds: 250);
-const Duration _kSwitcherReverseDuration = Duration(milliseconds: 190);
+const Duration _kSwitcherEnterDuration = kMotionSlow;
+const Duration _kSwitcherReverseDuration = kMotionNormal;
 
 enum _SwitcherPhase { idle, entering, open, dismissing, expanding }
 
@@ -118,7 +118,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   late final AnimationController _anim;
   late final CurvedAnimation _curve;
   final GlobalKey _rootKey = GlobalKey();
+  final GlobalKey _workspaceBoundaryKey = GlobalKey();
   final Map<String, GlobalKey> _cardKeys = {};
+  final Map<String, GlobalKey> _previewKeys = {};
+  final Map<String, ui.Image> _previewSnapshots = {};
   final Map<String, TerminalFrame> _terminalFrames = {};
   final Map<String, int> _terminalRevisions = {};
   final Map<String, FileManagerFrame> _fileFrames = {};
@@ -126,6 +129,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   bool _active = false;
   _SwitcherPhase _phase = _SwitcherPhase.idle;
   Rect? _animCardRect;
+  String? _targetSessionId;
+  bool _selecting = false;
 
   @override
   void initState() {
@@ -137,14 +142,14 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     );
     _curve = CurvedAnimation(
       parent: _anim,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: kMotionCurve,
+      reverseCurve: kMotionReverseCurve,
     );
     _anim.addStatusListener(_handleAnimStatus);
     widget.controller.addListener(_handleControllerChanged);
     HardwareKeyboard.instance.addHandler(_handleKey);
     _syncPreviews();
-    if (widget.open) _startOpening();
+    if (widget.open) unawaited(_startOpening());
   }
 
   @override
@@ -156,7 +161,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       _syncPreviews();
     }
     if (widget.open && !_active) {
-      _startOpening();
+      unawaited(_startOpening());
     } else if (!widget.open && _active) {
       _resetNow();
     }
@@ -170,15 +175,21 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     HardwareKeyboard.instance.removeHandler(_handleKey);
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
+    for (final image in _previewSnapshots.values) {
+      image.dispose();
+    }
+    _previewSnapshots.clear();
     _curve.dispose();
     _anim.dispose();
     super.dispose();
   }
 
-  void _startOpening() {
+  Future<void> _startOpening() async {
+    if (_active) return;
     _active = true;
     _phase = _SwitcherPhase.entering;
     _animCardRect = null;
+    _targetSessionId = null;
     widget.controller.setTaskSwitcherOpen(true);
     _syncPreviews();
     _refreshTimer ??= Timer.periodic(
@@ -187,7 +198,46 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     );
     _anim.stop();
     _anim.value = 0;
+    // Capture the live workspace before it starts shrinking so the active task
+    // card morphs from an exact snapshot (especially important for the file
+    // manager, whose real toolbar/layout differs from the static fallback).
+    await WidgetsBinding.instance.endOfFrame;
+    await _captureActiveSnapshot();
+    if (!mounted || !_active || _phase != _SwitcherPhase.entering) return;
+    final activeId = widget.controller.activeSessionId;
+    final previewRect = activeId == null ? null : _previewRect(activeId);
+    if (previewRect != null) {
+      setState(() => _animCardRect = previewRect);
+    }
     _anim.forward();
+  }
+
+  Future<void> _captureActiveSnapshot() async {
+    final id = widget.controller.activeSessionId;
+    if (id == null) return;
+    final boundary =
+        _workspaceBoundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
+    if (boundary == null || !boundary.hasSize) return;
+    try {
+      final image = await boundary.toImage(pixelRatio: 1.0);
+      if (!mounted) {
+        image.dispose();
+        return;
+      }
+      final old = _previewSnapshots.remove(id);
+      old?.dispose();
+      _previewSnapshots[id] = image;
+      while (_previewSnapshots.length > 8) {
+        final oldest = _previewSnapshots.keys.first;
+        _previewSnapshots.remove(oldest)?.dispose();
+      }
+      if (mounted && _active && _phase == _SwitcherPhase.entering) {
+        setState(() {});
+      }
+    } catch (_) {
+      // Snapshot is an optimization; fall back to generated thumbnails.
+    }
   }
 
   void _stopRefreshTimer() {
@@ -203,6 +253,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _active = false;
     _phase = _SwitcherPhase.idle;
     _animCardRect = null;
+    _targetSessionId = null;
+    _selecting = false;
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
   }
 
@@ -220,6 +272,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         _active = false;
         _phase = _SwitcherPhase.idle;
         _animCardRect = null;
+        _targetSessionId = null;
       });
       widget.onClosed();
     }
@@ -253,11 +306,18 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     final controller = widget.controller;
     final ids = controller.sessions.map((s) => s.id).toSet();
     _cardKeys.removeWhere((id, _) => !ids.contains(id));
+    _previewKeys.removeWhere((id, _) => !ids.contains(id));
     _terminalFrames.removeWhere((id, _) => !ids.contains(id));
     _terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     _fileFrames.removeWhere((id, _) => !ids.contains(id));
+    _previewSnapshots.removeWhere((id, image) {
+      if (ids.contains(id)) return false;
+      image.dispose();
+      return true;
+    });
     for (final session in controller.sessions) {
       _cardKeys.putIfAbsent(session.id, GlobalKey.new);
+      _previewKeys.putIfAbsent(session.id, GlobalKey.new);
       if (session.kind == 'terminal') {
         if (!_terminalFrames.containsKey(session.id)) {
           final frame = controller.bridge.terminalFrame(session.id);
@@ -296,13 +356,17 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     }
   }
 
-  Rect? _cardRect(String id) {
-    final cardContext = _cardKeys[id]?.currentContext;
+  Rect? _previewRect(String id) {
+    final previewContext = _previewKeys[id]?.currentContext;
     final rootBox = _rootKey.currentContext?.findRenderObject() as RenderBox?;
-    final cardBox = cardContext?.findRenderObject() as RenderBox?;
-    if (cardBox == null || rootBox == null || !cardBox.hasSize) return null;
-    final topLeft = rootBox.globalToLocal(cardBox.localToGlobal(Offset.zero));
-    return topLeft & cardBox.size;
+    final previewBox = previewContext?.findRenderObject() as RenderBox?;
+    if (previewBox == null || rootBox == null || !previewBox.hasSize) {
+      return null;
+    }
+    final topLeft = rootBox.globalToLocal(
+      previewBox.localToGlobal(Offset.zero),
+    );
+    return topLeft & previewBox.size;
   }
 
   void dismiss() {
@@ -313,30 +377,43 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     }
     _stopRefreshTimer();
     final activeId = widget.controller.activeSessionId;
-    final rect = activeId == null ? null : _cardRect(activeId);
+    final rect = activeId == null ? null : _previewRect(activeId);
     setState(() {
       _phase = _SwitcherPhase.dismissing;
+      _targetSessionId = null;
       if (rect != null) _animCardRect = rect;
     });
     _anim.reverse();
   }
 
   Future<void> _selectSession(String id) async {
-    if (!_active || _phase != _SwitcherPhase.open) return;
-    final rect = _cardRect(id);
-    if (rect == null) return;
-    _stopRefreshTimer();
-    setState(() {
-      _phase = _SwitcherPhase.expanding;
-      _animCardRect = rect;
-    });
-    if (id != widget.controller.activeSessionId) {
-      await widget.controller.focusSession(id);
-      if (!mounted) return;
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
+    if (!_active ||
+        _phase != _SwitcherPhase.open ||
+        _selecting ||
+        id == _targetSessionId) {
+      return;
     }
-    if (_phase == _SwitcherPhase.expanding) _anim.reverse();
+    final rect = _previewRect(id);
+    if (rect == null) return;
+    _selecting = true;
+    _stopRefreshTimer();
+    try {
+      if (id != widget.controller.activeSessionId) {
+        await widget.controller.focusSession(id);
+        if (!mounted) return;
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+      }
+      if (!_active || _phase != _SwitcherPhase.open) return;
+      setState(() {
+        _phase = _SwitcherPhase.expanding;
+        _animCardRect = rect;
+        _targetSessionId = id;
+      });
+      _anim.reverse();
+    } finally {
+      _selecting = false;
+    }
   }
 
   void _requestClose(String id) {
@@ -350,6 +427,15 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   Widget _previewFor(SessionInfo session, AppController controller) {
+    final snapshot = _previewSnapshots[session.id];
+    if (snapshot != null) {
+      return RawImage(
+        image: snapshot,
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        filterQuality: FilterQuality.medium,
+      );
+    }
     if (session.kind == 'files') {
       return _FilesThumbnail(frame: _fileFrames[session.id]);
     }
@@ -374,6 +460,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _SwitcherGridLayout layout,
     List<SessionInfo> sessions,
     AppController controller,
+    String? hiddenCardId,
   ) {
     final activeId = controller.activeSessionId;
     final showClose = controller.canCloseSession;
@@ -398,26 +485,33 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                   SizedBox(
                     width: layout.cardWidth,
                     height: layout.cardHeight,
-                    child: _TaskCard(
-                      key: _cardKeys[sessions[i].id],
-                      controller: controller,
-                      session: sessions[i],
-                      number: i + 1,
-                      active: sessions[i].id == activeId,
-                      showClose: showClose,
-                      preview: _previewFor(sessions[i], controller),
-                      onTap: () => _selectSession(sessions[i].id),
-                      onClose: () => _requestClose(sessions[i].id),
-                      onSecondaryTapDown: (details) => unawaited(
-                        showAnchoredMenuActionsAt(
-                          context,
-                          globalPosition: details.globalPosition,
-                          menuWidth: 170,
-                          entries: _activeSessionMenuEntries(
-                            controller,
-                            sessions[i],
-                            controller.sessions,
-                            includeCloseActions: false,
+                    child: Opacity(
+                      opacity: sessions[i].id == hiddenCardId ? 0 : 1,
+                      child: IgnorePointer(
+                        ignoring: sessions[i].id == hiddenCardId,
+                        child: _TaskCard(
+                          key: _cardKeys[sessions[i].id],
+                          previewKey: _previewKeys[sessions[i].id]!,
+                          controller: controller,
+                          session: sessions[i],
+                          number: i + 1,
+                          active: sessions[i].id == activeId,
+                          showClose: showClose,
+                          preview: _previewFor(sessions[i], controller),
+                          onTap: () => _selectSession(sessions[i].id),
+                          onClose: () => _requestClose(sessions[i].id),
+                          onSecondaryTapDown: (details) => unawaited(
+                            showAnchoredMenuActionsAt(
+                              context,
+                              globalPosition: details.globalPosition,
+                              menuWidth: 170,
+                              entries: _activeSessionMenuEntries(
+                                controller,
+                                sessions[i],
+                                controller.sessions,
+                                includeCloseActions: false,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -443,17 +537,27 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
           constraints.maxHeight,
           sessions.length,
         );
-        if (_active &&
-            _phase == _SwitcherPhase.entering &&
-            _animCardRect == null) {
-          final activeId = controller.activeSessionId;
-          final index = sessions.indexWhere((s) => s.id == activeId);
-          _animCardRect = index >= 0 ? layout.cardRect(index) : fullRect;
-        }
-        final grid = _buildGrid(context, layout, sessions, controller);
+        final hiddenCardId = !_active
+            ? null
+            : _phase == _SwitcherPhase.entering ||
+                  _phase == _SwitcherPhase.dismissing
+            ? controller.activeSessionId
+            : _phase == _SwitcherPhase.expanding
+            ? _targetSessionId
+            : null;
+        final grid = _buildGrid(
+          context,
+          layout,
+          sessions,
+          controller,
+          hiddenCardId,
+        );
         final workspaceLayer = AnimatedBuilder(
           animation: _curve,
           builder: (context, child) {
+            if (_active && _phase == _SwitcherPhase.open) {
+              return const SizedBox.shrink();
+            }
             final t = _active ? _curve.value.clamp(0.0, 1.0) : 0.0;
             final target = _animCardRect ?? fullRect;
             final clipRect = Rect.lerp(fullRect, target, t)!;
@@ -467,36 +571,32 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
             final scale = 1 + (cover - 1) * t;
             final tx =
                 target.left + (target.width - fullRect.width * cover) / 2;
-            final ty =
-                target.top + (target.height - fullRect.height * cover) / 2;
+            // Align the crop to the top so task previews keep their toolbar
+            // and first rows visible (matching RawImage topCenter).
+            final ty = target.top;
             final offset = Offset(tx * t, ty * t);
-            final opacity = !_active
-                ? 1.0
-                : t < .86
-                ? 1.0
-                : (1.0 - (t - .86) / .14).clamp(0.0, 1.0);
             final matrix = Matrix4.identity()
               ..setEntry(0, 0, scale)
               ..setEntry(1, 1, scale)
               ..setEntry(0, 3, offset.dx)
               ..setEntry(1, 3, offset.dy);
             final clipping = _active && t > 0;
-            return Opacity(
-              opacity: opacity,
-              child: ClipPath(
-                clipper: clipping
-                    ? _SwitcherWorkspaceClipper(clipRect, 12 * t)
-                    : null,
-                clipBehavior: clipping ? Clip.antiAlias : Clip.none,
-                child: Transform(
-                  transform: matrix,
-                  alignment: Alignment.topLeft,
-                  child: child,
-                ),
+            return ClipPath(
+              clipper: clipping
+                  ? _SwitcherWorkspaceClipper(clipRect, 12 * t)
+                  : null,
+              clipBehavior: clipping ? Clip.antiAlias : Clip.none,
+              child: Transform(
+                transform: matrix,
+                alignment: Alignment.topLeft,
+                child: child,
               ),
             );
           },
-          child: RepaintBoundary(child: widget.child),
+          child: RepaintBoundary(
+            key: _workspaceBoundaryKey,
+            child: widget.child,
+          ),
         );
         return Stack(
           key: _rootKey,
@@ -510,51 +610,12 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                   onTap: () {
                     if (_phase == _SwitcherPhase.open) dismiss();
                   },
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      AnimatedBuilder(
-                        animation: _curve,
-                        builder: (context, _) {
-                          final t = Curves.easeOut.transform(
-                            ((_active ? _curve.value : 0.0).clamp(0.0, 1.0) *
-                                    1.7)
-                                .clamp(0.0, 1.0),
-                          );
-                          return Opacity(
-                            opacity: t,
-                            child: ColoredBox(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerLowest,
-                            ),
-                          );
-                        },
-                      ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          ignoring: _phase != _SwitcherPhase.open,
-                          child: AnimatedBuilder(
-                            animation: _curve,
-                            builder: (context, child) {
-                              final t = _curve.value.clamp(0.0, 1.0);
-                              final opacity = Curves.easeOut.transform(
-                                ((t - 0.12) / 0.88).clamp(0.0, 1.0),
-                              );
-                              return Opacity(
-                                opacity: opacity,
-                                child: Transform.scale(
-                                  scale:
-                                      0.96 + 0.04 * Curves.easeOut.transform(t),
-                                  child: child,
-                                ),
-                              );
-                            },
-                            child: grid,
-                          ),
-                        ),
-                      ),
-                    ],
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surfaceContainerLowest,
+                    child: IgnorePointer(
+                      ignoring: _phase != _SwitcherPhase.open,
+                      child: grid,
+                    ),
                   ),
                 ),
               ),
@@ -572,6 +633,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 class _TaskCard extends StatefulWidget {
   const _TaskCard({
     super.key,
+    this.previewKey,
     required this.controller,
     required this.session,
     required this.number,
@@ -583,6 +645,7 @@ class _TaskCard extends StatefulWidget {
     this.onSecondaryTapDown,
   });
 
+  final GlobalKey? previewKey;
   final AppController controller;
   final SessionInfo session;
   final int number;
@@ -607,10 +670,11 @@ class _TaskCardState extends State<_TaskCard> {
     final l10n = widget.controller.l10n;
     final active = widget.active;
     final highlighted = active || _hover;
+    final colors = AppColors.of(context);
     final stateColor = session.state == 'connected'
-        ? const Color(0xFF3FB27F)
+        ? colors.success
         : session.state == 'connecting'
-        ? const Color(0xFFD99A2B)
+        ? colors.warning
         : scheme.error;
     final kindColor = session.kind == 'files'
         ? scheme.primary
@@ -647,7 +711,12 @@ class _TaskCardState extends State<_TaskCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: widget.preview),
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: widget.previewKey,
+                        child: widget.preview,
+                      ),
+                    ),
                     Container(
                       padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
                       color: scheme.surfaceContainerHigh,
@@ -931,7 +1000,7 @@ class _FilesThumbnail extends StatelessWidget {
                                   : Icons.insert_drive_file_outlined,
                               size: 10,
                               color: entry.isDir
-                                  ? const Color(0xFFD99A2B)
+                                  ? AppColors.of(context).warning
                                   : scheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 4),

@@ -1,0 +1,549 @@
+part of 'text_editor_dialog.dart';
+
+// ignore_for_file: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+
+/// Editing, paging, saving, reloading and close lifecycle actions.
+extension _TextEditorActions on _TextEditorDocumentState {
+  void _onTextChanged() {
+    final text = _controller.text;
+    final changed = text != _syncedPageText;
+    if (changed) {
+      if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
+    } else if (_pageCount == 1 && _dirtyNotifier.value) {
+      _dirtyNotifier.value = false;
+    }
+    var metricsChanged = false;
+    if (!identical(text, _metricsSource)) {
+      _metricsSource = text;
+      final metrics = _measureMetrics(text);
+      if (_lineCount != metrics.lines || _maxLineColumns != metrics.columns) {
+        _lineCount = metrics.lines;
+        _maxLineColumns = metrics.columns;
+        metricsChanged = true;
+      }
+    }
+    _updateCursorInfo(text);
+    if (mounted && (metricsChanged || _wrapEnabled)) setState(() {});
+  }
+
+  ({int lines, int columns}) _measureMetrics(String text) {
+    var lines = 1;
+    var lineColumns = 0;
+    var maxColumns = 0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 10) {
+        if (lineColumns > maxColumns) maxColumns = lineColumns;
+        lines++;
+        lineColumns = 0;
+      } else if (code == 9) {
+        lineColumns += 4 - (lineColumns % 4);
+      } else if (code != 13) {
+        lineColumns += code > 0x7f ? 2 : 1;
+      }
+    }
+    if (lineColumns > maxColumns) maxColumns = lineColumns;
+    return (lines: lines, columns: maxColumns);
+  }
+
+  void _measureText(String text) {
+    _metricsSource = text;
+    final metrics = _measureMetrics(text);
+    _lineCount = metrics.lines;
+    _maxLineColumns = metrics.columns;
+  }
+
+  ({List<double> lineTops, int visualLines}) _computeWrapMetrics(
+    String text,
+    double maxWidth,
+    double fontSize,
+    TextStyle style,
+    StrutStyle strut,
+    double lineHeight,
+  ) {
+    if (identical(_wrapCacheText, text) &&
+        _wrapCacheWidth == maxWidth &&
+        _wrapCacheFontSize == fontSize &&
+        _wrapLineTops != null) {
+      return (lineTops: _wrapLineTops!, visualLines: _wrapVisualLines);
+    }
+    final lines = text.split('\n');
+    final tops = List<double>.filled(lines.length, 0);
+    final approxCharWidth = fontSize * 0.605;
+    var visualRow = 0;
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      tops[i] = visualRow * lineHeight;
+      var rows = 1;
+      if (line.isNotEmpty) {
+        // Fast path: even all wide CJK glyphs fit on one visual row.
+        if (line.length * approxCharWidth * 2 > maxWidth) {
+          final painter = TextPainter(
+            text: TextSpan(text: line, style: style),
+            strutStyle: strut,
+            textDirection: TextDirection.ltr,
+            maxLines: null,
+          )..layout(maxWidth: maxWidth);
+          rows = painter.computeLineMetrics().length;
+          painter.dispose();
+          if (rows < 1) rows = 1;
+        }
+      }
+      visualRow += rows;
+    }
+    _wrapCacheText = text;
+    _wrapCacheWidth = maxWidth;
+    _wrapCacheFontSize = fontSize;
+    _wrapLineTops = tops;
+    _wrapVisualLines = visualRow;
+    return (lineTops: tops, visualLines: visualRow);
+  }
+
+  void _updateCursorInfo(String text) {
+    final selection = _controller.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset.clamp(0, text.length)
+        : 0;
+    var line = 1;
+    var column = 1;
+    for (var i = 0; i < offset; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 10) {
+        line++;
+        column = 1;
+      } else if (code == 9) {
+        column += 4 - ((column - 1) % 4);
+      } else if (code != 13) {
+        column++;
+      }
+    }
+    final current = widget.handle.cursor.value;
+    if (current.line != line ||
+        current.column != column ||
+        current.lineCount != _lineCount) {
+      widget.handle.cursor.value = EditorCursorInfo(
+        line: line,
+        column: column,
+        lineCount: _lineCount,
+      );
+    }
+  }
+
+  void _syncPageInput() {
+    final text = '${_pageIndex + 1}';
+    _pageInputController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _onPageFocusChanged() {
+    if (!_pageFocus.hasFocus && mounted) _syncPageInput();
+  }
+
+  void _resetScroll() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_verticalScroll.hasClients) _verticalScroll.jumpTo(0);
+      if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(0);
+    });
+  }
+
+  void _submitPageInput() {
+    final raw = _pageInputController.text.trim();
+    final desired = int.tryParse(raw);
+    if (desired == null || desired < 1 || desired > _pageCount) {
+      _syncPageInput();
+      if (mounted) {
+        setState(
+          () =>
+              _error = AppScope.of(context).l10n.t('text_editor_page_invalid'),
+        );
+      }
+      _editorFocus.requestFocus();
+      return;
+    }
+    final target = desired - 1;
+    if (target == _pageIndex) {
+      _syncPageInput();
+      _editorFocus.requestFocus();
+      return;
+    }
+    unawaited(_goToPage(target));
+  }
+
+  void _cut() {
+    _copy();
+    _replaceSelection('');
+  }
+
+  void _copy() {
+    final selection = _controller.selection;
+    if (!selection.isValid || selection.isCollapsed) return;
+    unawaited(
+      Clipboard.setData(
+        ClipboardData(text: selection.textInside(_controller.text)),
+      ),
+    );
+  }
+
+  Future<void> _paste() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (text == null || !mounted) return;
+    _replaceSelection(text);
+  }
+
+  void _replaceSelection(String replacement) {
+    final value = _controller.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final start = selection.start.clamp(0, value.text.length);
+    final end = selection.end.clamp(start, value.text.length);
+    final nextText = value.text.replaceRange(start, end, replacement);
+    final cursor = start + replacement.length;
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: cursor),
+    );
+    _editorFocus.requestFocus();
+  }
+
+  void _selectAll() {
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _controller.text.length,
+    );
+    _editorFocus.requestFocus();
+  }
+
+  String get _baseName => _data.name.split(RegExp(r'[/\\]')).last;
+
+  Future<bool> _flushCurrentPage() async {
+    final text = _controller.text;
+    if (text == _syncedPageText) return true;
+    try {
+      final res = await AppScope.of(context).bridge.filesTextUpdatePage(
+        widget.sessionId,
+        _data.editId,
+        _pageIndex,
+        text,
+      );
+      if (!res.ok) {
+        if (mounted) setState(() => _error = res.message ?? 'update failed');
+        return false;
+      }
+      _syncedPageText = text;
+      return true;
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+      return false;
+    }
+  }
+
+  Future<void> _goToPage(int target) async {
+    if (_loadingPage ||
+        target < 0 ||
+        target >= _pageCount ||
+        target == _pageIndex) {
+      return;
+    }
+    setState(() {
+      _loadingPage = true;
+      _error = null;
+    });
+    try {
+      if (!await _flushCurrentPage()) {
+        if (mounted) setState(() => _loadingPage = false);
+        return;
+      }
+      if (!mounted) return;
+      final page = await AppScope.of(context).bridge
+          .filesTextPage(widget.sessionId, _data.editId, target);
+      if (!mounted) return;
+      if (page.error != null) {
+        setState(() {
+          _loadingPage = false;
+          _error = page.error;
+        });
+        return;
+      }
+      setState(() {
+        _pageIndex = target;
+        _pageCount = page.pageCount;
+        _syncedPageText = page.content;
+        _controller.text = page.content;
+        _controller.selection = const TextSelection.collapsed(offset: 0);
+        _loadingPage = false;
+        _error = null;
+      });
+      _undoHistory.value = UndoHistoryValue.empty;
+      _syncPageInput();
+      _resetScroll();
+      _editorFocus.requestFocus();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingPage = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<bool> _save() async {
+    if (_saving) return false;
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final remote = _data.remote;
+    if (remote) {
+      final write = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.t('save_to_remote_title')),
+          content: Text(l10n.t('save_to_remote_message', {'name': _baseName})),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(l10n.t('cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.t('write_remote')),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || write != true) return false;
+    } else if (!mounted) {
+      return false;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      if (!await _flushCurrentPage()) {
+        if (mounted) setState(() => _saving = false);
+        return false;
+      }
+      FileSaveResultData res;
+      try {
+        res = await controller.bridge.filesTextSave(
+          widget.sessionId,
+          _data.editId,
+          expectedSize: _size,
+          expectedModified: _modified,
+        );
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _error = l10n.t('save_failed');
+          });
+        }
+        return false;
+      }
+      if (!mounted) return false;
+      if (res.conflict) {
+        final title = remote
+            ? l10n.t('remote_conflict_title')
+            : l10n.t('save_conflict_title');
+        final message = remote
+            ? l10n.t('remote_conflict_message')
+            : l10n.t('save_conflict_message');
+        final overwrite = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(title),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.t('cancel')),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.t('fm_conflict_overwrite')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || overwrite != true) {
+          setState(() => _saving = false);
+          return false;
+        }
+        try {
+          res = await controller.bridge.filesTextSave(
+            widget.sessionId,
+            _data.editId,
+            expectedSize: _size,
+            expectedModified: _modified,
+            force: true,
+          );
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _saving = false;
+              _error = l10n.t('save_failed');
+            });
+          }
+          return false;
+        }
+        if (!mounted) return false;
+      }
+      if (!res.ok) {
+        setState(() {
+          _saving = false;
+          _error = res.message ?? l10n.t('save_failed');
+        });
+        return false;
+      }
+      setState(() {
+        _saving = false;
+        _size = res.size;
+        _modified = res.modified;
+        _error = null;
+      });
+      _dirtyNotifier.value = _controller.text != _syncedPageText;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.t(remote ? 'saved_to_remote' : 'saved'))),
+      );
+      return true;
+    } finally {
+      if (mounted && _saving) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<bool> _reloadFromDisk() async {
+    if (_saving || _loadingPage || _searching) return false;
+    setState(() {
+      _loadingPage = true;
+      _error = null;
+    });
+    try {
+      final data = await AppScope.of(context).bridge
+          .filesTextReload(widget.sessionId, _data.editId);
+      if (!mounted) return false;
+      if (data.kind != 'text') {
+        setState(() {
+          _loadingPage = false;
+          _error = data.message ?? 'reload failed';
+        });
+        return false;
+      }
+      setState(() {
+        _pageIndex = 0;
+        _pageCount = data.pageCount <= 0 ? 1 : data.pageCount;
+        _size = data.size;
+        _modified = data.modified;
+        _syncedPageText = data.content;
+        _controller.text = data.content;
+        _controller.selection = const TextSelection.collapsed(offset: 0);
+        _dirtyNotifier.value = false;
+        _loadingPage = false;
+        _matches = const [];
+        _matchIndex = -1;
+        _searchTotal = 0;
+        _searchOffset = 0;
+        _searchActive = false;
+        _error = null;
+      });
+      _undoHistory.value = UndoHistoryValue.empty;
+      _syncPageInput();
+      _resetScroll();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingPage = false;
+          _error = '$e';
+        });
+      }
+      return false;
+    }
+  }
+
+  Future<void> _releaseSession() async {
+    try {
+      await AppScope.of(context).bridge
+          .filesTextClose(widget.sessionId, _data.editId);
+    } catch (_) {}
+  }
+
+  Future<void> _closeAfterRelease() async {
+    await _releaseSession();
+    _closeNow();
+  }
+
+  Future<void> _requestClose() async {
+    if (_closeDialogOpen) return;
+    if (!_dirty) {
+      await _closeAfterRelease();
+      return;
+    }
+    _closeDialogOpen = true;
+    final l10n = AppScope.of(context).l10n;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.t('unsaved_changes_title')),
+        content: Text(l10n.t('unsaved_changes_message', {'name': _baseName})),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('discard'),
+            child: Text(l10n.t('dont_save')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop('save'),
+            child: Text(l10n.t('save')),
+          ),
+        ],
+      ),
+    );
+    _closeDialogOpen = false;
+    if (!mounted || choice == null) return;
+    if (choice == 'discard') {
+      await _closeAfterRelease();
+      return;
+    }
+    if (choice == 'save') {
+      final saved = await _save();
+      if (saved && mounted) {
+        await _closeAfterRelease();
+      }
+    }
+  }
+
+  void _closeNow() {
+    if (!mounted) return;
+    widget.onClosed();
+  }
+
+  Widget _pageButton(IconData icon, String tooltip, VoidCallback? onPressed) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(26, 26),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
+  }
+}

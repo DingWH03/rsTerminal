@@ -1,0 +1,414 @@
+//! Dual-pane file manager lifecycle, navigation, search and directory listing.
+
+use super::*;
+
+impl Engine {
+    // ───────────────────────── file managers ─────────────────────────
+
+    pub fn open_file_manager(
+        &self,
+        connection_id: Option<String>,
+        initial_path: Option<String>,
+    ) -> OpResult {
+        let (config, user, ssh_key) = {
+            let st = self.state.lock().unwrap();
+            if let Some(id) = connection_id {
+                let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
+                    return err_result("connection not found");
+                };
+                let user = config
+                    .auth_user_id
+                    .as_ref()
+                    .and_then(|uid| st.users.iter().find(|u| u.id == *uid).cloned());
+                let ssh_key = user
+                    .as_ref()
+                    .and_then(|u| u.ssh_key_id.as_ref())
+                    .and_then(|key_id| st.ssh_keys.iter().find(|k| k.id == *key_id).cloned());
+                (Some(config), user, ssh_key)
+            } else {
+                (None, None, None)
+            }
+        };
+
+        let mut fm = match config {
+            Some(config) if config.conn_type == ConnectionType::Ssh => {
+                let host = config.ssh_host.clone().unwrap_or_default();
+                let port = config.ssh_port.unwrap_or(22);
+                let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
+                match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
+                    Ok(fm) => fm,
+                    Err(e) => return err_result(e),
+                }
+            }
+            Some(config) if config.conn_type == ConnectionType::Local => {
+                let mut fm = FileManagerSession::open_local();
+                if let Some(dir) = config
+                    .working_dir
+                    .as_ref()
+                    .filter(|d| Path::new(d).is_dir())
+                {
+                    let p = PathBuf::from(dir);
+                    if let Some(left) = fm.left_local.as_mut() {
+                        left.cwd = p.clone();
+                        left.loading = true;
+                    }
+                    fm.right.cwd = p;
+                    fm.right.loading = true;
+                }
+                fm
+            }
+            Some(_) => return err_result("this connection type has no filesystem"),
+            None => FileManagerSession::open_local(),
+        };
+
+        if let Some(path) = initial_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            if let Some(remote) = fm.remote.as_mut() {
+                remote.cwd = path.to_string();
+                remote.path_edit = path.to_string();
+                remote.needs_home = false;
+                remote.loading = true;
+            } else if Path::new(path).is_dir() {
+                let dir = PathBuf::from(path);
+                if let Some(left) = fm.left_local.as_mut() {
+                    left.cwd = dir.clone();
+                    left.path_edit = path.to_string();
+                    left.loading = true;
+                }
+                fm.right.cwd = dir;
+                fm.right.path_edit = path.to_string();
+                fm.right.loading = true;
+            }
+        }
+
+        let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
+        if let Some(remote) = fm.remote.as_mut() {
+            remote.show_hidden = show_hidden;
+        }
+        if let Some(left) = fm.left_local.as_mut() {
+            left.show_hidden = show_hidden;
+        }
+        fm.right.show_hidden = show_hidden;
+        let id = fm.id.clone();
+        let mut st = self.state.lock().unwrap();
+        st.sessions.push(SessionEntry::Files(Box::new(fm)));
+        st.focused = Some(id.clone());
+        st.sessions_dirty = true;
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(id),
+        }
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_frame(&self, id: String) -> Option<FileManagerFrame> {
+        let st = self.state.lock().unwrap();
+        let fm = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        })?;
+        Some(build_file_frame(fm))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_revision(&self, id: String) -> u64 {
+        let st = self.state.lock().unwrap();
+        st.sessions
+            .iter()
+            .find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f.revision),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        fm.revision = fm.revision.wrapping_add(1);
+        match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => {
+                let Some(remote) = fm.remote.as_mut() else {
+                    return err_result("no remote pane");
+                };
+                remote.cwd = path;
+                remote.sync_path_edit_from_cwd();
+                remote.loading = true;
+            }
+            Some(FileActivePane::LeftLocal) => {
+                let Some(left) = fm.left_local.as_mut() else {
+                    return err_result("no left pane");
+                };
+                left.cwd = PathBuf::from(path);
+                left.sync_path_edit_from_cwd();
+                left.loading = true;
+            }
+            Some(FileActivePane::Right) => {
+                fm.right.cwd = PathBuf::from(path);
+                fm.right.sync_path_edit_from_cwd();
+                fm.right.loading = true;
+            }
+            None => return err_result("unknown pane"),
+        }
+        refresh_file_panes(fm);
+        st.sessions_dirty = true;
+        ok_result()
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_refresh(&self, id: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
+        };
+        fm.revision = fm.revision.wrapping_add(1);
+        if let Some(remote) = fm.remote.as_mut() {
+            remote.loading = true;
+        }
+        if let Some(left) = fm.left_local.as_mut() {
+            left.loading = true;
+        }
+        fm.right.loading = true;
+        refresh_file_panes(fm);
+        ok_result()
+    }
+
+    /// Suggestions for the active path bar. Returns full paths (directories
+    /// get a trailing separator) capped at 20 entries.
+    pub fn files_autocomplete(&self, id: String, pane: String, input: String) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        let (cwd, remote, client) = match pane_kind(&pane) {
+            Some(FileActivePane::Remote) => match fm.remote.as_ref() {
+                Some(r) => (r.cwd.clone(), true, Some(r.client.clone())),
+                None => return Vec::new(),
+            },
+            Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
+                Some(p) => (p.cwd.display().to_string(), false, None),
+                None => return Vec::new(),
+            },
+            Some(FileActivePane::Right) => (fm.right.cwd.display().to_string(), false, None),
+            None => return Vec::new(),
+        };
+        let (parent, prefix) = split_path_input(&input, &cwd, remote);
+        let entries = if remote {
+            client
+                .and_then(|c| c.list_dir(&parent).ok())
+                .unwrap_or_default()
+        } else {
+            local_fs::list_dir(Path::new(&parent)).unwrap_or_default()
+        };
+        let mut out: Vec<(bool, String)> = entries
+            .into_iter()
+            .filter(|e| {
+                prefix.is_empty() || e.name.to_lowercase().starts_with(&prefix.to_lowercase())
+            })
+            .map(|e| {
+                let path = if remote {
+                    join_remote(&parent, &e.name)
+                } else {
+                    local_fs::join_path(Path::new(&parent), &e.name)
+                        .display()
+                        .to_string()
+                };
+                let suffix = if e.is_dir {
+                    if remote {
+                        "/"
+                    } else {
+                        std::path::MAIN_SEPARATOR_STR
+                    }
+                } else {
+                    ""
+                };
+                (!e.is_dir, format!("{path}{suffix}"))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        out.into_iter().take(20).map(|(_, p)| p).collect()
+    }
+
+    /// Recursive name search under the pane cwd. Local walks the filesystem;
+    /// remote walks SFTP with a bounded depth/result cap.
+    pub fn files_search(
+        &self,
+        id: String,
+        pane: String,
+        query: String,
+        regex: bool,
+        case_sensitive: bool,
+        show_hidden: bool,
+        recursive: bool,
+    ) -> Vec<FileSearchResultData> {
+        let filter = rsterm_session_core::ListingFilter {
+            query: query.clone(),
+            case_sensitive,
+            regex,
+            show_hidden,
+        };
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        enum SearchSource {
+            Remote(Arc<SftpClient>, String),
+            Local(PathBuf),
+            None,
+        }
+        let (source, cancel) = {
+            let mut st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter_mut().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            fm.search_cancel
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+            let cancel = Arc::clone(&fm.search_cancel);
+            let source = match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => match fm.remote.as_ref() {
+                    Some(remote) => {
+                        SearchSource::Remote(Arc::clone(&remote.client), remote.cwd.clone())
+                    }
+                    None => SearchSource::None,
+                },
+                Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
+                    Some(left) => SearchSource::Local(left.cwd.clone()),
+                    None => SearchSource::None,
+                },
+                Some(FileActivePane::Right) => SearchSource::Local(fm.right.cwd.clone()),
+                None => SearchSource::None,
+            };
+            (source, cancel)
+        };
+        let mut out = Vec::new();
+        match source {
+            SearchSource::Remote(client, cwd) => {
+                walk_remote_search(
+                    &client, &cwd, &cwd, &filter, recursive, &cancel, &mut out, 0,
+                );
+            }
+            SearchSource::Local(cwd) => {
+                walk_local_search(&cwd, &cwd, &filter, recursive, &cancel, &mut out, 0);
+            }
+            SearchSource::None => {}
+        }
+        out.truncate(2000);
+        out
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn files_search_cancel(&self, id: String) -> OpResult {
+        let st = self.state.lock().unwrap();
+        let Some(fm) = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        }) else {
+            return err_result("file session not found");
+        };
+        fm.search_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        ok_result()
+    }
+
+    /// List direct children of a folder inside the pane. Used by the inline
+    /// folder tree in the Flutter file manager.
+    pub fn files_list_children(
+        &self,
+        id: String,
+        pane: String,
+        path: String,
+    ) -> Vec<FileEntryData> {
+        enum PaneSource {
+            Remote(Arc<SftpClient>),
+            Local,
+        }
+        let (source, sort_key, sort_asc, filter) = {
+            let st = self.state.lock().unwrap();
+            let Some(fm) = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Files(f) if f.id == id => Some(f),
+                _ => None,
+            }) else {
+                return Vec::new();
+            };
+            let cfg = match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm.remote.as_ref().map(|r| {
+                    (
+                        PaneSource::Remote(Arc::clone(&r.client)),
+                        r.sort_key,
+                        r.sort_asc,
+                        r.filter_case_sensitive,
+                        r.filter_regex,
+                        r.filter.clone(),
+                        r.show_hidden,
+                    )
+                }),
+                Some(FileActivePane::LeftLocal) => fm.left_local.as_ref().map(|p| {
+                    (
+                        PaneSource::Local,
+                        p.sort_key,
+                        p.sort_asc,
+                        p.filter_case_sensitive,
+                        p.filter_regex,
+                        p.filter.clone(),
+                        p.show_hidden,
+                    )
+                }),
+                Some(FileActivePane::Right) => Some((
+                    PaneSource::Local,
+                    fm.right.sort_key,
+                    fm.right.sort_asc,
+                    fm.right.filter_case_sensitive,
+                    fm.right.filter_regex,
+                    fm.right.filter.clone(),
+                    fm.right.show_hidden,
+                )),
+                None => None,
+            };
+            let Some((source, sort_key, sort_asc, case_sensitive, regex, query, hidden)) = cfg
+            else {
+                return Vec::new();
+            };
+            (
+                source,
+                sort_key,
+                sort_asc,
+                rsterm_session_core::ListingFilter {
+                    query,
+                    case_sensitive,
+                    regex,
+                    show_hidden: hidden,
+                },
+            )
+        };
+        let entries = match source {
+            PaneSource::Remote(client) => client.list_dir(&path).unwrap_or_default(),
+            PaneSource::Local => local_fs::list_dir(Path::new(&path)).unwrap_or_default(),
+        };
+        let visible: Vec<_> = entries
+            .into_iter()
+            .filter(|e| filter.show_hidden || !e.name.starts_with('.'))
+            .collect();
+        let filtered: Vec<_> = visible
+            .into_iter()
+            .filter(|e| {
+                let base = e.name.rsplit(['/', '\\']).next().unwrap_or(e.name.as_str());
+                rsterm_session_core::name_matches(base, &filter)
+            })
+            .collect();
+        let mut filtered_entries = filtered;
+        rsterm_session_core::sort_entries(&mut filtered_entries, sort_key, sort_asc);
+        filtered_entries.iter().map(file_entry_data).collect()
+    }
+}

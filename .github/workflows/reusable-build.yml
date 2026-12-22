@@ -49,6 +49,18 @@ jobs:
         run: ./packaging/linux/build-appimage.sh x64
       - name: Build Arch Linux package
         run: ./packaging/linux/build-arch.sh x64 x86_64
+      - name: Build Debian package
+        run: ./packaging/linux/build-deb.sh amd64 x64
+      - name: Install rpmbuild
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+      - name: Build RPM package (openSUSE/Fedora)
+        run: ./packaging/linux/build-rpm.sh x64 x86_64
+      - name: Build Linux web server
+        run: ./packaging/web/build-linux-server.sh
+      - name: Build Linux web server AppImage
+        run: ./packaging/web/build-linux-server-appimage.sh x64
       - uses: actions/upload-artifact@v5
         if: inputs.upload_artifacts
         with:
@@ -57,6 +69,10 @@ jobs:
             dist/rsTerminal_*_linux-x64.tar.gz
             dist/rsTerminal_*_linux-x86_64.AppImage
             dist/rsterm-*-x86_64.pkg.tar.zst
+            dist/*.deb
+            dist/*.rpm
+            dist/rsTerminal-web-*
+            dist/rsTerminal-web-server_*.AppImage
           if-no-files-found: error
 
   windows:

@@ -13,6 +13,9 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
     for item in read {
         let item = item.map_err(|e| e.to_string())?;
         let path = item.path();
+        let is_symlink = fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
         // Follow symlinks so directory links can be entered like folders.
         let meta = fs::metadata(&path)
             .or_else(|_| item.metadata())
@@ -25,9 +28,10 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
         entries.push(FileEntry {
             name,
             is_dir: meta.is_dir(),
+            is_symlink,
             size: meta.len(),
             modified: meta.modified().ok(),
-            permissions: entry_permissions(&meta),
+            permissions: entry_permissions(&meta, is_symlink),
             owner,
             group,
         });
@@ -37,15 +41,18 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
 }
 
 #[cfg(unix)]
-fn entry_permissions(meta: &fs::Metadata) -> Option<String> {
+fn entry_permissions(meta: &fs::Metadata, is_symlink: bool) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
-    Some(crate::entry_info::format_unix_permissions(
-        meta.permissions().mode(),
-    ))
+    let perms = crate::entry_info::format_unix_permissions(meta.permissions().mode());
+    Some(if is_symlink {
+        format!("l{perms}")
+    } else {
+        perms
+    })
 }
 
 #[cfg(not(unix))]
-fn entry_permissions(_meta: &fs::Metadata) -> Option<String> {
+fn entry_permissions(_meta: &fs::Metadata, _is_symlink: bool) -> Option<String> {
     None
 }
 
@@ -221,6 +228,12 @@ mod tests {
         let entries = list_dir(&root).unwrap();
         let link = entries.iter().find(|e| e.name == "link").unwrap();
         assert!(link.is_dir);
+        assert!(link.is_symlink);
+        assert!(
+            link.permissions
+                .as_deref()
+                .is_some_and(|p| p.starts_with('l'))
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -1,0 +1,735 @@
+//! Persistent leveled logging for rsTerminal.
+//!
+//! # Design
+//!
+//! - **Non-blocking producers**: callers format a line and push it into a
+//!   bounded channel with `try_send`; a full queue drops records and reports the
+//!   dropped count instead of stalling terminal/UI threads.
+//! - **Background batching**: one writer thread batches records and flushes to
+//!   `<config>/logs/<app>.log`.
+//! - **Bounded storage**: files rotate by size, the number of retained files is
+//!   capped, and logs older than `max_age_days` are pruned on startup/rotation.
+//! - **Shared configuration**: [`LogConfig`] reads `RSTERM_LOG_*` environment
+//!   variables so debug/release defaults can be overridden without rebuilding.
+//!
+//! The logger is installed once per process through [`init`] /
+//! [`init_from_env`]; desktop, the standalone editor process and the headless
+//! web server all forward into the same implementation.
+#![warn(missing_docs)]
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use log::{Level, LevelFilter, Log, Metadata, Record};
+
+/// Severity threshold used by the persistent logger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    /// Failures that require user attention or indicate broken invariants.
+    Error,
+    /// Recoverable problems and degraded behavior.
+    Warn,
+    /// High-level lifecycle events (default in release builds).
+    Info,
+    /// Diagnostic details useful during development (default in debug builds).
+    Debug,
+    /// Very verbose tracing for narrow investigations.
+    Trace,
+}
+
+impl LogLevel {
+    /// Parse a case-insensitive level name (`error`, `warn`, `info`, `debug`, `trace`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "error" | "err" => Some(Self::Error),
+            "warn" | "warning" => Some(Self::Warn),
+            "info" => Some(Self::Info),
+            "debug" => Some(Self::Debug),
+            "trace" => Some(Self::Trace),
+            _ => None,
+        }
+    }
+
+    /// Lowercase canonical name used in persisted log lines and environment values.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+        }
+    }
+
+    /// Convert to the `log` crate's filter level.
+    pub fn to_filter(self) -> LevelFilter {
+        match self {
+            Self::Error => LevelFilter::Error,
+            Self::Warn => LevelFilter::Warn,
+            Self::Info => LevelFilter::Info,
+            Self::Debug => LevelFilter::Debug,
+            Self::Trace => LevelFilter::Trace,
+        }
+    }
+}
+
+impl From<LogLevel> for Level {
+    fn from(value: LogLevel) -> Self {
+        match value {
+            LogLevel::Error => Level::Error,
+            LogLevel::Warn => Level::Warn,
+            LogLevel::Info => Level::Info,
+            LogLevel::Debug => Level::Debug,
+            LogLevel::Trace => Level::Trace,
+        }
+    }
+}
+
+/// Emit a log record through the process-wide logger. This keeps UI, engine
+/// and server log forwarding on a single formatting/filtering path.
+pub fn log_with_level(level: LogLevel, target: &str, message: &str) {
+    let target = target.trim();
+    let target = if target.is_empty() {
+        "rsterm::ui"
+    } else {
+        target
+    };
+    log::logger().log(
+        &log::Record::builder()
+            .args(format_args!("{message}"))
+            .level(level.into())
+            .target(target)
+            .build(),
+    );
+}
+
+/// Configuration for the process-wide persistent logger.
+#[derive(Clone, Debug)]
+pub struct LogConfig {
+    /// Base file name (`<app_name>.log`); rotated files use the same prefix.
+    pub app_name: String,
+    /// Log directory. `None` disables file output while keeping console output.
+    pub dir: Option<PathBuf>,
+    /// Minimum severity accepted by the logger.
+    pub level: LogLevel,
+    /// Whether records are mirrored to stderr in addition to the file.
+    pub console: bool,
+    /// Maximum size of a single log file before rotation.
+    pub max_file_bytes: u64,
+    /// Maximum number of log files including the active file.
+    pub max_files: usize,
+    /// Rotated files older than this many days are deleted.
+    pub max_age_days: u64,
+    /// Capacity of the non-blocking producer queue.
+    pub queue_capacity: usize,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            app_name: "rsterm".into(),
+            dir: None,
+            level: if cfg!(debug_assertions) {
+                LogLevel::Debug
+            } else {
+                LogLevel::Info
+            },
+            console: cfg!(debug_assertions),
+            max_file_bytes: 5 * 1024 * 1024,
+            max_files: 5,
+            max_age_days: 7,
+            queue_capacity: 2048,
+        }
+    }
+}
+
+impl LogConfig {
+    /// Build a configuration from defaults plus `RSTERM_LOG_*` environment overrides.
+    ///
+    /// Environment keys: `RSTERM_LOG_LEVEL`, `RSTERM_LOG_DIR`, `RSTERM_LOG_CONSOLE`,
+    /// `RSTERM_LOG_MAX_BYTES`, `RSTERM_LOG_MAX_FILES`, `RSTERM_LOG_MAX_AGE_DAYS`.
+    pub fn from_env(dir: Option<PathBuf>, default_level: LogLevel, default_console: bool) -> Self {
+        let mut config = Self {
+            dir,
+            level: default_level,
+            console: default_console,
+            ..Self::default()
+        };
+        if let Ok(value) = std::env::var("RSTERM_LOG_LEVEL")
+            && let Some(level) = LogLevel::parse(&value)
+        {
+            config.level = level;
+        }
+        if let Ok(value) = std::env::var("RSTERM_LOG_DIR")
+            && !value.trim().is_empty()
+        {
+            config.dir = Some(PathBuf::from(value.trim()));
+        }
+        if let Ok(value) = std::env::var("RSTERM_LOG_CONSOLE") {
+            config.console = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
+        }
+        if let Ok(value) = std::env::var("RSTERM_LOG_MAX_BYTES")
+            && let Ok(parsed) = value.trim().parse::<u64>()
+        {
+            config.max_file_bytes = parsed.max(64 * 1024);
+        }
+        if let Ok(value) = std::env::var("RSTERM_LOG_MAX_FILES")
+            && let Ok(parsed) = value.trim().parse::<usize>()
+        {
+            config.max_files = parsed.clamp(1, 64);
+        }
+        if let Ok(value) = std::env::var("RSTERM_LOG_MAX_AGE_DAYS")
+            && let Ok(parsed) = value.trim().parse::<u64>()
+        {
+            config.max_age_days = parsed.clamp(1, 365);
+        }
+        config
+    }
+
+    /// Age threshold after which rotated files are removed.
+    pub fn max_age(&self) -> Duration {
+        Duration::from_secs(self.max_age_days.saturating_mul(24 * 60 * 60))
+    }
+
+    /// Path of the active append-only log file, if file logging is configured.
+    pub fn active_path(&self) -> Option<PathBuf> {
+        self.dir
+            .as_ref()
+            .map(|dir| dir.join(format!("{}.log", self.app_name)))
+    }
+}
+
+enum Command {
+    Line(String),
+    Flush(SyncSender<()>),
+    Shutdown,
+}
+
+struct FileSink {
+    dir: PathBuf,
+    app_name: String,
+    max_file_bytes: u64,
+    max_files: usize,
+    max_age: Duration,
+    file: Option<File>,
+    size: u64,
+}
+
+impl FileSink {
+    fn new(config: &LogConfig) -> Option<Self> {
+        let dir = config.dir.clone()?;
+        if let Err(err) = fs::create_dir_all(&dir) {
+            eprintln!(
+                "[log] failed to create log directory {}: {err}",
+                dir.display()
+            );
+            return None;
+        }
+        let mut sink = Self {
+            dir,
+            app_name: config.app_name.clone(),
+            max_file_bytes: config.max_file_bytes,
+            max_files: config.max_files.max(1),
+            max_age: config.max_age(),
+            file: None,
+            size: 0,
+        };
+        sink.cleanup();
+        sink.open_active(true);
+        Some(sink)
+    }
+
+    fn active_path(&self) -> PathBuf {
+        self.dir.join(format!("{}.log", self.app_name))
+    }
+
+    fn open_active(&mut self, rotate_if_large: bool) {
+        let path = self.active_path();
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if rotate_if_large && size >= self.max_file_bytes {
+            self.rotate();
+        }
+        match OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(file) => {
+                self.size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                self.file = Some(file);
+                self.cleanup();
+            }
+            Err(err) => {
+                eprintln!("[log] failed to open {}: {err}", path.display());
+                self.file = None;
+            }
+        }
+    }
+
+    fn rotate(&mut self) {
+        self.file.take();
+        let active = self.active_path();
+        if !active.exists() {
+            return;
+        }
+        let stamp = epoch_millis();
+        let mut rotated = self.dir.join(format!("{}-{stamp}.log", self.app_name));
+        let mut suffix = 1u32;
+        while rotated.exists() {
+            rotated = self
+                .dir
+                .join(format!("{}-{stamp}-{suffix}.log", self.app_name));
+            suffix += 1;
+        }
+        if fs::rename(&active, &rotated).is_err() {
+            // If rename fails (for example due to platform locking), truncate
+            // the active file instead of stalling logging.
+            let _ = File::create(&active);
+        }
+        self.size = 0;
+        self.cleanup();
+    }
+
+    fn cleanup(&self) {
+        let prefix = format!("{}-", self.app_name);
+        let active = format!("{}.log", self.app_name);
+        let Ok(read) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let now = SystemTime::now();
+        let mut rotated: Vec<(String, PathBuf, SystemTime)> = Vec::new();
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == active || !name.starts_with(&prefix) || !name.ends_with(".log") {
+                continue;
+            }
+            let path = entry.path();
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            let expired = now
+                .duration_since(modified)
+                .is_ok_and(|age| age > self.max_age);
+            if expired {
+                let _ = fs::remove_file(&path);
+            } else {
+                rotated.push((name, path, modified));
+            }
+        }
+        rotated.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.0.cmp(&a.0)));
+        for (_, path, _) in rotated.into_iter().skip(self.max_files.saturating_sub(1)) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    #[cfg(test)]
+    fn flush_for_test(&mut self) {
+        if let Some(file) = self.file.as_mut() {
+            let _ = file.flush();
+        }
+    }
+
+    fn write_batch(&mut self, lines: &[String]) {
+        if lines.is_empty() {
+            return;
+        }
+        if self.file.is_none() {
+            self.open_active(false);
+        }
+        let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+        for line in lines {
+            bytes.extend_from_slice(line.as_bytes());
+            bytes.push(b'\n');
+        }
+        if self.size > 0 && self.size + bytes.len() as u64 > self.max_file_bytes {
+            self.rotate();
+            if self.file.is_none() {
+                self.open_active(false);
+            }
+        }
+        if let Some(file) = self.file.as_mut() {
+            if file.write_all(&bytes).is_ok() {
+                self.size = self.size.saturating_add(bytes.len() as u64);
+            } else {
+                self.file = None;
+            }
+        }
+    }
+}
+
+struct AsyncLogger {
+    sender: SyncSender<Command>,
+    level: LevelFilter,
+    console: bool,
+    dropped: Arc<AtomicU64>,
+}
+
+impl Log for AsyncLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= self.level
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format_record(record);
+        if self.console {
+            eprintln!("{line}");
+        }
+        match self.sender.try_send(Command::Line(line)) {
+            Ok(()) => {}
+            Err(TrySendError::Full(Command::Line(line))) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                if record.level() <= Level::Warn {
+                    eprintln!("{line}");
+                }
+            }
+            Err(TrySendError::Full(_)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+struct GlobalLogger {
+    logger: &'static AsyncLogger,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+static GLOBAL: OnceLock<GlobalLogger> = OnceLock::new();
+static CURRENT_LEVEL: OnceLock<LogLevel> = OnceLock::new();
+
+/// Initialize the process-wide logger once. Subsequent calls are no-ops and
+/// return `Ok(())` so embedders (desktop, server, tests) can call it safely.
+pub fn init(config: LogConfig) -> Result<(), String> {
+    if GLOBAL.get().is_some() {
+        return Ok(());
+    }
+    let (sender, receiver) = mpsc::sync_channel(config.queue_capacity.max(64));
+    let dropped = Arc::new(AtomicU64::new(0));
+    let writer = FileSink::new(&config);
+    let writer_dropped = Arc::clone(&dropped);
+    let handle = thread::Builder::new()
+        .name("rsterm-log-writer".into())
+        .spawn(move || writer_loop(receiver, writer, writer_dropped))
+        .map_err(|e| format!("failed to spawn log writer: {e}"))?;
+    let level = config.level.to_filter();
+    let logger: &'static AsyncLogger = Box::leak(Box::new(AsyncLogger {
+        sender,
+        level,
+        console: config.console,
+        dropped,
+    }));
+    log::set_logger(logger).map_err(|e| e.to_string())?;
+    log::set_max_level(level);
+    let _ = CURRENT_LEVEL.set(config.level);
+    let _ = GLOBAL.set(GlobalLogger {
+        logger,
+        thread: Mutex::new(Some(handle)),
+    });
+    Ok(())
+}
+
+fn writer_loop(receiver: Receiver<Command>, mut sink: Option<FileSink>, dropped: Arc<AtomicU64>) {
+    let mut batch = Vec::with_capacity(128);
+    loop {
+        let first = match receiver.recv_timeout(Duration::from_millis(250)) {
+            Ok(command) => command,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(sink) = sink.as_mut() {
+                    let dropped_count = dropped.swap(0, Ordering::Relaxed);
+                    if dropped_count > 0 {
+                        sink.write_batch(&[format!(
+                            "{} [warn] rsterm::log dropped {dropped_count} log records (queue full)",
+                            timestamp_now()
+                        )]);
+                    }
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        batch.clear();
+        let mut shutdown = false;
+        let mut flush_ack = None;
+        match first {
+            Command::Line(line) => batch.push(line),
+            Command::Flush(ack) => flush_ack = Some(ack),
+            Command::Shutdown => shutdown = true,
+        }
+        if !shutdown && flush_ack.is_none() {
+            while batch.len() < 256 {
+                match receiver.try_recv() {
+                    Ok(Command::Line(line)) => batch.push(line),
+                    Ok(Command::Flush(ack)) => {
+                        flush_ack = Some(ack);
+                        break;
+                    }
+                    Ok(Command::Shutdown) => {
+                        shutdown = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if let Some(sink) = sink.as_mut() {
+            let dropped_count = dropped.swap(0, Ordering::Relaxed);
+            if dropped_count > 0 {
+                batch.push(format!(
+                    "{} [warn] rsterm::log dropped {dropped_count} log records (queue full)",
+                    timestamp_now()
+                ));
+            }
+            sink.write_batch(&batch);
+        }
+        if let Some(ack) = flush_ack {
+            let _ = ack.try_send(());
+        }
+        if shutdown {
+            break;
+        }
+    }
+}
+
+fn format_record(record: &Record<'_>) -> String {
+    format!(
+        "{} [{}] {}: {}",
+        timestamp_now(),
+        record.level().as_str().to_ascii_lowercase(),
+        record.target(),
+        record.args()
+    )
+}
+
+/// Initialize logging using [`LogConfig::from_env`].
+pub fn init_from_env(
+    default_dir: Option<PathBuf>,
+    default_level: LogLevel,
+    default_console: bool,
+) -> Result<(), String> {
+    init(LogConfig::from_env(
+        default_dir,
+        default_level,
+        default_console,
+    ))
+}
+
+/// Level configured at initialization, or [`LogLevel::Info`] if uninitialized.
+pub fn current_level() -> LogLevel {
+    CURRENT_LEVEL.get().copied().unwrap_or(LogLevel::Info)
+}
+
+/// Synchronously wait until previously queued records have been written.
+pub fn flush() {
+    let Some(global) = GLOBAL.get() else {
+        return;
+    };
+    let (tx, rx) = mpsc::sync_channel(1);
+    if global.logger.sender.send(Command::Flush(tx)).is_ok() {
+        let _ = rx.recv_timeout(Duration::from_secs(1));
+    }
+}
+
+/// Flush queued records and join the background writer thread (if initialized).
+pub fn shutdown() {
+    let Some(global) = GLOBAL.get() else {
+        return;
+    };
+    let _ = global.logger.sender.send(Command::Shutdown);
+    if let Ok(mut guard) = global.thread.lock()
+        && let Some(handle) = guard.take()
+    {
+        let _ = handle.join();
+    }
+}
+
+fn now_duration() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+fn epoch_millis() -> u128 {
+    now_duration().as_millis()
+}
+
+fn timestamp_now() -> String {
+    format_timestamp(SystemTime::now())
+}
+
+fn format_timestamp(time: SystemTime) -> String {
+    let duration = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = duration.as_secs() as i64;
+    let millis = duration.subsec_millis();
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-logging-{name}-{}-{}",
+            std::process::id(),
+            epoch_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parses_log_levels() {
+        assert_eq!(LogLevel::parse("debug"), Some(LogLevel::Debug));
+        assert_eq!(LogLevel::parse("WARNING"), Some(LogLevel::Warn));
+        assert_eq!(LogLevel::parse("error"), Some(LogLevel::Error));
+        assert_eq!(LogLevel::parse("nope"), None);
+        assert_eq!(LogLevel::Debug.as_str(), "debug");
+    }
+
+    #[test]
+    fn config_defaults_and_paths_are_consistent() {
+        let config = LogConfig {
+            dir: Some(PathBuf::from("/tmp/rsterm-logs")),
+            max_age_days: 3,
+            ..LogConfig::default()
+        };
+        assert_eq!(config.max_age(), Duration::from_secs(3 * 24 * 3600));
+        assert_eq!(
+            config.active_path().as_deref(),
+            Some(std::path::Path::new("/tmp/rsterm-logs/rsterm.log"))
+        );
+        assert_eq!(config.max_files, 5);
+        assert_eq!(config.max_file_bytes, 5 * 1024 * 1024);
+    }
+
+    #[test]
+    fn timestamp_is_iso_utc() {
+        let ts = format_timestamp(UNIX_EPOCH + Duration::from_millis(1_700_000_000_123));
+        assert_eq!(ts, "2023-11-14T22:13:20.123Z");
+    }
+
+    #[test]
+    fn cleanup_respects_count_and_age() {
+        let dir = temp_dir("cleanup");
+        for i in 0..5 {
+            fs::write(dir.join(format!("rsterm-{i}.log")), "x").unwrap();
+        }
+        let old = SystemTime::now() - Duration::from_secs(10 * 24 * 3600);
+        let old_path = dir.join("rsterm-0.log");
+        let file = OpenOptions::new().write(true).open(&old_path).unwrap();
+        let _ = file.set_times(fs::FileTimes::new().set_modified(old));
+        drop(file);
+        let config = LogConfig {
+            dir: Some(dir.clone()),
+            max_files: 3,
+            max_age_days: 7,
+            ..LogConfig::default()
+        };
+        let sink = FileSink::new(&config).unwrap();
+        sink.cleanup();
+        assert!(!old_path.exists());
+        let remaining = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("rsterm-") && n.ends_with(".log")
+            })
+            .count();
+        assert!(
+            remaining <= 2,
+            "rotated files should be capped: {remaining}"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn file_sink_rotates_without_losing_batches() {
+        let dir = temp_dir("rotate");
+        let config = LogConfig {
+            dir: Some(dir.clone()),
+            max_file_bytes: 64 * 1024,
+            max_files: 3,
+            ..LogConfig::default()
+        };
+        let mut sink = FileSink::new(&config).unwrap();
+        let line = "x".repeat(40 * 1024);
+        sink.write_batch(&[format!("first:{line}")]);
+        sink.write_batch(&[format!("second:{line}")]);
+        sink.write_batch(&[format!("third:{line}")]);
+        sink.flush_for_test();
+        let logs: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| fs::read_to_string(e.path()).unwrap_or_default())
+            .collect();
+        let all = logs.join("\n");
+        assert!(all.contains("first:"), "first batch must survive rotation");
+        assert!(
+            all.contains("second:"),
+            "second batch must survive rotation"
+        );
+        assert!(all.contains("third:"), "third batch must be written");
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".log"))
+            .collect();
+        assert!(
+            files.len() <= config.max_files,
+            "rotation cap exceeded: {files:?}"
+        );
+        assert!(files.iter().any(|n| n == "rsterm.log"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn format_record_contains_level_and_target() {
+        let record = Record::builder()
+            .args(format_args!("hello 42"))
+            .level(Level::Warn)
+            .target("rsterm::test")
+            .build();
+        let line = format_record(&record);
+        assert!(line.contains("Z [warn] rsterm::test: hello 42"), "{line}");
+    }
+
+    #[test]
+    fn level_filters_map_to_log_levels() {
+        assert_eq!(LogLevel::Error.to_filter(), LevelFilter::Error);
+        assert_eq!(LogLevel::Trace.to_filter(), LevelFilter::Trace);
+        assert_eq!(Level::from(LogLevel::Debug), Level::Debug);
+    }
+}

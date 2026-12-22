@@ -1,0 +1,208 @@
+// Pure JSON codecs for the local editor IPC protocol shared by the standalone
+// editor process and the main app. Keeping them in one library makes the wire
+// format independently testable without opening sockets or pipes.
+
+import 'dart:typed_data';
+
+import '../rust/api/types.dart';
+
+Map<String, dynamic> prefsToJson(PrefsData p) => {
+  'language': p.language,
+  'uiTheme': p.uiTheme,
+  'inputMode': p.inputMode,
+  'monitorRemoteFiles': p.monitorRemoteFiles,
+  'textOpenMode': p.textOpenMode,
+  'editorFontSize': p.editorFontSize,
+  'editorShowSearch': p.editorShowSearch,
+  'editorWordWrap': p.editorWordWrap,
+  'editorSearchWidth': p.editorSearchWidth,
+  'fileViewMode': p.fileViewMode,
+  'filePaneLayout': p.filePaneLayout,
+  'fileShowHidden': p.fileShowHidden,
+  'terminalStatusBar': p.terminalStatusBar,
+  'fileDragMode': p.fileDragMode,
+  'paneAccentColors': p.paneAccentColors.toList(growable: false),
+  'functionPaneWidth': p.functionPaneWidth,
+  'configDir': p.configDir,
+  'shortcuts': [
+    for (final s in p.shortcuts) {'action': s.action, 'chord': s.chord},
+  ],
+};
+
+PrefsData prefsFromJson(Map<dynamic, dynamic> m) {
+  final colors = (m['paneAccentColors'] as List? ?? const [])
+      .map((e) => (e as num).toInt())
+      .toList(growable: false);
+  return PrefsData(
+    language: m['language'] as String? ?? 'system',
+    uiTheme: m['uiTheme'] as String? ?? 'system',
+    inputMode: m['inputMode'] as String? ?? 'pointer',
+    monitorRemoteFiles: m['monitorRemoteFiles'] as bool? ?? true,
+    textOpenMode: m['textOpenMode'] as String? ?? 'internal',
+    editorFontSize: (m['editorFontSize'] as num?)?.toDouble() ?? 12.0,
+    editorShowSearch: m['editorShowSearch'] as bool? ?? false,
+    editorWordWrap: m['editorWordWrap'] as bool? ?? false,
+    editorSearchWidth: (m['editorSearchWidth'] as num?)?.toDouble() ?? 246.0,
+    fileViewMode: m['fileViewMode'] as String? ?? 'list',
+    filePaneLayout: m['filePaneLayout'] as String? ?? 'dual',
+    fileShowHidden: m['fileShowHidden'] as bool? ?? false,
+    terminalStatusBar: m['terminalStatusBar'] as bool? ?? true,
+    fileDragMode: m['fileDragMode'] as String? ?? 'copy',
+    paneAccentColors: Uint32List.fromList(colors),
+    functionPaneWidth: (m['functionPaneWidth'] as num?)?.toDouble(),
+    configDir: m['configDir'] as String? ?? '',
+    shortcuts: [
+      for (final raw in (m['shortcuts'] as List? ?? const []))
+        ShortcutData(
+          action: (raw as Map)['action'] as String? ?? '',
+          chord: raw['chord'] as String? ?? '',
+        ),
+    ],
+  );
+}
+
+Map<String, dynamic> fileOpenToJson(FileOpenData d) => {
+  'kind': d.kind,
+  'sessionId': d.sessionId,
+  'pane': d.pane,
+  'name': d.name,
+  'localPath': d.localPath,
+  'content': d.content,
+  'size': d.size.toString(),
+  'modified': d.modified,
+  'remote': d.remote,
+  'openId': d.openId,
+  'editId': d.editId,
+  'pageCount': d.pageCount,
+  'pageSize': d.pageSize,
+  'message': d.message,
+};
+
+FileOpenData fileOpenFromJson(Map<dynamic, dynamic> m) => FileOpenData(
+  kind: m['kind'] as String? ?? '',
+  sessionId: m['sessionId'] as String? ?? '',
+  pane: m['pane'] as String? ?? '',
+  name: m['name'] as String? ?? '',
+  localPath: m['localPath'] as String? ?? '',
+  content: m['content'] as String? ?? '',
+  size: BigInt.parse(m['size'] as String? ?? '0'),
+  modified: m['modified'] as String? ?? '',
+  remote: m['remote'] as bool? ?? false,
+  openId: m['openId'] as String? ?? '',
+  editId: m['editId'] as String? ?? '',
+  pageCount: (m['pageCount'] as num?)?.toInt() ?? 0,
+  pageSize: (m['pageSize'] as num?)?.toInt() ?? 0,
+  message: m['message'] as String?,
+);
+
+Map<String, dynamic> opResultToJson(OpResult r) => {
+  'ok': r.ok,
+  'message': r.message,
+  'id': r.id,
+};
+
+OpResult opResultFromJson(Map<dynamic, dynamic> m) => OpResult(
+  ok: m['ok'] as bool? ?? false,
+  message: m['message'] as String?,
+  id: m['id'] as String?,
+);
+
+Map<String, dynamic> textPageToJson(TextPageData p) => {
+  'index': p.index,
+  'pageCount': p.pageCount,
+  'content': p.content,
+  'size': p.size.toString(),
+  'modified': p.modified,
+  'error': p.error,
+};
+
+TextPageData textPageFromJson(Map<dynamic, dynamic> m) => TextPageData(
+  index: (m['index'] as num?)?.toInt() ?? 0,
+  pageCount: (m['pageCount'] as num?)?.toInt() ?? 0,
+  content: m['content'] as String? ?? '',
+  size: BigInt.parse(m['size'] as String? ?? '0'),
+  modified: m['modified'] as String? ?? '',
+  error: m['error'] as String?,
+);
+
+Map<String, dynamic> saveResultToJson(FileSaveResultData r) => {
+  'ok': r.ok,
+  'conflict': r.conflict,
+  'message': r.message,
+  'size': r.size.toString(),
+  'modified': r.modified,
+};
+
+FileSaveResultData saveResultFromJson(Map<dynamic, dynamic> m) =>
+    FileSaveResultData(
+      ok: m['ok'] as bool? ?? false,
+      conflict: m['conflict'] as bool? ?? false,
+      message: m['message'] as String?,
+      size: BigInt.parse(m['size'] as String? ?? '0'),
+      modified: m['modified'] as String? ?? '',
+    );
+
+Map<String, dynamic> searchResultToJson(TextSearchResultData r) => {
+  'matches': [
+    for (final m in r.matches)
+      {
+        'pageIndex': m.pageIndex,
+        'offset': m.offset,
+        'length': m.length,
+        'preview': m.preview,
+      },
+  ],
+  'total': r.total,
+  'offset': r.offset,
+  'limit': r.limit,
+  'truncated': r.truncated,
+  'error': r.error,
+};
+
+TextSearchResultData searchResultFromJson(Map<dynamic, dynamic> m) =>
+    TextSearchResultData(
+      matches: [
+        for (final raw in (m['matches'] as List? ?? const []))
+          TextSearchMatchData(
+            pageIndex: ((raw as Map)['pageIndex'] as num?)?.toInt() ?? 0,
+            offset: (raw['offset'] as num?)?.toInt() ?? 0,
+            length: (raw['length'] as num?)?.toInt() ?? 0,
+            preview: raw['preview'] as String? ?? '',
+          ),
+      ],
+      total: (m['total'] as num?)?.toInt() ?? 0,
+      offset: (m['offset'] as num?)?.toInt() ?? 0,
+      limit: (m['limit'] as num?)?.toInt() ?? 100,
+      truncated: m['truncated'] as bool? ?? false,
+      error: m['error'] as String?,
+    );
+
+Map<String, dynamic> textEditEventToMap(TextEditEventData event) => {
+  'sessionId': event.sessionId,
+  'editId': event.editId,
+  'name': event.name,
+  'kind': event.kind,
+  'message': event.message,
+};
+
+TextEditEventData? textEditEventFromMap(Object? raw) {
+  if (raw is! Map) return null;
+  final sessionId = raw['sessionId'];
+  final editId = raw['editId'];
+  final name = raw['name'];
+  final kind = raw['kind'];
+  if (sessionId is! String ||
+      editId is! String ||
+      name is! String ||
+      kind is! String) {
+    return null;
+  }
+  final message = raw['message'];
+  return TextEditEventData(
+    sessionId: sessionId,
+    editId: editId,
+    name: name,
+    kind: kind,
+    message: message is String ? message : null,
+  );
+}

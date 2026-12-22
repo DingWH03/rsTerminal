@@ -1,3 +1,13 @@
+//! Filesystem abstractions shared by local and remote file managers.
+//!
+//! - [`local`] — local directory listing, metadata and copy helpers.
+//! - [`sftp`] — SFTP client operations used by remote sessions.
+//! - [`entry_info`] — permission/owner/path-size metadata queries and edits.
+//! - [`transfer_progress`] — lightweight byte-progress snapshots for transfers.
+//!
+//! Entries are exposed through [`FileEntry`] and [`entry_info::EntryInfo`] so
+//! UI layers do not depend on `std::fs` or SFTP details directly.
+
 pub mod entry_info;
 pub mod local;
 pub mod sftp;
@@ -12,6 +22,7 @@ use std::time::SystemTime;
 pub struct FileEntry {
     pub name: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
     /// Symbolic Unix permissions (e.g. `rwxr-xr-x`); `None` on non-Unix.

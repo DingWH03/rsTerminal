@@ -1,0 +1,105 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rsterm/src/app/editor_ipc_codec.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+void main() {
+  test('prefs round-trip keeps editor settings and colors', () {
+    final prefs = PrefsData(
+      language: 'en',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: false,
+      textOpenMode: 'external',
+      editorFontSize: 15,
+      editorShowSearch: true,
+      editorWordWrap: true,
+      editorSearchWidth: 310,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: true,
+      terminalStatusBar: false,
+      fileDragMode: 'move',
+      paneAccentColors: Uint32List.fromList([0xff010203]),
+      functionPaneWidth: 280,
+      configDir: '/tmp/config',
+      shortcuts: const [ShortcutData(action: 'editor.save', chord: 'Ctrl+S')],
+    );
+    final decoded = prefsFromJson(prefsToJson(prefs));
+    expect(decoded.language, prefs.language);
+    expect(decoded.textOpenMode, prefs.textOpenMode);
+    expect(decoded.editorFontSize, 15);
+    expect(decoded.editorWordWrap, isTrue);
+    expect(decoded.editorSearchWidth, 310);
+    expect(decoded.paneAccentColors.toList(), [0xff010203]);
+    expect(decoded.functionPaneWidth, 280);
+    expect(decoded.shortcuts.single.chord, 'Ctrl+S');
+  });
+
+  test('file and page codecs preserve large integer sizes', () {
+    final open = FileOpenData(
+      kind: 'text',
+      sessionId: 's1',
+      pane: 'left',
+      name: 'large.log',
+      localPath: '/tmp/large.log',
+      content: 'page-0',
+      size: BigInt.parse('9876543210123'),
+      modified: '1700000001',
+      remote: true,
+      openId: 'o1',
+      editId: 'e1',
+      pageCount: 9,
+      pageSize: 131072,
+      message: null,
+    );
+    expect(fileOpenFromJson(fileOpenToJson(open)), open);
+    final page = TextPageData(
+      index: 3,
+      pageCount: 9,
+      content: 'page-3',
+      size: BigInt.parse('9876543210123'),
+      modified: '1700000001',
+      error: null,
+    );
+    expect(textPageFromJson(textPageToJson(page)), page);
+  });
+
+  test('save, search and edit-event codecs round-trip', () {
+    final save = FileSaveResultData(
+      ok: true,
+      conflict: false,
+      message: null,
+      size: BigInt.parse('42'),
+      modified: 'm',
+    );
+    expect(saveResultFromJson(saveResultToJson(save)), save);
+    final search = TextSearchResultData(
+      matches: const [
+        TextSearchMatchData(pageIndex: 1, offset: 5, length: 3, preview: 'foo'),
+      ],
+      total: 1,
+      offset: 0,
+      limit: 100,
+      truncated: false,
+      error: null,
+    );
+    final decodedSearch = searchResultFromJson(searchResultToJson(search));
+    expect(decodedSearch.matches.single.pageIndex, 1);
+    expect(decodedSearch.matches.single.offset, 5);
+    expect(decodedSearch.matches.single.length, 3);
+    expect(decodedSearch.matches.single.preview, 'foo');
+    expect(decodedSearch.total, 1);
+    expect(decodedSearch.limit, 100);
+    const event = TextEditEventData(
+      sessionId: 's1',
+      editId: 'e1',
+      name: 'a.txt',
+      kind: 'modified',
+      message: null,
+    );
+    expect(textEditEventFromMap(textEditEventToMap(event)), event);
+    expect(textEditEventFromMap({'sessionId': 'only'}), isNull);
+  });
+}

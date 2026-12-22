@@ -5,11 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'src/app/app.dart';
-import 'src/app/app_controller.dart';
+import 'src/app/app_log.dart';
 import 'src/app/bridge.dart';
 import 'src/app/database_unlock.dart';
 import 'src/app/editor_app.dart';
 import 'src/app/editor_ipc.dart';
+import 'src/app/editor_launch.dart';
 import 'src/app/l10n.dart';
 import 'src/app/platform_services.dart';
 import 'src/app/window_chrome.dart';
@@ -17,7 +18,9 @@ import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
 
 bool _isEditorMode(List<String> args) =>
-    args.contains('--editor') || args.contains('--rsterm-editor');
+    args.contains('--editor') ||
+    args.contains('--rsterm-editor') ||
+    isEditorExecutablePath(Platform.resolvedExecutable);
 
 String? _editorEndpointArg(List<String> args) {
   for (var i = 0; i < args.length; i++) {
@@ -30,11 +33,19 @@ String? _editorEndpointArg(List<String> args) {
   return null;
 }
 
+String? _argAfter(List<String> args, String flag) {
+  for (var i = 0; i < args.length - 1; i++) {
+    if (args[i] == flag) return args[i + 1];
+  }
+  return null;
+}
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   NativePlatform.instance.init();
   await RustLib.init();
   if (_isEditorMode(args)) {
+    AppLog.installFlutterErrorHandlers();
     final endpoint =
         _editorEndpointArg(args) ?? editorEndpointPath(configDirPath());
     await desktopWindow.init(
@@ -44,7 +55,11 @@ Future<void> main(List<String> args) async {
       title: 'RsTerminal Editor',
       preventClose: true,
     );
-    runApp(EditorConnectGate(endpointPath: endpoint));
+    final stdio = args.contains('--editor-stdio');
+    final token = _argAfter(args, '--editor-stdio') ?? '';
+    runApp(
+      EditorConnectGate(endpointPath: endpoint, stdio: stdio, token: token),
+    );
     return;
   }
   await desktopWindow.init();
@@ -73,6 +88,17 @@ Future<void> main(List<String> args) async {
     await unlocked.future;
   }
   final bridge = Bridge(createEngine());
+  AppLog.configure(
+    sink: (level, target, message) {
+      unawaited(
+        bridge
+            .logMessage(level: level.name, target: target, message: message)
+            .catchError((_) {}),
+      );
+    },
+  );
+  AppLog.installFlutterErrorHandlers();
+  AppLog.info('application starting');
   final bootstrap = await bridge.bootstrap();
   final l10n = await L10n.load(bootstrap.prefs.language);
   final externalEditor = desktopWindow.platformSupported;

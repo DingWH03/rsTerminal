@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 import '../../rust/api/types.dart';
 import '../../shared/scroll_behavior.dart';
 import '../../shared/widgets.dart';
@@ -104,13 +105,11 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       ),
     );
 
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final cpuColor = dark ? const Color(0xFF4A9BF0) : const Color(0xFF2F7FD6);
-    final memColor = dark ? const Color(0xFF45C08A) : const Color(0xFF2E9A6C);
-    final diskColor = dark ? const Color(0xFFE0A43A) : const Color(0xFFC58A1E);
-    final uptimeColor = dark
-        ? const Color(0xFFA493FF)
-        : const Color(0xFF7C6BE0);
+    final colors = AppColors.of(context);
+    final cpuColor = colors.info;
+    final memColor = colors.success;
+    final diskColor = colors.warning;
+    final uptimeColor = colors.accent;
 
     void addSegment(String label, String value, {Color? color}) {
       spans.add(
@@ -174,7 +173,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         final color = ratio >= .9
             ? scheme.error
             : ratio >= .75
-            ? const Color(0xFFE67E22)
+            ? colors.warning
             : diskColor;
         addSegment(
           '${l10n.t('statusbar_disk')} ${disk.mount}',

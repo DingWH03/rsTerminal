@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import '../../app/platform_info.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -6,7 +9,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_controller.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/platform_services.dart';
 import '../../app/theme.dart';
@@ -18,6 +20,9 @@ import 'virtual_keyboard.dart';
 import 'terminal_fonts.dart';
 
 part 'terminal_surface_widgets.dart';
+
+part 'terminal_surface_runtime.dart';
+part 'terminal_surface_gestures.dart';
 
 class CellPos {
   const CellPos(this.line, this.col);
@@ -150,6 +155,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   TextInputConnection? _imeConnection;
   TextEditingValue _imeValue = TextEditingValue.empty;
   String _syncedImeText = '';
+  bool _imeComposing = false;
   OverlayEntry? _selectionToolbarEntry;
   bool _touchGesture = false;
   bool _touchScrolling = false;
@@ -226,188 +232,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     super.dispose();
   }
 
-  void _handleFocusChange() {
-    if (!_focus.hasFocus) _hideIme();
-  }
-
-  void _handleTerminalPulse() {
-    if (mounted) _poll();
-  }
-
-  void _syncBlinkTimer(ProfileData profile) {
-    if (!profile.cursorStyle.contains('blink')) {
-      _blinkTimer?.cancel();
-      _blinkTimer = null;
-      return;
-    }
-    if (_blinkTimer != null) return;
-    _scheduleBlink();
-  }
-
-  void _scheduleBlink() {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final wait = 530 - (now % 530);
-    _blinkTimer = Timer(Duration(milliseconds: wait + 8), () {
-      _blinkTimer = null;
-      if (!mounted) return;
-      if (_profileSnapshot?.cursorStyle.contains('blink') != true) return;
-      if (!_controller.taskSwitcherOpen) setState(() {});
-      if (_selectionToolbarEntry != null) {
-        _selectionToolbarEntry!.markNeedsBuild();
-      }
-      _scheduleBlink();
-    });
-  }
-
-  void _scheduleRetry() {
-    if (!mounted || _retryTimer != null) return;
-    _retryTimer = Timer(const Duration(milliseconds: 60), () {
-      _retryTimer = null;
-      if (mounted) _poll();
-    });
-  }
-
-  void _scheduleLabelClear() {
-    _labelTimer?.cancel();
-    _labelTimer = null;
-    final now = DateTime.now();
-    DateTime? earliest;
-    for (final until in [_sizeLabelUntil, _zoomLabelUntil]) {
-      if (until == null || !until.isAfter(now)) continue;
-      if (earliest == null || until.isBefore(earliest)) earliest = until;
-    }
-    if (earliest == null) return;
-    final wait = earliest.difference(now) + const Duration(milliseconds: 20);
-    _labelTimer = Timer(wait, () {
-      _labelTimer = null;
-      if (!mounted) return;
-      setState(() {});
-      _scheduleLabelClear();
-    });
-  }
-
-  void _removeSelectionToolbar() {
-    final entry = _selectionToolbarEntry;
-    _selectionToolbarEntry = null;
-    if (entry != null && entry.mounted) {
-      entry.remove();
-    }
-  }
-
-  void _syncSelectionToolbar() {
-    if (!_touchUi || !_showHandles || _selectionRange == null) {
-      _removeSelectionToolbar();
-      return;
-    }
-    final entry = _selectionToolbarEntry;
-    if (entry != null) {
-      if (entry.mounted) entry.markNeedsBuild();
-      return;
-    }
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
-    final next = OverlayEntry(builder: _buildSelectionToolbar);
-    _selectionToolbarEntry = next;
-    overlay.insert(next);
-  }
-
-  TextSelectionToolbarAnchors? _selectionToolbarAnchors(
-    TerminalFrame frame,
-    ProfileData profile,
-    (CellPos, CellPos) range,
-  ) {
-    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return null;
-    final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
-    final startRow = range.$1.line - frame.viewportStart;
-    final endRow = range.$2.line - frame.viewportStart;
-    final firstRow = startRow.clamp(0, frame.rows - 1);
-    final lastRow = endRow.clamp(0, frame.rows - 1);
-    final startVisible = startRow >= 0 && startRow < frame.rows;
-    final endVisible = endRow >= 0 && endRow < frame.rows;
-    final startCol = startVisible ? range.$1.col : 0;
-    final endCol = endVisible ? range.$2.col : frame.cols - 1;
-    final left = (startCol * metrics.width).clamp(0.0, box.size.width);
-    final right = ((endCol + 1) * metrics.width).clamp(0.0, box.size.width);
-    final top = (firstRow * metrics.height).clamp(0.0, box.size.height);
-    final bottom = ((lastRow + 1) * metrics.height).clamp(0.0, box.size.height);
-    if (left >= right || top >= bottom) return null;
-    final centerX = (left + right) / 2;
-    return TextSelectionToolbarAnchors(
-      primaryAnchor: box.localToGlobal(Offset(centerX, top)),
-      secondaryAnchor: box.localToGlobal(Offset(centerX, bottom)),
-    );
-  }
-
-  Widget _buildSelectionToolbar(BuildContext overlayContext) {
-    if (!mounted || !_showHandles) return const SizedBox.shrink();
-    final frame = _frame;
-    final range = _selectionRange;
-    if (frame == null || range == null) return const SizedBox.shrink();
-    final controller = AppScope.of(overlayContext);
-    final session = controller.sessionById(widget.sessionId);
-    final profile = controller.profileById(session?.profileId);
-    if (profile == null) return const SizedBox.shrink();
-    final anchors = _selectionToolbarAnchors(frame, profile, range);
-    if (anchors == null) return const SizedBox.shrink();
-    final l10n = controller.l10n;
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: anchors,
-      buttonItems: [
-        ContextMenuButtonItem(
-          label: l10n.t('copy'),
-          onPressed: () {
-            widget.onCopy?.call();
-            _clearSelection();
-          },
-        ),
-        ContextMenuButtonItem(
-          label: l10n.t('paste'),
-          onPressed: () {
-            _removeSelectionToolbar();
-            widget.onPaste?.call();
-            _clearSelection();
-          },
-        ),
-        ContextMenuButtonItem(
-          label: l10n.t('select_all'),
-          onPressed: () {
-            _selectAll(frame, touch: true);
-          },
-        ),
-        ContextMenuButtonItem(
-          label: l10n.t('clear_selection'),
-          onPressed: _clearSelection,
-        ),
-      ],
-    );
-  }
-
-  TextInputConnection _ensureImeConnection() {
-    final existing = _imeConnection;
-    if (existing != null && existing.attached) return existing;
-    final connection = TextInput.attach(
-      this,
-      const TextInputConfiguration(
-        inputType: TextInputType.multiline,
-        inputAction: TextInputAction.newline,
-        autocorrect: false,
-        enableSuggestions: false,
-        enableInteractiveSelection: false,
-        smartDashesType: SmartDashesType.disabled,
-        smartQuotesType: SmartQuotesType.disabled,
-      ),
-    );
-    connection.setEditingState(TextEditingValue.empty);
-    _imeConnection = connection;
-    _imeValue = TextEditingValue.empty;
-    _syncedImeText = '';
-    return connection;
-  }
+  bool get _supportsIme => NativePlatform.instance.isAndroid || appIsWindows;
 
   void _showIme() {
-    if (!NativePlatform.instance.isAndroid) return;
-    _focus.requestFocus();
+    if (!_supportsIme) return;
+    if (!_focus.hasFocus) _focus.requestFocus();
     _ensureImeConnection().show();
   }
 
@@ -417,11 +246,13 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     connection?.close();
     _imeValue = TextEditingValue.empty;
     _syncedImeText = '';
+    _imeComposing = false;
   }
 
   void _resetImeState() {
     _imeValue = TextEditingValue.empty;
     _syncedImeText = '';
+    _imeComposing = false;
     final connection = _imeConnection;
     if (connection != null && connection.attached) {
       connection.setEditingState(TextEditingValue.empty);
@@ -437,8 +268,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void updateEditingValue(TextEditingValue value) {
     _imeValue = value;
+    _imeComposing = value.composing.isValid && !value.composing.isCollapsed;
     // Do not forward pinyin/CJK candidate composition until the IME commits it.
-    if (value.composing.isValid && !value.composing.isCollapsed) return;
+    if (_imeComposing) return;
     final next = value.text;
     final old = _syncedImeText;
     if (next == old) return;
@@ -457,7 +289,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       suffix++;
     }
     final removed = old.substring(prefix, old.length - suffix);
-    final inserted = next.substring(prefix, next.length - suffix);
+    var inserted = next.substring(prefix, next.length - suffix);
+    if (appIsWindows) {
+      // Enter is forwarded as a terminal CR from the hardware key path.
+      inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
+    }
     if (removed.isNotEmpty) {
       final count = removed.runes.length;
       _controller.bridge.sendBytes(
@@ -493,6 +329,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.none) return;
+    if (appIsWindows) return;
     _controller.bridge.sendBytes(
       widget.sessionId,
       Uint8List.fromList(const [0x0d]),
@@ -515,88 +352,6 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   @override
   void showAutocorrectionPromptRect(int start, int end) {}
-
-  TerminalFrame? _fetch() {
-    try {
-      return _controller.bridge.terminalFrame(widget.sessionId);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  ProfileData? _profile() {
-    final session = _controller.sessionById(widget.sessionId);
-    return _controller.profileById(session?.profileId);
-  }
-
-  void _poll({bool force = false}) {
-    if (!mounted) return;
-    if (_controller.taskSwitcherOpen && !force) return;
-    final controllerRevision =
-        _controller.terminalRevisions[widget.sessionId] ?? 0;
-    final revisionChanged = controllerRevision != _lastControllerRevision;
-    if (!force && _frame != null && !revisionChanged) return;
-    final frame = _fetch();
-    if (frame == null) {
-      _scheduleRetry();
-      return;
-    }
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    final profile = _profile();
-    if (profile != null &&
-        _lastBellSeq != null &&
-        frame.bellSeq != _lastBellSeq) {
-      _ringBell(profile);
-    }
-    _lastBellSeq = frame.bellSeq;
-    _lastControllerRevision = controllerRevision;
-
-    final frameChanged = frame.revision != _lastRevision;
-    if (frameChanged || force) {
-      setState(() {
-        if (frameChanged) {
-          _lastRevision = frame.revision;
-          _frame = frame;
-          if (_frame!.rows != _lastRows || _frame!.cols != _lastCols) {
-            _lastRows = _frame!.rows;
-            _lastCols = _frame!.cols;
-          }
-        }
-      });
-      if (_selectionToolbarEntry != null) {
-        _selectionToolbarEntry!.markNeedsBuild();
-      }
-    }
-  }
-
-  void _ringBell(ProfileData profile) {
-    final mode = profile.bell;
-    final visual = mode == 'visual' || mode == 'both';
-    final audible = mode == 'audible' || mode == 'both';
-    if (audible) {
-      SystemSound.play(SystemSoundType.alert).catchError((_) {});
-    }
-    if (visual) {
-      _bellTimer?.cancel();
-      setState(() => _bellFlash = true);
-      _bellTimer = Timer(const Duration(milliseconds: 110), () {
-        if (mounted) setState(() => _bellFlash = false);
-      });
-    }
-  }
-
-  void _applyResize(int rows, int cols) {
-    if (rows == _lastRows && cols == _lastCols) return;
-    _lastRows = rows;
-    _lastCols = cols;
-    _controller.bridge.resize(widget.sessionId, rows, cols);
-    final now = DateTime.now();
-    _sizeLabel = '$cols×$rows';
-    _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
-    _scheduleLabelClear();
-    _poll(force: true);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -854,507 +609,5 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       );
     }
     return widgets;
-  }
-
-  Widget _handle({
-    required double left,
-    required double top,
-    required ValueChanged<Offset> onDrag,
-  }) {
-    return Positioned(
-      left: left,
-      top: top,
-      width: 30,
-      height: 30,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onPanStart: (_) => _hideIme(),
-        onPanUpdate: (details) => onDrag(details.globalPosition),
-        onPanEnd: (_) => _updateSelectionText(),
-        child: Center(
-          child: Container(
-            width: 15,
-            height: 15,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 1.5),
-              boxShadow: const [
-                BoxShadow(color: Colors.black26, blurRadius: 3),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _dragHandle(
-    Offset global,
-    TerminalFrame f,
-    _CellMetrics metrics, {
-    required bool isStart,
-  }) {
-    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final local = box.globalToLocal(global);
-    final cell = _cellAt(local, f, metrics);
-    if (cell == null) return;
-    setState(() {
-      if (isStart) {
-        _anchor = cell;
-      } else {
-        _cursor = cell;
-      }
-    });
-    _updateSelectionText();
-    _syncSelectionToolbar();
-  }
-
-  (CellPos, CellPos)? get _selectionRange {
-    final a = _anchor;
-    final b = _cursor;
-    if (a == null || b == null) return null;
-    if (a.line < b.line || (a.line == b.line && a.col <= b.col)) {
-      return (a, b);
-    }
-    return (b, a);
-  }
-
-  CellPos? _cellAt(Offset pos, TerminalFrame f, _CellMetrics metrics) {
-    if (metrics.width <= 0 || metrics.height <= 0) return null;
-    final col = (pos.dx / metrics.width).floor().clamp(0, f.cols - 1);
-    final row = (pos.dy / metrics.height).floor().clamp(0, f.rows - 1);
-    return CellPos(f.viewportStart + row, col);
-  }
-
-  void _scrollTerminal(TerminalFrame f, int direction, {int steps = 1}) {
-    if (steps <= 0 || direction == 0) return;
-    if (f.mouseReporting) {
-      for (var i = 0; i < steps; i++) {
-        _controller.bridge.sendWheel(widget.sessionId, direction);
-      }
-    } else if (f.alternateScreen) {
-      final seq = direction > 0
-          ? [0x1b, 0x5b, 0x42] // down
-          : [0x1b, 0x5b, 0x41]; // up
-      final bytes = Uint8List.fromList(seq);
-      for (var i = 0; i < steps; i++) {
-        _controller.bridge.sendBytes(widget.sessionId, bytes);
-      }
-    } else {
-      final current = _frame ?? f;
-      final next = (current.scrollOffset + direction * steps).clamp(
-        0,
-        current.maxScrollOffset,
-      );
-      _controller.bridge.scroll(widget.sessionId, next);
-    }
-    _poll(force: true);
-  }
-
-  void _onWheel(PointerScrollEvent event, TerminalFrame f) {
-    final delta = event.scrollDelta.dy;
-    if (delta == 0) return;
-    _scrollTerminal(f, delta > 0 ? -1 : 1, steps: 3);
-  }
-
-  void _handleTouchScroll(double dy, TerminalFrame f, _CellMetrics metrics) {
-    if (!_touchScrolling || dy == 0 || metrics.height <= 0) return;
-    _touchScrollAccumulator += dy / metrics.height;
-    final steps = _touchScrollAccumulator.truncate();
-    if (steps == 0) return;
-    _touchScrollAccumulator -= steps;
-    // Finger drag down reveals earlier scrollback (logical wheel-up).
-    _scrollTerminal(f, steps > 0 ? 1 : -1, steps: steps.abs());
-  }
-
-  int _mouseButton(int base) {
-    final keyboard = HardwareKeyboard.instance;
-    var b = base;
-    if (keyboard.isShiftPressed) b |= 4;
-    if (keyboard.isAltPressed) b |= 8;
-    if (keyboard.isControlPressed) b |= 16;
-    return b;
-  }
-
-  void _setZoom(double next) {
-    setState(() {
-      _zoom = next.clamp(_minZoom, _maxZoom);
-      _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
-    });
-    _scheduleLabelClear();
-  }
-
-  /// Workspace-scoped shortcuts. The central registry consumes mapped chords;
-  /// everything else returns false and is encoded for the terminal.
-  bool _handleWorkspaceShortcut(KeyEvent event, TerminalFrame f) {
-    return AppShortcutRegistry.instance.handle(event, ShortcutScope.terminal, (
-      action,
-    ) {
-      switch (action) {
-        case 'terminal.copy':
-          widget.onCopy?.call();
-          return true;
-        case 'terminal.paste':
-          widget.onPaste?.call();
-          return true;
-        case 'terminal.selectAll':
-          _selectAll(f);
-          return true;
-        case 'terminal.zoomIn':
-          _setZoom(_zoom * 1.1);
-          return true;
-        case 'terminal.zoomOut':
-          _setZoom(_zoom / 1.1);
-          return true;
-        case 'terminal.zoomReset':
-          _setZoom(1.0);
-          return true;
-        default:
-          return false;
-      }
-    });
-  }
-
-  void _onKey(KeyEvent event, TerminalFrame f) {
-    if (_handleWorkspaceShortcut(event, f)) return;
-    final session = _controller.sessionById(widget.sessionId);
-    if (session != null && isSessionDisconnected(session)) {
-      if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final keyboard = HardwareKeyboard.instance;
-        final plain =
-            !keyboard.isControlPressed &&
-            !keyboard.isAltPressed &&
-            !keyboard.isMetaPressed;
-        if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
-          unawaited(_controller.reconnect(widget.sessionId));
-        } else if (plain &&
-            (event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-          unawaited(_controller.closeSession(widget.sessionId));
-        }
-      }
-      return;
-    }
-    final keyboard = HardwareKeyboard.instance;
-    final ctrl = keyboard.isControlPressed;
-    final alt = keyboard.isAltPressed;
-    final shift = keyboard.isShiftPressed;
-    final bytes = _encoder.encode(
-      event,
-      appCursorKeys: f.appCursorKeys,
-      ctrl: ctrl,
-      alt: alt,
-      shift: shift,
-    );
-    if (bytes != null) {
-      _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (f.scrollOffset != 0) {
-        _controller.bridge.scroll(widget.sessionId, 0);
-      }
-    }
-  }
-
-  void _onTapDown(Offset pos, TerminalFrame f, _CellMetrics metrics) {
-    _focus.requestFocus();
-    _removeSelectionToolbar();
-    if (_touchUi) {
-      setState(() {
-        _anchor = null;
-        _cursor = null;
-        _showHandles = false;
-      });
-      widget.surfaceController._set('');
-    }
-    final cell = _cellAt(pos, f, metrics);
-    if (cell == null) return;
-    _lastTapCell = cell;
-    final keyboard = HardwareKeyboard.instance;
-    if (f.mouseReporting) {
-      _mouseDown = true;
-      _controller.bridge.sendMouse(
-        widget.sessionId,
-        _mouseButton(0),
-        cell.col,
-        cell.line - f.viewportStart,
-        false,
-        false,
-      );
-      return;
-    }
-    if (_touchUi) return;
-    final extend = keyboard.isShiftPressed && _anchor != null;
-    setState(() {
-      if (extend) {
-        _cursor = cell;
-        _showHandles = false;
-      } else {
-        // A plain click must not create a single-cell selection; dragging,
-        // shift-clicking or double-clicking are the explicit selection gestures.
-        _anchor = null;
-        _cursor = null;
-        _showHandles = false;
-      }
-    });
-    if (extend) {
-      _updateSelectionText();
-    } else {
-      widget.surfaceController._set('');
-      _removeSelectionToolbar();
-    }
-  }
-
-  void _onTapUp(Offset pos, TerminalFrame f, _CellMetrics metrics) {
-    _showIme();
-    if (!f.mouseReporting || !_mouseDown) return;
-    _mouseDown = false;
-    final cell = _cellAt(pos, f, metrics);
-    if (cell == null) return;
-    _controller.bridge.sendMouse(
-      widget.sessionId,
-      _mouseButton(0),
-      cell.col,
-      cell.line - f.viewportStart,
-      true,
-      false,
-    );
-  }
-
-  void _onScaleStart(
-    ScaleStartDetails details,
-    TerminalFrame f,
-    _CellMetrics metrics,
-  ) {
-    _focus.requestFocus();
-    _touchScrollAccumulator = 0;
-    _touchGesture =
-        details.kind == PointerDeviceKind.touch ||
-        details.kind == PointerDeviceKind.stylus;
-    _touchScrolling = false;
-    if (details.pointerCount >= 2) {
-      _zoomBase = _zoom;
-      return;
-    }
-    if (_touchGesture) {
-      // Single-finger touch drag scrolls the terminal instead of selecting.
-      _touchScrolling = true;
-      return;
-    }
-    final cell = _cellAt(details.localFocalPoint, f, metrics);
-    if (cell == null) return;
-    if (f.mouseReporting) {
-      if (!_mouseDown) {
-        _mouseDown = true;
-        _controller.bridge.sendMouse(
-          widget.sessionId,
-          _mouseButton(0),
-          cell.col,
-          cell.line - f.viewportStart,
-          false,
-          false,
-        );
-      }
-      return;
-    }
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    setState(() {
-      if (shift && _anchor != null) {
-        _cursor = cell;
-      } else if (_showHandles) {
-        // Dragging inside a touch selection extends the cursor.
-        _cursor = cell;
-      } else {
-        _anchor = cell;
-        _cursor = cell;
-      }
-    });
-  }
-
-  void _onScaleUpdate(
-    ScaleUpdateDetails details,
-    TerminalFrame f,
-    _CellMetrics metrics,
-  ) {
-    if (details.pointerCount >= 2) {
-      final next = (_zoomBase * details.scale).clamp(_minZoom, _maxZoom);
-      if ((next - _zoom).abs() > 0.005) {
-        setState(() => _zoom = next);
-        _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
-        _scheduleLabelClear();
-      }
-      return;
-    }
-    if (_touchScrolling) {
-      _handleTouchScroll(details.focalPointDelta.dy, f, metrics);
-      return;
-    }
-    final cell = _cellAt(details.localFocalPoint, f, metrics);
-    if (cell == null) return;
-    if (f.mouseReporting) {
-      _controller.bridge.sendMouse(
-        widget.sessionId,
-        _mouseButton(0),
-        cell.col,
-        cell.line - f.viewportStart,
-        false,
-        true,
-      );
-      return;
-    }
-    setState(() => _cursor = cell);
-    _updateSelectionText();
-  }
-
-  void _onScaleEnd(TerminalFrame f) {
-    final wasTouchGesture = _touchGesture;
-    _touchGesture = false;
-    _touchScrolling = false;
-    _touchScrollAccumulator = 0;
-    if (wasTouchGesture) {
-      if (f.mouseReporting && _mouseDown) {
-        _mouseDown = false;
-        _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
-      }
-      return;
-    }
-    if (f.mouseReporting && _mouseDown) {
-      _mouseDown = false;
-      _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
-    }
-    if (_touchUi && !_showHandles && _selectionRange != null) {
-      final range = _selectionRange!;
-      if (range.$1 != range.$2) {
-        setState(() => _showHandles = true);
-      }
-    }
-    _updateSelectionText();
-    _syncSelectionToolbar();
-  }
-
-  void _updateSelectionText() {
-    final range = _selectionRange;
-    if (range == null) {
-      widget.surfaceController._set('');
-      _removeSelectionToolbar();
-      return;
-    }
-    final text = _controller.bridge.selectionText(
-      widget.sessionId,
-      range.$1.line,
-      range.$1.col,
-      range.$2.line,
-      range.$2.col,
-    );
-    widget.surfaceController._set(text);
-    if (_selectionToolbarEntry != null) {
-      _selectionToolbarEntry?.markNeedsBuild();
-    }
-  }
-
-  bool _isWordChar(int code) {
-    if (code == 0 || code == 32) return false;
-    if (code >= 0x30 && code <= 0x39) return true;
-    if (code >= 0x41 && code <= 0x5a) return true;
-    if (code >= 0x61 && code <= 0x7a) return true;
-    if (code > 0x7f) return true; // CJK and other printable text
-    const extra = r'_-./\~@#$%^&*+=:[]{}?!"';
-    return extra.contains(String.fromCharCode(code));
-  }
-
-  int _codeAt(TerminalFrame f, int row, int col) {
-    final index = row * f.cols + col;
-    if (index < 0 || index >= f.cells.length) return 0;
-    final code = f.cells[index].code;
-    return code == 0 ? 32 : code;
-  }
-
-  void _selectWord(CellPos cell, TerminalFrame f, {bool touch = false}) {
-    final row = cell.line - f.viewportStart;
-    if (row < 0 || row >= f.rows) return;
-    var start = cell.col.clamp(0, f.cols - 1);
-    var end = start;
-    if (_isWordChar(_codeAt(f, row, start))) {
-      while (start > 0 && _isWordChar(_codeAt(f, row, start - 1))) {
-        start--;
-      }
-      while (end < f.cols - 1 && _isWordChar(_codeAt(f, row, end + 1))) {
-        end++;
-      }
-    }
-    setState(() {
-      _anchor = CellPos(cell.line, start);
-      _cursor = CellPos(cell.line, end);
-      _showHandles = touch;
-    });
-    _updateSelectionText();
-    _syncSelectionToolbar();
-  }
-
-  void _selectAll(TerminalFrame f, {bool touch = false}) {
-    if (f.rows <= 0) return;
-    setState(() {
-      _anchor = CellPos(f.viewportStart, 0);
-      _cursor = CellPos(f.viewportStart + f.rows - 1, f.cols - 1);
-      _showHandles = touch;
-    });
-    _updateSelectionText();
-    _syncSelectionToolbar();
-  }
-
-  void _clearSelection() {
-    _removeSelectionToolbar();
-    setState(() {
-      _anchor = null;
-      _cursor = null;
-      _showHandles = false;
-    });
-    widget.surfaceController._set('');
-  }
-
-  Future<void> _showContextMenu(Offset globalPosition) async {
-    final hasSelection = _selectionRange != null;
-    final l10n = _controller.l10n;
-    final result = await showAnchoredMenuAt(
-      context,
-      globalPosition: globalPosition,
-      menuWidth: 180,
-      entries: [
-        AnchoredMenuItem(
-          label: l10n.t('copy'),
-          icon: Icons.copy,
-          enabled: hasSelection,
-          onSelected: () {},
-        ),
-        AnchoredMenuItem(
-          label: l10n.t('paste'),
-          icon: Icons.content_paste,
-          onSelected: () {},
-        ),
-        AnchoredMenuItem(
-          label: l10n.t('select_all'),
-          icon: Icons.select_all,
-          onSelected: () {},
-        ),
-        AnchoredMenuItem(
-          label: l10n.t('clear_selection'),
-          icon: Icons.clear,
-          enabled: hasSelection,
-          onSelected: () {},
-        ),
-      ],
-    );
-    if (!mounted || result == null) return;
-    switch (result) {
-      case 0:
-        widget.onCopy?.call();
-      case 1:
-        widget.onPaste?.call();
-      case 2:
-        final f = _frame;
-        if (f != null) _selectAll(f);
-      case 3:
-        _clearSelection();
-    }
   }
 }

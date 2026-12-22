@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
+import '../../app/app_icons.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'connection_editor.dart';
@@ -156,7 +158,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
           child: filtered.isEmpty
               ? EmptyState(
                   dense: true,
-                  icon: Icons.cable_outlined,
+                  icon: AppIcons.connections,
                   title: l10n.t('home_no_connections'),
                 )
               : ListView.separated(
@@ -260,12 +262,15 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                                           ),
                                         ),
                                         if (c.favorite)
-                                          const Padding(
-                                            padding: EdgeInsets.only(left: 3),
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 3,
+                                            ),
                                             child: Icon(
-                                              Icons.star,
+                                              Icons.star_rounded,
                                               size: 11,
-                                              color: Color(0xFFD99A2B),
+                                              color: AppColors.of(context)
+                                                  .warning,
                                             ),
                                           ),
                                       ],

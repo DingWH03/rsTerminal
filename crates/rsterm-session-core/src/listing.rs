@@ -106,6 +106,7 @@ mod tests {
             FileEntry {
                 name: "b".into(),
                 is_dir: false,
+                is_symlink: false,
                 size: 2,
                 modified: None,
                 permissions: None,
@@ -115,6 +116,7 @@ mod tests {
             FileEntry {
                 name: "a".into(),
                 is_dir: true,
+                is_symlink: false,
                 size: 0,
                 modified: None,
                 permissions: None,
@@ -124,6 +126,7 @@ mod tests {
             FileEntry {
                 name: ".h".into(),
                 is_dir: false,
+                is_symlink: false,
                 size: 1,
                 modified: None,
                 permissions: None,

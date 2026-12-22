@@ -20,6 +20,9 @@ pub struct EntryInfo {
 }
 
 pub fn local_entry_info(path: &Path) -> Result<EntryInfo, String> {
+    let is_symlink = fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     let name = path
         .file_name()
@@ -40,7 +43,11 @@ pub fn local_entry_info(path: &Path) -> Result<EntryInfo, String> {
             "File".into()
         },
         size,
-        permissions: format_mode(&meta),
+        permissions: if is_symlink {
+            format!("l{}", format_mode(&meta))
+        } else {
+            format_mode(&meta)
+        },
         owner: owner.unwrap_or_else(|| "—".into()),
         group: group.unwrap_or_else(|| "—".into()),
         mode: file_mode(&meta),

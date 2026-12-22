@@ -65,14 +65,21 @@ impl SftpProgress for ByteProgress {
 }
 
 fn file_entry_from(e: SftpDirEntry) -> FileEntry {
+    let permissions = e.permissions.map(|mode| {
+        let perms = crate::entry_info::format_unix_permissions(mode);
+        if e.is_symlink {
+            format!("l{perms}")
+        } else {
+            perms
+        }
+    });
     FileEntry {
         name: e.name,
         is_dir: e.is_dir,
+        is_symlink: e.is_symlink,
         size: e.size,
         modified: e.modified,
-        permissions: e
-            .permissions
-            .map(crate::entry_info::format_unix_permissions),
+        permissions,
         owner: e.owner,
         group: e.group,
     }

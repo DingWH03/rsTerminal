@@ -357,7 +357,7 @@ async fn run_ssh_session(
                 log::warn!("status agent start failed: {e}");
                 metrics.push_event(MetricsEvent::AgentStartFailed { error: e.clone() });
                 repaint.request_repaint();
-                (None, String::new(), None)
+                (None, Vec::new(), None)
             }
         };
 
@@ -391,8 +391,15 @@ async fn run_ssh_session(
                 }
             } => {
                 match msg {
-                    Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    Some(ChannelMsg::Data { data }) => {
                         ingest_agent_bytes(&mut agent_buf, &data, &metrics, &repaint);
+                    }
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        // Agent stderr is diagnostic only — never feed it into the
+                        // wire parser (it would corrupt the line buffer).
+                        let preview: String =
+                            String::from_utf8_lossy(&data).chars().take(400).collect();
+                        log::warn!("status agent stderr: {}", preview.trim_end());
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => {
                         log::warn!("status agent exit_status={exit_status}");
@@ -491,7 +498,7 @@ async fn run_ssh_session(
 }
 
 fn ingest_agent_bytes(
-    line_buf: &mut String,
+    line_buf: &mut Vec<u8>,
     data: &[u8],
     metrics: &SessionMetrics,
     repaint: &RepaintNotifier,
@@ -501,7 +508,6 @@ fn ingest_agent_bytes(
         log::warn!("agent frame error: {e}");
         metrics.push_event(MetricsEvent::ParseError { error: e });
         repaint.request_repaint();
-        return;
     }
     for frame in frames {
         let disk_present = frame.status_disk_present();
@@ -603,7 +609,7 @@ async fn start_status_agent(
     handle: &Handle<SshClient>,
     _shared_sftp: Option<&russh_sftp::client::SftpSession>,
     _session_tag: &str,
-) -> Result<(Channel<client::Msg>, String, Option<String>), String> {
+) -> Result<(Channel<client::Msg>, Vec<u8>, Option<String>), String> {
     let mut ch = handle
         .channel_open_session()
         .await
@@ -615,8 +621,10 @@ async fn start_status_agent(
     // login shell only has to spawn an external command.
     //
     // Feed the script on stdin (`sh -s`) to avoid depending on SFTP write
-    // visibility /tmp noexec edge cases.
-    let cmd = "/bin/sh -c 'RSTERM_INTERVAL_MS=1000 RSTERM_DISK_MOUNT=/ exec /bin/sh -s'";
+    // visibility /tmp noexec edge cases. `sh -s` leaves `$0` as `sh`, so the
+    // script cannot re-exec itself under stdbuf; prefix stdbuf here instead
+    // (with a plain sh fallback when coreutils stdbuf is unavailable).
+    let cmd = "/bin/sh -c 'export RSTERM_INTERVAL_MS=1000 RSTERM_DISK_MOUNT=/; if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL /bin/sh -s; else exec /bin/sh -s; fi'";
     log::info!("status agent exec cmd={cmd}");
     ch.exec(true, cmd).await.map_err(|e| e.to_string())?;
     wait_channel_success(&mut ch, "agent exec").await?;
@@ -629,7 +637,7 @@ async fn start_status_agent(
     }
     ch.eof().await.map_err(|e| e.to_string())?;
 
-    Ok((ch, String::new(), None))
+    Ok((ch, Vec::new(), None))
 }
 
 /// Drain channel messages until SSH `CHANNEL_SUCCESS` / `CHANNEL_FAILURE`.

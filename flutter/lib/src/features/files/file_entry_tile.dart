@@ -1,12 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 
 /// Compact modified time for the two-line file row. Full timestamp is shown in
 /// a tooltip.
-String formatFileTime(int? seconds, bool isZh) {
-  if (seconds == null) return '—';
-  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+int? _epochSeconds(Object? value) {
+  if (value == null) return null;
+  if (value is BigInt) return value.toInt();
+  if (value is num) return value.toInt();
+  return int.tryParse('$value');
+}
+
+String formatFileTime(Object? seconds, bool isZh) {
+  final epoch = _epochSeconds(seconds);
+  if (epoch == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
   final now = DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
   final sameDay =
@@ -27,9 +36,10 @@ String? formatOwnerGroup(String? owner, String? group) {
   return '${o.isEmpty ? '—' : o}:${g.isEmpty ? '—' : g}';
 }
 
-String formatFileFullTime(int? seconds) {
-  if (seconds == null) return '—';
-  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+String formatFileFullTime(Object? seconds) {
+  final epoch = _epochSeconds(seconds);
+  if (epoch == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
   String two(int v) => v.toString().padLeft(2, '0');
   return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
 }
@@ -107,6 +117,7 @@ class FileEntryTile extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.permissions,
     this.ownerGroup,
     this.reserveChevronGutter = true,
@@ -126,6 +137,7 @@ class FileEntryTile extends StatelessWidget {
 
   final String name;
   final bool isDir;
+  final bool isSymlink;
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
@@ -148,7 +160,9 @@ class FileEntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final iconColor = isDir ? const Color(0xFFD99A2B) : scheme.onSurfaceVariant;
+    final iconColor = isDir
+        ? AppColors.of(context).warning
+        : scheme.onSurfaceVariant;
     final bg = dropHover
         ? scheme.primary.withValues(alpha: .18)
         : selected
@@ -185,7 +199,9 @@ class FileEntryTile extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
                     child: Icon(
-                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : Icons.chevron_right_rounded,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -194,9 +210,7 @@ class FileEntryTile extends StatelessWidget {
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
               Icon(
-                isDir
-                    ? Icons.folder_outlined
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 size: 17,
                 color: iconColor,
               ),
@@ -220,6 +234,15 @@ class FileEntryTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (isSymlink)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.link,
+                              size: 13,
+                              color: scheme.primary,
+                            ),
+                          ),
                         if (pathHint != null && pathHint!.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           ConstrainedBox(
@@ -261,7 +284,8 @@ class FileEntryTile extends StatelessWidget {
                                 if (permissions != null &&
                                     permissions!.isNotEmpty)
                                   permissions!,
-                                if (ownerGroup != null && ownerGroup!.isNotEmpty)
+                                if (ownerGroup != null &&
+                                    ownerGroup!.isNotEmpty)
                                   ownerGroup!,
                               ].join('  '),
                               maxLines: 1,
@@ -348,6 +372,7 @@ class FileGridTile extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.childrenPreview = const [],
     this.selected = false,
     this.dropHover = false,
@@ -363,6 +388,7 @@ class FileGridTile extends StatelessWidget {
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
+  final bool isSymlink;
   final List<String> childrenPreview;
   final bool selected;
   final bool dropHover;
@@ -425,14 +451,36 @@ class FileGridTile extends StatelessWidget {
                         ],
                       ),
                     )
-                  : Icon(
-                      isDir
-                          ? Icons.folder_rounded
-                          : Icons.insert_drive_file_outlined,
-                      size: 34,
-                      color: isDir
-                          ? const Color(0xFFD99A2B)
-                          : scheme.onSurfaceVariant,
+                  : Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(
+                          isDir
+                              ? Icons.folder_rounded
+                              : Icons.insert_drive_file_outlined,
+                          size: 34,
+                          color: isDir
+                              ? AppColors.of(context).warning
+                              : scheme.onSurfaceVariant,
+                        ),
+                        if (isSymlink)
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              padding: const EdgeInsets.all(1),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHigh,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.link,
+                                size: 12,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
             ),
             const SizedBox(height: 4),
@@ -495,6 +543,7 @@ class FileDetailRow extends StatelessWidget {
     required this.modifiedLabel,
     required this.modifiedTooltip,
     required this.sizeLabel,
+    this.isSymlink = false,
     this.permissions,
     this.ownerGroup,
     this.reserveChevronGutter = true,
@@ -513,6 +562,7 @@ class FileDetailRow extends StatelessWidget {
 
   final String name;
   final bool isDir;
+  final bool isSymlink;
   final String modifiedLabel;
   final String modifiedTooltip;
   final String sizeLabel;
@@ -565,7 +615,9 @@ class FileDetailRow extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
                     child: Icon(
-                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      expanded
+                          ? Icons.expand_more_rounded
+                          : Icons.chevron_right_rounded,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -574,12 +626,10 @@ class FileDetailRow extends StatelessWidget {
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
               Icon(
-                isDir
-                    ? Icons.folder_outlined
-                    : Icons.insert_drive_file_outlined,
+                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
                 size: 16,
                 color: isDir
-                    ? const Color(0xFFD99A2B)
+                    ? AppColors.of(context).warning
                     : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 5),
@@ -597,6 +647,15 @@ class FileDetailRow extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (isSymlink)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(
+                          Icons.link,
+                          size: 13,
+                          color: scheme.primary,
+                        ),
+                      ),
                     if (pathHint != null && pathHint!.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       ConstrainedBox(

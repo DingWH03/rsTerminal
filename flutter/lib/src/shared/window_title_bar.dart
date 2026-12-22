@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_tokens.dart';
 import '../app/l10n.dart';
 import '../app/window_chrome.dart';
 import 'anchored_menu.dart';
+import 'motion.dart';
 
 /// Compact text menu button used in the custom desktop title bar.
 class TitleBarMenuButton extends StatelessWidget {
@@ -138,11 +140,10 @@ class _WindowButtonState extends State<_WindowButton> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final bg = _hover
-        ? (widget.danger
-              ? const Color(0xFFE81123)
-              : scheme.surfaceContainerHighest)
-        : Colors.transparent;
+    final hoverBg = widget.danger
+        ? AppColors.of(context).danger
+        : scheme.surfaceContainerHighest;
+    final bg = _hover ? hoverBg : hoverBg.withValues(alpha: 0);
     final fg = _hover && widget.danger ? Colors.white : scheme.onSurfaceVariant;
     return Tooltip(
       message: widget.tooltip,
@@ -155,7 +156,7 @@ class _WindowButtonState extends State<_WindowButton> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 80),
+            duration: kMotionFast,
             width: 36,
             height: 33,
             color: bg,

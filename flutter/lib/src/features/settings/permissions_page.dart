@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 import '../../app/platform_services.dart';
 import '../../shared/widgets.dart';
 
@@ -181,12 +182,12 @@ class _PermissionsPageState extends State<PermissionsPage>
                                                   'permissions_not_granted',
                                                 )),
                                     color: _statuses[item.type] == true
-                                        ? const Color(0xFF3FB27F)
+                                        ? AppColors.of(context).success
                                         : scheme.error,
                                   ),
                                   const SizedBox(height: 3),
                                   Icon(
-                                    Icons.chevron_right,
+                                    Icons.chevron_right_rounded,
                                     size: 18,
                                     color: scheme.onSurfaceVariant,
                                   ),

@@ -1,3 +1,18 @@
+//! Transport and connection layer for rsTerminal.
+//!
+//! This crate owns the byte-stream transports and their lifecycle without any
+//! UI dependency:
+//!
+//! - [`local`] — local PTY shells and process creation.
+//! - [`ssh`] / [`ssh_auth`] / [`ssh_keys`] — SSH sessions, authentication and keys.
+//! - [`sftp_endpoint`] / [`sftp_mux`] — multiplexed SFTP operations over one SSH channel.
+//! - [`serial`] / [`ble`] — serial port and Bluetooth LE transports.
+//! - [`params`] — normalized connection parameter structs shared by callers.
+//!
+//! All transports produce [`ConnIn`] / consume [`ConnOut`] events through
+//! [`ConnectionHandle`], keeping the session runtime and Flutter bridge
+//! independent from concrete transport implementations.
+
 pub mod ble;
 pub mod enumeration;
 pub mod local;
