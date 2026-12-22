@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show PlatformInt64, PlatformInt64Util;
+
 import '../rust/api/types.dart';
 
 extension ConnectionDataX on ConnectionData {
@@ -166,7 +169,7 @@ extension CommandDataX on CommandData {
     String? name,
     String? command,
     bool? autoExecute,
-    int? sortOrder,
+    PlatformInt64? sortOrder,
   }) {
     return CommandData(
       id: id ?? this.id,
@@ -257,7 +260,7 @@ CommandData newCommand() => CommandData(
   name: '',
   command: '',
   autoExecute: false,
-  sortOrder: 0,
+  sortOrder: PlatformInt64Util.from(0),
 );
 
 ProfileData newProfile() {

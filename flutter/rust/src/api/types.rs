@@ -5,7 +5,7 @@
 
 // ───────────────────────────── Bootstrap ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppCapabilities {
     pub local_terminal: bool,
@@ -15,7 +15,7 @@ pub struct AppCapabilities {
     pub platform: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapData {
     pub app_version: String,
@@ -33,7 +33,7 @@ pub struct BootstrapData {
     pub db_encrypted: bool,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutData {
     pub action: String,
@@ -41,7 +41,7 @@ pub struct ShortcutData {
     pub chord: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefsData {
     /// `system` | `zh_cn` | `en`
@@ -77,7 +77,7 @@ pub struct PrefsData {
     pub shortcuts: Vec<ShortcutData>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionData {
     pub id: String,
@@ -100,14 +100,14 @@ pub struct ConnectionData {
     pub ble_device: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvVarData {
     pub key: String,
     pub value: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeColors {
     pub bg: u32,
@@ -134,7 +134,7 @@ pub struct ThemeColors {
     pub bright_white: u32,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileData {
     pub id: String,
@@ -162,7 +162,7 @@ pub struct ProfileData {
     pub is_default: bool,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserData {
     pub id: String,
@@ -175,7 +175,7 @@ pub struct UserData {
 }
 
 /// UI-facing SSH key metadata. Private key material and passphrases stay in Rust.
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKeyData {
     pub id: String,
@@ -194,7 +194,7 @@ pub struct SshKeyData {
 }
 
 /// Candidate key pair discovered under the local `~/.ssh` directory.
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSshKeyData {
     pub path: String,
@@ -204,7 +204,7 @@ pub struct SystemSshKeyData {
     pub has_public_key: bool,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandData {
     pub id: String,
@@ -216,7 +216,7 @@ pub struct CommandData {
 
 // ───────────────────────────── Sessions ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortInfo {
     pub port: u32,
@@ -227,7 +227,7 @@ pub struct PortInfo {
     pub unread: u32,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
@@ -251,7 +251,7 @@ pub struct SessionInfo {
     pub key_install_command: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandCompletion {
     pub session_id: String,
@@ -261,7 +261,7 @@ pub struct CommandCompletion {
     pub cwd: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDelta {
     /// Present only when `sessions_changed` is true.
@@ -281,7 +281,7 @@ pub struct RuntimeDelta {
 
 // ───────────────────────────── Terminal ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCellData {
     /// Unicode scalar value (space for blank cells).
@@ -295,7 +295,7 @@ pub struct TerminalCellData {
     pub flags: u32,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalFrame {
     pub session_id: String,
@@ -321,7 +321,7 @@ pub struct TerminalFrame {
     pub cells: Vec<TerminalCellData>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectionText {
     pub text: String,
@@ -329,7 +329,7 @@ pub struct SelectionText {
 
 // ───────────────────────────── Files ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntryData {
     pub name: String,
@@ -346,7 +346,7 @@ pub struct FileEntryData {
     pub group: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchResultData {
     pub name: String,
@@ -361,7 +361,7 @@ pub struct FileSearchResultData {
     pub modified: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOpenData {
     /// `text` | `external` | `error`
@@ -387,7 +387,7 @@ pub struct FileOpenData {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOpenJobData {
     pub job_id: String,
@@ -404,7 +404,7 @@ pub struct FileOpenJobData {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOpenStartData {
     /// `started` | `existing` | `busy` | `error`
@@ -415,7 +415,7 @@ pub struct FileOpenStartData {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorSnapshotData {
     /// Metadata for every text document currently open in Rust.
@@ -424,7 +424,7 @@ pub struct EditorSnapshotData {
     pub jobs: Vec<FileOpenJobData>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextEditEventData {
     pub session_id: String,
@@ -435,7 +435,7 @@ pub struct TextEditEventData {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextPageData {
     pub index: u32,
@@ -446,7 +446,7 @@ pub struct TextPageData {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextSearchMatchData {
     pub page_index: u32,
@@ -456,7 +456,7 @@ pub struct TextSearchMatchData {
     pub preview: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextSearchResultData {
     pub matches: Vec<TextSearchMatchData>,
@@ -467,7 +467,7 @@ pub struct TextSearchResultData {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSaveResultData {
     pub ok: bool,
@@ -477,7 +477,7 @@ pub struct FileSaveResultData {
     pub modified: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalOpenData {
     pub id: String,
@@ -490,7 +490,7 @@ pub struct ExternalOpenData {
     pub signature: String,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDragData {
     /// Local filesystem paths that can be handed to the OS drag source.
@@ -500,7 +500,7 @@ pub struct FileDragData {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilePaneData {
     /// `remote` | `left` | `right`
@@ -521,7 +521,7 @@ pub struct FilePaneData {
     pub storage_avail: u64,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferTaskData {
     pub id: u64,
@@ -532,7 +532,7 @@ pub struct TransferTaskData {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferFileData {
     pub name: String,
@@ -543,7 +543,7 @@ pub struct TransferFileData {
     pub total_bytes: u64,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferData {
     pub active: bool,
@@ -558,7 +558,7 @@ pub struct TransferData {
     pub tasks: Vec<TransferTaskData>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileManagerFrame {
     pub session_id: String,
@@ -575,7 +575,7 @@ pub struct FileManagerFrame {
     pub transfer: TransferData,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionFilesData {
     pub cwd: Option<String>,
@@ -589,7 +589,7 @@ pub struct SessionFilesData {
     pub storage_avail: u64,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryInfoData {
     pub path: String,
@@ -610,7 +610,7 @@ pub struct EntryInfoData {
 
 // ───────────────────────────── Monitor ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricsPoint {
     pub ts_ms: u64,
@@ -619,7 +619,7 @@ pub struct MetricsPoint {
     pub disk_used_ratio: f64,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskStatusData {
     pub mount: String,
@@ -627,7 +627,7 @@ pub struct DiskStatusData {
     pub avail: u64,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteStatusData {
     pub hostname: Option<String>,
@@ -647,7 +647,7 @@ pub struct RemoteStatusData {
     pub uptime_secs: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitorData {
     pub available: bool,
@@ -657,7 +657,7 @@ pub struct MonitorData {
 
 // ───────────────────────────── Devices ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SerialPortData {
     pub name: String,
@@ -666,7 +666,7 @@ pub struct SerialPortData {
 
 // ───────────────────────────── Operations ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpResult {
     pub ok: bool,

@@ -4,9 +4,17 @@ import '../../app/app.dart';
 
 /// Compact modified time for the two-line file row. Full timestamp is shown in
 /// a tooltip.
-String formatFileTime(int? seconds, bool isZh) {
-  if (seconds == null) return '—';
-  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+int? _epochSeconds(Object? value) {
+  if (value == null) return null;
+  if (value is BigInt) return value.toInt();
+  if (value is num) return value.toInt();
+  return int.tryParse('$value');
+}
+
+String formatFileTime(Object? seconds, bool isZh) {
+  final epoch = _epochSeconds(seconds);
+  if (epoch == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
   final now = DateTime.now();
   String two(int v) => v.toString().padLeft(2, '0');
   final sameDay =
@@ -27,9 +35,10 @@ String? formatOwnerGroup(String? owner, String? group) {
   return '${o.isEmpty ? '—' : o}:${g.isEmpty ? '—' : g}';
 }
 
-String formatFileFullTime(int? seconds) {
-  if (seconds == null) return '—';
-  final d = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+String formatFileFullTime(Object? seconds) {
+  final epoch = _epochSeconds(seconds);
+  if (epoch == null) return '—';
+  final d = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
   String two(int v) => v.toString().padLeft(2, '0');
   return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
 }

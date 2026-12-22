@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:window_manager/legacy.dart' show DragToResizeArea;
 
 import '../features/commands/commands_view.dart';
 import '../features/connections/connection_editor.dart';
@@ -373,7 +372,7 @@ class _RootShellState extends State<RootShell> {
         ),
       );
     } else if (desktop) {
-      scaffold = DragToResizeArea(
+      scaffold = DesktopResizeArea(
         resizeEdgeSize: 4,
         child: Column(
           children: [

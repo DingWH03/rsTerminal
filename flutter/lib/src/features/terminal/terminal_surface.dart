@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import '../../app/platform_info.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -233,7 +233,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _hideIme();
       return;
     }
-    if (Platform.isWindows) _showIme();
+    if (appIsWindows) _showIme();
   }
 
   void _handleTerminalPulse() {
@@ -412,7 +412,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   bool get _supportsIme =>
-      NativePlatform.instance.isAndroid || Platform.isWindows;
+      NativePlatform.instance.isAndroid || appIsWindows;
 
   void _showIme() {
     if (!_supportsIme) return;
@@ -470,7 +470,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     }
     final removed = old.substring(prefix, old.length - suffix);
     var inserted = next.substring(prefix, next.length - suffix);
-    if (Platform.isWindows) {
+    if (appIsWindows) {
       // Enter is forwarded as a terminal CR from the hardware key path.
       inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
     }
@@ -509,7 +509,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.none) return;
-    if (Platform.isWindows) return;
+    if (appIsWindows) return;
     _controller.bridge.sendBytes(
       widget.sessionId,
       Uint8List.fromList(const [0x0d]),
@@ -1059,7 +1059,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
     final meta = keyboard.isMetaPressed;
-    if (Platform.isWindows &&
+    if (appIsWindows &&
         (event is KeyDownEvent || event is KeyRepeatEvent)) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
@@ -1087,7 +1087,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     );
     if (bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (Platform.isWindows &&
+      if (appIsWindows &&
           event is KeyDownEvent &&
           (event.logicalKey == LogicalKeyboardKey.enter ||
               event.logicalKey == LogicalKeyboardKey.numpadEnter)) {

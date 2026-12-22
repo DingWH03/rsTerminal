@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'platform_info.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,20 +8,20 @@ import '../shared/motion.dart';
 /// mixed fallback selection (Segoe UI vs. DejaVuSansMono) previously caused
 /// some Chinese labels to render with different shapes/weights.
 List<String> get appFontFamilyFallback {
-  if (Platform.isWindows) {
+  if (appIsWindows) {
     return const ['Microsoft YaHei UI', 'Microsoft YaHei'];
   }
-  if (Platform.isMacOS) {
+  if (appIsMacOS) {
     return const ['PingFang SC', 'Hiragino Sans GB'];
   }
-  if (Platform.isLinux) {
+  if (appIsLinux) {
     return const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'];
   }
   return const [];
 }
 
 String? get appDefaultFontFamily =>
-    Platform.isWindows ? 'Microsoft YaHei UI' : null;
+    appIsWindows ? 'Microsoft YaHei UI' : null;
 
 /// Material 3 theme for RsTerminal.
 ///

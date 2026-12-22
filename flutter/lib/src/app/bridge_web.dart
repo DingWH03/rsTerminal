@@ -1,0 +1,791 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../rust/api/types.dart';
+import 'web_json_codec.dart';
+
+/// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
+/// Linux server through the same JSON RPC contract as the native bridge.
+class Bridge {
+  Bridge([dynamic engine]);
+
+  Bridge.remote(dynamic remote);
+
+  dynamic get remoteClient => null;
+  bool get isRemote => false;
+
+  void Function()? onUserInput;
+
+  final String _clientId =
+      'web-${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(0x7fffffff)}';
+
+  final Map<String, TerminalFrame> _frames = {};
+  final Map<String, int> _terminalFilesRevisions = {};
+  final Map<String, SessionFilesData> _terminalFilesData = {};
+  final Map<String, int> _filesRevisions = {};
+  final Map<String, FileManagerFrame> _filesFramesData = {};
+  final Map<String, int> _monitorRevisions = {};
+  final Map<String, MonitorData> _monitorData = {};
+
+  Uri get _endpoint => Uri.base.resolve('/api/rpc');
+
+  String? get _token {
+    final value = Uri.base.queryParameters['token'];
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  Future<dynamic> _rpc(String method, [Map<String, dynamic> params = const {}]) async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    final token = _token;
+    if (token != null) headers['X-Rsterm-Token'] = token;
+    final response = await http
+        .post(
+          _endpoint,
+          headers: headers,
+          body: jsonEncode({'method': method, 'params': params}),
+        )
+        .timeout(const Duration(seconds: 120));
+    if (response.statusCode != 200) {
+      throw StateError('RPC $method failed: HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map || decoded['ok'] != true) {
+      throw StateError('$method: ${decoded is Map ? decoded['error'] : 'RPC failed'}');
+    }
+    return decoded['result'];
+  }
+
+  void _fire(String method, Map<String, dynamic> params) {
+    unawaited(
+      _rpc(method, params).then<void>((_) {}, onError: (Object _) {}),
+    );
+    onUserInput?.call();
+  }
+
+  Future<BootstrapData> bootstrap() async =>
+      decodeBootstrapData(await _rpc('bootstrap'));
+
+  Future<OpResult> savePrefs(PrefsData prefs) async =>
+      decodeOpResult(await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}));
+
+  Future<OpResult> saveConnection(ConnectionData data) async => decodeOpResult(
+    await _rpc('saveConnection', {'data': encodeConnectionData(data)}),
+  );
+  Future<OpResult> deleteConnection(String id) async =>
+      decodeOpResult(await _rpc('deleteConnection', {'id': id}));
+  Future<OpResult> toggleConnectionFavorite(String id) async =>
+      decodeOpResult(await _rpc('toggleConnectionFavorite', {'id': id}));
+  Future<OpResult> saveProfile(ProfileData data) async =>
+      decodeOpResult(await _rpc('saveProfile', {'data': encodeProfileData(data)}));
+  Future<OpResult> deleteProfile(String id) async =>
+      decodeOpResult(await _rpc('deleteProfile', {'id': id}));
+  Future<OpResult> setDefaultProfile(String id) async =>
+      decodeOpResult(await _rpc('setDefaultProfile', {'id': id}));
+  Future<OpResult> saveUser(UserData data) async =>
+      decodeOpResult(await _rpc('saveUser', {'data': encodeUserData(data)}));
+  Future<OpResult> deleteUser(String id) async =>
+      decodeOpResult(await _rpc('deleteUser', {'id': id}));
+
+  Future<OpResult> enableDatabaseEncryption(String password) async =>
+      decodeOpResult(await _rpc('enableDatabaseEncryption', {'password': password}));
+  Future<OpResult> changeDatabasePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async => decodeOpResult(
+    await _rpc('changeDatabasePassword', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    }),
+  );
+  Future<OpResult> disableDatabaseEncryption(String password) async =>
+      decodeOpResult(await _rpc('disableDatabaseEncryption', {'password': password}));
+
+  Future<OpResult> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+    bool savePassphrase = false,
+  }) async => decodeOpResult(
+    await _rpc('generateSshKey', {
+      'name': name,
+      'algorithm': algorithm,
+      'passphrase': passphrase,
+      'savePassphrase': savePassphrase,
+    }),
+  );
+
+  Future<OpResult> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+    bool savePassphrase = false,
+  }) async => decodeOpResult(
+    await _rpc('importSshKey', {
+      'name': name,
+      'path': path,
+      'passphrase': passphrase,
+      'savePassphrase': savePassphrase,
+    }),
+  );
+
+  Future<OpResult> unlockSshKey(
+    String id,
+    String passphrase, {
+    required bool save,
+  }) async => decodeOpResult(
+    await _rpc('unlockSshKey', {'id': id, 'passphrase': passphrase, 'save': save}),
+  );
+  Future<OpResult> clearSshKeyPassphrase(String id) async =>
+      decodeOpResult(await _rpc('clearSshKeyPassphrase', {'id': id}));
+  Future<List<SystemSshKeyData>> listSystemSshKeys() async =>
+      ((await _rpc('listSystemSshKeys')) as List? ?? const [])
+          .map((e) => decodeSystemSshKeyData(e))
+          .toList(growable: false);
+  Future<OpResult> renameSshKey(String id, String name) async =>
+      decodeOpResult(await _rpc('renameSshKey', {'id': id, 'name': name}));
+  Future<OpResult> deleteSshKey(String id) async =>
+      decodeOpResult(await _rpc('deleteSshKey', {'id': id}));
+  Future<OpResult> exportSshKey({
+    required String id,
+    required String path,
+    bool overwrite = false,
+  }) async => decodeOpResult(
+    await _rpc('exportSshKey', {'id': id, 'path': path, 'overwrite': overwrite}),
+  );
+  Future<OpResult> exportSshKeyToSystem({
+    required String id,
+    required String filename,
+    bool overwrite = false,
+  }) async => decodeOpResult(
+    await _rpc('exportSshKeyToSystem', {
+      'id': id,
+      'filename': filename,
+      'overwrite': overwrite,
+    }),
+  );
+
+  Future<OpResult> saveCommand(CommandData data) async =>
+      decodeOpResult(await _rpc('saveCommand', {'data': encodeCommandData(data)}));
+  Future<OpResult> deleteCommand(String id) async =>
+      decodeOpResult(await _rpc('deleteCommand', {'id': id}));
+
+  Future<OpResult> connect(String connectionId) async =>
+      decodeOpResult(await _rpc('connect', {'connectionId': connectionId}));
+  Future<OpResult> connectTemporary(ConnectionData data) async => decodeOpResult(
+    await _rpc('connectTemporary', {'data': encodeConnectionData(data)}),
+  );
+  Future<OpResult> openLocalTerminal({
+    String? shell,
+    String? workingDir,
+  }) async => decodeOpResult(
+    await _rpc('openLocalTerminal', {'shell': shell, 'workingDir': workingDir}),
+  );
+  Future<List<SessionInfo>> sessions() async =>
+      ((await _rpc('sessions')) as List? ?? const [])
+          .map((e) => decodeSessionInfo(e))
+          .toList(growable: false);
+  Future<void> focusSession(String id) async {
+    await _rpc('focusSession', {'id': id});
+  }
+
+  Future<OpResult> closeSession(String id) async =>
+      decodeOpResult(await _rpc('closeSession', {'id': id}));
+  Future<OpResult> duplicateSession(String id) async =>
+      decodeOpResult(await _rpc('duplicateSession', {'id': id}));
+
+  Future<RuntimeDelta> tick() async {
+    final raw = await _rpc('webPoll', {'clientId': _clientId});
+    final map = Map<String, dynamic>.from(raw as Map);
+    final delta = decodeRuntimeDelta(map);
+    final frames = map['frames'];
+    if (frames is Map) {
+      for (final entry in frames.entries) {
+        _frames[entry.key as String] = decodeTerminalFrame(entry.value);
+      }
+    }
+    final terminalFiles = map['terminalFiles'];
+    if (terminalFiles is Map) {
+      for (final entry in terminalFiles.entries) {
+        final value = Map<String, dynamic>.from(entry.value as Map);
+        final id = entry.key as String;
+        _terminalFilesRevisions[id] = (value['revision'] as num?)?.toInt() ?? 0;
+        _terminalFilesData[id] = decodeSessionFilesData(value['data']);
+      }
+    }
+    final filesFrames = map['filesFrames'];
+    if (filesFrames is Map) {
+      for (final entry in filesFrames.entries) {
+        final value = Map<String, dynamic>.from(entry.value as Map);
+        final id = entry.key as String;
+        _filesRevisions[id] = (value['revision'] as num?)?.toInt() ?? 0;
+        _filesFramesData[id] = decodeFileManagerFrame(value['frame']);
+      }
+    }
+    final monitors = map['monitors'];
+    if (monitors is Map) {
+      for (final entry in monitors.entries) {
+        final value = Map<String, dynamic>.from(entry.value as Map);
+        final id = entry.key as String;
+        _monitorRevisions[id] = (value['revision'] as num?)?.toInt() ?? 0;
+        _monitorData[id] = decodeMonitorData(value['data']);
+      }
+    }
+    final activeIds = delta.sessions.map((s) => s.id).toSet();
+    if (delta.sessionsChanged) {
+      _frames.removeWhere((id, _) => !activeIds.contains(id));
+      _terminalFilesRevisions.removeWhere((id, _) => !activeIds.contains(id));
+      _terminalFilesData.removeWhere((id, _) => !activeIds.contains(id));
+      _filesRevisions.removeWhere((id, _) => !activeIds.contains(id));
+      _filesFramesData.removeWhere((id, _) => !activeIds.contains(id));
+      _monitorRevisions.removeWhere((id, _) => !activeIds.contains(id));
+      _monitorData.removeWhere((id, _) => !activeIds.contains(id));
+    }
+    return delta;
+  }
+
+  TerminalFrame? terminalFrame(String id) => _frames[id];
+  int terminalFilesRevision(String id) => _terminalFilesRevisions[id] ?? 0;
+
+  void sendBytes(String id, Uint8List bytes) =>
+      _fire('sendBytes', {'id': id, 'bytes': bytes.toList(growable: false)});
+  void sendText(String id, String text) => _fire('sendText', {'id': id, 'text': text});
+  void paste(String id, String text) => _fire('paste', {'id': id, 'text': text});
+  void resize(String id, int rows, int cols) =>
+      _fire('resize', {'id': id, 'rows': rows, 'cols': cols});
+  int scroll(String id, int offset) {
+    _fire('scroll', {'id': id, 'offset': offset});
+    return offset;
+  }
+
+  void switchPort(String id, int port) =>
+      _fire('switchPort', {'id': id, 'port': port});
+
+  String selectionText(
+    String id,
+    int startLine,
+    int startCol,
+    int endLine,
+    int endCol,
+  ) {
+    final frame = _frames[id];
+    if (frame == null) return '';
+    final out = StringBuffer();
+    final cols = frame.cols;
+    final viewportStart = frame.viewportStart;
+    for (var line = startLine; line <= endLine; line++) {
+      final row = line - viewportStart;
+      if (row < 0 || row >= frame.rows) continue;
+      final from = line == startLine ? startCol.clamp(0, cols - 1) : 0;
+      final to = line == endLine ? endCol.clamp(0, cols - 1) : cols - 1;
+      if (line > startLine) out.write('\n');
+      var col = from;
+      while (col <= to) {
+        final cell = frame.cells[row * cols + col];
+        if (cell.flags & 0x80 != 0) {
+          col++;
+          continue;
+        }
+        final code = cell.code;
+        if (code != 0) out.writeCharCode(code);
+        col += 1;
+      }
+    }
+    return out
+        .toString()
+        .split('\n')
+        .map((line) => line.replaceFirst(RegExp(r'\s+$'), ''))
+        .join('\n');
+  }
+
+  void sendMouse(
+    String id,
+    int button,
+    int col,
+    int row,
+    bool release,
+    bool motion,
+  ) => _fire('sendMouse', {
+    'id': id,
+    'button': button,
+    'col': col,
+    'row': row,
+    'release': release,
+    'motion': motion,
+  });
+
+  void sendWheel(String id, int delta) =>
+      _fire('sendWheel', {'id': id, 'delta': delta});
+
+  SessionFilesData? terminalFiles(String id) => _terminalFilesData[id];
+  Future<OpResult> terminalFilesEnter(String id, String name) async =>
+      decodeOpResult(await _rpc('terminalFilesEnter', {'id': id, 'name': name}));
+  Future<OpResult> terminalFilesUp(String id) async =>
+      decodeOpResult(await _rpc('terminalFilesUp', {'id': id}));
+  Future<EntryInfoData?> terminalFilesInfo(String id, String name) async {
+    final raw = await _rpc('terminalFilesInfo', {'id': id, 'name': name});
+    return raw == null ? null : decodeEntryInfoData(raw);
+  }
+
+  Future<BigInt> terminalFilesDirSize(String id, String name) async =>
+      BigInt.parse('${await _rpc('terminalFilesDirSize', {'id': id, 'name': name})}');
+  Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names) async =>
+      decodeFileDragData(
+        await _rpc('terminalFilesPrepareDrag', {'id': id, 'names': names}),
+      );
+  Future<OpResult> terminalFilesImportExternal(
+    String id,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => decodeOpResult(
+    await _rpc('terminalFilesImportExternal', {
+      'id': id,
+      'destDir': destDir,
+      'paths': paths,
+      'cut': cut,
+      'conflict': conflict,
+    }),
+  );
+  Future<OpResult> terminalFilesMoveCopy(
+    String id,
+    List<String> names,
+    String destDir, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => decodeOpResult(
+    await _rpc('terminalFilesMoveCopy', {
+      'id': id,
+      'names': names,
+      'destDir': destDir,
+      'cut': cut,
+      'conflict': conflict,
+    }),
+  );
+  Future<OpResult> terminalFilesSetPermissions(String id, String name, int mode) async =>
+      decodeOpResult(
+        await _rpc('terminalFilesSetPermissions', {'id': id, 'name': name, 'mode': mode}),
+      );
+  Future<OpResult> terminalFilesSetOwner(
+    String id,
+    String name,
+    String owner,
+    String group,
+  ) async => decodeOpResult(
+    await _rpc('terminalFilesSetOwner', {
+      'id': id,
+      'name': name,
+      'owner': owner,
+      'group': group,
+    }),
+  );
+
+  Future<OpResult> openFileManager({
+    String? connectionId,
+    String? initialPath,
+  }) async => decodeOpResult(
+    await _rpc('openFileManager', {
+      'connectionId': connectionId,
+      'initialPath': initialPath,
+    }),
+  );
+  FileManagerFrame? filesFrame(String id) => _filesFramesData[id];
+  int filesRevision(String id) => _filesRevisions[id] ?? 0;
+  Future<OpResult> filesNavigate(String id, String pane, String path) async =>
+      decodeOpResult(await _rpc('filesNavigate', {'id': id, 'pane': pane, 'path': path}));
+  Future<OpResult> filesRefresh(String id) async =>
+      decodeOpResult(await _rpc('filesRefresh', {'id': id}));
+  Future<FileOpenData> terminalFilesOpen(
+    String id,
+    String name, {
+    bool withChooser = false,
+  }) async => decodeFileOpenData(
+    await _rpc('terminalFilesOpen', {
+      'id': id,
+      'name': name,
+      'withChooser': withChooser,
+    }),
+  );
+  Future<FileOpenStartData> beginTerminalFileOpen(
+    String id,
+    String name, {
+    String openMode = 'default',
+  }) async => decodeFileOpenStartData(
+    await _rpc('beginTerminalFileOpen', {
+      'id': id,
+      'name': name,
+      'openMode': openMode,
+    }),
+  );
+  Future<FileOpenStartData> beginFilesOpen(
+    String id,
+    String pane,
+    String name, {
+    String openMode = 'default',
+  }) async => decodeFileOpenStartData(
+    await _rpc('beginFilesOpen', {
+      'id': id,
+      'pane': pane,
+      'name': name,
+      'openMode': openMode,
+    }),
+  );
+  Future<FileOpenData> takeFileOpenResult(
+    String jobId, {
+    bool includeContent = true,
+  }) async => decodeFileOpenData(
+    await _rpc('takeFileOpenResult', {
+      'jobId': jobId,
+      'includeContent': includeContent,
+    }),
+  );
+  Future<OpResult> cancelFileOpen(String jobId) async =>
+      decodeOpResult(await _rpc('cancelFileOpen', {'jobId': jobId}));
+  Future<EditorSnapshotData> editorSnapshot() async =>
+      decodeEditorSnapshotData(await _rpc('editorSnapshot'));
+  Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async =>
+      decodeOpResult(
+        await _rpc('muteTextEditMonitor', {
+          'sessionId': sessionId,
+          'editId': editId,
+        }),
+      );
+
+  Future<List<String>> filesAutocomplete(String id, String pane, String input) async =>
+      ((await _rpc('filesAutocomplete', {'id': id, 'pane': pane, 'input': input}))
+                  as List? ??
+              const [])
+          .map((e) => '$e')
+          .toList(growable: false);
+  Future<List<FileSearchResultData>> filesSearch(
+    String id,
+    String pane, {
+    required String query,
+    required bool regex,
+    required bool caseSensitive,
+    required bool showHidden,
+    bool recursive = true,
+  }) async => ((await _rpc('filesSearch', {
+                'id': id,
+                'pane': pane,
+                'query': query,
+                'regex': regex,
+                'caseSensitive': caseSensitive,
+                'showHidden': showHidden,
+                'recursive': recursive,
+              }))
+                  as List? ??
+              const [])
+          .map((e) => decodeFileSearchResultData(e))
+          .toList(growable: false);
+  void filesSearchCancel(String id) => _fire('filesSearchCancel', {'id': id});
+  Future<List<FileEntryData>> filesListChildren(
+    String id,
+    String pane,
+    String path,
+  ) async => ((await _rpc('filesListChildren', {
+                'id': id,
+                'pane': pane,
+                'path': path,
+              }))
+                  as List? ??
+              const [])
+          .map((e) => decodeFileEntryData(e))
+          .toList(growable: false);
+  Future<List<String>> filesCheckConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+    List<String> names,
+  ) async => ((await _rpc('filesCheckConflicts', {
+                'id': id,
+                'targetPane': targetPane,
+                'destDir': destDir,
+                'names': names,
+              }))
+                  as List? ??
+              const [])
+          .map((e) => '$e')
+          .toList(growable: false);
+  Future<List<String>> filesCheckClipboardConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+  ) async => ((await _rpc('filesCheckClipboardConflicts', {
+                'id': id,
+                'targetPane': targetPane,
+                'destDir': destDir,
+              }))
+                  as List? ??
+              const [])
+          .map((e) => '$e')
+          .toList(growable: false);
+  Future<FileDragData> filesPrepareDrag(String id, String pane, List<String> names) async =>
+      decodeFileDragData(
+        await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
+      );
+  void filesCleanupTempDir(String dir) => _fire('filesCleanupTempDir', {'dir': dir});
+  Future<OpResult> filesImportExternal(
+    String id,
+    String pane,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  }) async => decodeOpResult(
+    await _rpc('filesImportExternal', {
+      'id': id,
+      'pane': pane,
+      'destDir': destDir,
+      'paths': paths,
+      'cut': cut,
+      'conflict': conflict,
+    }),
+  );
+  Future<OpResult> filesSetOptions(
+    String id,
+    String pane, {
+    required String sortKey,
+    required bool sortAsc,
+    required bool showHidden,
+    required String filter,
+  }) async => decodeOpResult(
+    await _rpc('filesSetOptions', {
+      'id': id,
+      'pane': pane,
+      'sortKey': sortKey,
+      'sortAsc': sortAsc,
+      'showHidden': showHidden,
+      'filter': filter,
+    }),
+  );
+  Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
+      decodeOpResult(
+        await _rpc('filesCreateDir', {'id': id, 'pane': pane, 'name': name}),
+      );
+  Future<OpResult> filesRename(
+    String id,
+    String pane,
+    String oldName,
+    String newName,
+  ) async => decodeOpResult(
+    await _rpc('filesRename', {
+      'id': id,
+      'pane': pane,
+      'oldName': oldName,
+      'newName': newName,
+    }),
+  );
+  Future<OpResult> filesDelete(String id, String pane, List<String> names) async =>
+      decodeOpResult(
+        await _rpc('filesDelete', {'id': id, 'pane': pane, 'names': names}),
+      );
+  Future<OpResult> filesSetClipboard(
+    String id,
+    String pane,
+    List<String> names,
+    bool cut,
+  ) async => decodeOpResult(
+    await _rpc('filesSetClipboard', {
+      'id': id,
+      'pane': pane,
+      'names': names,
+      'cut': cut,
+    }),
+  );
+  Future<OpResult> filesPaste(
+    String id,
+    String pane, {
+    String conflict = 'rename',
+  }) async => decodeOpResult(
+    await _rpc('filesPaste', {'id': id, 'pane': pane, 'conflict': conflict}),
+  );
+  Future<OpResult> filesPasteInto(
+    String id,
+    String sourcePane,
+    List<String> names,
+    String targetPane,
+    String destDir,
+    bool cut, {
+    String conflict = 'rename',
+  }) async => decodeOpResult(
+    await _rpc('filesPasteInto', {
+      'id': id,
+      'sourcePane': sourcePane,
+      'names': names,
+      'targetPane': targetPane,
+      'destDir': destDir,
+      'cut': cut,
+      'conflict': conflict,
+    }),
+  );
+  Future<EntryInfoData?> filesInfo(String id, String pane, String name) async {
+    final raw = await _rpc('filesInfo', {'id': id, 'pane': pane, 'name': name});
+    return raw == null ? null : decodeEntryInfoData(raw);
+  }
+
+  Future<BigInt> filesDirSize(String id, String pane, String name) async =>
+      BigInt.parse('${await _rpc('filesDirSize', {'id': id, 'pane': pane, 'name': name})}');
+  Future<OpResult> filesSetPermissions(
+    String id,
+    String pane,
+    String name,
+    int mode,
+  ) async => decodeOpResult(
+    await _rpc('filesSetPermissions', {
+      'id': id,
+      'pane': pane,
+      'name': name,
+      'mode': mode,
+    }),
+  );
+  Future<OpResult> filesSetOwner(
+    String id,
+    String pane,
+    String name,
+    String owner,
+    String group,
+  ) async => decodeOpResult(
+    await _rpc('filesSetOwner', {
+      'id': id,
+      'pane': pane,
+      'name': name,
+      'owner': owner,
+      'group': group,
+    }),
+  );
+  Future<FileOpenData> filesOpen(
+    String id,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  }) async => decodeFileOpenData(
+    await _rpc('filesOpen', {
+      'id': id,
+      'pane': pane,
+      'name': name,
+      'withChooser': withChooser,
+    }),
+  );
+  Future<FileSaveResultData> filesSaveText(
+    String id,
+    String pane,
+    String name, {
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => decodeFileSaveResultData(
+    await _rpc('filesSaveText', {
+      'id': id,
+      'pane': pane,
+      'name': name,
+      'content': content,
+      'expectedSize': expectedSize.toString(),
+      'expectedModified': expectedModified,
+      'force': force,
+    }),
+  );
+  Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
+      ((await _rpc('filesPollExternal', {'id': id})) as List? ?? const [])
+          .map((e) => decodeExternalOpenData(e))
+          .toList(growable: false);
+  Future<TextPageData> filesTextPage(String id, String editId, int pageIndex) async =>
+      decodeTextPageData(
+        await _rpc('filesTextPage', {
+          'id': id,
+          'editId': editId,
+          'pageIndex': pageIndex,
+        }),
+      );
+  Future<OpResult> filesTextUpdatePage(
+    String id,
+    String editId,
+    int pageIndex,
+    String content,
+  ) async => decodeOpResult(
+    await _rpc('filesTextUpdatePage', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'content': content,
+    }),
+  );
+  Future<FileOpenData> filesTextReload(String id, String editId) async =>
+      decodeFileOpenData(
+        await _rpc('filesTextReload', {'id': id, 'editId': editId}),
+      );
+  Future<FileSaveResultData> filesTextSave(
+    String id,
+    String editId, {
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async => decodeFileSaveResultData(
+    await _rpc('filesTextSave', {
+      'id': id,
+      'editId': editId,
+      'expectedSize': expectedSize.toString(),
+      'expectedModified': expectedModified,
+      'force': force,
+    }),
+  );
+  Future<TextSearchResultData> filesTextSearch(
+    String id,
+    String editId, {
+    required String query,
+    required bool caseSensitive,
+    bool wholeWord = false,
+    bool useRegex = false,
+    required bool allPages,
+    required int pageIndex,
+    int offset = 0,
+    int limit = 100,
+  }) async => decodeTextSearchResultData(
+    await _rpc('filesTextSearch', {
+      'id': id,
+      'editId': editId,
+      'query': query,
+      'caseSensitive': caseSensitive,
+      'wholeWord': wholeWord,
+      'useRegex': useRegex,
+      'allPages': allPages,
+      'pageIndex': pageIndex,
+      'offset': offset,
+      'limit': limit,
+    }),
+  );
+  Future<OpResult> filesTextClose(String id, String editId) async =>
+      decodeOpResult(
+        await _rpc('filesTextClose', {'id': id, 'editId': editId}),
+      );
+  Future<FileSaveResultData> filesCommitExternal(
+    String id,
+    String openId, {
+    bool force = false,
+  }) async => decodeFileSaveResultData(
+    await _rpc('filesCommitExternal', {'id': id, 'openId': openId, 'force': force}),
+  );
+  Future<OpResult> filesTransferCancel(String id) async =>
+      decodeOpResult(await _rpc('filesTransferCancel', {'id': id}));
+  Future<OpResult> filesTransferClear(String id) async =>
+      decodeOpResult(await _rpc('filesTransferClear', {'id': id}));
+  Future<OpResult> filesTransferRetry(String id) async =>
+      decodeOpResult(await _rpc('filesTransferRetry', {'id': id}));
+
+  MonitorData monitor(String id) =>
+      _monitorData[id] ?? const MonitorData(available: false, history: []);
+  int monitorRevision(String id) => _monitorRevisions[id] ?? 0;
+  Future<List<SerialPortData>> serialPorts() async =>
+      ((await _rpc('serialPorts')) as List? ?? const [])
+          .map((e) => decodeSerialPortData(e))
+          .toList(growable: false);
+  Future<List<String>> scanBle() async =>
+      ((await _rpc('scanBle')) as List? ?? const [])
+          .map((e) => '$e')
+          .toList(growable: false);
+}

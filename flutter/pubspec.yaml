@@ -44,6 +44,7 @@ dependencies:
   screen_retriever: ^0.4.2
   super_drag_and_drop: ^0.9.1
   super_clipboard: ^0.9.1
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:

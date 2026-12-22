@@ -25,13 +25,18 @@ if [[ ! -x "$SERVER_BIN" ]]; then
   exit 1
 fi
 
+WEB_BUILD="$ROOT/flutter/build/web"
+if [[ ! -f "$WEB_BUILD/index.html" ]]; then
+  echo "error: Flutter web build missing at $WEB_BUILD" >&2
+  exit 1
+fi
 APPDIR="$STAGE/rsTerminalServer.AppDir"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/rsterm-server/web" \
   "$APPDIR/usr/share/applications" \
   "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 cp "$SERVER_BIN" "$APPDIR/usr/bin/rsterm-server"
 chmod 0755 "$APPDIR/usr/bin/rsterm-server"
-cp -a "$ROOT/crates/rsterm-server/web/." "$APPDIR/usr/share/rsterm-server/web/"
+cp -a "$WEB_BUILD/." "$APPDIR/usr/share/rsterm-server/web/"
 
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh

@@ -66,6 +66,29 @@ Outputs under `dist/`:
 - `rsTerminal_<version>_windows-x64-portable.exe` — single-file portable launcher
 - `rsTerminal_<version>_windows-x64-portable.zip` — portable folder archive with `data/` preserved
 
+## Web UI (Linux server)
+
+The browser client is the same Flutter application compiled to web and served
+by a headless Rust server. Multiple browser tabs share all terminal, file
+manager and editor sessions.
+
+```bash
+./packaging/web/build-linux-server.sh
+./packaging/web/build-linux-server-appimage.sh
+
+# Run from dist/rsTerminal-web-<version>-linux-x86_64/
+./rsterm-server --bind 127.0.0.1:7337
+# Open http://127.0.0.1:7337/ in a browser
+```
+
+For a local development web build:
+
+```bash
+cd flutter
+flutter --no-version-check build web -t lib/main_web.dart --release --no-wasm-dry-run --no-web-resources-cdn
+../target/release/rsterm-server --web-dir build/web
+```
+
 ## AppImage and Arch Linux package
 
 Build the Flutter Linux release bundle first, then package it:
