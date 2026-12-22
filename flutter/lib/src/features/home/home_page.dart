@@ -125,9 +125,9 @@ class _WorkspaceHome extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxContentWidth = math.min(920.0, constraints.maxWidth - 48);
-        final availableHeight = math.max(0.0, constraints.maxHeight - 48);
+        final availableHeight = math.max(0.0, constraints.maxHeight - 40);
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: availableHeight,
@@ -141,11 +141,11 @@ class _WorkspaceHome extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _HomeHero(l10n: l10n),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 22),
                     _HomeSectionLabel(label: l10n.t('home_quick_start')),
                     const SizedBox(height: 10),
                     _QuickActions(controller: controller, l10n: l10n),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     _SavedConnectionsHeader(
                       l10n: l10n,
                       count: connections.length,
@@ -178,19 +178,19 @@ class _HomeHero extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 56,
-          height: 56,
+          width: 52,
+          height: 52,
           decoration: BoxDecoration(
             color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(15),
           ),
           child: Icon(
             Icons.terminal_rounded,
-            size: 30,
+            size: 28,
             color: scheme.onPrimaryContainer,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
           'RsTerminal',
           style: Theme.of(context).textTheme.headlineSmall
@@ -281,7 +281,7 @@ class _QuickActions extends StatelessWidget {
             ? 2
             : 1;
         final columns = math.min(items.length, maxColumns);
-        const spacing = 12.0;
+        const spacing = 10.0;
         final tileWidth = (width - spacing * (columns - 1)) / columns;
         return Wrap(
           spacing: spacing,
@@ -324,7 +324,7 @@ class _QuickAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 106,
+      height: 94,
       child: Material(
         color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
@@ -335,16 +335,16 @@ class _QuickAction extends StatelessWidget {
         child: InkWell(
           onTap: data.onTap,
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 34,
-                  height: 34,
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
                     color: data.color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(data.icon, size: 18, color: data.color),
                 ),

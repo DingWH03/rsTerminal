@@ -15,7 +15,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     return Container(
-      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
       child: Column(
         children: [
           _SidebarTabs(tab: tab, onChanged: onTabChanged),
