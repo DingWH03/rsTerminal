@@ -8,31 +8,73 @@ class BuiltinSyntaxHighlighter extends SyntaxHighlighter {
     required String commentPattern,
     this.logHighlighting = false,
     this.matchCase = true,
-  }) : _pattern = RegExp(
-         [
-           if (commentPattern.isNotEmpty) '(?<comment>$commentPattern)',
-           r'''(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)''',
-           r'(?<number>\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)',
-           if (logHighlighting) ..._logAlternatives,
-           r'(?<bracket>[\[\]\(\)\{\}])',
-           if (keywords.isNotEmpty)
-             '(?<keyword>\\b(?:${keywords.map(RegExp.escape).join('|')})\\b)',
-           r'(?<operator>=>|->|::|==|!=|<=|>=|&&|\|\||\?\?|[+\-*/%=<>!&|^~?:]+)',
-         ].join('|'),
+  }) : _groupKinds = _buildGroupKinds(
+         commentPattern: commentPattern,
+         hasKeywords: keywords.isNotEmpty,
+         logHighlighting: logHighlighting,
+       ),
+       _pattern = RegExp(
+         _buildPattern(
+           commentPattern: commentPattern,
+           keywords: keywords,
+           logHighlighting: logHighlighting,
+         ),
          caseSensitive: matchCase,
        );
 
-  static const List<String> _logAlternatives = [
-    r'(?<logError>\b(?:ERROR|ERR|FAIL(?:ED|URE)?|FATAL|CRITICAL|PANIC|EXCEPTION)\b)',
-    r'(?<logWarning>\b(?:WARN(?:ING)?|TIMEOUT|RETRY)\b)',
-    r'(?<logSuccess>\b(?:SUCCESS(?:FUL(?:LY)?)?|OK|PASS(?:ED)?|SUCCEEDED)\b)',
-    r'(?<logInfo>\b(?:INFO|NOTICE|LOG)\b)',
-    r'(?<logDebug>\b(?:DEBUG|TRACE)\b)',
+  static const List<String> _logPatterns = [
+    r'\b(?:ERROR|ERR|FAIL(?:ED|URE)?|FATAL|CRITICAL|PANIC|EXCEPTION)\b',
+    r'\b(?:WARN(?:ING)?|TIMEOUT|RETRY)\b',
+    r'\b(?:SUCCESS(?:FUL(?:LY)?)?|OK|PASS(?:ED)?|SUCCEEDED)\b',
+    r'\b(?:INFO|NOTICE|LOG)\b',
+    r'\b(?:DEBUG|TRACE)\b',
   ];
+
+  static const List<SyntaxTokenKind> _logKinds = [
+    SyntaxTokenKind.logError,
+    SyntaxTokenKind.logWarning,
+    SyntaxTokenKind.logSuccess,
+    SyntaxTokenKind.logInfo,
+    SyntaxTokenKind.logDebug,
+  ];
+
+  static List<SyntaxTokenKind> _buildGroupKinds({
+    required String commentPattern,
+    required bool hasKeywords,
+    required bool logHighlighting,
+  }) {
+    return [
+      if (commentPattern.isNotEmpty) SyntaxTokenKind.comment,
+      SyntaxTokenKind.string,
+      SyntaxTokenKind.number,
+      if (logHighlighting) ..._logKinds,
+      SyntaxTokenKind.bracket,
+      if (hasKeywords) SyntaxTokenKind.keyword,
+      SyntaxTokenKind.operator,
+    ];
+  }
+
+  static String _buildPattern({
+    required String commentPattern,
+    required List<String> keywords,
+    required bool logHighlighting,
+  }) {
+    return [
+      if (commentPattern.isNotEmpty) '($commentPattern)',
+      r'''("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)''',
+      r'(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)',
+      if (logHighlighting) ..._logPatterns.map((p) => '($p)'),
+      r'([\[\]\(\)\{\}])',
+      if (keywords.isNotEmpty)
+        '(\\b(?:${keywords.map(RegExp.escape).join('|')})\\b)',
+      r'(=>|->|::|==|!=|<=|>=|&&|\|\||\?\?|[+\-*/%=<>!&|^~?:]+)',
+    ].join('|');
+  }
 
   @override
   final String id;
   final List<String> extensions;
+  final List<SyntaxTokenKind> _groupKinds;
   final RegExp _pattern;
   final bool logHighlighting;
   final bool matchCase;
@@ -50,27 +92,15 @@ class BuiltinSyntaxHighlighter extends SyntaxHighlighter {
 
   @override
   List<SyntaxToken> tokenize(String text) {
+    if (text.isEmpty) return const [];
     final tokens = <SyntaxToken>[];
     for (final match in _pattern.allMatches(text)) {
-      final group = match.groupNames.firstWhere(
-        (name) => match.namedGroup(name) != null,
-        orElse: () => '',
-      );
-      final kind = switch (group) {
-        'comment' => SyntaxTokenKind.comment,
-        'string' => SyntaxTokenKind.string,
-        'number' => SyntaxTokenKind.number,
-        'logError' => SyntaxTokenKind.logError,
-        'logWarning' => SyntaxTokenKind.logWarning,
-        'logInfo' => SyntaxTokenKind.logInfo,
-        'logSuccess' => SyntaxTokenKind.logSuccess,
-        'logDebug' => SyntaxTokenKind.logDebug,
-        'bracket' => SyntaxTokenKind.bracket,
-        'keyword' => SyntaxTokenKind.keyword,
-        'operator' => SyntaxTokenKind.operator,
-        _ => null,
-      };
-      if (kind != null) tokens.add(SyntaxToken(match.start, match.end, kind));
+      for (var i = 0; i < _groupKinds.length; i++) {
+        if (match.group(i + 1) != null) {
+          tokens.add(SyntaxToken(match.start, match.end, _groupKinds[i]));
+          break;
+        }
+      }
     }
     return tokens;
   }

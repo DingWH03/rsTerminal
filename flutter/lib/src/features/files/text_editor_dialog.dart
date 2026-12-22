@@ -38,6 +38,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   late final ScrollController _horizontalScroll;
   late final UndoHistoryController _undoHistory;
   late final TextEditingController _pageInputController;
+  late final TextEditingController _searchPageController;
+  late final FocusNode _searchPageFocus;
   late String _syncedPageText;
   late BigInt _size;
   late String _modified;
@@ -84,6 +86,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller.selection = const TextSelection.collapsed(offset: 0);
     _searchController = TextEditingController();
     _pageInputController = TextEditingController();
+    _searchPageController = TextEditingController();
+    _searchPageFocus = FocusNode(debugLabel: 'text-editor-search-page');
     _editorFocus = FocusNode(debugLabel: 'text-editor');
     _searchFocus = FocusNode(debugLabel: 'text-editor-search');
     _pageFocus = FocusNode(debugLabel: 'text-editor-page');
@@ -96,6 +100,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _modified = _data.modified;
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
     _syncPageInput();
+    _syncSearchPageInput();
     _controller.addListener(_onTextChanged);
     _measureText(_data.content);
     _updateCursorInfo(_data.content);
@@ -119,9 +124,11 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller.dispose();
     _searchController.dispose();
     _pageInputController.dispose();
+    _searchPageController.dispose();
     _editorFocus.dispose();
     _searchFocus.dispose();
     _pageFocus.dispose();
+    _searchPageFocus.dispose();
     _verticalScroll.dispose();
     _horizontalScroll.dispose();
     _undoHistory.dispose();
@@ -271,6 +278,34 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
+  }
+
+  int get _searchPageCount =>
+      math.max(1, (_searchTotal + _searchPageSize - 1) ~/ _searchPageSize);
+
+  int get _searchCurrentPage => (_searchOffset ~/ _searchPageSize) + 1;
+
+  void _syncSearchPageInput() {
+    final text = '$_searchCurrentPage';
+    _searchPageController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _submitSearchPageInput() {
+    final raw = _searchPageController.text.trim();
+    final desired = int.tryParse(raw);
+    if (desired == null || desired < 1 || desired > _searchPageCount) {
+      _syncSearchPageInput();
+      return;
+    }
+    final offset = (desired - 1) * _searchPageSize;
+    if (offset == _searchOffset) {
+      _syncSearchPageInput();
+      return;
+    }
+    unawaited(_loadSearchPage(offset));
   }
 
   void _onPageFocusChanged() {
@@ -482,6 +517,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
         _matchIndex = -1;
         _searchActive = false;
       });
+      _syncSearchPageInput();
       return;
     }
     setState(() {
@@ -534,6 +570,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
           _matchIndex = selectedIndex;
         }
       });
+      _syncSearchPageInput();
       if (selectedIndex >= 0) await _selectMatch(selectedIndex);
     } catch (e) {
       if (mounted) {
@@ -837,6 +874,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       _searchOffset = 0;
       _searchActive = false;
     });
+    _syncSearchPageInput();
   }
 
   Widget _searchToggle({
@@ -1236,13 +1274,67 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
                               : null,
                         ),
                         Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Tooltip(
+                            message: l10n.t('text_editor_page_jump'),
+                            child: SizedBox(
+                              width: 32,
+                              height: 22,
+                              child: TextField(
+                                controller: _searchPageController,
+                                focusNode: _searchPageFocus,
+                                enabled: !_searching,
+                                textAlign: TextAlign.center,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.go,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontFamily: 'RsTerminalMono',
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 4,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: BorderSide(
+                                      color: scheme.outlineVariant,
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: BorderSide(
+                                      color: scheme.outlineVariant,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(5),
+                                    borderSide: BorderSide(
+                                      color: scheme.primary,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                ),
+                                onSubmitted: (_) => _submitSearchPageInput(),
+                                onTapOutside: (_) {
+                                  _searchPageFocus.unfocus();
+                                  _syncSearchPageInput();
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                        Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Text(
-                            l10n.t('text_editor_page_info', {
-                              'page':
-                                  '${(_searchOffset ~/ _searchPageSize) + 1}',
-                              'pages':
-                                  '${(_searchTotal + _searchPageSize - 1) ~/ _searchPageSize}',
+                            l10n.t('text_editor_page_of', {
+                              'pages': '$_searchPageCount',
                             }),
                             style: TextStyle(
                               fontSize: 10,

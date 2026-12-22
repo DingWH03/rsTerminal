@@ -78,7 +78,7 @@ const JOB_STAGE_CANCELLED: u8 = 5;
 
 enum OpenJobPayload {
     Text {
-        content: String,
+        pages: Vec<String>,
         size: u64,
         modified: String,
         remote: bool,
@@ -1492,7 +1492,7 @@ impl Engine {
 
     /// Fetch the completed open result. Registers the text edit session or
     /// external-open tracking and removes the job.
-    pub fn take_file_open_result(&self, job_id: String) -> FileOpenData {
+    pub fn take_file_open_result(&self, job_id: String, include_content: bool) -> FileOpenData {
         let mut st = self.state.lock().unwrap();
         let Some(job) = st.file_open_jobs.get(&job_id).cloned() else {
             return file_open_error("", "", "open job not found");
@@ -1513,24 +1513,33 @@ impl Engine {
         };
         match payload {
             OpenJobPayload::Text {
-                content,
+                pages,
                 size,
                 modified,
                 remote,
                 path,
                 client,
             } => {
-                let (edit, page_count, first_page) = build_text_edit(
-                    &job.pane,
-                    &job.name,
+                let first_page = if include_content {
+                    pages.first().cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let page_count = pages.len().max(1) as u32;
+                let edit_id = uuid::Uuid::new_v4().to_string();
+                let edit = TextEditState {
+                    id: edit_id.clone(),
+                    pane: job.pane.clone(),
+                    name: job.name.clone(),
                     remote,
-                    path.clone(),
+                    path: path.clone(),
                     client,
-                    content,
-                    size,
-                    modified.clone(),
-                );
-                let edit_id = edit.id.clone();
+                    inner: Arc::new(Mutex::new(TextEditInner {
+                        pages,
+                        size,
+                        modified: modified.clone(),
+                    })),
+                };
                 let inserted = if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
                     fm.text_edits.push(edit);
                     true
@@ -5165,8 +5174,9 @@ fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal: boo
         if !binary {
             job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
             if let Some(content) = decode_text_file(bytes) {
+                let pages = split_text_pages(content);
                 job.complete(OpenJobPayload::Text {
-                    content,
+                    pages,
                     size,
                     modified,
                     remote: false,
@@ -5249,8 +5259,9 @@ fn run_remote_open_job(
             }
             job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
             if let Some(content) = decode_text_file(bytes) {
+                let pages = split_text_pages(content);
                 job.complete(OpenJobPayload::Text {
-                    content,
+                    pages,
                     size,
                     modified,
                     remote: true,
@@ -5630,7 +5641,7 @@ fn mark_pane_loading(fm: &mut FileManagerSession, pane: &str) {
 
 const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const TEXT_PROBE_BYTES: u64 = 64 * 1024;
-const TEXT_PAGE_BYTES: usize = 2 * 1024 * 1024;
+const TEXT_PAGE_BYTES: usize = 128 * 1024;
 #[cfg(test)]
 const MAX_SEARCH_MATCHES: usize = 1000;
 

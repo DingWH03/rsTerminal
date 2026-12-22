@@ -627,6 +627,7 @@ abstract class RustLibApi extends BaseApi {
   Future<FileOpenData> crateApiEngineEngineTakeFileOpenResult({
     required Engine that,
     required String jobId,
+    required bool includeContent,
   });
 
   SessionFilesData? crateApiEngineEngineTerminalFiles({
@@ -4191,6 +4192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<FileOpenData> crateApiEngineEngineTakeFileOpenResult({
     required Engine that,
     required String jobId,
+    required bool includeContent,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4201,6 +4203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(jobId, serializer);
+          sse_encode_bool(includeContent, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -4213,7 +4216,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiEngineEngineTakeFileOpenResultConstMeta,
-        argValues: [that, jobId],
+        argValues: [that, jobId, includeContent],
         apiImpl: this,
       ),
     );
@@ -4222,7 +4225,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineEngineTakeFileOpenResultConstMeta =>
       const TaskConstMeta(
         debugName: "Engine_take_file_open_result",
-        argNames: ["that", "jobId"],
+        argNames: ["that", "jobId", "includeContent"],
       );
 
   @override
@@ -11393,10 +11396,14 @@ class EngineImpl extends RustOpaque implements Engine {
 
   /// Fetch the completed open result. Registers the text edit session or
   /// external-open tracking and removes the job.
-  Future<FileOpenData> takeFileOpenResult({required String jobId}) => RustLib
-      .instance
-      .api
-      .crateApiEngineEngineTakeFileOpenResult(that: this, jobId: jobId);
+  Future<FileOpenData> takeFileOpenResult({
+    required String jobId,
+    required bool includeContent,
+  }) => RustLib.instance.api.crateApiEngineEngineTakeFileOpenResult(
+    that: this,
+    jobId: jobId,
+    includeContent: includeContent,
+  );
 
   SessionFilesData? terminalFiles({required String id}) => RustLib.instance.api
       .crateApiEngineEngineTerminalFiles(that: this, id: id);

@@ -10,7 +10,7 @@ class HighlightingTextEditingController extends TextEditingController {
 
   final String fileName;
 
-  static const int maxHighlightChars = 500000;
+  static const int maxHighlightChars = 2 * 1024 * 1024;
 
   String? _cacheText;
   bool? _cacheDark;

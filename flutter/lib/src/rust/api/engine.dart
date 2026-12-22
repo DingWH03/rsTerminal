@@ -440,7 +440,10 @@ abstract class Engine implements RustOpaqueInterface {
 
   /// Fetch the completed open result. Registers the text edit session or
   /// external-open tracking and removes the job.
-  Future<FileOpenData> takeFileOpenResult({required String jobId});
+  Future<FileOpenData> takeFileOpenResult({
+    required String jobId,
+    required bool includeContent,
+  });
 
   SessionFilesData? terminalFiles({required String id});
 

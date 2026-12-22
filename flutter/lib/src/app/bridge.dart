@@ -283,8 +283,13 @@ class Bridge {
     String openMode = 'default',
   }) async =>
       engine.beginFilesOpen(id: id, pane: pane, name: name, openMode: openMode);
-  Future<FileOpenData> takeFileOpenResult(String jobId) async =>
-      engine.takeFileOpenResult(jobId: jobId);
+  Future<FileOpenData> takeFileOpenResult(
+    String jobId, {
+    bool includeContent = true,
+  }) async => engine.takeFileOpenResult(
+    jobId: jobId,
+    includeContent: includeContent,
+  );
   Future<OpResult> cancelFileOpen(String jobId) async =>
       engine.cancelFileOpen(jobId: jobId);
   Future<EditorSnapshotData> editorSnapshot() async {

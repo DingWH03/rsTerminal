@@ -336,50 +336,51 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       'name': name,
       'names': [name],
     };
-    return DragItemWidget(
-      allowedOperations: _dragOutOperations,
-      dragBuilder: (context, _) => FileDragPreview(names: [name]),
-      dragItemProvider: (_) async => DragItem(localData: payload),
-      child: DraggableWidget(
+    return Builder(
+      builder: (context) => BaseDraggableWidget(
+        hitTestBehavior: HitTestBehavior.translucent,
         isLocationDraggable: (_) =>
             _lastDragPointerKind != PointerDeviceKind.touch,
-        onDragConfiguration: (config, session) =>
-            _configureDrag(config, session, sessionId, name, payload),
+        dragConfiguration: (position, session) async {
+          final sessionInfo = controller.sessionById(sessionId);
+          final local = sessionInfo?.connType == 'local';
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          return configureFileDrag(
+            context: context,
+            position: position,
+            devicePixelRatio: dpr,
+            session: session,
+            names: [name],
+            localData: payload,
+            allowedOperations: _dragOutOperations(),
+            prepare: () {
+              if (local) {
+                return FileDragData(paths: [_joinSidebarPath(cwd, name)]);
+              }
+              return controller.bridge.terminalFilesPrepareDrag(sessionId, [
+                name,
+              ]);
+            },
+            cleanupTempDir: (dir) async {
+              _tempDirs.remove(dir);
+              controller.bridge.filesCleanupTempDir(dir);
+            },
+            onTempDir: (dir) => _tempDirs.add(dir),
+            onError: (message) {
+              if (mounted) {
+                _showError(
+                  controller.l10n.t('fm_drag_failed', {'error': message}),
+                );
+              }
+            },
+          );
+        },
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) => _lastDragPointerKind = event.kind,
           child: child,
         ),
       ),
-    );
-  }
-
-  Future<DragConfiguration?> _configureDrag(
-    DragConfiguration config,
-    DragSession session,
-    String sessionId,
-    String name,
-    Map<String, dynamic> payload,
-  ) async {
-    if (!mounted) return null;
-    final controller = AppScope.of(context);
-    return configureLazyFileDrag(
-      config: config,
-      session: session,
-      names: [name],
-      localData: payload,
-      prepare: () =>
-          controller.bridge.terminalFilesPrepareDrag(sessionId, [name]),
-      cleanupTempDir: (dir) async {
-        _tempDirs.remove(dir);
-        controller.bridge.filesCleanupTempDir(dir);
-      },
-      onTempDir: (dir) => _tempDirs.add(dir),
-      onError: (message) {
-        if (mounted) {
-          _showError(controller.l10n.t('fm_drag_failed', {'error': message}));
-        }
-      },
     );
   }
 

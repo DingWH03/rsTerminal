@@ -4760,6 +4760,7 @@ fn wire__crate__api__engine__Engine_take_file_open_result_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Engine>,
             >>::sse_decode(&mut deserializer);
             let api_job_id = <String>::sse_decode(&mut deserializer);
+            let api_include_content = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -4781,6 +4782,7 @@ fn wire__crate__api__engine__Engine_take_file_open_result_impl(
                         Ok::<_, ()>(crate::api::engine::Engine::take_file_open_result(
                             &*api_that_guard,
                             api_job_id,
+                            api_include_content,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())

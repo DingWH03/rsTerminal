@@ -2022,52 +2022,55 @@ class _FilesPageState extends State<FilesPage> {
       'cwd': pane.cwd,
       'names': names,
     };
-    return DragItemWidget(
-      allowedOperations: _dragOutOperations,
-      dragBuilder: (context, _) => FileDragPreview(names: names),
-      dragItemProvider: (request) async {
-        final item = DragItem(localData: payload);
-        return item;
-      },
-      child: DraggableWidget(
+    return Builder(
+      builder: (context) => BaseDraggableWidget(
+        hitTestBehavior: HitTestBehavior.translucent,
         // A touchscreen used in pointer mode must still be able to long-press.
         isLocationDraggable: (_) =>
             _lastDragPointerKind != PointerDeviceKind.touch,
-        onDragConfiguration: (config, session) =>
-            _configureDrag(config, session, payload),
+        dragConfiguration: (position, session) async {
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          final isRemote = pane.pane == 'remote';
+          return configureFileDrag(
+            context: context,
+            position: position,
+            devicePixelRatio: dpr,
+            session: session,
+            names: names,
+            localData: payload,
+            allowedOperations: _dragOutOperations(),
+            prepare: () {
+              if (!isRemote) {
+                return FileDragData(
+                  paths: [for (final name in names) _joinPath(pane.cwd, name)],
+                );
+              }
+              return _controller.bridge.filesPrepareDrag(
+                widget.sessionId,
+                pane.pane,
+                names,
+              );
+            },
+            cleanupTempDir: (dir) async {
+              _tempDirs.remove(dir);
+              _controller.bridge.filesCleanupTempDir(dir);
+            },
+            onTempDir: (dir) => _tempDirs.add(dir),
+            onError: (message) {
+              if (mounted) {
+                _error(
+                  _controller.l10n.t('fm_drag_failed', {'error': message}),
+                );
+              }
+            },
+          );
+        },
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (event) => _lastDragPointerKind = event.kind,
           child: child,
         ),
       ),
-    );
-  }
-
-  Future<DragConfiguration?> _configureDrag(
-    DragConfiguration config,
-    DragSession session,
-    Map<String, dynamic> payload,
-  ) async {
-    final pane = payload['pane'] as String;
-    final names = (payload['names'] as List).cast<String>();
-    return configureLazyFileDrag(
-      config: config,
-      session: session,
-      names: names,
-      localData: payload,
-      prepare: () =>
-          _controller.bridge.filesPrepareDrag(widget.sessionId, pane, names),
-      cleanupTempDir: (dir) async {
-        _tempDirs.remove(dir);
-        _controller.bridge.filesCleanupTempDir(dir);
-      },
-      onTempDir: (dir) => _tempDirs.add(dir),
-      onError: (message) {
-        if (mounted) {
-          _error(_controller.l10n.t('fm_drag_failed', {'error': message}));
-        }
-      },
     );
   }
 

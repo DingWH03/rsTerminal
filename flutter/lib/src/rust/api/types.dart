@@ -637,7 +637,7 @@ class FileOpenData {
   /// Identifier for the Rust-side text editing session (text files only).
   final String editId;
 
-  /// Number of 2 MiB pages in the text edit session.
+  /// Number of 128 KiB pages in the text edit session.
   final int pageCount;
   final int pageSize;
   final String? message;

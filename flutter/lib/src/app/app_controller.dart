@@ -842,7 +842,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> _finishOpenJob(String jobId) async {
     try {
-      final data = await bridge.takeFileOpenResult(jobId);
+      final data = await bridge.takeFileOpenResult(
+        jobId,
+        includeContent: editorUiHost,
+      );
       editorOpenJobs.remove(jobId);
       if (data.kind == 'text') {
         if (editorUiHost) {

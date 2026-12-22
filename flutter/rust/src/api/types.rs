@@ -381,7 +381,7 @@ pub struct FileOpenData {
     pub open_id: String,
     /// Identifier for the Rust-side text editing session (text files only).
     pub edit_id: String,
-    /// Number of 2 MiB pages in the text edit session.
+    /// Number of 128 KiB pages in the text edit session.
     pub page_count: u32,
     pub page_size: u32,
     pub message: Option<String>,
