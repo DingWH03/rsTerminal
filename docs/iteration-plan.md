@@ -9,7 +9,14 @@
 - [x] P0-3 凭据存储与收敛（`9b6c56c`）：DTO 不再下发明文密码，新增 `has_password` 与独立设置接口，脱敏 Debug 与 `zeroize`；系统 keyring 与关闭自动解锁留待后续
 - [x] P0-4 文件路径边界与编辑器 IPC 校验（`1e12206`）
 - [x] D-1 文档一致性、架构文档与个人路径清理（`225ea11`，CHANGELOG 随本轮补充）
-- [ ] P1-1 ~ P1-6、CI-1 与新功能：待用户按选项排定优先级
+- [x] P1-1 panic 与静默失败收敛（`86c92a3`）：锁中毒恢复/错误传播、序列化错误处理、panic hook
+- [x] P1-2 服务端空闲轮询与缓存刷新优化（`a45660f`）：空闲 tick 退避 120ms、会话版本按元数据变化、增量帧刷新；全局 `Mutex<State>` 拆分留待后续评估
+- [x] P1-3 数据库批量持久化（`4997be6`）：`Persist::batch` savepoint 单次落盘、原子写盘 fsync
+- [x] P1-4 Web codec 生成与 Bridge 契约（`a114656`）：`scripts/generate_web_codec.py`、`BridgeContract`
+- [x] P1-5 超大文件拆分（`314c4f9`）：transfer 执行、文本编辑、任务切换卡片、编辑器标题栏
+- [x] P1-6 关键路径测试补齐（`27beea9`）：SFTP mux/端点、传输取消/剪切、选区/粘贴、schema 迁移、终端/连接编辑 widget 测试
+- [x] CI-1 CI 加固（`7329e15`）：Actions 固定 SHA、Rust 缓存、`cargo deny`、Web codec 一致性检查
+- [x] F-1 已选功能：SSH agent/`~/.ssh/config` 导入（`6f5b4de`）、终端内搜索（`4351453`）、OSC 8/OSC 52/多行粘贴确认（`bcea795`）、主题/字体导入（`e4d477e`）；命令面板、分屏、更多语言等留待后续
 
 其余条目保持为待办路线基线；已完成项以 `[x]` 标记。
 
