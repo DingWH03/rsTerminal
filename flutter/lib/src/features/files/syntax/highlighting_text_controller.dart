@@ -14,21 +14,35 @@ class _StyledSlice {
 /// Text controller that renders syntax-highlighted spans while preserving the
 /// native editing, selection, IME and undo behavior of [TextField].
 class HighlightingTextEditingController extends TextEditingController {
-  HighlightingTextEditingController({
-    super.text,
-    required this.fileName,
-    this.syntaxHighlighting = true,
-  });
+  HighlightingTextEditingController({super.text, required this.fileName});
 
   final String fileName;
 
-  /// Large files render as plain text so page turns never build tens of
-  /// thousands of styled text runs.
-  final bool syntaxHighlighting;
-
   static const int maxHighlightChars = 2 * 1024 * 1024;
-  static const int maxSyntaxSpans = 12000;
-  static const int largeFileSyntaxLimit = 1024 * 1024;
+  static const int maxSyntaxSpans = 8000;
+
+  int? _syntaxWindowStart;
+  int? _syntaxWindowEnd;
+
+  /// Restricts syntax tokenization to the visible character window. The rest
+  /// of the page stays a single plain span, so large files keep highlighting
+  /// without building tens of thousands of styled runs.
+  void setSyntaxWindow(int start, int end) {
+    final length = text.length;
+    final clampedStart = start.clamp(0, length);
+    final clampedEnd = end.clamp(clampedStart, length);
+    if (_syntaxWindowStart == clampedStart && _syntaxWindowEnd == clampedEnd) {
+      return;
+    }
+    _syntaxWindowStart = clampedStart;
+    _syntaxWindowEnd = clampedEnd;
+    _cacheText = null;
+    _cacheSpans = null;
+    _cacheSearchText = null;
+    _cacheSearchSpans = null;
+    _cacheSearchVersion = -1;
+    notifyListeners();
+  }
 
   String? _cacheText;
   bool? _cacheDark;
@@ -136,20 +150,33 @@ class HighlightingTextEditingController extends TextEditingController {
         _cacheSpans != null) {
       return _cacheSpans!;
     }
-    final highlighter = syntaxHighlighting
-        ? SyntaxHighlighterRegistry.instance.forFile(fileName)
-        : null;
-    var spans = highlighter == null
-        ? <InlineSpan>[TextSpan(text: text, style: base)]
-        : highlighter.highlight(
-            text,
-            baseStyle: base,
-            palette: SyntaxPalette.of(
-              dark ? Brightness.dark : Brightness.light,
-            ),
-          );
-    if (spans.length > maxSyntaxSpans) {
-      spans = <InlineSpan>[TextSpan(text: text, style: base)];
+    final highlighter = SyntaxHighlighterRegistry.instance.forFile(fileName);
+    final palette = SyntaxPalette.of(dark ? Brightness.dark : Brightness.light);
+    final windowStart = _syntaxWindowStart;
+    final windowEnd = _syntaxWindowEnd;
+    var spans = <InlineSpan>[TextSpan(text: text, style: base)];
+    if (highlighter != null &&
+        windowStart != null &&
+        windowEnd != null &&
+        windowEnd > windowStart) {
+      final start = windowStart.clamp(0, text.length);
+      final end = windowEnd.clamp(start, text.length);
+      if (end > start) {
+        final visibleSpans = highlighter.highlight(
+          text.substring(start, end),
+          baseStyle: base,
+          palette: palette,
+        );
+        if (visibleSpans.length <= maxSyntaxSpans) {
+          spans = <InlineSpan>[
+            if (start > 0)
+              TextSpan(text: text.substring(0, start), style: base),
+            ...visibleSpans,
+            if (end < text.length)
+              TextSpan(text: text.substring(end), style: base),
+          ];
+        }
+      }
     }
     _cacheText = text;
     _cacheDark = dark;

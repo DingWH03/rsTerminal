@@ -65,6 +65,11 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         } else {
           editorWidth = math.max(availableWidth, desiredWidth);
         }
+        _layoutLineHeight = lineHeight;
+        _layoutViewportHeight = viewportHeight;
+        _layoutWrapEnabled = wrap;
+        _layoutWrapTops = lineTops;
+        _scheduleSyntaxWindowUpdate();
         final hasHorizontalOverflow =
             !wrap && desiredWidth > availableWidth + 0.5;
         final contentHeight = visualLines * lineHeight + verticalPadding * 2;

@@ -73,13 +73,21 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   String _metricsSource = '';
   int _lineCount = 1;
   int _maxLineColumns = 0;
+  List<int> _lineStarts = const [0];
   bool _wrapEnabled = false;
   String? _wrapCacheText;
   double _wrapCacheWidth = 0;
   double _wrapCacheFontSize = 0;
   List<double>? _wrapLineTops;
   int _wrapVisualLines = 1;
+  double _layoutLineHeight = 14;
+  double _layoutViewportHeight = 600;
+  bool _layoutWrapEnabled = false;
+  List<double>? _layoutWrapTops;
+  bool _syntaxSyncScheduled = false;
   bool _highlightSyncScheduled = false;
+  int _lastCursorExtent = -1;
+  String? _cursorTextRef;
   String? _appliedHighlightKey;
   String? _highlightTextRef;
 
@@ -93,9 +101,6 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller = HighlightingTextEditingController(
       text: _data.content,
       fileName: _data.name,
-      syntaxHighlighting:
-          _data.size.toInt() <=
-          HighlightingTextEditingController.largeFileSyntaxLimit,
     );
     _controller.selection = const TextSelection.collapsed(offset: 0);
     _searchController = TextEditingController();
@@ -108,6 +113,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _verticalScroll = ScrollController();
     _horizontalScroll = ScrollController();
     _undoHistory = UndoHistoryController();
+    _verticalScroll.addListener(_onEditorScroll);
     _pageFocus.addListener(_onPageFocusChanged);
     _syncedPageText = _data.content;
     _size = _data.size;
@@ -115,8 +121,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
     _syncPageInput();
     _syncSearchPageInput();
-    _controller.addListener(_onTextChanged);
     _measureText(_data.content);
+    _updateSyntaxWindow(scrollOffset: 0);
+    _controller.addListener(_onTextChanged);
     _updateCursorInfo(_data.content);
     widget.handle.requestClose = _requestClose;
     widget.handle.reloadFromDisk = _reloadFromDisk;
@@ -143,6 +150,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _searchFocus.dispose();
     _pageFocus.dispose();
     _searchPageFocus.dispose();
+    _verticalScroll.removeListener(_onEditorScroll);
     _verticalScroll.dispose();
     _horizontalScroll.dispose();
     _undoHistory.dispose();

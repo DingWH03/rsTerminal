@@ -6,36 +6,51 @@ part of 'text_editor_dialog.dart';
 extension _TextEditorActions on _TextEditorDocumentState {
   void _onTextChanged() {
     final text = _controller.text;
-    final changed = text != _syncedPageText;
-    if (changed) {
-      if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
-    } else if (_pageCount == 1 && _dirtyNotifier.value) {
-      _dirtyNotifier.value = false;
+    final textChanged = !identical(text, _metricsSource);
+    if (textChanged) {
+      final changed = text != _syncedPageText;
+      if (changed) {
+        if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
+      } else if (_pageCount == 1 && _dirtyNotifier.value) {
+        _dirtyNotifier.value = false;
+      }
     }
     var metricsChanged = false;
-    if (!identical(text, _metricsSource)) {
+    if (textChanged) {
       _metricsSource = text;
       final metrics = _measureMetrics(text);
+      _lineStarts = metrics.lineStarts;
       if (_lineCount != metrics.lines || _maxLineColumns != metrics.columns) {
         _lineCount = metrics.lines;
         _maxLineColumns = metrics.columns;
         metricsChanged = true;
       }
     }
+    // Re-evaluate line/column only when text or selection actually changed;
+    // syntax-window notifications reuse the same text and selection.
     _updateCursorInfo(text);
-    if (mounted && _searchActive) _scheduleSearchHighlightSync();
-    if (mounted && (metricsChanged || _wrapEnabled)) setState(() {});
+    if (mounted && _searchActive && textChanged) {
+      _scheduleSearchHighlightSync();
+    }
+    if (mounted && (metricsChanged || (textChanged && _wrapEnabled))) {
+      setState(() {});
+    }
+    if (textChanged) _scheduleSyntaxWindowUpdate();
   }
 
-  ({int lines, int columns}) _measureMetrics(String text) {
+  ({int lines, int columns, List<int> lineStarts}) _measureMetrics(
+    String text,
+  ) {
     var lines = 1;
     var lineColumns = 0;
     var maxColumns = 0;
+    final starts = <int>[0];
     for (var i = 0; i < text.length; i++) {
       final code = text.codeUnitAt(i);
       if (code == 10) {
         if (lineColumns > maxColumns) maxColumns = lineColumns;
         lines++;
+        starts.add(i + 1);
         lineColumns = 0;
       } else if (code == 9) {
         lineColumns += 4 - (lineColumns % 4);
@@ -44,14 +59,86 @@ extension _TextEditorActions on _TextEditorDocumentState {
       }
     }
     if (lineColumns > maxColumns) maxColumns = lineColumns;
-    return (lines: lines, columns: maxColumns);
+    return (lines: lines, columns: maxColumns, lineStarts: starts);
   }
 
   void _measureText(String text) {
     _metricsSource = text;
     final metrics = _measureMetrics(text);
     _lineCount = metrics.lines;
+    _lineStarts = metrics.lineStarts;
     _maxLineColumns = metrics.columns;
+  }
+
+  void _onEditorScroll() {
+    _scheduleSyntaxWindowUpdate();
+  }
+
+  void _scheduleSyntaxWindowUpdate() {
+    if (_syntaxSyncScheduled) return;
+    _syntaxSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syntaxSyncScheduled = false;
+      if (mounted) _updateSyntaxWindow();
+    });
+  }
+
+  void _updateSyntaxWindow({double? scrollOffset}) {
+    final text = _controller.text;
+    if (text.isEmpty) return;
+    final starts = _lineStarts;
+    if (starts.isEmpty) return;
+    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
+    final offset =
+        scrollOffset ??
+        (_verticalScroll.hasClients ? _verticalScroll.offset : 0.0);
+    final viewport = _layoutViewportHeight > 0 ? _layoutViewportHeight : 600.0;
+    final overscan = lineHeight * 40;
+    final tops = _layoutWrapEnabled ? _layoutWrapTops : null;
+    var first = 0;
+    var last = starts.length - 1;
+    if (tops != null && tops.length == starts.length && tops.isNotEmpty) {
+      final viewTop = offset - overscan;
+      final viewBottom = offset + viewport + overscan;
+      var lo = 0;
+      var hi = tops.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (tops[mid] + lineHeight < viewTop) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      first = lo.clamp(0, tops.length - 1);
+      lo = first;
+      hi = tops.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (tops[mid] <= viewBottom) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      last = (lo - 1).clamp(first, tops.length - 1);
+    } else {
+      first = ((offset - overscan) / lineHeight).floor().clamp(
+        0,
+        starts.length - 1,
+      );
+      last = ((offset + viewport + overscan) / lineHeight).ceil().clamp(
+        first,
+        starts.length - 1,
+      );
+    }
+    final start = starts[first].clamp(0, text.length);
+    final endLine = last + 1;
+    final end = (endLine < starts.length ? starts[endLine] : text.length).clamp(
+      start,
+      text.length,
+    );
+    _controller.setSyntaxWindow(start, end);
   }
 
   ({List<double> lineTops, int visualLines}) _computeWrapMetrics(
@@ -108,6 +195,14 @@ extension _TextEditorActions on _TextEditorDocumentState {
     final offset = selection.isValid
         ? selection.extentOffset.clamp(0, text.length)
         : 0;
+    final current = widget.handle.cursor.value;
+    if (offset == _lastCursorExtent &&
+        identical(text, _cursorTextRef) &&
+        current.lineCount == _lineCount) {
+      return;
+    }
+    _lastCursorExtent = offset;
+    _cursorTextRef = text;
     var line = 1;
     var column = 1;
     for (var i = 0; i < offset; i++) {
@@ -121,7 +216,6 @@ extension _TextEditorActions on _TextEditorDocumentState {
         column++;
       }
     }
-    final current = widget.handle.cursor.value;
     if (current.line != line ||
         current.column != column ||
         current.lineCount != _lineCount) {
@@ -284,6 +378,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _loadingPage = false;
         _error = null;
       });
+      _updateSyntaxWindow(scrollOffset: 0);
       // Highlight the freshly loaded page before the next frame so the
       // editor does not have to lay out the page twice while searching.
       if (_searchActive) _applySearchHighlights();
@@ -468,6 +563,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _searchActive = false;
         _error = null;
       });
+      _updateSyntaxWindow(scrollOffset: 0);
       _undoHistory.value = UndoHistoryValue.empty;
       _syncPageInput();
       _resetScroll();
