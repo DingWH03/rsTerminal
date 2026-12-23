@@ -1,0 +1,122 @@
+# rsTerminal 架构说明
+
+本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+
+## 1. 总体分层
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│ Flutter UI (flutter/lib)                                    │
+│  app/        控制器、主题、快捷键、窗口与语言               │
+│  features/   terminal / files / connections / settings ... │
+│  shared/     通用小组件与设计令牌                           │
+└───────────────┬───────────────────────────────┬─────────────┘
+                │ flutter_rust_bridge (native)  │ HTTP JSON-RPC (web)
+┌───────────────▼───────────────────────────────▼─────────────┐
+│ Rust 运行时                                                 │
+│  flutter/rust  Engine API / DTO / FRB                         │
+│  rsterm-session-core  会话、文件面板、传输、页式编辑状态     │
+│  rsterm-terminal      终端解析/屏幕/OSC 协议                 │
+│  rsterm-connection    PTY/SSH/SFTP 复用/串口/BLE、认证        │
+│  rsterm-remote        远端状态 agent、协议、指标              │
+│  rsterm-fs            本地文件系统、SFTP 客户端与进度         │
+│  rsterm-data          SQLite 持久化、加密、偏好/连接/用户     │
+│  rsterm-config        偏好与主题配置结构                     │
+│  rsterm-platform      平台适配（通知、打开文件、权限等）     │
+│  rsterm-logging       日志轮转与统一日志输出                 │
+│  rsterm-server        Linux Web 静态资源 + JSON-RPC 服务     │
+└─────────────────────────────────────────────────────────────┘
+```
+
+原则：
+
+- Rust 是业务逻辑、连接状态、文件操作与持久化状态的唯一事实来源。
+- Flutter 持有界面状态（布局、滚动、焦点、未提交的编辑器缓冲），业务变更通过 Engine API 提交并轮询投影。
+- 本地桌面、移动端通过 `flutter_rust_bridge` 调用同一 Engine；Web 服务端通过 `rsterm-server` 的 JSON-RPC 暴露同一 Engine 方法。
+- 独立编辑器是独立进程，通过本机 JSON Lines IPC 与主进程通信，不直接共享内存。
+
+## 2. Rust 运行时
+
+### 2.1 Engine 与会话
+
+`flutter/rust/src/api/engine.rs` 定义 `Engine`，内部通过 `OnceLock<Arc<Mutex<State>>>` 持有所有运行态：
+
+- `sessions`：终端（`ActiveSession`）与文件管理器（`FileManagerSession`）会话列表。
+- `connections` / `users` / `ssh_keys` / `profiles` / `prefs`：来自持久化存储的配置与凭据。
+- `edit_monitors`：打开文本文件的外部修改监视器。
+- `file_open_jobs`：异步文件打开任务。
+
+Flutter 通过 `tick()` 定时驱动会话：连接线程产生的 `ConnIn` 事件在 `drain_connection()` 中进入终端屏幕，窗口帧由 `terminal_frame()` 按 revision 提供给 UI。会话状态变化通过 `RuntimeDelta` 返回，避免每次轮询全量重建。
+
+Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/连接）、`terminal`（输入/帧）、`open_files` / `open_jobs`（异步打开）、`file_editor` / `file_text`（页式编辑/搜索）、`file_operations` / `file_panes`（文件管理）、`sidebar_files`、`monitor`（远端指标）、`dto`（DTO 映射）等。
+
+### 2.2 终端与连接传输
+
+- `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/52/133/633 等。
+- `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
+  - `local`：本地 PTY。
+  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。
+  - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
+  - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
+  - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。
+- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘。
+
+### 2.3 文件管理器与文本编辑器
+
+- 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。
+- 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。
+- 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
+- 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
+- 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、页更新、保存与冲突检测由 Engine 提供，保存时拼接所有页。
+- 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。
+- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）使用透明文本 `TextField` 负责编辑/光标/选择/IME，`EditorSyntaxOverlayPainter` 仅对可见行及缓冲行绘制语法与搜索高亮，避免整页生成大量 `TextSpan`。行号栏、滚动条与页面布局由 Flutter 维护。
+- 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。
+
+### 2.4 持久化与日志
+
+- `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）。修改按当前实现整体序列化并原子写盘，后续可在保持格式兼容的前提下优化写入策略。
+- `rsterm-config` 定义默认偏好、主题、终端配置；`VERSION` 为唯一版本源，`scripts/set-version.sh` 同步 `Cargo.toml`、Flutter pubspec 等。
+- `rsterm-logging` 统一处理 Rust 与 Flutter 日志转发、轮转与保留；Web 服务端同样复用该日志初始化。
+
+## 3. Flutter 应用结构
+
+- 入口：`flutter/lib/main.dart`（桌面/移动，`--editor` 进入独立编辑器模式）与 `flutter/lib/main_web.dart`（Web，加载本地 CJK 字体后启动共享应用）。
+- `lib/src/app/`：
+  - `app_controller*.dart`：控制器按职责拆分为偏好、会话、编辑器、文件等扩展；只保存 UI 派生状态。
+  - `bridge_io.dart` / `bridge_web.dart`：分别包装 FRB 与 Web JSON-RPC，方法签名保持一致；`web_json_codec.dart` 与 `rust/api/types.dart` 同步 DTO 字段。
+  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单。
+  - `theme.dart` / `platform_info_*.dart`：跨平台主题与平台能力；Web 使用内置 `RsCjkFallback` 字体回退。
+  - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart`：独立编辑器进程与 Web `/editor` 页面。
+- `lib/src/features/`：
+  - `terminal/`：终端表面绘制、输入法、手势、虚拟键盘、状态栏与字体加载。
+  - `files/`：双栏文件管理、拖放、系统剪贴板、传输面板、页式文本编辑器、语法高亮与搜索。
+  - `connections/`、`commands/`、`home/`、`monitor/`、`settings/`：连接编辑、命令、主页、监控与设置。
+- `lib/src/rust/`：FRB 生成绑定（由 `flutter_rust_bridge_codegen generate` 生成，不手改）。
+
+## 4. Web 服务端
+
+`rsterm-server`（`crates/rsterm-server`）是单进程 HTTP/1.1 服务：
+
+- `main.rs`：解析 CLI/环境变量，校验绑定与认证策略，启动 Engine 与后台 16 ms tick 缓存线程，限制并发连接并处理连接。
+- 认证与边界：
+  - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
+  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。
+  - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
+  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。
+  - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
+- `state.rs`：维护会话、终端帧、文件帧、监控和编辑器事件的投影缓存；`tick` 与 RPC 修改后增量刷新，浏览器轮询只读缓存。
+- `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
+- `http.rs` / `static_files.rs`：最小 HTTP 解析与响应写入、Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
+
+## 5. 构建、测试与发布
+
+- Rust 检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`。
+- Flutter 检查：`flutter analyze`、`flutter test`；桥接方法或 DTO 变化后重新生成 FRB 并运行 `web_bridge_contract_test`。
+- 打包脚本位于 `packaging/`：桌面/移动 Flutter 构建、Linux tarball/AppImage/Arch/deb、Windows 安装包与便携包、Web 服务端 tar/AppImage。版本号来自根 `VERSION`，发布流程由 `.github/workflows/` 的 Develop → RC → Master → Release 与 Security 流水线约束；发布产物由 `scripts/check-release-assets.sh` 白名单校验。
+
+## 6. 演进约束
+
+- 新增功能优先落在 Rust 业务层与 `Engine`，Flutter 仅做状态投影和交互。
+- 修改 `flutter/rust/src/api/**` 必须同步更新 FRB 绑定与 Web JSON codec/契约测试。
+- 涉及认证、凭据、路径、主机校验或安全默认值时，必须补充对应测试与文档说明。
+- 大型 UI/性能改动应优先做边界隔离（如页式缓冲、视口绘制、缓存失效），避免在单一全局锁或整页渲染路径上线性放大。

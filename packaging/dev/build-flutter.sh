@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-ENV_ROOT="${FLUTTER_RUST_ENV:-/home/dwh/docker/flutter-rust-env}"
+ENV_ROOT="${FLUTTER_RUST_ENV:-$HOME/docker/flutter-rust-env}"
 IMAGE="${FLUTTER_RUST_IMAGE:-flutter-rust-env:ubuntu24.04}"
 TARGET="${1:-linux}"
 MODE="${2:-debug}"
