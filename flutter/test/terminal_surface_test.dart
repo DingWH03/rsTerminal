@@ -1,0 +1,223 @@
+import 'dart:typed_data';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/bridge.dart';
+import 'package:rsterm/src/app/l10n.dart';
+import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/features/terminal/terminal_surface.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+class _TerminalBridge extends Bridge {
+  _TerminalBridge(this.frame);
+
+  final TerminalFrame frame;
+  final List<List<int>> sentBytes = [];
+  int selectionCalls = 0;
+
+  @override
+  TerminalFrame? terminalFrame(String id) => frame;
+
+  @override
+  void sendBytes(String id, Uint8List bytes) {
+    sentBytes.add(bytes.toList());
+    onUserInput?.call();
+  }
+
+  @override
+  void sendText(String id, String text) {}
+
+  @override
+  void resize(String id, int rows, int cols) {}
+
+  @override
+  int scroll(String id, int offset) => offset;
+
+  @override
+  void sendMouse(
+    String id,
+    int button,
+    int col,
+    int row,
+    bool release,
+    bool motion,
+  ) {}
+
+  @override
+  void sendWheel(String id, int delta) {}
+
+  @override
+  String selectionText(
+    String id,
+    int startLine,
+    int startCol,
+    int endLine,
+    int endCol,
+  ) {
+    selectionCalls++;
+    return 'hello';
+  }
+}
+
+TerminalFrame _frame() {
+  const rows = 3;
+  const cols = 20;
+  return TerminalFrame(
+    sessionId: 's1',
+    revision: BigInt.zero,
+    rows: rows,
+    cols: cols,
+    cursorRow: 0,
+    cursorCol: 5,
+    cursorVisible: true,
+    scrollOffset: 0,
+    maxScrollOffset: 0,
+    viewportStart: 0,
+    alternateScreen: false,
+    bracketedPaste: false,
+    mouseReporting: false,
+    appCursorKeys: false,
+    title: 'test',
+    cwd: '/tmp',
+    bellSeq: BigInt.zero,
+    clipboardSeq: BigInt.zero,
+    clipboardText: '',
+    cursorColor: null,
+    cells: List.generate(rows * cols, (index) {
+      final code = index < 5 ? 'hello'.codeUnitAt(index) : 32;
+      return TerminalCellData(
+        code: code,
+        fg: 0xffeeeeee,
+        bg: 0xff111111,
+        flags: 0,
+      );
+    }),
+  );
+}
+
+BootstrapData _bootstrap() {
+  final profile = newProfile().copyWith(isDefault: true);
+  return BootstrapData(
+    appVersion: 'test',
+    configDir: '/tmp',
+    homeDir: '/tmp',
+    defaultShell: '/bin/sh',
+    capabilities: const AppCapabilities(
+      localTerminal: true,
+      ssh: true,
+      serial: false,
+      ble: false,
+      platform: 'linux',
+    ),
+    prefs: PrefsData(
+      language: 'en',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: true,
+      textOpenMode: 'internal',
+      editorFontSize: 12,
+      editorShowSearch: false,
+      editorWordWrap: false,
+      editorSearchWidth: 246,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: false,
+      terminalStatusBar: true,
+      fileDragMode: 'copy',
+      paneAccentColors: Uint32List(0),
+      functionPaneWidth: null,
+      configDir: '/tmp',
+      shortcuts: [],
+    ),
+    profiles: [profile],
+    connections: const [],
+    commands: const [],
+    users: const [],
+    sshKeys: const [],
+    dbEncrypted: false,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('terminal sends hardware input and copies the mouse selection', (
+    tester,
+  ) async {
+    final l10n = await L10n.load('en');
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+
+    String? clipboardText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final surfaceController = TerminalSurfaceController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 640,
+                height: 240,
+                child: TerminalSurface(
+                  sessionId: 's1',
+                  surfaceController: surfaceController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final rect = tester.getRect(find.byType(TerminalSurface));
+    final gesture = await tester.startGesture(
+      rect.topLeft + const Offset(12, 12),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await gesture.moveTo(rect.topLeft + const Offset(150, 12));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(bridge.selectionCalls, greaterThan(0));
+    expect(surfaceController.hasSelection, isTrue);
+
+    await surfaceController.copyToClipboard();
+    expect(clipboardText, 'hello');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(bridge.sentBytes, isNotEmpty);
+    expect(bridge.sentBytes.last, [1]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+}

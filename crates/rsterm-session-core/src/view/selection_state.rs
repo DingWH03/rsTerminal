@@ -110,3 +110,26 @@ fn line_slice_text(
     }
     out.trim_end().to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsterm_terminal::Terminal;
+
+    #[test]
+    fn extracts_selection_ranges_across_lines_and_wide_cells() {
+        let mut term = Terminal::new(4, 40);
+        term.write(b"hello \xe4\xb8\xad\xe6\x96\x87\r\nworld");
+        let screen = &term.screen;
+        let text = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 0 }, CellPos { line: 1, col: 4 }),
+        );
+        assert_eq!(text, "hello 中文\nworld");
+        let partial = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 6 }, CellPos { line: 0, col: 9 }),
+        );
+        assert_eq!(partial, "中文");
+    }
+}

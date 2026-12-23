@@ -202,3 +202,42 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         SftpRequest::Shutdown => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_handle_marks_connected_and_error() {
+        let status = new_status_handle();
+        assert!(matches!(*status.lock().unwrap(), SftpStatus::Connecting));
+        mark_error(&status, "boom");
+        assert!(matches!(&*status.lock().unwrap(), SftpStatus::Error(msg) if msg == "boom"));
+        mark_connected(&status);
+        assert!(matches!(*status.lock().unwrap(), SftpStatus::Connected));
+    }
+
+    #[test]
+    fn reply_sftp_gone_fails_pending_requests() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::List {
+            path: "/".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::Stat {
+            path: "/a".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::DiskUsage {
+            path: "/".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+    }
+}

@@ -934,4 +934,74 @@ mod tests {
         assert!(!state.read_ui().active);
         assert!(state.poll().is_none());
     }
+
+    #[test]
+    fn cancelled_job_marks_snapshot_cancelled_without_copying() {
+        let dir = temp_dir("cancel");
+        let src = dir.join("source.txt");
+        let dest = dir.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(&src, b"payload").unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let snapshot = Arc::new(Mutex::new(TransferSnapshot::default()));
+        run_paste_job(
+            cancel,
+            Arc::clone(&snapshot),
+            1,
+            "Copy source.txt",
+            PasteTarget::LocalRight,
+            FileClipboard {
+                mode: FileClipboardMode::Copy,
+                from_remote: false,
+                paths: vec![src.to_string_lossy().into_owned()],
+            },
+            Some(dest.clone()),
+            None,
+            None,
+            ConflictPolicy::Rename,
+        );
+        let snap = snapshot.lock().unwrap();
+        assert!(snap.cancelled);
+        assert!(!snap.failed);
+        assert!(!snap.active);
+        assert!(!dest.join("source.txt").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_cut_moves_source_and_overwrite_replaces_destination() {
+        let dir = temp_dir("cut");
+        let src = dir.join("source.txt");
+        let dest = dir.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::write(dest.join("source.txt"), b"old").unwrap();
+
+        let mut state = FileTransferState::default();
+        state.start_paste(
+            PasteTarget::LocalRight,
+            FileClipboard {
+                mode: FileClipboardMode::Cut,
+                from_remote: false,
+                paths: vec![src.to_string_lossy().into_owned()],
+            },
+            Some(dest.clone()),
+            None,
+            None,
+            ConflictPolicy::Overwrite,
+        );
+        let mut done = None;
+        for _ in 0..200 {
+            if let Some(result) = state.poll() {
+                done = Some(result);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = done.expect("transfer should finish");
+        assert!(!result.failed);
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(dest.join("source.txt")).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

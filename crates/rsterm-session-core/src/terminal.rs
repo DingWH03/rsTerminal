@@ -308,3 +308,15 @@ pub fn paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
         normalized.into_bytes()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_paste_text, paste_payload};
+
+    #[test]
+    fn paste_normalizes_newlines_and_wraps_bracketed_mode() {
+        assert_eq!(normalize_paste_text("a\r\nb\rc"), "a\nb\nc");
+        assert_eq!(paste_payload("a\r\nb", false), b"a\nb");
+        assert_eq!(paste_payload("a\r\nb", true), b"\x1b[200~a\nb\x1b[201~");
+    }
+}
