@@ -66,15 +66,16 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。
 - 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。
 - 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
+- 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理。
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
 - 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、页更新、保存与冲突检测由 Engine 提供，保存时拼接所有页。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。
 - Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）使用透明文本 `TextField` 负责编辑/光标/选择/IME，`EditorSyntaxOverlayPainter` 仅对可见行及缓冲行绘制语法与搜索高亮，避免整页生成大量 `TextSpan`。行号栏、滚动条与页面布局由 Flutter 维护。
-- 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。
+- 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
 ### 2.4 持久化与日志
 
-- `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）。修改按当前实现整体序列化并原子写盘，后续可在保持格式兼容的前提下优化写入策略。
+- `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）：随机数据密钥由用户口令经 Argon2id 派生的 KEK 包装，数据库以 AES-256-GCM 整体加密保存。自动解锁使用的权限受限 `db.key` 与数据库同目录，威胁模型依赖本机账户/文件权限隔离；如不需要自动解锁可后续提供关闭选项。修改按当前实现整体序列化并原子写盘，后续可在保持格式兼容的前提下优化写入策略。
 - `rsterm-config` 定义默认偏好、主题、终端配置；`VERSION` 为唯一版本源，`scripts/set-version.sh` 同步 `Cargo.toml`、Flutter pubspec 等。
 - `rsterm-logging` 统一处理 Rust 与 Flutter 日志转发、轮转与保留；Web 服务端同样复用该日志初始化。
 
