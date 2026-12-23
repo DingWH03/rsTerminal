@@ -41,6 +41,7 @@ part 'shell/sidebar.dart';
 part 'shell/active_sessions.dart';
 part 'shell/workspace.dart';
 part 'shell/task_switcher.dart';
+part 'shell/task_switcher_cards.dart';
 
 enum SidebarTab { home, active, connections, commands, files, monitor }
 

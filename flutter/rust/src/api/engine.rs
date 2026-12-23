@@ -282,6 +282,7 @@ mod file_manager;
 mod file_operations;
 mod file_panes;
 mod file_text;
+mod file_text_editor;
 mod key_management;
 mod monitor;
 mod open_files;
