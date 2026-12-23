@@ -410,7 +410,7 @@ class _TerminalCursorPainter extends CustomPainter {
       metrics.width,
       metrics.height,
     );
-    final color = Color(profile.theme.cursor);
+    final color = Color(frame.cursorColor ?? profile.theme.cursor);
     if (style.startsWith('block')) {
       canvas.drawRect(rect, Paint()..color = color.withValues(alpha: .75));
     } else if (style.startsWith('underline')) {
@@ -445,6 +445,7 @@ class _TerminalCursorPainter extends CustomPainter {
         old.metrics.width != metrics.width ||
         old.metrics.height != metrics.height ||
         old.profile.cursorStyle != profile.cursorStyle ||
+        old.frame.cursorColor != frame.cursorColor ||
         old.profile.theme.cursor != profile.theme.cursor;
   }
 }

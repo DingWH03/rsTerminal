@@ -30,7 +30,7 @@ pub(super) fn build_frame(
         };
         for col in 0..cols {
             let cell = line.and_then(|l| l.get(col)).copied().unwrap_or_default();
-            let (fg, bg) = resolve_colors(&profile.theme, &cell, profile.bold_is_bright);
+            let (fg, bg) = resolve_colors(screen, &profile.theme, &cell, profile.bold_is_bright);
             let mut flags = 0u32;
             if cell.bold {
                 flags |= 1 << 0;
@@ -90,23 +90,30 @@ pub(super) fn build_frame(
         bell_seq: screen.bell_seq,
         clipboard_seq: screen.clipboard_seq,
         clipboard_text: screen.clipboard_text.clone(),
+        cursor_color: screen
+            .cursor_override_rgb()
+            .map(|(r, g, b)| 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32),
         cells,
     }
 }
 
 pub(super) fn resolve_colors(
+    screen: &Screen,
     theme: &TerminalTheme,
     cell: &Cell,
     bold_is_bright: bool,
 ) -> (u32, u32) {
-    let mut fg = resolve_color(theme, cell.fg, true);
-    let mut bg = resolve_color(theme, cell.bg, false);
+    let mut fg = resolve_color(screen, theme, cell.fg, true);
+    let mut bg = resolve_color(screen, theme, cell.bg, false);
     if cell.bold
         && bold_is_bright
         && let Color::Indexed(i) = cell.fg
         && i < 8
     {
-        fg = rgba_to_argb(theme.ansi_color(i + 8));
+        fg = screen
+            .palette_override_rgb(i + 8)
+            .map(rgb_to_argb)
+            .unwrap_or_else(|| rgba_to_argb(theme.ansi_color(i + 8)));
     }
     if cell.dim {
         fg = dim(fg);
@@ -117,18 +124,37 @@ pub(super) fn resolve_colors(
     (fg, bg)
 }
 
-pub(super) fn resolve_color(theme: &TerminalTheme, color: Color, is_fg: bool) -> u32 {
+pub(super) fn resolve_color(
+    screen: &Screen,
+    theme: &TerminalTheme,
+    color: Color,
+    is_fg: bool,
+) -> u32 {
     match color {
         Color::Default => {
-            if is_fg {
+            let override_rgb = if is_fg {
+                screen.fg_override_rgb()
+            } else {
+                screen.bg_override_rgb()
+            };
+            if let Some(rgb) = override_rgb {
+                rgb_to_argb(rgb)
+            } else if is_fg {
                 rgba_to_argb(theme.fg)
             } else {
                 rgba_to_argb(theme.bg)
             }
         }
-        Color::Indexed(i) => rgba_to_argb(theme.indexed_color(i)),
+        Color::Indexed(i) => screen
+            .palette_override_rgb(i)
+            .map(rgb_to_argb)
+            .unwrap_or_else(|| rgba_to_argb(theme.indexed_color(i))),
         Color::Rgb(r, g, b) => 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
     }
+}
+
+fn rgb_to_argb((r, g, b): (u8, u8, u8)) -> u32 {
+    0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
 }
 
 pub(super) fn dim(argb: u32) -> u32 {

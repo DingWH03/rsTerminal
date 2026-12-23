@@ -47,6 +47,40 @@ impl Screen {
     }
 }
 
+impl Screen {
+    /// VS Code shell integration (`OSC 633`) maps onto the same semantic
+    /// prompt lifecycle as FinalTerm/Kitty `OSC 133`.
+    pub(super) fn handle_osc633(&mut self, rest: &str) {
+        let mut parts = rest.split(';');
+        let Some(code) = parts.next() else {
+            return;
+        };
+        match code {
+            "A" => self.handle_osc133("A"),
+            "B" => self.handle_osc133("B"),
+            "C" => self.handle_osc133("C"),
+            "D" => {
+                let exit = parts.next().unwrap_or("");
+                if exit.is_empty() {
+                    self.handle_osc133("D");
+                } else {
+                    self.handle_osc133(&format!("D;{exit}"));
+                }
+            }
+            "P" => {
+                for property in parts {
+                    if let Some(cwd) = property.strip_prefix("Cwd=")
+                        && !cwd.is_empty()
+                    {
+                        self.cwd = Some(parse_osc7_cwd(cwd).unwrap_or_else(|| cwd.to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Kind of the last OSC 133 sequence consumed by the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Osc133Kind {

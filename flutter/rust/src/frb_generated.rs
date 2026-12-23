@@ -8795,6 +8795,7 @@ impl SseDecode for crate::api::types::TerminalFrame {
         let mut var_bellSeq = <u64>::sse_decode(deserializer);
         let mut var_clipboardSeq = <u64>::sse_decode(deserializer);
         let mut var_clipboardText = <String>::sse_decode(deserializer);
+        let mut var_cursorColor = <Option<u32>>::sse_decode(deserializer);
         let mut var_cells = <Vec<crate::api::types::TerminalCellData>>::sse_decode(deserializer);
         return crate::api::types::TerminalFrame {
             session_id: var_sessionId,
@@ -8816,6 +8817,7 @@ impl SseDecode for crate::api::types::TerminalFrame {
             bell_seq: var_bellSeq,
             clipboard_seq: var_clipboardSeq,
             clipboard_text: var_clipboardText,
+            cursor_color: var_cursorColor,
             cells: var_cells,
         };
     }
@@ -10543,6 +10545,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TerminalFrame {
             self.bell_seq.into_into_dart().into_dart(),
             self.clipboard_seq.into_into_dart().into_dart(),
             self.clipboard_text.into_into_dart().into_dart(),
+            self.cursor_color.into_into_dart().into_dart(),
             self.cells.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -11754,6 +11757,7 @@ impl SseEncode for crate::api::types::TerminalFrame {
         <u64>::sse_encode(self.bell_seq, serializer);
         <u64>::sse_encode(self.clipboard_seq, serializer);
         <String>::sse_encode(self.clipboard_text, serializer);
+        <Option<u32>>::sse_encode(self.cursor_color, serializer);
         <Vec<crate::api::types::TerminalCellData>>::sse_encode(self.cells, serializer);
     }
 }

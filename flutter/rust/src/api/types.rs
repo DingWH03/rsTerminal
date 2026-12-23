@@ -321,6 +321,8 @@ pub struct TerminalFrame {
     pub clipboard_seq: u64,
     /// Latest OSC 52 clipboard text; Flutter copies it when `clipboard_seq` changes.
     pub clipboard_text: String,
+    /// OSC 12 cursor color override (`0xAARRGGBB`), when set by the application.
+    pub cursor_color: Option<u32>,
     /// Row-major, `rows * cols` cells.
     pub cells: Vec<TerminalCellData>,
 }

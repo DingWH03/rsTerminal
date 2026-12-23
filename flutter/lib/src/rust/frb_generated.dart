@@ -7391,8 +7391,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TerminalFrame dco_decode_terminal_frame(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 20)
-      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return TerminalFrame(
       sessionId: dco_decode_String(arr[0]),
       revision: dco_decode_u_64(arr[1]),
@@ -7413,7 +7413,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bellSeq: dco_decode_u_64(arr[16]),
       clipboardSeq: dco_decode_u_64(arr[17]),
       clipboardText: dco_decode_String(arr[18]),
-      cells: dco_decode_list_terminal_cell_data(arr[19]),
+      cursorColor: dco_decode_opt_box_autoadd_u_32(arr[19]),
+      cells: dco_decode_list_terminal_cell_data(arr[20]),
     );
   }
 
@@ -9105,6 +9106,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bellSeq = sse_decode_u_64(deserializer);
     var var_clipboardSeq = sse_decode_u_64(deserializer);
     var var_clipboardText = sse_decode_String(deserializer);
+    var var_cursorColor = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_cells = sse_decode_list_terminal_cell_data(deserializer);
     return TerminalFrame(
       sessionId: var_sessionId,
@@ -9126,6 +9128,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bellSeq: var_bellSeq,
       clipboardSeq: var_clipboardSeq,
       clipboardText: var_clipboardText,
+      cursorColor: var_cursorColor,
       cells: var_cells,
     );
   }
@@ -10582,6 +10585,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.bellSeq, serializer);
     sse_encode_u_64(self.clipboardSeq, serializer);
     sse_encode_String(self.clipboardText, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.cursorColor, serializer);
     sse_encode_list_terminal_cell_data(self.cells, serializer);
   }
 

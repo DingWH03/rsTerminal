@@ -172,6 +172,64 @@ fn xtgettcap_co_reply_then_smcup() {
 }
 
 #[test]
+fn osc_titles_and_vscode_shell_integration() {
+    let mut term = Terminal::new(4, 20);
+    term.write(b"\x1b]0;app-title\x07");
+    assert_eq!(term.screen.title, "app-title");
+    assert_eq!(term.screen.icon_name, "app-title");
+    term.write(b"\x1b]1;icon-only\x1b\\");
+    assert_eq!(term.screen.icon_name, "icon-only");
+    assert_eq!(term.screen.title, "app-title");
+    term.write(b"\x1b]2;final-title\x1b\\");
+    assert_eq!(term.screen.title, "final-title");
+
+    term.write(b"\x1b]633;A\x07\x1b]633;C\x07\x1b]633;D;3\x07");
+    assert_eq!(term.screen.semantic.command_finish_seq, 1);
+    assert_eq!(term.screen.semantic.last_exit_status, Some(3));
+    term.write(b"\x1b]633;P;Cwd=/tmp/work\x07");
+    assert_eq!(term.screen.cwd.as_deref(), Some("/tmp/work"));
+}
+
+#[test]
+fn osc_color_queries_updates_and_resets() {
+    let mut term = Terminal::new(4, 20);
+    term.write(b"\x1b]4;1;?\x07");
+    let responses: Vec<String> = term
+        .drain_pending()
+        .into_iter()
+        .filter_map(|event| match event {
+            TermEvent::Response(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        responses
+            .iter()
+            .any(|r| r == "\x1b]4;1;rgb:cdcd/3131/3131\x1b\\"),
+        "unexpected palette response: {responses:?}"
+    );
+
+    term.write(b"\x1b]4;1;#00ff00\x07");
+    assert_eq!(term.screen.indexed_rgb(1), (0, 255, 0));
+    term.write(b"\x1b]10;?\x1b\\\x1b]10;#102030\x1b\\\x1b]11;#000000\x1b\\");
+    let response = term
+        .drain_pending()
+        .into_iter()
+        .find_map(|event| match event {
+            TermEvent::Response(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(response, "\x1b]10;rgb:dcdc/dcdc/dcdc\x1b\\");
+    assert_eq!(term.screen.effective_fg_rgb(), (16, 32, 48));
+    assert_eq!(term.screen.effective_bg_rgb(), (0, 0, 0));
+    term.write(b"\x1b]110\x1b\\\x1b]111\x1b\\\x1b]104;1\x07");
+    assert_eq!(term.screen.effective_fg_rgb(), (220, 220, 220));
+    assert_eq!(term.screen.effective_bg_rgb(), (30, 30, 30));
+    assert_eq!(term.screen.indexed_rgb(1), (205, 49, 49));
+}
+
+#[test]
 fn osc52_clipboard_write_updates_sequence_and_text() {
     let mut term = Terminal::new(4, 20);
     // "hello 中文" base64 without padding edge cases.

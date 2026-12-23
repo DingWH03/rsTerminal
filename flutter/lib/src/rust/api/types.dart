@@ -1808,6 +1808,9 @@ class TerminalFrame {
   /// Latest OSC 52 clipboard text; Flutter copies it when `clipboard_seq` changes.
   final String clipboardText;
 
+  /// OSC 12 cursor color override (`0xAARRGGBB`), when set by the application.
+  final int? cursorColor;
+
   /// Row-major, `rows * cols` cells.
   final List<TerminalCellData> cells;
 
@@ -1831,6 +1834,7 @@ class TerminalFrame {
     required this.bellSeq,
     required this.clipboardSeq,
     required this.clipboardText,
+    this.cursorColor,
     required this.cells,
   });
 
@@ -1858,6 +1862,7 @@ class TerminalFrame {
       bellSeq.hashCode ^
       clipboardSeq.hashCode ^
       clipboardText.hashCode ^
+      cursorColor.hashCode ^
       cells.hashCode;
 
   @override
@@ -1884,6 +1889,7 @@ class TerminalFrame {
           bellSeq == other.bellSeq &&
           clipboardSeq == other.clipboardSeq &&
           clipboardText == other.clipboardText &&
+          cursorColor == other.cursorColor &&
           cells == other.cells;
 }
 

@@ -259,10 +259,12 @@ impl Engine {
             users,
             ssh_keys,
             prefs,
+            profiles,
             file_open_jobs,
             edit_monitors,
             ..
         } = &mut *st;
+        let profiles: &[TerminalProfile] = profiles;
         let mut changed_ids = Vec::new();
         let mut closed_ids = Vec::new();
         let mut command_completions = Vec::new();
@@ -290,6 +292,28 @@ impl Engine {
                         && let Some(status) = local_status.clone()
                     {
                         term.core.metrics.apply_agent_status(status);
+                    }
+                    // Keep OSC 4/10/11/12 query answers aligned with the active
+                    // terminal profile before draining freshly received output.
+                    let profile =
+                        resolve_profile_or_default(profiles, Some(term.view.profile_id.as_str()));
+                    let theme = &profile.theme;
+                    let fg = (theme.fg.r, theme.fg.g, theme.fg.b);
+                    let bg = (theme.bg.r, theme.bg.g, theme.bg.b);
+                    let cursor = (theme.cursor.r, theme.cursor.g, theme.cursor.b);
+                    let palette = std::array::from_fn(|i| {
+                        let c = theme.ansi_color(i as u8);
+                        (c.r, c.g, c.b)
+                    });
+                    term.core
+                        .terminal
+                        .screen
+                        .set_default_theme_colors(fg, bg, cursor, palette);
+                    for state in term.core.inactive_port_states.values_mut() {
+                        state
+                            .terminal
+                            .screen
+                            .set_default_theme_colors(fg, bg, cursor, palette);
                     }
                     let mut action = ConnectionViewAction::None;
                     let mut changed = false;
