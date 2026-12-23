@@ -29,7 +29,7 @@ use http::{
     write_response, write_response_with_headers,
 };
 use rpc::dispatch_rpc;
-use state::{ServerContext, WebCache, refresh_cache, refresh_slow_caches};
+use state::{ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches};
 use static_files::{discover_web_dir, resolve_static};
 
 fn main() {
@@ -175,7 +175,9 @@ fn main() {
         next_event_seq: 0,
         clients: HashMap::new(),
     }));
-    refresh_cache(&engine, &cache);
+    if let Err(error) = refresh_cache(&engine, &cache) {
+        log::error!("initial web cache refresh failed: {error}");
+    }
 
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
@@ -183,7 +185,13 @@ fn main() {
         let mut tick_count: u64 = 0;
         loop {
             let delta = tick_engine.tick();
-            let mut cache = tick_cache.lock().unwrap();
+            let mut cache = match tick_cache.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => {
+                    log::error!("web cache lock poisoned in tick thread; recovering");
+                    poisoned.into_inner()
+                }
+            };
             if delta.sessions_changed {
                 cache.sessions = tick_engine.sessions();
                 cache.session_version = cache.session_version.wrapping_add(1);
@@ -432,14 +440,24 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
         }
         ("GET", "/api/state") => {
-            let body = {
-                let cache = ctx.cache.lock().unwrap();
-                json!({
-                    "ok": true,
-                    "sessions": cache.sessions,
-                    "focused": cache.focused,
-                })
+            let cache = match lock_cache(&ctx.cache) {
+                Ok(cache) => cache,
+                Err(error) => {
+                    log::error!("{error}");
+                    return write_response(
+                        &mut stream,
+                        500,
+                        "application/json",
+                        br#"{"ok":false,"error":"cache unavailable"}"#,
+                    );
+                }
             };
+            let body = json!({
+                "ok": true,
+                "sessions": cache.sessions,
+                "focused": cache.focused,
+            });
+            drop(cache);
             write_json(&mut stream, 200, &body)
         }
         ("GET", "/api/frame") => {
@@ -449,7 +467,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 .get("rev")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(u64::MAX);
-            let cache = ctx.cache.lock().unwrap();
+            let cache = match lock_cache(&ctx.cache) {
+                Ok(cache) => cache,
+                Err(error) => {
+                    log::error!("{error}");
+                    return write_response(
+                        &mut stream,
+                        500,
+                        "application/json",
+                        br#"{"ok":false,"error":"cache unavailable"}"#,
+                    );
+                }
+            };
             let response = if let Some(frame) = cache.frames.get(&id) {
                 if frame.revision == revision {
                     json!({"ok": true, "unchanged": true, "revision": frame.revision})

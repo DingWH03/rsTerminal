@@ -156,11 +156,17 @@ pub fn new_status_handle() -> Arc<Mutex<SftpStatus>> {
 }
 
 pub fn mark_connected(status: &Arc<Mutex<SftpStatus>>) {
-    *status.lock().unwrap() = SftpStatus::Connected;
+    let mut guard = status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = SftpStatus::Connected;
 }
 
 pub fn mark_error(status: &Arc<Mutex<SftpStatus>>, msg: impl Into<String>) {
-    *status.lock().unwrap() = SftpStatus::Error(msg.into());
+    let mut guard = status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = SftpStatus::Error(msg.into());
 }
 
 pub fn reply_sftp_gone(req: SftpRequest) {

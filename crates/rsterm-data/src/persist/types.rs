@@ -283,7 +283,11 @@ pub fn resolve_profile<'a>(
         .iter()
         .find(|p| p.is_default)
         .or_else(|| profiles.first())
-        .expect("at least one terminal profile")
+        .unwrap_or_else(|| {
+            static FALLBACK: std::sync::LazyLock<TerminalProfile> =
+                std::sync::LazyLock::new(TerminalProfile::default);
+            &FALLBACK
+        })
 }
 
 /// Shape of a profile entry inside legacy `settings.json`.

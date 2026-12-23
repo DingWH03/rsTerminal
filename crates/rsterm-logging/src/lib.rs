@@ -437,7 +437,21 @@ pub fn init(config: LogConfig) -> Result<(), String> {
         logger,
         thread: Mutex::new(Some(handle)),
     });
+    install_panic_hook();
     Ok(())
+}
+
+/// Install a process-wide panic hook that records unhandled panics to the
+/// persistent log before delegating to the previous hook.
+pub fn install_panic_hook() {
+    static HOOK: OnceLock<()> = OnceLock::new();
+    let _ = HOOK.get_or_init(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            log::error!(target: "rsterm::panic", "unhandled panic: {info}");
+            previous(info);
+        }));
+    });
 }
 
 fn writer_loop(receiver: Receiver<Command>, mut sink: Option<FileSink>, dropped: Arc<AtomicU64>) {

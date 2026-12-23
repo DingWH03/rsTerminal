@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::state::{ServerContext, refresh_cache};
+use crate::state::{ServerContext, lock_cache, refresh_cache};
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
     params
@@ -511,7 +511,7 @@ pub(crate) fn dispatch_rpc(
             | "filesRefresh"
             | "savePrefs"
     ) {
-        refresh_cache(&ctx.engine, &ctx.cache);
+        refresh_cache(&ctx.engine, &ctx.cache)?;
     }
     Ok(result)
 }
@@ -523,7 +523,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
     let file_open_jobs = ctx.engine.open_jobs();
-    let mut cache = ctx.cache.lock().unwrap();
+    let mut cache = lock_cache(&ctx.cache)?;
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
     let session_changed = !cursor.initialized || cursor.session_version != cache.session_version;

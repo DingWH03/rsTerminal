@@ -111,8 +111,14 @@ impl SshAuthState {
         }
     }
 
+    fn lock_report(&self) -> std::sync::MutexGuard<'_, SshAuthReport> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn complete_ok(&self, outcome: SshAuthOutcome) {
-        let mut report = self.inner.lock().unwrap();
+        let mut report = self.lock_report();
         report.completed = true;
         report.success = true;
         report.method = Some(outcome.method);
@@ -122,7 +128,7 @@ impl SshAuthState {
     }
 
     pub fn fail(&self, error: impl Into<String>) {
-        let mut report = self.inner.lock().unwrap();
+        let mut report = self.lock_report();
         report.completed = true;
         report.success = false;
         report.error = Some(error.into());
@@ -131,7 +137,7 @@ impl SshAuthState {
     /// True when a key was configured, key auth did not succeed, and a
     /// password-based method actually authenticated the connection.
     pub fn password_fallback(&self) -> bool {
-        let report = self.inner.lock().unwrap();
+        let report = self.lock_report();
         report.completed
             && report.success
             && report.key_configured
@@ -144,7 +150,7 @@ impl SshAuthState {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.inner.lock().unwrap().error.clone()
+        self.lock_report().error.clone()
     }
 }
 

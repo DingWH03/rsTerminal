@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -75,6 +75,12 @@ impl SftpProgress for ByteProgress {
     fn finish_file(&self, state: &str) {
         ByteProgress::finish_file(self, state);
     }
+}
+
+fn lock_status(status: &Mutex<SftpStatus>) -> MutexGuard<'_, SftpStatus> {
+    status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn file_entry_from(e: SftpDirEntry) -> FileEntry {
@@ -159,15 +165,15 @@ impl SftpClient {
     }
 
     pub fn is_connected(&self) -> bool {
-        matches!(*self.status.lock().unwrap(), SftpStatus::Connected)
+        matches!(*lock_status(&self.status), SftpStatus::Connected)
     }
 
     pub fn is_connecting(&self) -> bool {
-        matches!(*self.status.lock().unwrap(), SftpStatus::Connecting)
+        matches!(*lock_status(&self.status), SftpStatus::Connecting)
     }
 
     pub fn connection_error(&self) -> Option<String> {
-        match &*self.status.lock().unwrap() {
+        match &*lock_status(&self.status) {
             SftpStatus::Error(e) => Some(e.clone()),
             _ => None,
         }

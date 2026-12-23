@@ -108,10 +108,19 @@ pub fn connect_ssh_session(
     let ssh_repaint = repaint.clone();
 
     let thread = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("tokio runtime");
+        {
+            Ok(rt) => rt,
+            Err(error) => {
+                let msg = format!("Failed to start SSH runtime: {error}");
+                mark_error(&sftp_status_thread, msg.clone());
+                auth_state_thread.fail(msg.clone());
+                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
+                return;
+            }
+        };
 
         if let Err(msg) = rt.block_on(run_ssh_session(
             &host_clone,

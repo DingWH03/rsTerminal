@@ -12,7 +12,7 @@ pub use error::PersistError;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use log::info;
 use rusqlite::{Connection, MAIN_DB};
@@ -123,11 +123,23 @@ impl Persist {
         persist
     }
 
+    fn lock_db(&self) -> MutexGuard<'_, Connection> {
+        self.db
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn lock_crypto(&self) -> MutexGuard<'_, DbCryptoState> {
+        self.crypto
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn save_locked(&self, conn: &mut Connection) -> Result<(), String> {
         let Some(path) = self.path.as_ref() else {
             return Ok(());
         };
-        let crypto = self.crypto.lock().unwrap();
+        let crypto = self.lock_crypto();
         if crypto.write_blocked {
             return Err("Database is locked".to_string());
         }
@@ -148,12 +160,12 @@ impl Persist {
     }
 
     fn flush(&self) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         self.save_locked(&mut db)
     }
 
     pub fn encryption_enabled(&self) -> bool {
-        self.crypto.lock().unwrap().enabled
+        self.lock_crypto().enabled
     }
 
     pub fn enable_encryption(&self, password: &str) -> Result<(), String> {
@@ -168,8 +180,8 @@ impl Persist {
         else {
             return Err("No writable config directory".to_string());
         };
-        let mut db = self.db.lock().unwrap();
-        let mut crypto = self.crypto.lock().unwrap();
+        let mut db = self.lock_db();
+        let mut crypto = self.lock_crypto();
         if crypto.write_blocked {
             return Err("Database is locked".to_string());
         }
@@ -209,7 +221,7 @@ impl Persist {
         else {
             return Err("No writable config directory".to_string());
         };
-        let crypto = self.crypto.lock().unwrap();
+        let crypto = self.lock_crypto();
         if !crypto.enabled {
             return Err("Database encryption is not enabled".to_string());
         }
@@ -231,8 +243,8 @@ impl Persist {
         else {
             return Err("No writable config directory".to_string());
         };
-        let mut db = self.db.lock().unwrap();
-        let mut crypto = self.crypto.lock().unwrap();
+        let mut db = self.lock_db();
+        let mut crypto = self.lock_crypto();
         if !crypto.enabled {
             return Err("Database encryption is not enabled".to_string());
         }
@@ -249,7 +261,7 @@ impl Persist {
 
     /// Import profiles / env from legacy settings.json; seed default profile; map connections.
     fn migrate_legacy_data(&self) -> Result<(), String> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         let count = db::profiles::count(&db).map_err(|e| e.to_string())?;
         let legacy = io::load_legacy_settings();
 
@@ -374,35 +386,35 @@ impl Persist {
     }
 
     pub fn list_connections(&self) -> Vec<SavedConnection> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::connections::list_all(&db).unwrap_or_default()
     }
 
     pub fn upsert_connection(&self, conn: &SavedConnection) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::connections::upsert(&db, conn).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn delete_connection(&self, id: &str) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::connections::delete(&db, id).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_profiles(&self) -> Vec<TerminalProfile> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::profiles::list_all(&db).unwrap_or_default()
     }
 
     pub fn upsert_profile(&self, profile: &TerminalProfile) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::profiles::upsert(&db, profile).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn delete_profile(&self, id: &str) -> Result<(), PersistError> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         let n = db::connections::count_using_profile(&db, id).unwrap_or(0);
         if n > 0 {
             return Err(PersistError::ProfileInUse { count: n });
@@ -412,86 +424,86 @@ impl Persist {
     }
 
     pub fn set_default_profile(&self, id: &str) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::profiles::set_default(&db, id).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_commands(&self) -> Vec<FavoriteCommand> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::commands::list_all(&db).unwrap_or_default()
     }
 
     pub fn upsert_command(&self, cmd: &FavoriteCommand) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::commands::upsert(&db, cmd).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn delete_command(&self, id: &str) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::commands::delete(&db, id).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_secrets(&self) -> Vec<SecretRecord> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::secrets::list_all(&db).unwrap_or_default()
     }
 
     pub fn upsert_secret(&self, secret: &SecretRecord) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::secrets::upsert(&db, secret).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn delete_secret(&self, id: &str) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::secrets::delete(&db, id).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_auth_users(&self) -> Vec<AuthUser> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::auth_users::list_all(&db).unwrap_or_default()
     }
 
     pub fn upsert_auth_user(&self, user: &AuthUser) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::auth_users::upsert(&db, user).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_legacy_auth_user_keys(&self) -> Vec<LegacyAuthUserKey> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::auth_users::list_legacy_keys(&db).unwrap_or_default()
     }
 
     pub fn link_legacy_auth_user_key(&self, user_id: &str, key: &SshKey) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::ssh_keys::upsert(&db, &stored_key(key)).map_err(|e| e.to_string())?;
         db::auth_users::link_legacy_key(&db, user_id, &key.id).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn list_ssh_keys(&self) -> Vec<SshKey> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::ssh_keys::list_all(&db).unwrap_or_default()
     }
 
     pub fn get_ssh_key(&self, id: &str) -> Option<SshKey> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db();
         db::ssh_keys::get(&db, id).ok().flatten()
     }
 
     pub fn upsert_ssh_key(&self, key: &SshKey) -> Result<(), String> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         db::ssh_keys::upsert(&db, &stored_key(key)).map_err(|e| e.to_string())?;
         self.save_locked(&mut db)
     }
 
     pub fn delete_ssh_key(&self, id: &str) -> Result<(), PersistError> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         let count = db::ssh_keys::count_using(&db, id).unwrap_or(0);
         if count > 0 {
             return Err(PersistError::SshKeyInUse { count });
@@ -510,7 +522,7 @@ impl Persist {
     }
 
     pub fn delete_auth_user(&self, id: &str) -> Result<(), PersistError> {
-        let mut db = self.db.lock().unwrap();
+        let mut db = self.lock_db();
         let n = db::connections::count_using_auth_user(&db, id).unwrap_or(0);
         if n > 0 {
             return Err(PersistError::AuthUserInUse { count: n });
@@ -728,5 +740,16 @@ mod tests {
                 .into_iter()
                 .all(|item| item.id != id)
         );
+    }
+
+    #[test]
+    fn poisoned_database_lock_recovers() {
+        let persist = in_memory_persist();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = persist.db.lock().unwrap();
+            panic!("poison database lock");
+        }));
+        assert!(persist.list_connections().is_empty());
+        assert!(!persist.encryption_enabled());
     }
 }

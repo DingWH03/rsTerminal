@@ -59,7 +59,8 @@ pub fn upsert(conn: &Connection, p: &TerminalProfile) -> rusqlite::Result<()> {
     if p.is_default {
         conn.execute("UPDATE terminal_profiles SET is_default = 0", [])?;
     }
-    let theme_json = serde_json::to_string(&p.theme).unwrap_or_else(|_| "{}".into());
+    let theme_json = serde_json::to_string(&p.theme)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     conn.execute(
         r#"
         INSERT INTO terminal_profiles (

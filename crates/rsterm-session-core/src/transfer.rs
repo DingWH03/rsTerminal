@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use rsterm_fs::TransferSnapshot;
@@ -20,13 +20,19 @@ use crate::file_manager::{
 
 const MAX_TASK_HISTORY: usize = 60;
 
+fn lock_snapshot(snapshot: &Mutex<TransferSnapshot>) -> MutexGuard<'_, TransferSnapshot> {
+    snapshot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl FileTransferState {
     pub fn is_active(&self) -> bool {
-        self.snapshot.lock().map(|s| s.active).unwrap_or(false)
+        lock_snapshot(&self.snapshot).active
     }
 
     pub fn read_ui(&self) -> TransferSnapshot {
-        self.snapshot.lock().map(|s| s.clone()).unwrap_or_default()
+        lock_snapshot(&self.snapshot).clone()
     }
 
     pub fn request_cancel(&self) {
@@ -106,7 +112,7 @@ impl FileTransferState {
         self.last_failed = None;
         self.cancel.store(false, Ordering::Relaxed);
         {
-            let mut snap = self.snapshot.lock().expect("transfer snapshot");
+            let mut snap = lock_snapshot(&self.snapshot);
             *snap = TransferSnapshot {
                 active: true,
                 progress: 0.0,
@@ -159,13 +165,13 @@ impl FileTransferState {
     /// UI-framework agnostic: the caller decides whether to schedule a repaint
     /// while [`Self::is_busy`] is true.
     pub fn poll(&mut self) -> Option<TransferDone> {
-        let finished = self.snapshot.lock().map(|s| s.finished).unwrap_or(false);
+        let finished = lock_snapshot(&self.snapshot).finished;
         if !finished {
             return None;
         }
 
         let done = {
-            let mut snap = self.snapshot.lock().expect("transfer snapshot");
+            let mut snap = lock_snapshot(&self.snapshot);
             let result = TransferDone {
                 status: snap.status_message.take(),
                 clear_clipboard: snap.clear_clipboard,
@@ -914,5 +920,18 @@ mod tests {
         assert_eq!(std::fs::read(dest.join("source.txt")).unwrap(), b"old");
         assert!(std::fs::read(dest.join("source (1).txt")).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn poisoned_transfer_snapshot_lock_recovers() {
+        let mut state = FileTransferState::default();
+        let snapshot = Arc::clone(&state.snapshot);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = snapshot.lock().unwrap();
+            panic!("poison transfer snapshot");
+        }));
+        assert!(!state.is_active());
+        assert!(!state.read_ui().active);
+        assert!(state.poll().is_none());
     }
 }
