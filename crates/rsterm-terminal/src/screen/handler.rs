@@ -557,20 +557,6 @@ impl TermHandler for Screen {
 
     fn osc_dispatch(&mut self, data: &str) {
         self.flush_pending_cr(false);
-        if let Some(rest) = data.strip_prefix("0;") {
-            self.title = rest.to_string();
-        } else if let Some(rest) = data.strip_prefix("2;") {
-            self.title = rest.to_string();
-        } else if let Some(rest) = data.strip_prefix("7;") {
-            if let Some(path) = parse_osc7_cwd(rest) {
-                self.cwd = Some(path);
-            }
-        } else if let Some(rest) = data.strip_prefix("133;") {
-            self.handle_osc133(rest);
-        } else if data == "0"
-            && let Some(rest) = data.get(1..)
-        {
-            self.title = rest.to_string();
-        }
+        self.handle_osc(data);
     }
 }

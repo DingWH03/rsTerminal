@@ -595,7 +595,13 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
           },
           child: RepaintBoundary(
             key: _workspaceBoundaryKey,
-            child: widget.child,
+            // Opaque base so transparent pages (e.g. the file manager) never
+            // let the task cards underneath bleed through while shrinking or
+            // expanding in the switcher animation.
+            child: ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: widget.child,
+            ),
           ),
         );
         return Stack(
@@ -619,6 +625,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                   ),
                 ),
               ),
+            // Keep the animated workspace above the task-card overlay: while
+            // entering/dismissing/expanding it is the active morphing window.
             Positioned.fill(
               key: const ValueKey('workspace-layer'),
               child: IgnorePointer(ignoring: _active, child: workspaceLayer),

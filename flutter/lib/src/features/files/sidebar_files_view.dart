@@ -34,7 +34,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   final ScrollController _listV = ScrollController();
   final ScrollController _listH = ScrollController();
   final Set<String> _tempDirs = {};
-  bool _dropHover = false;
+  String? _dropHoverKey;
   PointerDeviceKind? _lastDragPointerKind;
   AppController? _hostController;
 
@@ -390,6 +390,25 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     );
   }
 
+  void _setDropHover(String key, bool value) {
+    final next = value ? key : (_dropHoverKey == key ? null : _dropHoverKey);
+    if (next == _dropHoverKey) return;
+    if (mounted) {
+      setState(() => _dropHoverKey = next);
+    } else {
+      _dropHoverKey = next;
+    }
+  }
+
+  void _clearDropHover() {
+    if (_dropHoverKey == null) return;
+    if (mounted) {
+      setState(() => _dropHoverKey = null);
+    } else {
+      _dropHoverKey = null;
+    }
+  }
+
   Widget _wrapDropRegion(
     String sessionId,
     String cwd,
@@ -397,18 +416,13 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     String? folderRel,
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final hoverKey = folderRel == null ? 'root' : 'folder|$folderRel';
     return DropRegion(
       formats: const [Formats.fileUri],
       hitTestBehavior: HitTestBehavior.translucent,
-      onDropEnter: (_) {
-        if (mounted) setState(() => _dropHover = true);
-      },
-      onDropLeave: (_) {
-        if (mounted) setState(() => _dropHover = false);
-      },
-      onDropEnded: (_) {
-        if (mounted) setState(() => _dropHover = false);
-      },
+      onDropEnter: (_) => _setDropHover(hoverKey, true),
+      onDropLeave: (_) => _setDropHover(hoverKey, false),
+      onDropEnded: (_) => _clearDropHover(),
       onDropOver: (event) {
         final items = event.session.items;
         final localPayloads = _localPayloads(items, sessionId);
@@ -440,20 +454,26 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         if (canMove) return DropOperation.move;
         return DropOperation.none;
       },
-      onPerformDrop: (event) {
+      onPerformDrop: (event) async {
+        final items = List<DropItem>.of(event.session.items);
+        final localPayloads = _localPayloads(items, sessionId);
+        final paths = localPayloads.isNotEmpty
+            ? const <String>[]
+            : await collectDroppedFilePaths(items);
+        if (!mounted) return;
         unawaited(
           _performDrop(
             sessionId,
             folderRel == null ? cwd : _joinSidebarPath(cwd, folderRel),
-            List<DropItem>.of(event.session.items),
+            localPayloads,
+            paths,
             event.acceptedOperation,
           ),
         );
-        return Future<void>.value();
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
-        decoration: _dropHover
+        decoration: _dropHoverKey == hoverKey
             ? BoxDecoration(
                 color: scheme.primary.withValues(alpha: .08),
                 border: Border.all(
@@ -469,12 +489,12 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   Future<void> _performDrop(
     String sessionId,
     String destDir,
-    List<DropItem> items,
+    List<Map<String, dynamic>> localPayloads,
+    List<String> paths,
     DropOperation operation,
   ) async {
     if (!mounted) return;
     final controller = AppScope.of(context);
-    final localPayloads = _localPayloads(items, sessionId);
     if (localPayloads.isNotEmpty) {
       final payload = localPayloads.first;
       final names = ((payload['names'] as List?) ?? [payload['name']])
@@ -501,32 +521,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       }
       return;
     }
-    final paths = <String>[];
-    for (final item in items) {
-      if (item.localData != null) continue;
-      final reader = item.dataReader;
-      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
-      final completer = Completer<String?>();
-      reader.getValue<Uri>(
-        Formats.fileUri,
-        (uri) {
-          if (!completer.isCompleted) {
-            completer.complete(
-              uri != null && uri.isScheme('file') ? uri.toFilePath() : null,
-            );
-          }
-        },
-        onError: (_) {
-          if (!completer.isCompleted) completer.complete(null);
-        },
-      );
-      final path = await completer.future.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () => null,
-      );
-      if (path != null) paths.add(path);
-    }
-    if (!mounted || paths.isEmpty) return;
+    if (paths.isEmpty) return;
     try {
       final res = await controller.bridge.terminalFilesImportExternal(
         sessionId,
@@ -609,195 +604,205 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       );
     }
     final sessionId = controller.activeSessionId;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
-                  ),
-                  tooltip: l10n.t('parent_folder'),
-                  onPressed: () async {
-                    if (sessionId != null) {
-                      await controller.bridge.terminalFilesUp(sessionId);
-                      _poll();
-                    }
-                  },
-                  icon: const Icon(Icons.arrow_upward, size: 16),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  data.cwd ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'RsTerminalMono',
-                    fontSize: 11.5,
+    return DropMonitor(
+      formats: const [Formats.fileUri],
+      onDropLeave: (_) => _clearDropHover(),
+      onDropEnded: (_) => _clearDropHover(),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 30,
+                      height: 30,
+                    ),
+                    tooltip: l10n.t('parent_folder'),
+                    onPressed: () async {
+                      if (sessionId != null) {
+                        await controller.bridge.terminalFilesUp(sessionId);
+                        _poll();
+                      }
+                    },
+                    icon: const Icon(Icons.arrow_upward, size: 16),
                   ),
                 ),
-              ),
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
+                Expanded(
+                  child: Text(
+                    data.cwd ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'RsTerminalMono',
+                      fontSize: 11.5,
+                    ),
                   ),
-                  tooltip: l10n.t('home_file_manager'),
-                  onPressed: () async {
-                    final newSessionId = await controller.openFileManager(
-                      session.savedConnectionId,
-                      initialPath: data.cwd,
-                    );
-                    if (newSessionId != null && context.mounted) {
-                      Scaffold.maybeOf(context)?.closeDrawer();
-                    }
-                  },
-                  icon: const Icon(Icons.open_in_new, size: 16),
                 ),
-              ),
-            ],
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 30,
+                      height: 30,
+                    ),
+                    tooltip: l10n.t('home_file_manager'),
+                    onPressed: () async {
+                      final newSessionId = await controller.openFileManager(
+                        session.savedConnectionId,
+                        initialPath: data.cwd,
+                      );
+                      if (newSessionId != null && context.mounted) {
+                        Scaffold.maybeOf(context)?.closeDrawer();
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: data.loading && data.entries.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : data.entries.isEmpty
-              ? EmptyState(
-                  dense: true,
-                  icon: Icons.folder_open,
-                  title: data.error ?? l10n.t('empty_folder'),
-                )
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    final contentWidth = math.max(constraints.maxWidth, 380.0);
-                    final list = Scrollbar(
-                      controller: _listV,
-                      thumbVisibility: true,
-                      child: ListView.builder(
+          const Divider(height: 1),
+          Expanded(
+            child: data.loading && data.entries.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : data.entries.isEmpty
+                ? EmptyState(
+                    dense: true,
+                    icon: Icons.folder_open,
+                    title: data.error ?? l10n.t('empty_folder'),
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final contentWidth = math.max(
+                        constraints.maxWidth,
+                        380.0,
+                      );
+                      final list = Scrollbar(
                         controller: _listV,
-                        padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
-                        itemCount: data.entries.length,
-                        itemBuilder: (context, index) {
-                          final e = data.entries[index];
-                          Widget tile = FileEntryTile(
-                            name: e.name,
-                            isDir: e.isDir,
-                            isSymlink: e.isSymlink,
-                            modifiedLabel: formatFileTime(
-                              e.modified,
-                              l10n.isZh,
-                            ),
-                            modifiedTooltip: formatFileFullTime(e.modified),
-                            sizeLabel: e.isDir ? '—' : formatBytes(e.size),
-                            permissions: e.permissions,
-                            ownerGroup: formatOwnerGroup(e.owner, e.group),
-                            reserveChevronGutter: false,
-                            onTap: sessionId == null
-                                ? null
-                                : e.isDir
-                                ? () async {
-                                    await controller.bridge.terminalFilesEnter(
-                                      sessionId,
-                                      e.name,
-                                    );
-                                    _poll();
-                                  }
-                                : () => unawaited(_openFile(sessionId, e.name)),
-                            onLongPress: sessionId == null
-                                ? null
-                                : () => unawaited(
-                                    _showFileMenu(
-                                      context,
-                                      sessionId,
-                                      e.name,
-                                      e.isDir,
-                                      null,
+                        thumbVisibility: true,
+                        child: ListView.builder(
+                          controller: _listV,
+                          padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+                          itemCount: data.entries.length,
+                          itemBuilder: (context, index) {
+                            final e = data.entries[index];
+                            Widget tile = FileEntryTile(
+                              name: e.name,
+                              isDir: e.isDir,
+                              isSymlink: e.isSymlink,
+                              modifiedLabel: formatFileTime(
+                                e.modified,
+                                l10n.isZh,
+                              ),
+                              modifiedTooltip: formatFileFullTime(e.modified),
+                              sizeLabel: e.isDir ? '—' : formatBytes(e.size),
+                              permissions: e.permissions,
+                              ownerGroup: formatOwnerGroup(e.owner, e.group),
+                              reserveChevronGutter: false,
+                              onTap: sessionId == null
+                                  ? null
+                                  : e.isDir
+                                  ? () async {
+                                      await controller.bridge
+                                          .terminalFilesEnter(
+                                            sessionId,
+                                            e.name,
+                                          );
+                                      _poll();
+                                    }
+                                  : () =>
+                                        unawaited(_openFile(sessionId, e.name)),
+                              onLongPress: sessionId == null
+                                  ? null
+                                  : () => unawaited(
+                                      _showFileMenu(
+                                        context,
+                                        sessionId,
+                                        e.name,
+                                        e.isDir,
+                                        null,
+                                      ),
                                     ),
-                                  ),
-                            onSecondaryTapDown: sessionId == null
-                                ? null
-                                : (details) => unawaited(
-                                    _showFileMenu(
-                                      context,
-                                      sessionId,
-                                      e.name,
-                                      e.isDir,
-                                      details.globalPosition,
+                              onSecondaryTapDown: sessionId == null
+                                  ? null
+                                  : (details) => unawaited(
+                                      _showFileMenu(
+                                        context,
+                                        sessionId,
+                                        e.name,
+                                        e.isDir,
+                                        details.globalPosition,
+                                      ),
                                     ),
-                                  ),
-                          );
-                          if (sessionId == null) return tile;
-                          var wrapped = tile;
-                          if (e.isDir) {
-                            wrapped = _wrapDropRegion(
+                            );
+                            if (sessionId == null) return tile;
+                            var wrapped = tile;
+                            if (e.isDir) {
+                              wrapped = _wrapDropRegion(
+                                sessionId,
+                                data.cwd ?? '',
+                                wrapped,
+                                folderRel: e.name,
+                              );
+                            }
+                            return _wrapDraggable(
+                              wrapped,
                               sessionId,
                               data.cwd ?? '',
-                              wrapped,
-                              folderRel: e.name,
+                              e.name,
                             );
-                          }
-                          return _wrapDraggable(
-                            wrapped,
-                            sessionId,
-                            data.cwd ?? '',
-                            e.name,
-                          );
-                        },
-                      ),
-                    );
-                    if (contentWidth <= constraints.maxWidth + 0.5) {
-                      return sessionId == null
-                          ? list
-                          : _wrapDropRegion(sessionId, data.cwd ?? '', list);
-                    }
-                    final horizontal = Scrollbar(
-                      controller: _listH,
-                      thumbVisibility: true,
-                      notificationPredicate: (notification) =>
-                          notification.metrics.axis == Axis.horizontal,
-                      child: SingleChildScrollView(
-                        controller: _listH,
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: contentWidth,
-                          height: constraints.maxHeight,
-                          child: list,
+                          },
                         ),
-                      ),
-                    );
-                    return sessionId == null
-                        ? horizontal
-                        : _wrapDropRegion(
-                            sessionId,
-                            data.cwd ?? '',
-                            horizontal,
-                          );
-                  },
-                ),
-        ),
-        FileActivityFooter(
-          l10n: l10n,
-          storageTotal: data.storageTotal,
-          storageAvail: data.storageAvail,
-          openJobs: sessionId == null
-              ? const []
-              : controller.openJobsForSession(sessionId),
-          onCancelOpenJob: controller.cancelOpenJob,
-        ),
-      ],
+                      );
+                      if (contentWidth <= constraints.maxWidth + 0.5) {
+                        return sessionId == null
+                            ? list
+                            : _wrapDropRegion(sessionId, data.cwd ?? '', list);
+                      }
+                      final horizontal = Scrollbar(
+                        controller: _listH,
+                        thumbVisibility: true,
+                        notificationPredicate: (notification) =>
+                            notification.metrics.axis == Axis.horizontal,
+                        child: SingleChildScrollView(
+                          controller: _listH,
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(
+                            width: contentWidth,
+                            height: constraints.maxHeight,
+                            child: list,
+                          ),
+                        ),
+                      );
+                      return sessionId == null
+                          ? horizontal
+                          : _wrapDropRegion(
+                              sessionId,
+                              data.cwd ?? '',
+                              horizontal,
+                            );
+                    },
+                  ),
+          ),
+          FileActivityFooter(
+            l10n: l10n,
+            storageTotal: data.storageTotal,
+            storageAvail: data.storageAvail,
+            openJobs: sessionId == null
+                ? const []
+                : controller.openJobsForSession(sessionId),
+            onCancelOpenJob: controller.cancelOpenJob,
+          ),
+        ],
+      ),
     );
   }
 }

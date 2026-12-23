@@ -2189,7 +2189,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-config"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "rsterm-connection",
  "serde",
@@ -2197,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-connection"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "btleplug",
  "directories",
@@ -2217,7 +2217,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-data"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-fs"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "directories",
  "libc",
@@ -2248,14 +2248,14 @@ dependencies = [
 
 [[package]]
 name = "rsterm-logging"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "rsterm-platform"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "btleplug",
  "jni",
@@ -2268,7 +2268,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-remote"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "libc",
  "serde",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-server"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "log",
  "rsterm-logging",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-session-core"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "log",
  "regex",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-terminal"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "unicode-width",
 ]
@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_rsterm"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "flutter_rust_bridge",
  "jni",

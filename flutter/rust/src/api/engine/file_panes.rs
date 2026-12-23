@@ -152,15 +152,20 @@ pub(super) fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
                 }
             }
             if remote.loading && !remote.needs_home {
+                let target = remote
+                    .pending_navigate
+                    .clone()
+                    .unwrap_or_else(|| remote.cwd.clone());
                 let matching_pending = remote
                     .list_pending
                     .as_ref()
-                    .is_some_and(|(path, _)| path == &remote.cwd);
+                    .is_some_and(|(path, _)| path == &target);
                 if !matching_pending {
                     remote.list_pending = None;
-                    if let Ok(rx) = remote.client.begin_list_dir(&remote.cwd) {
-                        remote.list_pending = Some((remote.cwd.clone(), rx));
+                    if let Ok(rx) = remote.client.begin_list_dir(&target) {
+                        remote.list_pending = Some((target.clone(), rx));
                     } else {
+                        remote.pending_navigate = None;
                         remote.loading = false;
                         remote.error = Some("SFTP thread stopped".into());
                         changed = true;
@@ -169,7 +174,13 @@ pub(super) fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
                 if let Some((path, rx)) = remote.list_pending.take() {
                     match rx.try_recv() {
                         Ok(Ok(entries)) => {
-                            if path == remote.cwd {
+                            let pending = remote.pending_navigate.as_deref() == Some(path.as_str());
+                            if pending {
+                                remote.cwd = path.clone();
+                                remote.pending_navigate = None;
+                                remote.sync_path_edit_from_cwd();
+                            }
+                            if pending || path == remote.cwd {
                                 remote.apply_listing(entries);
                                 remote.error = None;
                                 remote.loading = false;
@@ -180,7 +191,12 @@ pub(super) fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
                             changed = true;
                         }
                         Ok(Err(e)) => {
-                            if path == remote.cwd {
+                            if remote.pending_navigate.as_deref() == Some(path.as_str()) {
+                                // Failed navigation stays in the current directory.
+                                remote.pending_navigate = None;
+                                remote.loading = false;
+                                remote.error = Some(e);
+                            } else if path == remote.cwd {
                                 remote.error = Some(e);
                                 remote.loading = false;
                             }
@@ -190,6 +206,9 @@ pub(super) fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
                             remote.list_pending = Some((path, rx));
                         }
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            if remote.pending_navigate.as_deref() == Some(path.as_str()) {
+                                remote.pending_navigate = None;
+                            }
                             remote.error = Some("SFTP list request disconnected".into());
                             remote.loading = false;
                             changed = true;
@@ -222,6 +241,29 @@ pub(super) fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
     maybe_auto_refresh_local_pane(&mut fm.right);
     changed = refresh_local_pane(&mut fm.right) || changed;
     changed
+}
+
+/// Navigate a local pane only when the target directory is listable; on error
+/// the previous directory and entries remain untouched.
+pub(super) fn navigate_local_pane(pane: &mut FilePaneState, path: PathBuf) -> Result<(), String> {
+    let entries = local_fs::list_dir(&path)?;
+    pane.cwd = path;
+    pane.apply_listing(entries);
+    pane.error = None;
+    pane.loading = false;
+    pane.dir_mtime = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
+    pane.last_poll = Some(Instant::now());
+    match entry_info::local_disk_usage(&pane.cwd) {
+        Some((total, avail)) => {
+            pane.storage_total = total;
+            pane.storage_avail = avail;
+        }
+        None => {
+            pane.storage_total = 0;
+            pane.storage_avail = 0;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn refresh_local_pane(pane: &mut FilePaneState) -> bool {

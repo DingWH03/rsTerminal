@@ -168,6 +168,23 @@ class _FilesPageState extends State<FilesPage> {
               old.sortAsc != pane.sortAsc ||
               old.showHidden != pane.showHidden);
       if (cwdChanged) {
+        final history = ui.history;
+        final idx = ui.historyIndex;
+        if (history.isEmpty) {
+          history.add(pane.cwd);
+          ui.historyIndex = 0;
+        } else if (idx < 0 ||
+            idx >= history.length ||
+            history[idx] != pane.cwd) {
+          if (idx >= 0 && idx + 1 < history.length) {
+            history.removeRange(idx + 1, history.length);
+          }
+          if (history.isEmpty || history.last != pane.cwd) {
+            history.add(pane.cwd);
+          }
+          ui.historyIndex = history.length - 1;
+        }
+        ui.lastCwd = pane.cwd;
         _selectedFor(pane.pane).clear();
         _anchor[pane.pane] = null;
         ui.searchResults = null;
@@ -291,64 +308,84 @@ class _FilesPageState extends State<FilesPage> {
     final showBoth = !singlePref && panes.length > 1;
     final visiblePanes = showBoth ? panes : [active];
     final selected = _selectedFor(active.pane);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Focus(
-          focusNode: _pageFocus,
-          autofocus: true,
-          onKeyEvent: _onPageKey,
-          child: Listener(
-            onPointerSignal: _onFilePointerSignal,
-            child: Column(
-              children: [
-                _toolbar(context, frame, active, l10n, constraints.maxWidth),
-                const Divider(height: 1),
-                Expanded(
-                  child: showBoth
-                      ? Row(
-                          children: [
-                            for (var i = 0; i < visiblePanes.length; i++) ...[
-                              if (i > 0)
-                                Container(
-                                  width: 1,
-                                  color: Theme.of(context).dividerColor,
-                                ),
-                              Expanded(
-                                child: _paneView(
-                                  context,
-                                  visiblePanes[i],
-                                  l10n,
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
-                      : _paneView(context, active, l10n),
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: DropMonitor(
+        formats: const [Formats.fileUri],
+        onDropLeave: (_) => _clearDropState(),
+        onDropEnded: (_) => _clearDropState(),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return Focus(
+              focusNode: _pageFocus,
+              autofocus: true,
+              onKeyEvent: _onPageKey,
+              child: Listener(
+                onPointerSignal: _onFilePointerSignal,
+                child: Column(
+                  children: [
+                    _toolbar(
+                      context,
+                      frame,
+                      active,
+                      l10n,
+                      constraints.maxWidth,
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: showBoth
+                          ? Row(
+                              children: [
+                                for (
+                                  var i = 0;
+                                  i < visiblePanes.length;
+                                  i++
+                                ) ...[
+                                  if (i > 0)
+                                    Container(
+                                      width: 1,
+                                      color: Theme.of(context).dividerColor,
+                                    ),
+                                  Expanded(
+                                    child: _paneView(
+                                      context,
+                                      visiblePanes[i],
+                                      l10n,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : _paneView(context, active, l10n),
+                    ),
+                    if (selected.isNotEmpty)
+                      _selectionBar(context, active, selected, l10n),
+                    FileActivityFooter(
+                      l10n: l10n,
+                      storageTotal: active.storageTotal,
+                      storageAvail: active.storageAvail,
+                      transfer: frame.transfer,
+                      openJobs: controller.openJobsForSession(widget.sessionId),
+                      onCancelTransfer: () => unawaited(
+                        _controller.bridge.filesTransferCancel(
+                          widget.sessionId,
+                        ),
+                      ),
+                      onRetryTransfer: () => unawaited(
+                        _controller.bridge
+                            .filesTransferRetry(widget.sessionId)
+                            .whenComplete(_poll),
+                      ),
+                      onShowTransferQueue: () => _showTransferQueue(frame),
+                      onCancelOpenJob: _controller.cancelOpenJob,
+                    ),
+                  ],
                 ),
-                if (selected.isNotEmpty)
-                  _selectionBar(context, active, selected, l10n),
-                FileActivityFooter(
-                  l10n: l10n,
-                  storageTotal: active.storageTotal,
-                  storageAvail: active.storageAvail,
-                  transfer: frame.transfer,
-                  openJobs: controller.openJobsForSession(widget.sessionId),
-                  onCancelTransfer: () => unawaited(
-                    _controller.bridge.filesTransferCancel(widget.sessionId),
-                  ),
-                  onRetryTransfer: () => unawaited(
-                    _controller.bridge
-                        .filesTransferRetry(widget.sessionId)
-                        .whenComplete(_poll),
-                  ),
-                  onShowTransferQueue: () => _showTransferQueue(frame),
-                  onCancelOpenJob: _controller.cancelOpenJob,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 

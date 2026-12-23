@@ -13,8 +13,29 @@ const TAB_STOPS_EVERY: usize = 8;
 /// Max scrollback lines (configurable per screen)
 const MAX_SCROLLBACK: usize = 100_000;
 
+/// Fallback ANSI 16-color palette (matches the default terminal profile).
+const DEFAULT_PALETTE_RGB: [(u8, u8, u8); 16] = [
+    (0, 0, 0),
+    (205, 49, 49),
+    (13, 188, 121),
+    (229, 229, 16),
+    (36, 114, 200),
+    (188, 63, 188),
+    (17, 168, 205),
+    (220, 220, 220),
+    (102, 102, 102),
+    (241, 76, 76),
+    (35, 209, 139),
+    (245, 245, 67),
+    (59, 142, 234),
+    (214, 112, 214),
+    (41, 184, 219),
+    (255, 255, 255),
+];
+
 mod handler;
 mod layout;
+mod osc;
 mod semantic;
 mod termcap;
 
@@ -145,6 +166,29 @@ pub struct Screen {
     /// Monotonic BEL counter. The UI polls this to play a bell without
     /// depending on a UI framework.
     pub bell_seq: u64,
+
+    /// Monotonic counter for OSC 52 clipboard writes; the UI copies
+    /// [`Self::clipboard_text`] to the system clipboard when it changes.
+    pub clipboard_seq: u64,
+
+    /// Latest text received via OSC 52 from the running application.
+    pub clipboard_text: String,
+
+    /// OSC 1 icon name (kept for completeness; the window UI uses `title`).
+    pub icon_name: String,
+
+    /// Default ANSI palette supplied by the active UI profile.
+    default_palette_rgb: [(u8, u8, u8); 16],
+    /// Default foreground/background/cursor supplied by the active UI profile.
+    default_fg_rgb: (u8, u8, u8),
+    default_bg_rgb: (u8, u8, u8),
+    default_cursor_rgb: (u8, u8, u8),
+    /// OSC 4 per-index palette overrides (None = profile/default palette).
+    palette_overrides: [Option<(u8, u8, u8)>; 256],
+    /// OSC 10/11/12 color overrides.
+    fg_override: Option<(u8, u8, u8)>,
+    bg_override: Option<(u8, u8, u8)>,
+    cursor_override: Option<(u8, u8, u8)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +267,17 @@ impl Screen {
             postdisplay_leading_space: false,
             scroll_scratch: Vec::new(),
             bell_seq: 0,
+            clipboard_seq: 0,
+            clipboard_text: String::new(),
+            icon_name: String::new(),
+            default_palette_rgb: DEFAULT_PALETTE_RGB,
+            default_fg_rgb: (220, 220, 220),
+            default_bg_rgb: (30, 30, 30),
+            default_cursor_rgb: (255, 255, 255),
+            palette_overrides: [None; 256],
+            fg_override: None,
+            bg_override: None,
+            cursor_override: None,
         }
     }
 
@@ -1528,5 +1583,79 @@ impl Screen {
 
     pub fn drain_outgoing(&mut self) -> Vec<TermEvent> {
         std::mem::take(&mut self.outgoing)
+    }
+
+    /// Update the default colors used to answer OSC 4/10/11/12 queries and the
+    /// fallback palette for OSC 4 resets.
+    pub fn set_default_theme_colors(
+        &mut self,
+        fg: (u8, u8, u8),
+        bg: (u8, u8, u8),
+        cursor: (u8, u8, u8),
+        palette: [(u8, u8, u8); 16],
+    ) {
+        self.default_fg_rgb = fg;
+        self.default_bg_rgb = bg;
+        self.default_cursor_rgb = cursor;
+        self.default_palette_rgb = palette;
+    }
+
+    /// Resolve an indexed color through OSC 4 overrides and the active profile
+    /// palette (falling back to the xterm 256-color cube for 16..=255).
+    pub fn indexed_rgb(&self, index: u8) -> (u8, u8, u8) {
+        if let Some(rgb) = self.palette_overrides[index as usize] {
+            return rgb;
+        }
+        if (index as usize) < 16 {
+            return self.default_palette_rgb[index as usize];
+        }
+        xterm_indexed_rgb(index)
+    }
+
+    pub fn palette_override_rgb(&self, index: u8) -> Option<(u8, u8, u8)> {
+        self.palette_overrides[index as usize]
+    }
+
+    pub fn fg_override_rgb(&self) -> Option<(u8, u8, u8)> {
+        self.fg_override
+    }
+
+    pub fn bg_override_rgb(&self) -> Option<(u8, u8, u8)> {
+        self.bg_override
+    }
+
+    pub fn cursor_override_rgb(&self) -> Option<(u8, u8, u8)> {
+        self.cursor_override
+    }
+
+    pub fn effective_fg_rgb(&self) -> (u8, u8, u8) {
+        self.fg_override.unwrap_or(self.default_fg_rgb)
+    }
+
+    pub fn effective_bg_rgb(&self) -> (u8, u8, u8) {
+        self.bg_override.unwrap_or(self.default_bg_rgb)
+    }
+
+    pub fn effective_cursor_rgb(&self) -> (u8, u8, u8) {
+        self.cursor_override.unwrap_or(self.default_cursor_rgb)
+    }
+}
+
+fn xterm_indexed_rgb(index: u8) -> (u8, u8, u8) {
+    match index {
+        16..=231 => {
+            let i = index - 16;
+            let to_level = |c: u8| if c == 0 { 0 } else { 55 + (c - 1) * 40 };
+            (
+                to_level((i / 36) % 6),
+                to_level((i / 6) % 6),
+                to_level(i % 6),
+            )
+        }
+        232..=255 => {
+            let level = 8 + (index - 232) * 10;
+            (level, level, level)
+        }
+        _ => DEFAULT_PALETTE_RGB[index as usize],
     }
 }

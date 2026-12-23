@@ -119,7 +119,8 @@ extension _FilesPageOperations on _FilesPageState {
     final paneData = _effectiveActive(panes);
     final pane = paneData.pane;
     final hasInternal = frame.clipboardCount > 0;
-    final systemPaths = await SystemFileClipboard.readFiles();
+    final systemClipboard = await SystemFileClipboard.readFilesWithCut();
+    final systemPaths = systemClipboard.paths;
     if (!mounted) return;
     final useExternal =
         systemPaths.isNotEmpty &&
@@ -142,7 +143,7 @@ extension _FilesPageOperations on _FilesPageState {
         pane,
         paneData.cwd,
         systemPaths,
-        cut: false,
+        cut: systemClipboard.cut,
         conflict: policy,
       );
       if (!res.ok) _error(res.message);

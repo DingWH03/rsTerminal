@@ -71,8 +71,8 @@ jobs:
             dist/rsterm-*-x86_64.pkg.tar.zst
             dist/*.deb
             dist/*.rpm
-            dist/rsTerminal-web-*
-            dist/rsTerminal-web-server_*.AppImage
+            dist/rsTerminal-web_*_linux-x64.tar.gz
+            dist/rsTerminal-web-server_*_linux-x86_64.AppImage
           if-no-files-found: error
 
   windows:

@@ -7391,8 +7391,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TerminalFrame dco_decode_terminal_frame(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return TerminalFrame(
       sessionId: dco_decode_String(arr[0]),
       revision: dco_decode_u_64(arr[1]),
@@ -7411,7 +7411,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       title: dco_decode_String(arr[14]),
       cwd: dco_decode_opt_String(arr[15]),
       bellSeq: dco_decode_u_64(arr[16]),
-      cells: dco_decode_list_terminal_cell_data(arr[17]),
+      clipboardSeq: dco_decode_u_64(arr[17]),
+      clipboardText: dco_decode_String(arr[18]),
+      cursorColor: dco_decode_opt_box_autoadd_u_32(arr[19]),
+      cells: dco_decode_list_terminal_cell_data(arr[20]),
     );
   }
 
@@ -9101,6 +9104,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_cwd = sse_decode_opt_String(deserializer);
     var var_bellSeq = sse_decode_u_64(deserializer);
+    var var_clipboardSeq = sse_decode_u_64(deserializer);
+    var var_clipboardText = sse_decode_String(deserializer);
+    var var_cursorColor = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_cells = sse_decode_list_terminal_cell_data(deserializer);
     return TerminalFrame(
       sessionId: var_sessionId,
@@ -9120,6 +9126,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       title: var_title,
       cwd: var_cwd,
       bellSeq: var_bellSeq,
+      clipboardSeq: var_clipboardSeq,
+      clipboardText: var_clipboardText,
+      cursorColor: var_cursorColor,
       cells: var_cells,
     );
   }
@@ -10574,6 +10583,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_opt_String(self.cwd, serializer);
     sse_encode_u_64(self.bellSeq, serializer);
+    sse_encode_u_64(self.clipboardSeq, serializer);
+    sse_encode_String(self.clipboardText, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.cursorColor, serializer);
     sse_encode_list_terminal_cell_data(self.cells, serializer);
   }
 

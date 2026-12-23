@@ -132,31 +132,37 @@ impl Engine {
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
-        fm.revision = fm.revision.wrapping_add(1);
         match pane_kind(&pane) {
             Some(FileActivePane::Remote) => {
                 let Some(remote) = fm.remote.as_mut() else {
                     return err_result("no remote pane");
                 };
-                remote.cwd = path;
-                remote.sync_path_edit_from_cwd();
+                // Remote listing is asynchronous: keep the current directory
+                // visible until the target listing succeeds.
+                if path == remote.cwd {
+                    remote.pending_navigate = None;
+                } else {
+                    remote.pending_navigate = Some(path);
+                }
                 remote.loading = true;
+                remote.error = None;
             }
             Some(FileActivePane::LeftLocal) => {
                 let Some(left) = fm.left_local.as_mut() else {
                     return err_result("no left pane");
                 };
-                left.cwd = PathBuf::from(path);
-                left.sync_path_edit_from_cwd();
-                left.loading = true;
+                if let Err(e) = navigate_local_pane(left, PathBuf::from(path)) {
+                    return err_result(e);
+                }
             }
             Some(FileActivePane::Right) => {
-                fm.right.cwd = PathBuf::from(path);
-                fm.right.sync_path_edit_from_cwd();
-                fm.right.loading = true;
+                if let Err(e) = navigate_local_pane(&mut fm.right, PathBuf::from(path)) {
+                    return err_result(e);
+                }
             }
             None => return err_result("unknown pane"),
         }
+        fm.revision = fm.revision.wrapping_add(1);
         refresh_file_panes(fm);
         st.sessions_dirty = true;
         ok_result()
