@@ -81,6 +81,12 @@ manager and editor sessions.
 # Open http://127.0.0.1:7337/ in a browser
 ```
 
+Outputs under `dist/`:
+
+- `rsTerminal-web-<version>-linux-x86_64/` — unpacked server bundle
+- `rsTerminal-web_<version>_linux-x64.tar.gz` — portable server archive
+- `rsTerminal-web-server_<version>_linux-x86_64.AppImage` — server AppImage
+
 For a local development web build:
 
 ```bash

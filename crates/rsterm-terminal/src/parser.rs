@@ -39,9 +39,14 @@ pub struct Parser {
     intermediates: Vec<u8>,
     current_param: i64,
     osc_buf: Vec<u8>,
+    osc_overflow: bool,
     dcs_buf: Vec<u8>,
     utf8_pending: Vec<u8>,
 }
+
+/// Upper bound for one OSC payload; oversized sequences are consumed and
+/// dropped instead of growing memory without limit.
+const MAX_OSC_BYTES: usize = 1024 * 1024;
 
 impl Default for Parser {
     fn default() -> Self {
@@ -57,6 +62,7 @@ impl Parser {
             intermediates: Vec::new(),
             current_param: 0,
             osc_buf: Vec::new(),
+            osc_overflow: false,
             dcs_buf: Vec::new(),
             utf8_pending: Vec::new(),
         }
@@ -224,6 +230,7 @@ impl Parser {
                 // OSC
                 self.state = State::OscString;
                 self.osc_buf.clear();
+                self.osc_overflow = false;
             }
             0x5E..=0x5F => {
                 self.state = State::SosPmApcString;
@@ -344,8 +351,12 @@ impl Parser {
             0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x07 => {
                 // BEL terminator
-                let s = String::from_utf8_lossy(&self.osc_buf).to_string();
-                handler.osc_dispatch(&s);
+                if !self.osc_overflow {
+                    let s = String::from_utf8_lossy(&self.osc_buf).to_string();
+                    handler.osc_dispatch(&s);
+                }
+                self.osc_buf.clear();
+                self.osc_overflow = false;
                 self.state = State::Ground;
             }
             0x1B => {
@@ -356,28 +367,37 @@ impl Parser {
                 handler.execute(byte);
                 self.state = State::Ground;
                 self.osc_buf.clear();
+                self.osc_overflow = false;
             }
             // NOTE: 0x9C is a common UTF-8 continuation byte (for example
             // box-drawing `├` is E2 94 9C). Treating raw 0x9C as 8-bit ST
             // truncates OSC payloads and corrupts modern UTF-8 TUIs.
             0x7F => handler.execute(byte),
             _ => {
-                self.osc_buf.push(byte);
+                if self.osc_buf.len() < MAX_OSC_BYTES {
+                    self.osc_buf.push(byte);
+                } else {
+                    self.osc_overflow = true;
+                }
             }
         }
     }
 
     fn osc_esc(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         if byte == b'\\' {
-            let s = String::from_utf8_lossy(&self.osc_buf).to_string();
-            handler.osc_dispatch(&s);
+            if !self.osc_overflow {
+                let s = String::from_utf8_lossy(&self.osc_buf).to_string();
+                handler.osc_dispatch(&s);
+            }
             self.osc_buf.clear();
+            self.osc_overflow = false;
             self.state = State::Ground;
         } else {
             // Malformed OSC: an ESC not followed by ST aborts the OSC and starts
             // a fresh escape sequence. Swallowing all bytes until the next BEL/ST
             // would otherwise hide the rest of a TUI's output.
             self.osc_buf.clear();
+            self.osc_overflow = false;
             self.params.clear();
             self.current_param = 0;
             self.state = State::Escape;

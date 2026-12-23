@@ -1,0 +1,2 @@
+# POSIX shell scripts are sent/executed verbatim on Unix hosts; never checkout CRLF.
+*.sh text eol=lf

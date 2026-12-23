@@ -101,24 +101,25 @@ extension _FilesPageDrag on _FilesPageState {
       hitTestBehavior: HitTestBehavior.translucent,
       onDropEnter: (_) => _setDropHover(hoverKey, true),
       onDropLeave: (_) => _setDropHover(hoverKey, false),
-      onDropEnded: (_) => _setDropHover(hoverKey, false),
+      onDropEnded: (_) => _clearDropState(),
       onDropOver: (event) => _dropOperation(event, pane.pane, destDir, ui: ui),
-      onPerformDrop: (event) {
+      onPerformDrop: (event) async {
         final items = List<DropItem>.of(event.session.items);
-        final pathsFuture = _collectDroppedPaths(items);
         final localPayloads = _collectLocalPayloads(items);
+        final paths = localPayloads.isNotEmpty
+            ? const <String>[]
+            : await collectDroppedFilePaths(items);
+        if (!mounted) return;
         unawaited(
           _finishDrop(
             pane: pane,
             destDir: destDir,
-            items: items,
             localPayloads: localPayloads,
-            pathsFuture: pathsFuture,
+            paths: paths,
             operation: event.acceptedOperation,
             ui: ui,
           ),
         );
-        return Future<void>.value();
       },
       child: child,
     );
@@ -143,28 +144,26 @@ extension _FilesPageDrag on _FilesPageState {
         _setDropHover(hoverKey, false);
         _cancelAutoExpand(hoverKey);
       },
-      onDropEnded: (_) {
-        _setDropHover(hoverKey, false);
-        _cancelAutoExpand(hoverKey);
-      },
+      onDropEnded: (_) => _clearDropState(),
       onDropOver: (event) =>
           _dropOperation(event, pane.pane, destDir, ui: ui, folderRel: rel),
-      onPerformDrop: (event) {
+      onPerformDrop: (event) async {
         final items = List<DropItem>.of(event.session.items);
-        final pathsFuture = _collectDroppedPaths(items);
         final localPayloads = _collectLocalPayloads(items);
+        final paths = localPayloads.isNotEmpty
+            ? const <String>[]
+            : await collectDroppedFilePaths(items);
+        if (!mounted) return;
         unawaited(
           _finishDrop(
             pane: pane,
             destDir: destDir,
-            items: items,
             localPayloads: localPayloads,
-            pathsFuture: pathsFuture,
+            paths: paths,
             operation: event.acceptedOperation,
             ui: ui,
           ),
         );
-        return Future<void>.value();
       },
       child: child,
     );
@@ -187,38 +186,6 @@ extension _FilesPageDrag on _FilesPageState {
       }
     }
     return out;
-  }
-
-  Future<List<String>> _collectDroppedPaths(List<DropItem> items) async {
-    final futures = <Future<List<String>>>[];
-    for (final item in items) {
-      if (item.localData != null) continue;
-      final reader = item.dataReader;
-      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
-      final completer = Completer<List<String>>();
-      reader.getValue<Uri>(
-        Formats.fileUri,
-        (uri) {
-          final path = uri != null && uri.isScheme('file')
-              ? uri.toFilePath()
-              : null;
-          if (!completer.isCompleted) {
-            completer.complete(path == null ? const [] : [path]);
-          }
-        },
-        onError: (_) {
-          if (!completer.isCompleted) completer.complete(const []);
-        },
-      );
-      futures.add(
-        completer.future.timeout(
-          const Duration(seconds: 10),
-          onTimeout: () => const [],
-        ),
-      );
-    }
-    final lists = await Future.wait(futures);
-    return lists.expand((e) => e).toList(growable: false);
   }
 
   DropOperation _preferredDropOperation(Set<DropOperation> allowed) {
@@ -281,9 +248,8 @@ extension _FilesPageDrag on _FilesPageState {
   Future<void> _finishDrop({
     required FilePaneData pane,
     required String destDir,
-    required List<DropItem> items,
     required List<Map<String, dynamic>> localPayloads,
-    required Future<List<String>> pathsFuture,
+    required List<String> paths,
     required DropOperation operation,
     required _PaneUi ui,
   }) async {
@@ -316,7 +282,6 @@ extension _FilesPageDrag on _FilesPageState {
         if (res.ok) _refreshExpanded(pane.pane);
         return;
       }
-      final paths = await pathsFuture;
       if (!mounted) return;
       if (paths.isEmpty) return;
       final names = paths.map(_baseName).toList(growable: false);
@@ -382,15 +347,47 @@ extension _FilesPageDrag on _FilesPageState {
   }
 
   void _setDropHover(String key, bool value) {
-    if (_dropHover.containsKey(key) == value) return;
+    if (!value) {
+      if (!_dropHover.containsKey(key)) return;
+      if (mounted) {
+        setState(() => _dropHover.remove(key));
+      } else {
+        _dropHover.remove(key);
+      }
+      return;
+    }
+    final pane = key.split('|').first;
+    final stale = _dropHover.keys
+        .where((k) => k != key && k.startsWith('$pane|'))
+        .toList(growable: false);
+    if (_dropHover.containsKey(key) && stale.isEmpty) return;
+    for (final k in stale) {
+      _cancelAutoExpand(k);
+    }
+    void update() {
+      for (final k in stale) {
+        _dropHover.remove(k);
+      }
+      _dropHover[key] = '1';
+    }
+
     if (mounted) {
-      setState(() {
-        if (value) {
-          _dropHover[key] = '1';
-        } else {
-          _dropHover.remove(key);
-        }
-      });
+      setState(update);
+    } else {
+      update();
+    }
+  }
+
+  void _clearDropState() {
+    for (final timer in _autoExpandTimers.values) {
+      timer.cancel();
+    }
+    _autoExpandTimers.clear();
+    if (_dropHover.isEmpty) return;
+    if (mounted) {
+      setState(_dropHover.clear);
+    } else {
+      _dropHover.clear();
     }
   }
 

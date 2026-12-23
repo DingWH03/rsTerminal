@@ -1009,6 +1009,9 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
     title: (m['title'] as String? ?? ''),
     cwd: m['cwd'] == null ? null : ((m['cwd'] as String? ?? '')),
     bellSeq: BigInt.parse('${m['bellSeq'] ?? 0}'),
+    clipboardSeq: BigInt.parse('${m['clipboardSeq'] ?? 0}'),
+    clipboardText: (m['clipboardText'] as String? ?? ''),
+    cursorColor: (m['cursorColor'] as num?)?.toInt(),
     cells: ((m['cells'] as List?) ?? const [])
         .map((e) => decodeTerminalCellData(e))
         .toList(growable: false),
@@ -1033,6 +1036,9 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
   'title': value.title,
   'cwd': value.cwd == null ? null : (value.cwd),
   'bellSeq': value.bellSeq.toString(),
+  'clipboardSeq': value.clipboardSeq.toString(),
+  'clipboardText': value.clipboardText,
+  'cursorColor': value.cursorColor,
   'cells': value.cells
       .map((e) => encodeTerminalCellData(e))
       .toList(growable: false),

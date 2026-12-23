@@ -168,8 +168,8 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     });
   }
 
-  void _onKey(KeyEvent event, TerminalFrame f) {
-    if (_handleWorkspaceShortcut(event, f)) return;
+  KeyEventResult _onKey(KeyEvent event, TerminalFrame f) {
+    if (_handleWorkspaceShortcut(event, f)) return KeyEventResult.handled;
     final session = _controller.sessionById(widget.sessionId);
     if (session != null && isSessionDisconnected(session)) {
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
@@ -186,21 +186,39 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
           unawaited(_controller.closeSession(widget.sessionId));
         }
       }
-      return;
+      return KeyEventResult.handled;
     }
     final keyboard = HardwareKeyboard.instance;
     final ctrl = keyboard.isControlPressed;
     final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
     final meta = keyboard.isMetaPressed;
-    if (appIsWindows && (event is KeyDownEvent || event is KeyRepeatEvent)) {
+    if ((appIsLinux || appIsMacOS) &&
+        event is KeyUpEvent &&
+        _imeConnection?.attached == true) {
+      // GTK/macOS input methods expect matching release events too.
+      return KeyEventResult.ignored;
+    }
+    if (_hardwareIme && (event is KeyDownEvent || event is KeyRepeatEvent)) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
-      if (_imeComposing && plain) return;
+      final letInputHandle =
+          (appIsWeb || appIsLinux || appIsMacOS) &&
+          _imeConnection?.attached == true;
+      if (_imeComposing && plain) {
+        return letInputHandle ? KeyEventResult.ignored : KeyEventResult.handled;
+      }
       if (plain && key == LogicalKeyboardKey.backspace) {
-        // Let the attached text input remove composed buffer text; when the
-        // buffer is empty fall through to the terminal DEL byte.
-        if (_syncedImeText.isNotEmpty) return;
+        // Web deletes through the hidden input's text buffer; Windows keeps
+        // the attached IME buffer in sync. Linux/macOS send the DEL byte.
+        if (_syncedImeText.isNotEmpty) {
+          if (appIsWeb) {
+            return letInputHandle
+                ? KeyEventResult.ignored
+                : KeyEventResult.handled;
+          }
+          if (appIsWindows) return KeyEventResult.handled;
+        }
       }
       final character = event.character;
       if (plain &&
@@ -208,7 +226,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
           character.isNotEmpty &&
           character.codeUnitAt(0) >= 0x20) {
         _showIme();
-        return;
+        return letInputHandle ? KeyEventResult.ignored : KeyEventResult.handled;
       }
     }
     final bytes = _TerminalSurfaceState._encoder.encode(
@@ -220,7 +238,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     );
     if (bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (appIsWindows &&
+      if (_hardwareIme &&
           event is KeyDownEvent &&
           (event.logicalKey == LogicalKeyboardKey.enter ||
               event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
@@ -230,6 +248,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         _controller.bridge.scroll(widget.sessionId, 0);
       }
     }
+    return KeyEventResult.handled;
   }
 
   void _onTapDown(Offset pos, TerminalFrame f, _CellMetrics metrics) {

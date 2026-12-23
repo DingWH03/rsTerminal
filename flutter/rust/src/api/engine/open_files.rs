@@ -126,6 +126,7 @@ impl Engine {
                         pages,
                         size,
                         modified: modified.clone(),
+                        search_cache: None,
                     })),
                 };
                 let inserted = if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
@@ -349,6 +350,7 @@ impl Engine {
             inner.pages = pages;
             inner.size = size;
             inner.modified = modified.clone();
+            inner.search_cache = None;
         }
         let st = self.state.lock().unwrap();
         if let Some(monitor) = st.edit_monitors.get(&edit_id) {

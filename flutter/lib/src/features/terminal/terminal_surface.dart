@@ -133,6 +133,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   TerminalFrame? _frame;
   BigInt? _lastRevision;
   BigInt? _lastBellSeq;
+  BigInt _lastClipboardSeq = BigInt.zero;
+  bool _clipboardInitialized = false;
   int _lastRows = -1;
   int _lastCols = -1;
   CellPos? _anchor;
@@ -210,9 +212,23 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _lastRows = frame.rows;
       _lastCols = frame.cols;
       _lastBellSeq = frame.bellSeq;
+      _applyClipboard(frame);
       _lastControllerRevision =
           controller.terminalRevisions[widget.sessionId] ?? 0;
     } catch (_) {}
+  }
+
+  void _applyClipboard(TerminalFrame frame) {
+    if (!_clipboardInitialized) {
+      _clipboardInitialized = true;
+      _lastClipboardSeq = frame.clipboardSeq;
+      return;
+    }
+    if (frame.clipboardSeq == _lastClipboardSeq) return;
+    _lastClipboardSeq = frame.clipboardSeq;
+    final text = frame.clipboardText;
+    if (text.isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)).catchError((_) {}));
   }
 
   @override
@@ -232,12 +248,21 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     super.dispose();
   }
 
-  bool get _supportsIme => NativePlatform.instance.isAndroid || appIsWindows;
+  bool get _supportsIme =>
+      NativePlatform.instance.isAndroid ||
+      appIsWindows ||
+      appIsLinux ||
+      appIsMacOS ||
+      appIsWeb;
+
+  /// Desktop-like text input where Enter/Backspace are handled through the
+  /// hardware key path while printable text comes from [updateEditingValue].
+  bool get _hardwareIme => appIsWindows || appIsLinux || appIsMacOS || appIsWeb;
 
   void _showIme() {
-    if (!_supportsIme) return;
+    if (!_supportsIme || !mounted) return;
     if (!_focus.hasFocus) _focus.requestFocus();
-    _ensureImeConnection().show();
+    _ensureImeConnection()?.show();
   }
 
   void _hideIme() {
@@ -290,7 +315,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     }
     final removed = old.substring(prefix, old.length - suffix);
     var inserted = next.substring(prefix, next.length - suffix);
-    if (appIsWindows) {
+    if (_hardwareIme) {
       // Enter is forwarded as a terminal CR from the hardware key path.
       inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
     }
@@ -329,7 +354,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.none) return;
-    if (appIsWindows) return;
+    if (_hardwareIme) return;
     _controller.bridge.sendBytes(
       widget.sessionId,
       Uint8List.fromList(const [0x0d]),
@@ -414,10 +439,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
             child: Focus(
               focusNode: _focus,
               autofocus: true,
-              onKeyEvent: (node, event) {
-                _onKey(event, f);
-                return KeyEventResult.handled;
-              },
+              onKeyEvent: (node, event) => _onKey(event, f),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (details) =>

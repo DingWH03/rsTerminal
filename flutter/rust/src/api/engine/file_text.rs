@@ -4,7 +4,8 @@ use super::*;
 
 pub(super) const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 pub(super) const TEXT_PROBE_BYTES: u64 = 64 * 1024;
-pub(super) const TEXT_PAGE_BYTES: usize = 128 * 1024;
+pub(super) const TEXT_PAGE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_PAGE_LINE_BYTES: usize = 16 * 1024;
 #[cfg(test)]
 pub(super) const MAX_SEARCH_MATCHES: usize = 1000;
 
@@ -13,28 +14,56 @@ pub(super) fn split_text_pages(content: String) -> Vec<String> {
         return vec![String::new()];
     }
     let mut pages = Vec::new();
-    let mut start = 0usize;
-    while start < content.len() {
-        let mut end = (start + TEXT_PAGE_BYTES).min(content.len());
-        if end < content.len() {
-            while end > start && !content.is_char_boundary(end) {
-                end -= 1;
+    let len = content.len();
+    let mut page_start = 0usize;
+    let mut cursor = 0usize;
+
+    let push_range = |pages: &mut Vec<String>, start: usize, end: usize| {
+        if end > start {
+            pages.push(content[start..end].to_string());
+        }
+    };
+
+    while cursor < len {
+        let line_end = content[cursor..]
+            .find('\n')
+            .map(|pos| cursor + pos + 1)
+            .unwrap_or(len);
+        let line_len = line_end - cursor;
+        if line_len > MAX_PAGE_LINE_BYTES {
+            // Do not let an extremely long line force the whole page into a
+            // single unbreakable text paragraph; split it at safe boundaries.
+            if cursor > page_start {
+                push_range(&mut pages, page_start, cursor);
             }
-            let floor = start + TEXT_PAGE_BYTES.saturating_sub(64 * 1024).max(1);
-            if end > floor
-                && let Some(pos) = content[start..end].rfind('\n')
-            {
-                let cut = start + pos + 1;
-                if cut > start && cut <= end {
-                    end = cut;
+            let mut chunk_start = cursor;
+            while line_end - chunk_start > MAX_PAGE_LINE_BYTES {
+                let mut cut = (chunk_start + MAX_PAGE_LINE_BYTES).min(line_end);
+                while cut > chunk_start && !content.is_char_boundary(cut) {
+                    cut -= 1;
                 }
+                if cut <= chunk_start {
+                    cut = line_end;
+                }
+                push_range(&mut pages, chunk_start, cut);
+                chunk_start = cut;
             }
+            page_start = chunk_start;
+            cursor = line_end;
+            continue;
         }
-        if end <= start {
-            break;
+        if cursor > page_start && line_end - page_start > TEXT_PAGE_BYTES {
+            push_range(&mut pages, page_start, cursor);
+            page_start = cursor;
         }
-        pages.push(content[start..end].to_string());
-        start = end;
+        cursor = line_end;
+        if cursor - page_start >= TEXT_PAGE_BYTES {
+            push_range(&mut pages, page_start, cursor);
+            page_start = cursor;
+        }
+    }
+    if page_start < len {
+        push_range(&mut pages, page_start, len);
     }
     if pages.is_empty() {
         pages.push(String::new());
@@ -105,6 +134,7 @@ pub(super) fn build_text_edit(
             pages,
             size,
             modified,
+            search_cache: None,
         })),
     };
     (state, page_count, first_page)
@@ -169,41 +199,12 @@ pub(super) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-#[cfg(test)]
-pub(super) fn search_text_page(
-    page: &str,
-    page_index: usize,
-    query: &str,
-    options: TextSearchOptions,
-    matches: &mut Vec<TextSearchMatchData>,
-    total: &mut u32,
-) -> Result<(), String> {
-    search_text_page_window(
-        page,
-        page_index,
-        query,
-        options,
-        matches,
-        total,
-        0,
-        MAX_SEARCH_MATCHES,
-    )
-}
+pub(super) const MAX_CACHED_SEARCH_MATCHES: usize = 200_000;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn search_text_page_window(
-    page: &str,
-    page_index: usize,
+fn compile_text_search_regex(
     query: &str,
     options: TextSearchOptions,
-    matches: &mut Vec<TextSearchMatchData>,
-    total: &mut u32,
-    offset: usize,
-    limit: usize,
-) -> Result<(), String> {
-    if query.is_empty() {
-        return Ok(());
-    }
+) -> Result<regex::Regex, String> {
     let raw_pattern = if options.regex {
         query.to_string()
     } else {
@@ -214,7 +215,15 @@ pub(super) fn search_text_page_window(
     } else {
         format!("(?i){raw_pattern}")
     };
-    let re = regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))?;
+    regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))
+}
+
+fn scan_text_page_matches(
+    page: &str,
+    re: &regex::Regex,
+    whole_word: bool,
+    mut on_match: impl FnMut(usize, usize, usize, usize),
+) {
     let mut byte_cursor = 0usize;
     let mut utf16_cursor = 0usize;
     for m in re.find_iter(page) {
@@ -223,7 +232,7 @@ pub(super) fn search_text_page_window(
         if start == end {
             continue;
         }
-        if options.whole_word {
+        if whole_word {
             let before_word = page[..start].chars().next_back().is_some_and(is_word_char);
             let after_word = page[end..].chars().next().is_some_and(is_word_char);
             if before_word || after_word {
@@ -233,23 +242,160 @@ pub(super) fn search_text_page_window(
         if start < byte_cursor {
             continue;
         }
-        utf16_cursor += page[byte_cursor..start]
-            .chars()
-            .map(char::len_utf16)
-            .sum::<usize>();
-        let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
-        let match_index = *total as usize;
-        *total = total.saturating_add(1);
-        if match_index >= offset && matches.len() < limit {
-            matches.push(TextSearchMatchData {
-                page_index: page_index as u32,
-                offset: utf16_cursor as u32,
-                length: match_len as u32,
-                preview: text_line_preview(page, start),
-            });
+        if start > byte_cursor {
+            utf16_cursor += page[byte_cursor..start]
+                .chars()
+                .map(char::len_utf16)
+                .sum::<usize>();
         }
+        let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
+        on_match(start, end, utf16_cursor, match_len);
         utf16_cursor += match_len;
         byte_cursor = end;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_text_search_cache(
+    pages: &[String],
+    page_indices: &[usize],
+    query: &str,
+    options: TextSearchOptions,
+    all_pages: bool,
+    page_index: u32,
+) -> Result<TextSearchCache, String> {
+    let re = compile_text_search_regex(query, options)?;
+    let mut cache = TextSearchCache {
+        query: query.to_string(),
+        case_sensitive: options.case_sensitive,
+        whole_word: options.whole_word,
+        regex: options.regex,
+        all_pages,
+        page_index,
+        matches: Vec::new(),
+        total: 0,
+        complete: true,
+    };
+    for &index in page_indices {
+        let page = &pages[index];
+        scan_text_page_matches(
+            page,
+            &re,
+            options.whole_word,
+            |byte_start, byte_end, offset, length| {
+                cache.total = cache.total.saturating_add(1);
+                if cache.matches.len() < MAX_CACHED_SEARCH_MATCHES {
+                    cache.matches.push(TextSearchMatchSpan {
+                        page_index: index as u32,
+                        byte_start: byte_start as u32,
+                        byte_end: byte_end as u32,
+                        offset: offset as u32,
+                        length: length as u32,
+                    });
+                } else {
+                    cache.complete = false;
+                }
+            },
+        );
+    }
+    Ok(cache)
+}
+
+pub(super) fn text_search_window_from_cache(
+    cache: &TextSearchCache,
+    pages: &[String],
+    offset: usize,
+    limit: usize,
+) -> TextSearchResultData {
+    let total = cache.total;
+    let end = offset.saturating_add(limit).min(cache.matches.len());
+    let matches = if offset >= cache.matches.len() {
+        Vec::new()
+    } else {
+        cache.matches[offset..end]
+            .iter()
+            .filter_map(|m| {
+                let page = pages.get(m.page_index as usize)?;
+                Some(TextSearchMatchData {
+                    page_index: m.page_index,
+                    offset: m.offset,
+                    length: m.length,
+                    preview: text_line_preview(page, m.byte_start as usize),
+                })
+            })
+            .collect()
+    };
+    TextSearchResultData {
+        truncated: offset > 0 || offset + matches.len() < total as usize,
+        total,
+        offset: offset as u32,
+        limit: limit as u32,
+        matches,
+        error: None,
+    }
+}
+
+pub(super) fn search_text_pages_window(
+    pages: &[String],
+    page_indices: &[usize],
+    query: &str,
+    options: TextSearchOptions,
+    offset: usize,
+    limit: usize,
+) -> Result<TextSearchResultData, String> {
+    let re = compile_text_search_regex(query, options)?;
+    let mut matches = Vec::new();
+    let mut total = 0u32;
+    for &index in page_indices {
+        let page = &pages[index];
+        scan_text_page_matches(
+            page,
+            &re,
+            options.whole_word,
+            |byte_start, _byte_end, offset_utf16, length| {
+                let match_index = total as usize;
+                total = total.saturating_add(1);
+                if match_index >= offset && matches.len() < limit {
+                    matches.push(TextSearchMatchData {
+                        page_index: index as u32,
+                        offset: offset_utf16 as u32,
+                        length: length as u32,
+                        preview: text_line_preview(page, byte_start),
+                    });
+                }
+            },
+        );
+    }
+    Ok(TextSearchResultData {
+        truncated: offset > 0 || offset + matches.len() < total as usize,
+        total,
+        offset: offset as u32,
+        limit: limit as u32,
+        matches,
+        error: None,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn search_text_page(
+    page: &str,
+    page_index: usize,
+    query: &str,
+    options: TextSearchOptions,
+    matches: &mut Vec<TextSearchMatchData>,
+    total: &mut u32,
+) -> Result<(), String> {
+    if query.is_empty() {
+        return Ok(());
+    }
+    let pages = [page.to_string()];
+    let result = search_text_pages_window(&pages, &[0], query, options, 0, MAX_SEARCH_MATCHES)?;
+    *total = result.total;
+    for m in result.matches {
+        matches.push(TextSearchMatchData {
+            page_index: page_index as u32,
+            ..m
+        });
     }
     Ok(())
 }
@@ -261,8 +407,13 @@ pub(super) fn text_line_preview(page: &str, byte_index: usize) -> String {
         .map(|p| byte_index + p)
         .unwrap_or(page.len());
     let line = page[line_start..line_end].trim_end_matches('\r');
-    if line.chars().count() > 140 {
-        format!("{}…", line.chars().take(139).collect::<String>())
+    if line.char_indices().nth(140).is_some() {
+        let cut = line
+            .char_indices()
+            .nth(139)
+            .map(|(index, _)| index)
+            .unwrap_or(line.len());
+        format!("{}…", &line[..cut])
     } else {
         line.to_string()
     }
@@ -281,6 +432,19 @@ pub(super) fn split_stem_ext(name: &str) -> (String, String) {
 pub(super) enum FileSource {
     Local(PathBuf),
     Remote(Arc<SftpClient>, String),
+}
+
+/// Resolve local symlinks to their target before opening/saving so relative
+/// targets (and links into symlinked parent directories) work consistently.
+pub(super) fn resolve_local_source_path(path: PathBuf) -> PathBuf {
+    let is_symlink = std::fs::symlink_metadata(&path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        std::fs::canonicalize(&path).unwrap_or(path)
+    } else {
+        path
+    }
 }
 
 pub(super) fn resolve_file_source(
@@ -304,11 +468,13 @@ pub(super) fn resolve_file_source(
                 .left_local
                 .as_ref()
                 .ok_or_else(|| "no left pane".to_string())?;
-            Ok(FileSource::Local(local_fs::join_path(&left.cwd, name)))
+            Ok(FileSource::Local(resolve_local_source_path(
+                local_fs::join_path(&left.cwd, name),
+            )))
         }
-        Some(FileActivePane::Right) => {
-            Ok(FileSource::Local(local_fs::join_path(&fm.right.cwd, name)))
-        }
+        Some(FileActivePane::Right) => Ok(FileSource::Local(resolve_local_source_path(
+            local_fs::join_path(&fm.right.cwd, name),
+        ))),
         None => Err("unknown pane".into()),
     }
 }
@@ -339,9 +505,8 @@ pub(super) fn resolve_terminal_file_source(
         .ok_or_else(|| "current directory not ready".to_string())?
         .to_string();
     match term.core.conn_type {
-        ConnectionType::Local => Ok(FileSource::Local(local_fs::join_path(
-            Path::new(&cwd),
-            name,
+        ConnectionType::Local => Ok(FileSource::Local(resolve_local_source_path(
+            local_fs::join_path(Path::new(&cwd), name),
         ))),
         ConnectionType::Ssh => {
             let client = term

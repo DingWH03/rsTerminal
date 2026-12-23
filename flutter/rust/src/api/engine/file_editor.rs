@@ -459,7 +459,7 @@ impl Engine {
         }
     }
 
-    /// Fetch one 2 MiB page of an open text edit session.
+    /// Fetch one page of an open text edit session.
     pub fn files_text_page(&self, id: String, edit_id: String, page_index: u32) -> TextPageData {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return TextPageData {
@@ -506,6 +506,7 @@ impl Engine {
             return err_result("page out of range");
         };
         *page = content;
+        inner.search_cache = None;
         ok_result()
     }
 
@@ -629,7 +630,7 @@ impl Engine {
         if query.is_empty() {
             return TextSearchResultData::default();
         }
-        let inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock().unwrap();
         let page_indices: Vec<usize> = if all_pages {
             (0..inner.pages.len()).collect()
         } else {
@@ -648,32 +649,43 @@ impl Engine {
         };
         let offset = offset as usize;
         let limit = limit.clamp(1, 500) as usize;
-        let mut matches = Vec::new();
-        let mut total = 0u32;
-        for index in page_indices {
-            if let Err(e) = search_text_page_window(
-                &inner.pages[index],
-                index,
+        let cache_hit = inner.search_cache.as_ref().is_some_and(|cache| {
+            cache.all_pages == all_pages
+                && (all_pages || cache.page_index == page_index)
+                && cache.query == query
+                && cache.case_sensitive == case_sensitive
+                && cache.whole_word == whole_word
+                && cache.regex == use_regex
+        });
+        if !cache_hit {
+            match build_text_search_cache(
+                &inner.pages,
+                &page_indices,
                 &query,
                 options,
-                &mut matches,
-                &mut total,
-                offset,
-                limit,
+                all_pages,
+                page_index,
             ) {
-                return TextSearchResultData {
-                    error: Some(e),
-                    ..Default::default()
-                };
+                Ok(cache) => inner.search_cache = Some(cache),
+                Err(e) => {
+                    return TextSearchResultData {
+                        error: Some(e),
+                        ..Default::default()
+                    };
+                }
             }
         }
-        TextSearchResultData {
-            truncated: offset > 0 || offset + matches.len() < total as usize,
-            total,
-            offset: offset as u32,
-            limit: limit as u32,
-            matches,
-            error: None,
+        let cache = inner.search_cache.as_ref().expect("search cache populated");
+        if cache.complete || offset.saturating_add(limit) <= cache.matches.len() {
+            return text_search_window_from_cache(cache, &inner.pages, offset, limit);
+        }
+        match search_text_pages_window(&inner.pages, &page_indices, &query, options, offset, limit)
+        {
+            Ok(result) => result,
+            Err(e) => TextSearchResultData {
+                error: Some(e),
+                ..Default::default()
+            },
         }
     }
 

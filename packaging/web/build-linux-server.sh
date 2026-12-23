@@ -32,4 +32,8 @@ The browser loads the same Flutter UI as desktop; multiple tabs share all live s
 Use --token <secret> to require an access token (open the printed URL with ?token=...).
 Use --web-dir <dir> to override the bundled Flutter web assets.
 README
+ARCHIVE="$ROOT/dist/rsTerminal-web_${VERSION}_linux-x64.tar.gz"
+rm -f "$ARCHIVE"
+tar -C "$ROOT/dist" -czf "$ARCHIVE" "$(basename "$OUT_DIR")"
 echo "built $OUT_DIR/rsterm-server with Flutter web UI"
+echo "packaged $ARCHIVE"

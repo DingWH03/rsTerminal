@@ -18,6 +18,11 @@ List<String> get appFontFamilyFallback {
   if (appIsLinux) {
     return const ['Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei'];
   }
+  if (appIsWeb) {
+    // Bundled locally under flutter/web/fonts so CanvasKit never depends on
+    // the external Google Fonts fallback CDN.
+    return const ['RsCjkFallback'];
+  }
   return const [];
 }
 

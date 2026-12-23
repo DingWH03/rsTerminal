@@ -36,11 +36,16 @@ jobs:
     needs: [build]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v5
         with:
           path: dist
           pattern: rsTerminal-*
           merge-multiple: true
+
+      - name: Validate release assets
+        run: ./scripts/check-release-assets.sh dist
 
       - name: Generate SHA256SUMS
         working-directory: dist
@@ -71,5 +76,6 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/**
+          files: dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true

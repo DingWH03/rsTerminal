@@ -19,7 +19,8 @@ pub use file_manager::{
     FileManagerMode, FileManagerSession, FilePaneState, FileTransferState, InfoDialog, InfoLine,
     PaneSide, PaneState, PasteTarget, PathAutocompleteResultSlot, PathAutocompleteState,
     RecursiveSearchResult, RecursiveSearchState, RemotePane, RenameDialog, TextEditInner,
-    TextEditState, TransferJob, TransferTaskEntry, TransferTaskState,
+    TextEditState, TextSearchCache, TextSearchMatchSpan, TransferJob, TransferTaskEntry,
+    TransferTaskState,
 };
 pub use files_cache::{SessionFilesCache, tick_session_files};
 pub use listing::{FileSortKey, ListingFilter, name_matches, recompute_entries, sort_entries};

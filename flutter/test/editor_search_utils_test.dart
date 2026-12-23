@@ -49,4 +49,47 @@ void main() {
       isNull,
     );
   });
+
+  test('finds all visible search highlight ranges', () {
+    expect(
+      findSearchHighlightRanges(
+        'Cat scatter cat\n中文 cat',
+        'cat',
+        caseSensitive: true,
+        wholeWord: false,
+        regex: false,
+      ),
+      [(5, 8), (12, 15), (19, 22)],
+    );
+    expect(
+      findSearchHighlightRanges(
+        'Cat scatter cat',
+        'cat',
+        caseSensitive: false,
+        wholeWord: true,
+        regex: false,
+      ),
+      [(0, 3), (12, 15)],
+    );
+    expect(
+      findSearchHighlightRanges(
+        'a1 b22 a333',
+        r'[ab]\d+',
+        caseSensitive: true,
+        wholeWord: false,
+        regex: true,
+      ),
+      [(0, 2), (3, 6), (7, 11)],
+    );
+    expect(
+      findSearchHighlightRanges(
+        'abc',
+        '(',
+        caseSensitive: true,
+        wholeWord: false,
+        regex: true,
+      ),
+      isEmpty,
+    );
+  });
 }

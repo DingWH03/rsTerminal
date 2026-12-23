@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
 import '../../app/l10n.dart';
+import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart' show formatBytes;
 import 'editor_search_utils.dart';
 import 'editor_state.dart';
+import 'editor_syntax_painter.dart';
 import 'syntax/highlighting_text_controller.dart';
+import 'syntax/syntax_highlighter.dart';
 
 part 'text_editor_search.dart';
 part 'text_editor_search_sidebar.dart';
@@ -63,6 +66,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _advancedSearchOpen = false;
   bool _searchActive = false;
   static const int _searchPageSize = 100;
+  static const int _virtualHighlightThreshold = 64 * 1024;
   List<TextSearchMatchData> _matches = const [];
   int _matchIndex = -1;
   int _searchTotal = 0;
@@ -72,12 +76,24 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   String _metricsSource = '';
   int _lineCount = 1;
   int _maxLineColumns = 0;
+  List<int> _lineStarts = const [0];
   bool _wrapEnabled = false;
   String? _wrapCacheText;
   double _wrapCacheWidth = 0;
   double _wrapCacheFontSize = 0;
   List<double>? _wrapLineTops;
   int _wrapVisualLines = 1;
+  double _layoutLineHeight = 14;
+  double _layoutViewportHeight = 600;
+  bool _layoutWrapEnabled = false;
+  List<double>? _layoutWrapTops;
+  bool _syntaxSyncScheduled = false;
+  bool _virtualHighlight = false;
+  bool _highlightSyncScheduled = false;
+  int _lastCursorExtent = -1;
+  String? _cursorTextRef;
+  String? _appliedHighlightKey;
+  String? _highlightTextRef;
 
   ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
   FileOpenData get _data => widget.handle.data;
@@ -101,6 +117,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _verticalScroll = ScrollController();
     _horizontalScroll = ScrollController();
     _undoHistory = UndoHistoryController();
+    _verticalScroll.addListener(_onEditorScroll);
     _pageFocus.addListener(_onPageFocusChanged);
     _syncedPageText = _data.content;
     _size = _data.size;
@@ -108,8 +125,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
     _syncPageInput();
     _syncSearchPageInput();
-    _controller.addListener(_onTextChanged);
     _measureText(_data.content);
+    _updateSyntaxWindow(scrollOffset: 0);
+    _controller.addListener(_onTextChanged);
     _updateCursorInfo(_data.content);
     widget.handle.requestClose = _requestClose;
     widget.handle.reloadFromDisk = _reloadFromDisk;
@@ -136,6 +154,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _searchFocus.dispose();
     _pageFocus.dispose();
     _searchPageFocus.dispose();
+    _verticalScroll.removeListener(_onEditorScroll);
     _verticalScroll.dispose();
     _horizontalScroll.dispose();
     _undoHistory.dispose();
@@ -160,6 +179,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final showSearch = controller.prefs.editorShowSearch;
+    _scheduleSearchHighlightSync();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

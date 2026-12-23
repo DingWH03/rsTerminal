@@ -43,8 +43,8 @@ use rsterm_session_core::{
     ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, ExternalOpenState,
     FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode, FileManagerSession,
     FilePaneState, PasteTarget, TerminalSessionCore, TerminalViewState, TextEditInner,
-    TextEditState, apply_transfer_done, connect_params, drain_connection, extract_range_text,
-    tick_session_files,
+    TextEditState, TextSearchCache, TextSearchMatchSpan, apply_transfer_done, connect_params,
+    drain_connection, extract_range_text, tick_session_files,
 };
 use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
@@ -267,9 +267,10 @@ use terminal_helpers::*;
 #[cfg(test)]
 mod tests {
     use super::{
-        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions, apply_monitor_result,
-        decode_text_file, expand_local_home, looks_binary_bytes, search_text_page,
-        split_path_input, split_text_pages,
+        EditMonitor, FilePaneState, MAX_PAGE_LINE_BYTES, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES,
+        TextSearchOptions, apply_monitor_result, build_text_search_cache, decode_text_file,
+        expand_local_home, looks_binary_bytes, navigate_local_pane, resolve_local_source_path,
+        search_text_page, split_path_input, split_text_pages, text_search_window_from_cache,
     };
 
     #[test]
@@ -360,6 +361,55 @@ mod tests {
         let expanded = expand_local_home("~/docs");
         assert!(expanded.ends_with("/docs"));
         assert!(!expanded.starts_with('~'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_symlink_source_path_resolves_relative_target() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-symlink-open-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = root.join("dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("real.txt");
+        std::fs::write(&target, "content").unwrap();
+        symlink("real.txt", dir.join("link.txt")).unwrap();
+        let resolved = resolve_local_source_path(dir.join("link.txt"));
+        assert_eq!(resolved, std::fs::canonicalize(&target).unwrap());
+        assert_eq!(std::fs::read(&resolved).unwrap(), b"content");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_local_navigation_keeps_current_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-nav-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let good = root.join("good");
+        let child = good.join("child");
+        std::fs::create_dir_all(&child).unwrap();
+        let file = root.join("plain.txt");
+        std::fs::write(&file, "x").unwrap();
+        let mut pane = FilePaneState::new_local(good.clone());
+        pane.loading = false;
+        assert!(navigate_local_pane(&mut pane, file).is_err());
+        assert_eq!(pane.cwd, good);
+        assert!(navigate_local_pane(&mut pane, root.join("missing")).is_err());
+        assert_eq!(pane.cwd, good);
+        assert!(navigate_local_pane(&mut pane, child.clone()).is_ok());
+        assert_eq!(pane.cwd, child);
+        let _ = std::fs::remove_dir_all(root);
     }
     #[test]
     fn monitor_events_emit_once_per_change_and_reset_baseline() {
@@ -459,5 +509,65 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn text_search_cache_serves_match_windows() {
+        let pages = vec!["a cat b cat".to_string(), "cat cat".to_string()];
+        let cache = build_text_search_cache(
+            &pages,
+            &[0, 1],
+            "cat",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+            true,
+            0,
+        )
+        .unwrap();
+        assert_eq!(cache.total, 4);
+        let first = text_search_window_from_cache(&cache, &pages, 1, 2);
+        assert_eq!(first.total, 4);
+        assert_eq!(first.matches.len(), 2);
+        assert_eq!(
+            (first.matches[0].page_index, first.matches[0].offset),
+            (0, 8)
+        );
+        assert_eq!(
+            (first.matches[1].page_index, first.matches[1].offset),
+            (1, 0)
+        );
+        let second = text_search_window_from_cache(&cache, &pages, 2, 2);
+        assert_eq!(second.matches.len(), 2);
+        assert_eq!(
+            (second.matches[0].page_index, second.matches[0].offset),
+            (1, 0)
+        );
+        assert_eq!(
+            (second.matches[1].page_index, second.matches[1].offset),
+            (1, 4)
+        );
+    }
+
+    #[test]
+    fn text_pages_balance_large_pages_and_long_lines() {
+        let log = "2026 INFO hello world\n".repeat(40_000);
+        let pages = split_text_pages(log.clone());
+        assert!(pages.len() >= 2);
+        assert_eq!(pages.concat(), log);
+        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+        assert!(
+            pages
+                .iter()
+                .all(|p| p.split('\n').all(|line| line.len() <= MAX_PAGE_LINE_BYTES))
+        );
+
+        let long = "x".repeat(TEXT_PAGE_BYTES + 1024);
+        let pages = split_text_pages(long.clone());
+        assert_eq!(pages.concat(), long);
+        assert!(pages.len() >= 2);
+        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
     }
 }

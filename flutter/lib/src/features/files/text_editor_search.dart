@@ -4,6 +4,59 @@ part of 'text_editor_dialog.dart';
 
 /// Search paging, query execution and match navigation.
 extension _TextEditorSearch on _TextEditorDocumentState {
+  void _scheduleSearchHighlightSync() {
+    if (_highlightSyncScheduled) return;
+    _highlightSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _highlightSyncScheduled = false;
+      if (mounted) _applySearchHighlights();
+    });
+  }
+
+  void _applySearchHighlights() {
+    if (!mounted) return;
+    final text = _controller.text;
+    final query = _searchController.text;
+    final active = _searchActive && query.isNotEmpty;
+    final useRegex = _advancedSearchOpen && _searchRegex;
+    final scheme = Theme.of(context).colorScheme;
+    final normalColor = scheme.primary.withValues(alpha: .28);
+    final currentColor = scheme.primary.withValues(alpha: .52);
+    (int, int)? current;
+    if (active && _matchIndex >= 0 && _matchIndex < _matches.length) {
+      final match = _matches[_matchIndex];
+      if (match.pageIndex == _pageIndex) {
+        final start = match.offset.clamp(0, text.length);
+        final end = (match.offset + match.length).clamp(start, text.length);
+        if (end > start) current = (start, end);
+      }
+    }
+    final key =
+        '$active|$query|$useRegex|$_searchCaseSensitive|$_searchWholeWord|'
+        '$_matchIndex|$_pageIndex|${current?.$1}|${current?.$2}|'
+        '${normalColor.toARGB32()}|${currentColor.toARGB32()}';
+    if (_appliedHighlightKey == key && identical(_highlightTextRef, text)) {
+      return;
+    }
+    _appliedHighlightKey = key;
+    _highlightTextRef = text;
+    final ranges = active
+        ? findSearchHighlightRanges(
+            text,
+            query,
+            caseSensitive: _searchCaseSensitive,
+            wholeWord: _searchWholeWord,
+            regex: useRegex,
+          )
+        : const <(int, int)>[];
+    _controller.setSearchHighlights(
+      ranges: ranges,
+      current: current,
+      highlightColor: normalColor,
+      currentColor: currentColor,
+    );
+  }
+
   int get _searchPageCount => math.max(
     1,
     (_searchTotal + _TextEditorDocumentState._searchPageSize - 1) ~/

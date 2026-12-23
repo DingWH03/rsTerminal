@@ -27,11 +27,16 @@ jobs:
     needs: [build]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v5
         with:
           path: dist
           pattern: rsTerminal-*
           merge-multiple: true
+
+      - name: Validate release asset set
+        run: ./scripts/check-release-assets.sh dist
 
       - name: List artifacts
         run: find dist -type f | sort
