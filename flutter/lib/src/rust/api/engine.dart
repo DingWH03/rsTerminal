@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `ensure_platform`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionEntry`, `State`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingHostKeyPrompt`, `SessionEntry`, `State`
 
 /// Platform config directory used for local IPC discovery files.
 String configDirPath() => RustLib.instance.api.crateApiEngineConfigDirPath();
@@ -301,7 +301,7 @@ abstract class Engine implements RustOpaqueInterface {
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId});
 
-  /// Fetch one 2 MiB page of an open text edit session.
+  /// Fetch one page of an open text edit session.
   Future<TextPageData> filesTextPage({
     required String id,
     required String editId,
@@ -363,6 +363,14 @@ abstract class Engine implements RustOpaqueInterface {
     required bool savePassphrase,
   });
 
+  /// Currently pending first-use SSH host key confirmations.
+  List<HostKeyPromptData> hostKeyPrompts();
+
+  /// Import concrete `Host` entries from `~/.ssh/config` as saved
+  /// connections. Existing connection names are left untouched; unencrypted
+  /// IdentityFile keys are imported together with an auth user.
+  Future<OpResult> importSshConfig();
+
   /// Import a key pair from a private key file. A sibling `.pub` file is
   /// validated when present; otherwise the public key is derived.
   Future<OpResult> importSshKey({
@@ -371,6 +379,9 @@ abstract class Engine implements RustOpaqueInterface {
     String? passphrase,
     required bool savePassphrase,
   });
+
+  /// Validate and copy a terminal font file into the app config directory.
+  Future<OpResult> importTerminalFont({required String path});
 
   /// Discover key pairs under the local `~/.ssh` directory.
   Future<List<SystemSshKeyData>> listSystemSshKeys();
@@ -392,6 +403,9 @@ abstract class Engine implements RustOpaqueInterface {
     required String editId,
   });
 
+  /// Open a validated http(s)/mailto URL with the OS default handler.
+  Future<OpResult> openExternalUrl({required String url});
+
   Future<OpResult> openFileManager({String? connectionId, String? initialPath});
 
   /// Cheap poll payload for active file-open jobs.
@@ -402,9 +416,18 @@ abstract class Engine implements RustOpaqueInterface {
 
   void paste({required String id, required String text});
 
+  /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
+  Future<ImportedThemeData> readTerminalTheme({required String path});
+
   OpResult renameSshKey({required String id, required String name});
 
   void resize({required String id, required int rows, required int cols});
+
+  /// Accept or reject a pending first-use SSH host key prompt.
+  Future<OpResult> resolveHostKeyPrompt({
+    required String id,
+    required bool accept,
+  });
 
   OpResult saveCommand({required CommandData data});
 
@@ -447,7 +470,18 @@ abstract class Engine implements RustOpaqueInterface {
 
   List<SessionInfo> sessions();
 
+  /// Set or clear the stored SSH password for an existing connection.
+  /// Passing an empty string clears the stored password.
+  OpResult setConnectionPassword({
+    required String id,
+    required String password,
+  });
+
   OpResult setDefaultProfile({required String id});
+
+  /// Set or clear the stored password for an existing user.
+  /// Passing an empty string clears the stored password.
+  OpResult setUserPassword({required String id, required String password});
 
   void switchPort({required String id, required int port});
 
@@ -520,6 +554,13 @@ abstract class Engine implements RustOpaqueInterface {
   OpResult terminalFilesUp({required String id});
 
   TerminalFrame? terminalFrame({required String id});
+
+  /// Search the terminal scrollback and visible rows for a query string.
+  Future<List<TextSearchMatchData>> terminalSearch({
+    required String id,
+    required String query,
+    required bool caseSensitive,
+  });
 
   /// Advance every session and report changes. Flutter calls this on a timer.
   Future<RuntimeDelta> tick();

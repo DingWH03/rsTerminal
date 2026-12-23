@@ -156,11 +156,17 @@ pub fn new_status_handle() -> Arc<Mutex<SftpStatus>> {
 }
 
 pub fn mark_connected(status: &Arc<Mutex<SftpStatus>>) {
-    *status.lock().unwrap() = SftpStatus::Connected;
+    let mut guard = status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = SftpStatus::Connected;
 }
 
 pub fn mark_error(status: &Arc<Mutex<SftpStatus>>, msg: impl Into<String>) {
-    *status.lock().unwrap() = SftpStatus::Error(msg.into());
+    let mut guard = status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = SftpStatus::Error(msg.into());
 }
 
 pub fn reply_sftp_gone(req: SftpRequest) {
@@ -194,5 +200,44 @@ pub fn reply_sftp_gone(req: SftpRequest) {
             let _ = reply.send(Err(err.into()));
         }
         SftpRequest::Shutdown => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_handle_marks_connected_and_error() {
+        let status = new_status_handle();
+        assert!(matches!(*status.lock().unwrap(), SftpStatus::Connecting));
+        mark_error(&status, "boom");
+        assert!(matches!(&*status.lock().unwrap(), SftpStatus::Error(msg) if msg == "boom"));
+        mark_connected(&status);
+        assert!(matches!(*status.lock().unwrap(), SftpStatus::Connected));
+    }
+
+    #[test]
+    fn reply_sftp_gone_fails_pending_requests() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::List {
+            path: "/".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::Stat {
+            path: "/a".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::DiskUsage {
+            path: "/".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
     }
 }

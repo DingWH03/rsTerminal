@@ -30,6 +30,6 @@ pub use terminal::{
 };
 pub use transfer::{TransferDone, apply_transfer_done};
 pub use view::{
-    CellPos, Point2, PortViewState, TerminalSelection, TerminalTouchState, TerminalViewState,
-    extract_range_text,
+    CellPos, Point2, PortViewState, TerminalSearchMatch, TerminalSelection, TerminalTouchState,
+    TerminalViewState, extract_range_text, search_screen,
 };

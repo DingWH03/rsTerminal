@@ -9,8 +9,9 @@
 //! - this module: CLI startup, background tick and connection routing.
 
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,9 +24,15 @@ mod rpc;
 mod state;
 mod static_files;
 
-use http::{parse_query, read_request, url_decode, write_response, write_response_with_headers};
+use http::{
+    HostPolicy, RequestError, normalize_host_input, parse_query, read_request, url_decode,
+    write_response, write_response_with_headers,
+};
 use rpc::dispatch_rpc;
-use state::{ServerContext, WebCache, refresh_cache, refresh_slow_caches};
+use state::{
+    ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
+    sessions_metadata_changed,
+};
 use static_files::{discover_web_dir, resolve_static};
 
 fn main() {
@@ -37,6 +44,21 @@ fn main() {
         .ok()
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
+    let mut allow_hosts: Vec<String> = std::env::var("RSTERM_WEB_ALLOWED_HOSTS")
+        .ok()
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut max_connections = std::env::var("RSTERM_WEB_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(128);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -55,10 +77,28 @@ fn main() {
                     web_dir = Some(PathBuf::from(value));
                 }
             }
+            "--allow-host" => {
+                if let Some(value) = args.next() {
+                    allow_hosts.push(value);
+                }
+            }
+            "--max-connections" => {
+                if let Some(value) = args.next() {
+                    match value.parse::<usize>() {
+                        Ok(parsed) if parsed > 0 => max_connections = parsed,
+                        _ => {
+                            eprintln!("error: --max-connections must be a positive integer");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
             "--help" | "-h" => {
                 println!(
                     "rsterm-server [--bind 127.0.0.1:7337] [--token TOKEN] [--web-dir DIR]\n\
-                     Serves the shared rsTerminal Flutter web client and session backend."
+                     [--allow-host HOST]... [--max-connections N]\n\
+                     Serves the shared rsTerminal Flutter web client and session backend.\n\
+                     Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN)."
                 );
                 return;
             }
@@ -68,6 +108,41 @@ fn main() {
             }
         }
     }
+    if max_connections == 0 {
+        eprintln!("error: max connections must be positive");
+        std::process::exit(2);
+    }
+    if token.as_deref().is_some_and(str::is_empty) {
+        eprintln!("error: token must not be empty");
+        std::process::exit(2);
+    }
+    let loopback = bind_is_loopback(&bind);
+    if !loopback && token.is_none() {
+        eprintln!(
+            "error: refusing to bind non-loopback address {bind} without authentication; \
+             pass --token TOKEN or set RSTERM_WEB_TOKEN"
+        );
+        std::process::exit(2);
+    }
+    let mut allowed_hosts = vec![
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "::1".to_string(),
+    ];
+    if let Some(host) = bind_host_name(&bind)
+        && !is_wildcard_host(&host)
+    {
+        allowed_hosts.push(host);
+    }
+    for host in allow_hosts {
+        if let Some(normalized) = normalize_host_input(&host) {
+            allowed_hosts.push(normalized);
+        } else {
+            eprintln!("error: invalid --allow-host value: {host}");
+            std::process::exit(2);
+        }
+    }
+    let host_policy = HostPolicy::new(allowed_hosts, !loopback);
     let Some(web_dir) = web_dir.or_else(discover_web_dir) else {
         eprintln!(
             "error: Flutter web assets not found. Build them with `flutter build web -t lib/main_web.dart --release --no-web-resources-cdn` or pass --web-dir DIR."
@@ -103,7 +178,9 @@ fn main() {
         next_event_seq: 0,
         clients: HashMap::new(),
     }));
-    refresh_cache(&engine, &cache);
+    if let Err(error) = refresh_cache(&engine, &cache) {
+        log::error!("initial web cache refresh failed: {error}");
+    }
 
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
@@ -111,32 +188,37 @@ fn main() {
         let mut tick_count: u64 = 0;
         loop {
             let delta = tick_engine.tick();
-            let mut cache = tick_cache.lock().unwrap();
+            let mut cache = match tick_cache.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => {
+                    log::error!("web cache lock poisoned in tick thread; recovering");
+                    poisoned.into_inner()
+                }
+            };
+            let mut slow_refresh = false;
             if delta.sessions_changed {
-                cache.sessions = tick_engine.sessions();
-                cache.session_version = cache.session_version.wrapping_add(1);
+                let metadata_changed = sessions_metadata_changed(&cache.sessions, &delta.sessions);
+                cache.sessions = delta.sessions.clone();
+                if metadata_changed {
+                    cache.focused = tick_engine.focused_session_id();
+                    cache.session_version = cache.session_version.wrapping_add(1);
+                    let terminal_ids: std::collections::HashSet<String> = cache
+                        .sessions
+                        .iter()
+                        .filter(|s| s.kind == "terminal")
+                        .map(|s| s.id.clone())
+                        .collect();
+                    cache.frames.retain(|id, _| terminal_ids.contains(id));
+                    slow_refresh = true;
+                }
             }
-            cache.focused = tick_engine.focused_session_id();
             for id in &delta.changed_ids {
                 if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
                     cache.frames.insert(id.clone(), frame);
                 }
             }
-            let terminal_ids: Vec<String> = cache
-                .sessions
-                .iter()
-                .filter(|s| s.kind == "terminal")
-                .map(|s| s.id.clone())
-                .collect();
-            for id in &terminal_ids {
-                if !cache.frames.contains_key(id)
-                    && let Some(frame) = tick_engine.terminal_frame(id.clone())
-                {
-                    cache.frames.insert(id.clone(), frame);
-                }
-            }
-            cache.frames.retain(|id, _| terminal_ids.contains(id));
             cache.has_transfers = delta.has_transfers;
+            let has_text_events = !delta.text_edit_events.is_empty();
             for event in delta.text_edit_events {
                 let seq = cache.next_event_seq.wrapping_add(1);
                 cache.next_event_seq = seq;
@@ -146,7 +228,7 @@ fn main() {
                 let remove = cache.text_events.len() - 256;
                 cache.text_events.drain(0..remove);
             }
-            if tick_count.is_multiple_of(10) {
+            if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
                 refresh_slow_caches(&tick_engine, &mut cache);
             }
             if tick_count.is_multiple_of(1200) {
@@ -155,9 +237,10 @@ fn main() {
                     .clients
                     .retain(|_, cursor| cursor.last_seen.is_none_or(|seen| seen >= cutoff));
             }
+            let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
             tick_count = tick_count.wrapping_add(1);
             drop(cache);
-            thread::sleep(Duration::from_millis(16));
+            thread::sleep(tick_sleep(active));
         }
     });
 
@@ -166,6 +249,7 @@ fn main() {
         cache,
         web_dir,
         token,
+        host_policy,
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -187,26 +271,114 @@ fn main() {
         "Serving Flutter web assets from {}",
         context.web_dir.display()
     );
+    let active_connections = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                let current = active_connections.fetch_add(1, Ordering::AcqRel) + 1;
+                if current > max_connections {
+                    active_connections.fetch_sub(1, Ordering::AcqRel);
+                    let _ = write_response(
+                        &mut stream,
+                        503,
+                        "application/json",
+                        br#"{"ok":false,"error":"server busy"}"#,
+                    );
+                    continue;
+                }
                 let ctx = Arc::clone(&context);
-                thread::spawn(move || {
-                    if let Err(e) = handle_connection(stream, &ctx) {
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::ConnectionReset
-                                | std::io::ErrorKind::BrokenPipe
-                                | std::io::ErrorKind::UnexpectedEof
-                        ) {
-                            log::debug!("HTTP client disconnected early: {e}");
-                        } else {
-                            log::warn!("HTTP connection error: {e}");
+                let guard = ActiveConnection(Arc::clone(&active_connections));
+                let spawn = thread::Builder::new()
+                    .name("rsterm-http".into())
+                    .spawn(move || {
+                        let _guard = guard;
+                        if let Err(e) = handle_connection(stream, &ctx) {
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::BrokenPipe
+                                    | std::io::ErrorKind::UnexpectedEof
+                            ) {
+                                log::debug!("HTTP client disconnected early: {e}");
+                            } else {
+                                log::warn!("HTTP connection error: {e}");
+                            }
                         }
-                    }
-                });
+                    });
+                if let Err(e) = spawn {
+                    log::warn!("failed to spawn HTTP worker: {e}");
+                }
             }
             Err(e) => log::warn!("accept error: {e}"),
+        }
+    }
+}
+
+fn tick_sleep(active: bool) -> Duration {
+    if active {
+        Duration::from_millis(16)
+    } else {
+        Duration::from_millis(120)
+    }
+}
+
+struct ActiveConnection(Arc<AtomicUsize>);
+
+impl Drop for ActiveConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn bind_host_name(bind: &str) -> Option<String> {
+    if let Ok(addr) = bind.parse::<SocketAddr>() {
+        return Some(addr.ip().to_string());
+    }
+    let bind = bind.trim();
+    if let Some(rest) = bind.strip_prefix('[') {
+        return rest.find(']').map(|end| rest[..end].to_ascii_lowercase());
+    }
+    let host = bind
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(bind)
+        .trim();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+fn is_wildcard_host(host: &str) -> bool {
+    matches!(host, "0.0.0.0" | "::" | "[::]")
+}
+
+fn bind_is_loopback(bind: &str) -> bool {
+    if let Ok(addr) = bind.parse::<SocketAddr>() {
+        return addr.ip().is_loopback();
+    }
+    let Some(host) = bind_host_name(bind) else {
+        return false;
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
+fn write_json(stream: &mut TcpStream, status: u16, value: &Value) -> std::io::Result<()> {
+    match serde_json::to_vec(value) {
+        Ok(body) => write_response(stream, status, "application/json", &body),
+        Err(e) => {
+            log::error!("JSON serialization failed: {e}");
+            write_response(
+                stream,
+                500,
+                "application/json",
+                br#"{"ok":false,"error":"serialization failed"}"#,
+            )
         }
     }
 }
@@ -214,31 +386,90 @@ fn main() {
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let Some(request) = read_request(&mut stream)? else {
-        return Ok(());
+    let request = match read_request(&mut stream) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(()),
+        Err(RequestError::PayloadTooLarge) => {
+            return write_response(
+                &mut stream,
+                413,
+                "application/json",
+                br#"{"ok":false,"error":"request body too large"}"#,
+            );
+        }
+        Err(RequestError::BadRequest(message)) => {
+            return write_response(
+                &mut stream,
+                400,
+                "application/json",
+                format!(r#"{{"ok":false,"error":"{message}"}}"#).as_bytes(),
+            );
+        }
+        Err(RequestError::Io(error)) => return Err(error),
     };
     let raw_path = request.path.split('?').next().unwrap_or("/");
     let path = url_decode(raw_path);
     let query = request.path.split_once('?').map(|(_, q)| q).unwrap_or("");
-    if path.starts_with("/api/") && !http::authorized(&request, query, ctx.token.as_deref()) {
-        return write_response(
-            &mut stream,
-            403,
-            "application/json",
-            br#"{"ok":false,"error":"unauthorized"}"#,
-        );
+    if path.starts_with("/api/") {
+        if !ctx.host_policy.allows_request(&request) {
+            return write_response(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"ok":false,"error":"forbidden host or origin"}"#,
+            );
+        }
+        if path != "/api/login" && !http::authorized(&request, query, ctx.token.as_deref()) {
+            return write_response(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"ok":false,"error":"unauthorized"}"#,
+            );
+        }
     }
     match (request.method.as_str(), path.as_str()) {
+        ("POST", "/api/login") => {
+            if !http::login_authorized(&request, query, ctx.token.as_deref()) {
+                return write_response(
+                    &mut stream,
+                    403,
+                    "application/json",
+                    br#"{"ok":false,"error":"unauthorized"}"#,
+                );
+            }
+            if let Some(token) = ctx.token.as_deref() {
+                let cookie = http::auth_cookie_header(token);
+                return write_response_with_headers(
+                    &mut stream,
+                    200,
+                    "application/json",
+                    br#"{"ok":true}"#,
+                    &[("Set-Cookie", cookie.as_str())],
+                );
+            }
+            write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
+        }
         ("GET", "/api/state") => {
-            let cache = ctx.cache.lock().unwrap();
-            let body = serde_json::to_vec(&json!({
+            let cache = match lock_cache(&ctx.cache) {
+                Ok(cache) => cache,
+                Err(error) => {
+                    log::error!("{error}");
+                    return write_response(
+                        &mut stream,
+                        500,
+                        "application/json",
+                        br#"{"ok":false,"error":"cache unavailable"}"#,
+                    );
+                }
+            };
+            let body = json!({
                 "ok": true,
                 "sessions": cache.sessions,
                 "focused": cache.focused,
-            }))
-            .unwrap_or_default();
+            });
             drop(cache);
-            write_response(&mut stream, 200, "application/json", &body)
+            write_json(&mut stream, 200, &body)
         }
         ("GET", "/api/frame") => {
             let params = parse_query(query);
@@ -247,7 +478,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 .get("rev")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(u64::MAX);
-            let cache = ctx.cache.lock().unwrap();
+            let cache = match lock_cache(&ctx.cache) {
+                Ok(cache) => cache,
+                Err(error) => {
+                    log::error!("{error}");
+                    return write_response(
+                        &mut stream,
+                        500,
+                        "application/json",
+                        br#"{"ok":false,"error":"cache unavailable"}"#,
+                    );
+                }
+            };
             let response = if let Some(frame) = cache.frames.get(&id) {
                 if frame.revision == revision {
                     json!({"ok": true, "unchanged": true, "revision": frame.revision})
@@ -258,8 +500,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 json!({"ok": true, "unchanged": true, "revision": 0})
             };
             drop(cache);
-            let body = serde_json::to_vec(&response).unwrap_or_default();
-            write_response(&mut stream, 200, "application/json", &body)
+            write_json(&mut stream, 200, &response)
         }
         ("POST", "/api/rpc") => {
             let value: Value = match serde_json::from_slice(&request.body) {
@@ -279,14 +520,11 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 .filter(|p| p.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let body =
-                match dispatch_rpc(ctx, method, &params) {
-                    Ok(result) => serde_json::to_vec(&json!({"ok": true, "result": result}))
-                        .unwrap_or_default(),
-                    Err(error) => serde_json::to_vec(&json!({"ok": false, "error": error}))
-                        .unwrap_or_default(),
-                };
-            write_response(&mut stream, 200, "application/json", &body)
+            let body = match dispatch_rpc(ctx, method, &params) {
+                Ok(result) => json!({"ok": true, "result": result}),
+                Err(error) => json!({"ok": false, "error": error}),
+            };
+            write_json(&mut stream, 200, &body)
         }
         ("OPTIONS", _) => write_response(&mut stream, 204, "text/plain", &[]),
         ("GET", _) | ("HEAD", _) => serve_static(
@@ -317,4 +555,41 @@ fn serve_static(
         &response.body,
         &headers,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_loopback_binds() {
+        assert!(bind_is_loopback("127.0.0.1:7337"));
+        assert!(bind_is_loopback("localhost:7337"));
+        assert!(bind_is_loopback("[::1]:7337"));
+        assert!(!bind_is_loopback("0.0.0.0:7337"));
+        assert!(!bind_is_loopback("[::]:7337"));
+        assert!(!bind_is_loopback("192.168.1.5:7337"));
+    }
+
+    #[test]
+    fn idle_tick_backs_off_when_no_sessions_are_active() {
+        assert_eq!(tick_sleep(true), Duration::from_millis(16));
+        assert_eq!(tick_sleep(false), Duration::from_millis(120));
+    }
+
+    #[test]
+    fn extracts_bind_hosts_and_wildcards() {
+        assert_eq!(
+            bind_host_name("127.0.0.1:7337").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(bind_host_name("[::1]:7337").as_deref(), Some("::1"));
+        assert_eq!(
+            bind_host_name("example.local:7337").as_deref(),
+            Some("example.local")
+        );
+        assert!(is_wildcard_host("0.0.0.0"));
+        assert!(is_wildcard_host("::"));
+        assert!(!is_wildcard_host("127.0.0.1"));
+    }
 }

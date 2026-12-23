@@ -186,7 +186,11 @@ pub(super) fn connection_to_data(c: &SavedConnection) -> ConnectionData {
         ssh_host: c.ssh_host.clone(),
         ssh_port: c.ssh_port.map(|p| p as u32),
         ssh_user: c.ssh_user.clone(),
-        ssh_password: c.ssh_password.clone(),
+        ssh_password: None,
+        has_ssh_password: c
+            .ssh_password
+            .as_deref()
+            .is_some_and(|password| !password.is_empty()),
         auth_user_id: c.auth_user_id.clone(),
         profile_id: c.profile_id.clone(),
         env_vars,
@@ -214,7 +218,10 @@ pub(super) fn connection_from_data(d: &ConnectionData) -> SavedConnection {
         ssh_host: d.ssh_host.clone(),
         ssh_port: d.ssh_port.map(|p| p.min(u16::MAX as u32) as u16),
         ssh_user: d.ssh_user.clone(),
-        ssh_password: d.ssh_password.clone(),
+        ssh_password: d
+            .ssh_password
+            .clone()
+            .filter(|password| !password.is_empty()),
         auth_user_id: d.auth_user_id.clone(),
         profile_id: d.profile_id.clone(),
         env_vars: d
@@ -369,6 +376,7 @@ pub(super) fn sort_ssh_keys(keys: &mut [SshKey]) {
 }
 
 pub(super) fn migrate_legacy_auth_users(persist: &Persist) {
+    let mut migrated = Vec::new();
     for legacy in persist.list_legacy_auth_user_keys() {
         let name = format!("{} key", legacy.user_name.trim());
         let material = match ssh_keys::import_key_material(
@@ -396,12 +404,18 @@ pub(super) fn migrate_legacy_auth_users(persist: &Persist) {
             encrypted,
             &material.fingerprint,
         );
-        if let Err(e) = persist.link_legacy_auth_user_key(&legacy.user_id, &key) {
-            log::warn!(
-                "legacy SSH key migration persist failed for user {}: {e}",
-                legacy.user_name
-            );
+        migrated.push((legacy.user_id.clone(), legacy.user_name.clone(), key));
+    }
+    if migrated.is_empty() {
+        return;
+    }
+    if let Err(e) = persist.batch(|batch| {
+        for (user_id, _, key) in &migrated {
+            batch.link_legacy_auth_user_key(user_id, key)?;
         }
+        Ok(())
+    }) {
+        log::warn!("legacy SSH key migration persist failed: {e}");
     }
 }
 
@@ -410,7 +424,11 @@ pub(super) fn user_to_data(u: &AuthUser) -> UserData {
         id: u.id.clone(),
         name: u.name.clone(),
         username: u.username.clone(),
-        password: u.password.clone(),
+        password: None,
+        has_password: u
+            .password
+            .as_deref()
+            .is_some_and(|password| !password.is_empty()),
         ssh_key_id: u.ssh_key_id.clone(),
     }
 }
@@ -535,5 +553,30 @@ pub(super) fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
             })
             .collect(),
         uptime_secs: s.uptime_secs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapped_dtos_omit_plaintext_passwords() {
+        let mut connection = SavedConnection::new_local("box", None);
+        connection.ssh_password = Some("conn-secret-value".into());
+        let data = connection_to_data(&connection);
+        assert!(data.ssh_password.is_none());
+        assert!(data.has_ssh_password);
+        let json = serde_json::to_string(&data).unwrap();
+        assert!(!json.contains("conn-secret-value"));
+        assert!(json.contains("hasSshPassword"));
+
+        let user = AuthUser::new("alice", "alice", Some("user-secret-value"), None);
+        let user_data = user_to_data(&user);
+        assert!(user_data.password.is_none());
+        assert!(user_data.has_password);
+        let json = serde_json::to_string(&user_data).unwrap();
+        assert!(!json.contains("user-secret-value"));
+        assert!(json.contains("hasPassword"));
     }
 }

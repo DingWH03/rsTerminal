@@ -73,6 +73,19 @@ class _ProcessEditorConnection implements _EditorConnection {
   }
 }
 
+bool _constantTimeEquals(String left, String right) {
+  final a = left.codeUnits;
+  final b = right.codeUnits;
+  final max = a.length > b.length ? a.length : b.length;
+  var diff = a.length ^ b.length;
+  for (var i = 0; i < max; i++) {
+    final x = i < a.length ? a[i] : 0;
+    final y = i < b.length ? b[i] : 0;
+    diff |= x ^ y;
+  }
+  return diff == 0;
+}
+
 /// Local loopback JSON-lines server run by the main app for the standalone
 /// editor process.
 class EditorIpcServer {
@@ -152,6 +165,10 @@ class EditorIpcServer {
   }
 
   void _accept(Socket socket) {
+    if (!socket.remoteAddress.isLoopback) {
+      socket.destroy();
+      return;
+    }
     socket.setOption(SocketOption.tcpNoDelay, true);
     final conn = _EditorClientConnection(socket);
     socket
@@ -228,7 +245,11 @@ class EditorIpcServer {
       return;
     }
     if (!conn.authenticated) {
-      if (method != 'hello' || params['token'] != _token) {
+      final supplied = params['token'];
+      if (method != 'hello' ||
+          supplied is! String ||
+          _token == null ||
+          !_constantTimeEquals(supplied, _token!)) {
         conn.send({'id': id, 'ok': false, 'error': 'Unauthorized'});
         conn.close();
         return;

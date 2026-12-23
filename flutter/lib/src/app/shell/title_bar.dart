@@ -283,6 +283,8 @@ class _DesktopTitleBar extends StatelessWidget {
                 terminalStatusBar: controller.prefs.terminalStatusBar,
                 onToggleTerminalStatusBar: () => controller
                     .setTerminalStatusBar(!controller.prefs.terminalStatusBar),
+                terminalSearchVisible: controller.terminalSearchVisible,
+                onToggleTerminalSearch: controller.toggleTerminalSearch,
                 terminalFullscreen: terminalFullscreen,
                 canFullscreen: controller.focusedSession?.kind == 'terminal',
                 onToggleFullscreen: onToggleFullscreen,

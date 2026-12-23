@@ -67,3 +67,65 @@ fn android_external_home() -> PathBuf {
 pub fn normalize_local_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
+
+/// Validate a user-supplied path relative to a pane or directory.
+///
+/// Rejects empty paths, NUL bytes, absolute paths, and `.` / `..` components
+/// so remote/UI callers cannot escape the current directory through entry
+/// names. Symlink resolution remains an explicit filesystem policy.
+pub fn validate_relative_path(path: &str) -> Result<&str, String> {
+    if path.is_empty() {
+        return Err("Path cannot be empty".into());
+    }
+    if path.contains('\0') {
+        return Err("Path contains invalid character".into());
+    }
+    if path.starts_with('/') || path.starts_with('\\') {
+        return Err("Absolute path is not allowed".into());
+    }
+    if Path::new(path).is_absolute() {
+        return Err("Absolute path is not allowed".into());
+    }
+    let mut has_component = false;
+    for component in path.split(['/', '\\']) {
+        if component.is_empty() {
+            continue;
+        }
+        if component == "." || component == ".." {
+            return Err("Path traversal is not allowed".into());
+        }
+        has_component = true;
+    }
+    if !has_component {
+        return Err("Path cannot be empty".into());
+    }
+    Ok(path)
+}
+
+/// Validate a single entry name in one directory (no separators or traversal).
+pub fn validate_entry_name(name: &str) -> Result<&str, String> {
+    let name = validate_relative_path(name)?;
+    if name.contains('/') || name.contains('\\') {
+        return Err("Invalid name".into());
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_relative_paths_and_entry_names() {
+        assert!(validate_relative_path("dir/file.txt").is_ok());
+        assert!(validate_relative_path("../secret").is_err());
+        assert!(validate_relative_path("a/../b").is_err());
+        assert!(validate_relative_path("/etc/passwd").is_err());
+        assert!(validate_relative_path("a\0b").is_err());
+        assert!(validate_relative_path("").is_err());
+        assert!(validate_entry_name("file.txt").is_ok());
+        assert!(validate_entry_name("dir/file.txt").is_err());
+        assert!(validate_entry_name("..").is_err());
+        assert!(validate_entry_name("name\0").is_err());
+    }
+}

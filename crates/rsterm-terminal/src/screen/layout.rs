@@ -19,6 +19,8 @@ pub(super) struct LogicalCell {
     pub strikethrough: bool,
     /// Display width (1 or 2 columns)
     pub width: usize,
+    /// Index into the screen hyperlink table (0 = none).
+    pub hyperlink: u32,
 }
 
 /// A logical line stored in the scrollback buffer (application-output logical line).
@@ -52,6 +54,8 @@ pub struct Cell {
     pub strikethrough: bool,
     /// Second column of a wcwidth=2 character (do not paint separately).
     pub wide_continuation: bool,
+    /// Index into the screen hyperlink table (0 = none).
+    pub hyperlink: u32,
 }
 
 impl Default for Cell {
@@ -68,6 +72,7 @@ impl Default for Cell {
             dim: false,
             strikethrough: false,
             wide_continuation: false,
+            hyperlink: 0,
         }
     }
 }
@@ -197,6 +202,7 @@ pub(super) fn row_to_logical_cells_with_trim(
             dim: c.dim,
             strikethrough: c.strikethrough,
             width,
+            hyperlink: c.hyperlink,
         });
 
         x += width;
@@ -254,6 +260,7 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
             dim: lc.dim,
             strikethrough: lc.strikethrough,
             wide_continuation: false,
+            hyperlink: lc.hyperlink,
         };
 
         row[x] = cell;
@@ -271,6 +278,7 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
                 dim: lc.dim,
                 strikethrough: lc.strikethrough,
                 wide_continuation: true,
+                hyperlink: lc.hyperlink,
             };
         }
 
@@ -348,6 +356,7 @@ pub(super) fn layout_logical_line_segments(
             dim: lc.dim,
             strikethrough: lc.strikethrough,
             wide_continuation: false,
+            hyperlink: lc.hyperlink,
         };
 
         row[x] = cell;
@@ -365,6 +374,7 @@ pub(super) fn layout_logical_line_segments(
                 dim: lc.dim,
                 strikethrough: lc.strikethrough,
                 wide_continuation: true,
+                hyperlink: lc.hyperlink,
             };
             x += 2;
         } else {

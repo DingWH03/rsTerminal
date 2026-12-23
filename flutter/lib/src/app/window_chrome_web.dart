@@ -28,7 +28,6 @@ class DesktopWindowController extends ChangeNotifier {
   Future<void> startDragging() async {}
 }
 
-
 class DesktopResizeArea extends StatelessWidget {
   const DesktopResizeArea({
     super.key,

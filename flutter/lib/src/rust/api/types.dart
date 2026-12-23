@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -204,7 +204,13 @@ class ConnectionData {
   final String? sshHost;
   final int? sshPort;
   final String? sshUser;
+
+  /// New password supplied explicitly by the client when saving/connecting.
+  /// Never populated from persistence/bootstrap responses.
   final String? sshPassword;
+
+  /// True when a password is already stored in the Rust core.
+  final bool hasSshPassword;
   final String? authUserId;
   final String? profileId;
   final List<EnvVarData> envVars;
@@ -224,6 +230,7 @@ class ConnectionData {
     this.sshPort,
     this.sshUser,
     this.sshPassword,
+    required this.hasSshPassword,
     this.authUserId,
     this.profileId,
     required this.envVars,
@@ -248,6 +255,7 @@ class ConnectionData {
       sshPort.hashCode ^
       sshUser.hashCode ^
       sshPassword.hashCode ^
+      hasSshPassword.hashCode ^
       authUserId.hashCode ^
       profileId.hashCode ^
       envVars.hashCode ^
@@ -271,6 +279,7 @@ class ConnectionData {
           sshPort == other.sshPort &&
           sshUser == other.sshUser &&
           sshPassword == other.sshPassword &&
+          hasSshPassword == other.hasSshPassword &&
           authUserId == other.authUserId &&
           profileId == other.profileId &&
           envVars == other.envVars &&
@@ -966,6 +975,73 @@ class FileSearchResultData {
           modified == other.modified;
 }
 
+/// Pending first-use SSH host key confirmation shown by the UI.
+class HostKeyPromptData {
+  final String id;
+  final String host;
+  final int port;
+  final String keyType;
+  final String fingerprint;
+
+  const HostKeyPromptData({
+    required this.id,
+    required this.host,
+    required this.port,
+    required this.keyType,
+    required this.fingerprint,
+  });
+
+  static Future<HostKeyPromptData> default_() =>
+      RustLib.instance.api.crateApiTypesHostKeyPromptDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      host.hashCode ^
+      port.hashCode ^
+      keyType.hashCode ^
+      fingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostKeyPromptData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          host == other.host &&
+          port == other.port &&
+          keyType == other.keyType &&
+          fingerprint == other.fingerprint;
+}
+
+/// Parsed terminal theme file result.
+class ImportedThemeData {
+  final String name;
+  final ThemeColors theme;
+  final String? error;
+
+  const ImportedThemeData({
+    required this.name,
+    required this.theme,
+    this.error,
+  });
+
+  static Future<ImportedThemeData> default_() =>
+      RustLib.instance.api.crateApiTypesImportedThemeDataDefault();
+
+  @override
+  int get hashCode => name.hashCode ^ theme.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportedThemeData &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          theme == other.theme &&
+          error == other.error;
+}
+
 class MetricsPoint {
   final BigInt tsMs;
   final double load1;
@@ -1404,6 +1480,9 @@ class RuntimeDelta {
   /// External-change notifications for open text editor files.
   final List<TextEditEventData> textEditEvents;
 
+  /// First-use SSH host keys waiting for user confirmation.
+  final List<HostKeyPromptData> hostKeyPrompts;
+
   const RuntimeDelta({
     required this.sessions,
     required this.sessionsChanged,
@@ -1413,6 +1492,7 @@ class RuntimeDelta {
     required this.commandCompletions,
     required this.fileOpenJobs,
     required this.textEditEvents,
+    required this.hostKeyPrompts,
   });
 
   static Future<RuntimeDelta> default_() =>
@@ -1427,7 +1507,8 @@ class RuntimeDelta {
       hasTransfers.hashCode ^
       commandCompletions.hashCode ^
       fileOpenJobs.hashCode ^
-      textEditEvents.hashCode;
+      textEditEvents.hashCode ^
+      hostKeyPrompts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1441,7 +1522,8 @@ class RuntimeDelta {
           hasTransfers == other.hasTransfers &&
           commandCompletions == other.commandCompletions &&
           fileOpenJobs == other.fileOpenJobs &&
-          textEditEvents == other.textEditEvents;
+          textEditEvents == other.textEditEvents &&
+          hostKeyPrompts == other.hostKeyPrompts;
 }
 
 class SelectionText {
@@ -1814,6 +1896,9 @@ class TerminalFrame {
   /// Row-major, `rows * cols` cells.
   final List<TerminalCellData> cells;
 
+  /// Visible OSC 8 hyperlink spans.
+  final List<TerminalLinkData> links;
+
   const TerminalFrame({
     required this.sessionId,
     required this.revision,
@@ -1836,6 +1921,7 @@ class TerminalFrame {
     required this.clipboardText,
     this.cursorColor,
     required this.cells,
+    required this.links,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -1863,7 +1949,8 @@ class TerminalFrame {
       clipboardSeq.hashCode ^
       clipboardText.hashCode ^
       cursorColor.hashCode ^
-      cells.hashCode;
+      cells.hashCode ^
+      links.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1890,7 +1977,40 @@ class TerminalFrame {
           clipboardSeq == other.clipboardSeq &&
           clipboardText == other.clipboardText &&
           cursorColor == other.cursorColor &&
-          cells == other.cells;
+          cells == other.cells &&
+          links == other.links;
+}
+
+/// One visible OSC 8 hyperlink span in a terminal frame.
+class TerminalLinkData {
+  final int row;
+  final int col;
+  final int length;
+  final String url;
+
+  const TerminalLinkData({
+    required this.row,
+    required this.col,
+    required this.length,
+    required this.url,
+  });
+
+  static Future<TerminalLinkData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalLinkDataDefault();
+
+  @override
+  int get hashCode =>
+      row.hashCode ^ col.hashCode ^ length.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalLinkData &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          col == other.col &&
+          length == other.length &&
+          url == other.url;
 }
 
 class TextEditEventData {
@@ -2299,8 +2419,12 @@ class UserData {
   final String name;
   final String username;
 
-  /// Empty / `None` means password auth is not used.
+  /// New password supplied explicitly by the client when saving.
+  /// Never populated from persistence/bootstrap responses.
   final String? password;
+
+  /// True when a password is already stored in the Rust core.
+  final bool hasPassword;
 
   /// Optional reference to an [`SshKeyData`] entry; tried before the password.
   final String? sshKeyId;
@@ -2310,6 +2434,7 @@ class UserData {
     required this.name,
     required this.username,
     this.password,
+    required this.hasPassword,
     this.sshKeyId,
   });
 
@@ -2322,6 +2447,7 @@ class UserData {
       name.hashCode ^
       username.hashCode ^
       password.hashCode ^
+      hasPassword.hashCode ^
       sshKeyId.hashCode;
 
   @override
@@ -2333,5 +2459,6 @@ class UserData {
           name == other.name &&
           username == other.username &&
           password == other.password &&
+          hasPassword == other.hasPassword &&
           sshKeyId == other.sshKeyId;
 }

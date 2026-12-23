@@ -122,11 +122,23 @@ class _ProfileEditorState extends State<_ProfileEditor> {
             LabeledField(
               label: l10n.t('settings_terminal_font'),
               hint: l10n.t('settings_terminal_font_auto'),
-              child: TextField(
-                controller: _font,
-                decoration: const InputDecoration(
-                  hintText: '/path/to/monospace.ttf',
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _font,
+                      decoration: const InputDecoration(
+                        hintText: '/path/to/monospace.ttf',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: _importFont,
+                    icon: const Icon(Icons.upload_file_outlined, size: 15),
+                    label: Text(l10n.t('settings_import_font')),
+                  ),
+                ],
               ),
             ),
             LabeledField(
@@ -167,6 +179,17 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                       ),
                     ),
                 ],
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: OutlinedButton.icon(
+                  onPressed: _importTheme,
+                  icon: const Icon(Icons.palette_outlined, size: 15),
+                  label: Text(l10n.t('settings_import_theme')),
+                ),
               ),
             ),
             _themeColors(l10n),
@@ -492,6 +515,74 @@ class _ProfileEditorState extends State<_ProfileEditor> {
     }
   }
 
+  Future<String?> _promptPath({
+    required String title,
+    required String label,
+    required String hint,
+  }) async {
+    final l10n = widget.controller.l10n;
+    return showDialog<String>(
+      context: context,
+      builder: (context) => _PathPromptDialog(
+        title: title,
+        label: label,
+        hint: hint,
+        confirmLabel: l10n.t('import'),
+        cancelLabel: l10n.t('cancel'),
+      ),
+    );
+  }
+
+  Future<void> _importTheme() async {
+    final l10n = widget.controller.l10n;
+    final path = await _promptPath(
+      title: l10n.t('theme_import_path_title'),
+      label: l10n.t('theme_import_path_label'),
+      hint: l10n.t('theme_import_path_hint'),
+    );
+    if (path == null || path.isEmpty || !mounted) return;
+    final imported = await widget.controller.readTerminalTheme(path);
+    if (!mounted) return;
+    if (imported == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.controller.lastError ?? l10n.t('theme_import_failed'),
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _draft = _draft.copyWith(theme: imported.theme));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.t('theme_imported', {'name': imported.name})),
+      ),
+    );
+  }
+
+  Future<void> _importFont() async {
+    final l10n = widget.controller.l10n;
+    final path = await _promptPath(
+      title: l10n.t('font_import_path_title'),
+      label: l10n.t('font_import_path_label'),
+      hint: l10n.t('font_import_path_hint'),
+    );
+    if (path == null || path.isEmpty || !mounted) return;
+    final imported = await widget.controller.importTerminalFont(path);
+    if (!mounted) return;
+    if (imported == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(widget.controller.lastError ?? l10n.t('save_failed')),
+        ),
+      );
+      return;
+    }
+    _font.text = imported;
+    setState(() => _draft = _draft.copyWith(terminalFont: imported));
+  }
+
   Future<void> _save() async {
     if (_name.text.trim().isEmpty) return;
     final data = _draft.copyWith(
@@ -618,4 +709,65 @@ Future<int?> pickColor(BuildContext context, int initial) async {
   );
   controller.dispose();
   return result;
+}
+
+class _PathPromptDialog extends StatefulWidget {
+  const _PathPromptDialog({
+    required this.title,
+    required this.label,
+    required this.hint,
+    required this.confirmLabel,
+    required this.cancelLabel,
+  });
+
+  final String title;
+  final String label;
+  final String hint;
+  final String confirmLabel;
+  final String cancelLabel;
+
+  @override
+  State<_PathPromptDialog> createState() => _PathPromptDialogState();
+}
+
+class _PathPromptDialogState extends State<_PathPromptDialog> {
+  final TextEditingController _path = TextEditingController();
+
+  @override
+  void dispose() {
+    _path.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _path.text.trim();
+    if (value.isEmpty) return;
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 460,
+        child: LabeledField(
+          label: widget.label,
+          hint: widget.hint,
+          child: TextField(
+            controller: _path,
+            autofocus: true,
+            onSubmitted: (_) => _submit(),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(widget.cancelLabel),
+        ),
+        FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+      ],
+    );
+  }
 }

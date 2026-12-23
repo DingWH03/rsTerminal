@@ -34,6 +34,17 @@ class _ConnectionsViewState extends State<ConnectionsView> {
     }
   }
 
+  Future<void> _importSshConfig(BuildContext context) async {
+    final controller = AppScope.of(context);
+    final ok = await controller.importSshConfig();
+    if (!context.mounted) return;
+    final message = ok
+        ? controller.l10n.t('ssh_config_imported')
+        : controller.lastError ?? controller.l10n.t('save_failed');
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -98,6 +109,29 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                     ),
                     onChanged: (v) => setState(() => _query = v),
                   ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 30,
+                height: 30,
+                child: IconButton(
+                  tooltip: l10n.t('ssh_config_import_tooltip'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 30,
+                    height: 30,
+                  ),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(30, 30),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => _importSshConfig(context),
+                  icon: const Icon(Icons.file_download_outlined, size: 17),
                 ),
               ),
               const SizedBox(width: 4),

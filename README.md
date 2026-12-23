@@ -8,17 +8,18 @@ The application is now a **Rust core + Flutter front-end**:
 - `crates/` — UI-independent runtime: terminal emulation, connections, SFTP,
   SQLite persistence, remote metrics.
 - `flutter/` — Material 3 Flutter app using `flutter_rust_bridge` 2.x.
-- `docs/architecture-flutter-migration.md` — architecture and long-term goals.
-- `docs/parity-plan.md` — feature matrix, acceptance criteria and release gates.
+- `docs/architecture.md` — current code architecture, data flow and security boundaries.
+- `docs/development.md` — branch model, commit conventions and quality gates.
+- `docs/iteration-plan.md` — prioritized improvement plan and decisions.
 
 The legacy egui front-end has been removed.
 
 ## Run (Linux desktop)
 
-Using the shared Flutter/Rust container environment:
+Using the shared Flutter/Rust container environment (from the repository root;
+set `FLUTTER_RUST_ENV` if the environment checkout is not at `$HOME/docker/flutter-rust-env`):
 
 ```bash
-cd /home/dwh/code/rust/rsterm
 ./packaging/dev/build-flutter.sh run
 ```
 
@@ -79,6 +80,10 @@ manager and editor sessions.
 # Run from dist/rsTerminal-web-<version>-linux-x86_64/
 ./rsterm-server --bind 127.0.0.1:7337
 # Open http://127.0.0.1:7337/ in a browser
+
+# Optional access token (required for non-loopback binds)
+./rsterm-server --bind 127.0.0.1:7337 --token "$(openssl rand -hex 24)"
+# Open http://127.0.0.1:7337/?token=<token>
 ```
 
 Outputs under `dist/`:
@@ -94,6 +99,14 @@ cd flutter
 flutter --no-version-check build web -t lib/main_web.dart --release --no-wasm-dry-run --no-web-resources-cdn
 ../target/release/rsterm-server --web-dir build/web
 ```
+
+Web security notes:
+
+- Binding a non-loopback address (`--bind 0.0.0.0:7337`, etc.) requires `--token <secret>` or `RSTERM_WEB_TOKEN`; otherwise the server refuses to start.
+- The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
+- `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
+- Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
+- Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body.
 
 ## Logging
 

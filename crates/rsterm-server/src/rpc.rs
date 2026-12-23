@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::state::{ServerContext, refresh_cache};
+use crate::state::{ServerContext, lock_cache, refresh_cache};
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
     params
@@ -106,14 +106,23 @@ pub(crate) fn dispatch_rpc(
         "bootstrap" => to_value(engine.bootstrap()),
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
+        "importSshConfig" => to_value(engine.import_ssh_config()),
+        "setConnectionPassword" => to_value(
+            engine.set_connection_password(p_str(params, "id")?, p_str(params, "password")?),
+        ),
         "deleteConnection" => to_value(engine.delete_connection(p_str(params, "id")?)),
         "toggleConnectionFavorite" => {
             to_value(engine.toggle_connection_favorite(p_str(params, "id")?))
         }
+        "readTerminalTheme" => to_value(engine.read_terminal_theme(p_str(params, "path")?)),
+        "importTerminalFont" => to_value(engine.import_terminal_font(p_str(params, "path")?)),
         "saveProfile" => to_value(engine.save_profile(p_json(params, "data")?)),
         "deleteProfile" => to_value(engine.delete_profile(p_str(params, "id")?)),
         "setDefaultProfile" => to_value(engine.set_default_profile(p_str(params, "id")?)),
         "saveUser" => to_value(engine.save_user(p_json(params, "data")?)),
+        "setUserPassword" => {
+            to_value(engine.set_user_password(p_str(params, "id")?, p_str(params, "password")?))
+        }
         "deleteUser" => to_value(engine.delete_user(p_str(params, "id")?)),
         "enableDatabaseEncryption" => {
             to_value(engine.enable_database_encryption(p_str(params, "password")?))
@@ -164,6 +173,9 @@ pub(crate) fn dispatch_rpc(
         "connectTemporary" => {
             to_value(engine.connect_temporary(p_json::<ConnectionData>(params, "data")?))
         }
+        "resolveHostKeyPrompt" => to_value(
+            engine.resolve_host_key_prompt(p_str(params, "id")?, p_bool(params, "accept", false)),
+        ),
         "openLocalTerminal" => to_value(
             engine.open_local_terminal(p_opt_str(params, "shell"), p_opt_str(params, "workingDir")),
         ),
@@ -203,6 +215,12 @@ pub(crate) fn dispatch_rpc(
             engine.switch_port(p_str(params, "id")?, p_u32(params, "port")?);
             Ok(json!(null))
         }
+        "openExternalUrl" => to_value(engine.open_external_url(p_str(params, "url")?)),
+        "terminalSearch" => to_value(engine.terminal_search(
+            p_str(params, "id")?,
+            p_str(params, "query")?,
+            p_bool(params, "caseSensitive", false),
+        )),
         "selectionText" => to_value(engine.selection_text(
             p_str(params, "id")?,
             p_u32(params, "startLine")?,
@@ -492,7 +510,8 @@ pub(crate) fn dispatch_rpc(
     let result = result?;
     if matches!(
         method,
-        "openLocalTerminal"
+        "focusSession"
+            | "openLocalTerminal"
             | "connect"
             | "connectTemporary"
             | "closeSession"
@@ -502,7 +521,7 @@ pub(crate) fn dispatch_rpc(
             | "filesRefresh"
             | "savePrefs"
     ) {
-        refresh_cache(&ctx.engine, &ctx.cache);
+        refresh_cache(&ctx.engine, &ctx.cache)?;
     }
     Ok(result)
 }
@@ -514,7 +533,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
     let file_open_jobs = ctx.engine.open_jobs();
-    let mut cache = ctx.cache.lock().unwrap();
+    let mut cache = lock_cache(&ctx.cache)?;
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
     let session_changed = !cursor.initialized || cursor.session_version != cache.session_version;
@@ -615,6 +634,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
         command_completions: Vec::new(),
         file_open_jobs,
         text_edit_events: events,
+        host_key_prompts: ctx.engine.host_key_prompts(),
     };
     let mut result = to_value(delta)?;
     if let Some(obj) = result.as_object_mut() {

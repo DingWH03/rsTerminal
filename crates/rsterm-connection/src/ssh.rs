@@ -38,16 +38,29 @@ pub struct SshConnectOutcome {
     pub auth_state: SshAuthState,
 }
 
-struct SshClient;
+struct SshClient {
+    host: String,
+    port: u16,
+    rejection: Arc<Mutex<Option<String>>>,
+}
 
 impl client::Handler for SshClient {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        let key = server_public_key.public_key();
+        match crate::host_keys::verify_server_key(&self.host, self.port, &key) {
+            Ok(()) => Ok(true),
+            Err(message) => {
+                if let Ok(mut slot) = self.rejection.lock() {
+                    *slot = Some(message);
+                }
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -95,10 +108,19 @@ pub fn connect_ssh_session(
     let ssh_repaint = repaint.clone();
 
     let thread = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("tokio runtime");
+        {
+            Ok(rt) => rt,
+            Err(error) => {
+                let msg = format!("Failed to start SSH runtime: {error}");
+                mark_error(&sftp_status_thread, msg.clone());
+                auth_state_thread.fail(msg.clone());
+                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
+                return;
+            }
+        };
 
         if let Err(msg) = rt.block_on(run_ssh_session(
             &host_clone,
@@ -177,13 +199,26 @@ async fn run_ssh_session(
         ..Default::default()
     });
 
-    let mut handle = timeout(
+    let rejection = Arc::new(Mutex::new(None));
+    let ssh_client = SshClient {
+        host: host.to_string(),
+        port,
+        rejection: Arc::clone(&rejection),
+    };
+    let connect_result = timeout(
         Duration::from_secs(20),
-        client::connect(ssh_config, (host, port), SshClient),
+        client::connect(ssh_config, (host, port), ssh_client),
     )
     .await
-    .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"))?
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"));
+    let mut handle = match connect_result {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(error)) => {
+            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
+            return Err(rejection.unwrap_or_else(|| error.to_string()));
+        }
+        Err(error) => return Err(error),
+    };
 
     let auth_result = match timeout(
         Duration::from_secs(30),

@@ -65,6 +65,37 @@ pub(super) fn build_frame(
         }
     }
 
+    let mut links = Vec::new();
+    for row in 0..rows {
+        let Some(line) = screen.line_at_virtual(if in_alt { row } else { start + row }) else {
+            continue;
+        };
+        let mut col = 0usize;
+        while col < cols {
+            let Some(cell) = line.get(col) else {
+                break;
+            };
+            if cell.hyperlink == 0 {
+                col += 1;
+                continue;
+            }
+            let id = cell.hyperlink;
+            let start_col = col;
+            col += 1;
+            while col < cols && line.get(col).is_some_and(|next| next.hyperlink == id) {
+                col += 1;
+            }
+            if let Some(url) = screen.hyperlink_url(id) {
+                links.push(TerminalLinkData {
+                    row: row as u32,
+                    col: start_col as u32,
+                    length: (col - start_col) as u32,
+                    url: url.to_string(),
+                });
+            }
+        }
+    }
+
     let cursor_row = screen.cursor_viewport_row(rows, offset);
     TerminalFrame {
         session_id: term.core.id.clone(),
@@ -94,6 +125,7 @@ pub(super) fn build_frame(
             .cursor_override_rgb()
             .map(|(r, g, b)| 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32),
         cells,
+        links,
     }
 }
 

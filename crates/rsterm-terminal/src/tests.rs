@@ -1336,3 +1336,17 @@ fn bel_increments_monotonic_counter() {
     term.write(b"\x07\x07");
     assert_eq!(term.screen.bell_seq, 3);
 }
+
+#[test]
+fn osc8_hyperlinks_attach_to_cells_and_clear() {
+    let mut term = Terminal::new(2, 40);
+    term.write(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ plain");
+    let linked = term.screen.cells[0][0].hyperlink;
+    assert_ne!(linked, 0);
+    assert_eq!(
+        term.screen.hyperlink_url(linked),
+        Some("https://example.com")
+    );
+    assert_eq!(term.screen.cells[0][3].hyperlink, linked);
+    assert_eq!(term.screen.cells[0][5].hyperlink, 0);
+}

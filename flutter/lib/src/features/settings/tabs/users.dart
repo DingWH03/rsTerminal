@@ -7,7 +7,7 @@ class _UsersSettings extends StatelessWidget {
   String _authSummary(BuildContext context, UserData user) {
     final l10n = controller.l10n;
     final parts = <String>[];
-    if ((user.password ?? '').isNotEmpty) {
+    if (user.hasPassword || (user.password ?? '').isNotEmpty) {
       parts.add(l10n.t('auth_user_method_password'));
     }
     final key = controller.sshKeyById(user.sshKeyId);

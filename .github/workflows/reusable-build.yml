@@ -30,13 +30,14 @@ jobs:
     if: inputs.build_linux
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: ./.github/actions/install-linux-deps
       - name: Build Linux bundle
         working-directory: flutter
@@ -61,7 +62,7 @@ jobs:
         run: ./packaging/web/build-linux-server.sh
       - name: Build Linux web server AppImage
         run: ./packaging/web/build-linux-server-appimage.sh x64
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-linux-x64
@@ -80,13 +81,14 @@ jobs:
     if: inputs.build_windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Build Windows bundle
         working-directory: flutter
         run: |
@@ -95,7 +97,7 @@ jobs:
       - name: Package Windows installer and portable builds
         shell: pwsh
         run: ./packaging/windows/build-windows.ps1
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-windows-x64
@@ -107,16 +109,17 @@ jobs:
     if: inputs.build_android
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - uses: actions/setup-java@v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: 21
@@ -124,7 +127,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
           df -h /
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         with:
           cache-read-only: false
       - uses: ./.github/actions/install-linux-deps
@@ -182,7 +185,7 @@ jobs:
             (cd android && ./gradlew --stop >/dev/null 2>&1 || true)
             sleep "${delay}"
           done
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-android
@@ -194,13 +197,14 @@ jobs:
     if: inputs.build_deb
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: ./.github/actions/install-linux-deps
       - name: Build Linux bundle
         working-directory: flutter
@@ -209,7 +213,7 @@ jobs:
           flutter --no-version-check build linux --release
       - name: Build .deb
         run: ./packaging/linux/build-deb.sh amd64 x64
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-deb-amd64

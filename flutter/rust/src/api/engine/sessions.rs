@@ -262,6 +262,7 @@ impl Engine {
             profiles,
             file_open_jobs,
             edit_monitors,
+            host_key_prompts,
             ..
         } = &mut *st;
         let profiles: &[TerminalProfile] = profiles;
@@ -272,6 +273,24 @@ impl Engine {
         let connections: &[SavedConnection] = connections;
         let users: &[AuthUser] = users;
         let ssh_keys: &[SshKey] = ssh_keys;
+        if sessions.is_empty() && file_open_jobs.is_empty() && edit_monitors.is_empty() {
+            let sessions_changed = *sessions_dirty;
+            *sessions_dirty = false;
+            return RuntimeDelta {
+                sessions: Vec::new(),
+                sessions_changed,
+                closed_ids: Vec::new(),
+                changed_ids: Vec::new(),
+                has_transfers: false,
+                command_completions: Vec::new(),
+                file_open_jobs: Vec::new(),
+                text_edit_events: Vec::new(),
+                host_key_prompts: host_key_prompts
+                    .iter()
+                    .map(|prompt| prompt.data.clone())
+                    .collect(),
+            };
+        }
         let mut any_terminal_changed = false;
         let has_local_terminal = sessions.iter().any(|s| {
             matches!(
@@ -410,6 +429,35 @@ impl Engine {
             command_completions,
             file_open_jobs: file_open_jobs_data,
             text_edit_events,
+            host_key_prompts: host_key_prompts
+                .iter()
+                .map(|prompt| prompt.data.clone())
+                .collect(),
         }
+    }
+
+    /// Currently pending first-use SSH host key confirmations.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn host_key_prompts(&self) -> Vec<HostKeyPromptData> {
+        let st = self.state.lock().unwrap();
+        st.host_key_prompts
+            .iter()
+            .map(|prompt| prompt.data.clone())
+            .collect()
+    }
+
+    /// Accept or reject a pending first-use SSH host key prompt.
+    pub fn resolve_host_key_prompt(&self, id: String, accept: bool) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st
+            .host_key_prompts
+            .iter()
+            .position(|prompt| prompt.data.id == id)
+        else {
+            return err_result("host key prompt not found or expired");
+        };
+        let prompt = st.host_key_prompts.remove(pos);
+        let _ = prompt.reply.send(accept);
+        ok_result()
     }
 }

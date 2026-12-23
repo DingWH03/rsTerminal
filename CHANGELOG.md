@@ -1,0 +1,20 @@
+# Changelog
+
+所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
+
+## 1.2.4
+
+- 加固 Web 服务认证与请求边界：非回环绑定强制要求可选 `--token` 密钥，Host/Origin 校验、请求体/并发限制、静态文件符号链接越界防护，并支持 token 换取 HttpOnly/SameSite=Strict Cookie 会话。
+- 加固文件路径边界与独立编辑器 IPC 来源校验。
+- SSH 终端与 SFTP 启用 `known_hosts` 主机密钥校验：首次连接弹窗确认 SHA256 指纹，已知主机密钥变更直接拒绝。
+- 收敛凭据 DTO 与日志：bootstrap 不再下发 SSH/用户明文密码，新增独立密码设置接口，敏感类型脱敏 `Debug` 与 `zeroize` 清理。
+- 收敛生产路径锁中毒/静默失败；Web 服务空闲轮询退避；数据库批量 savepoint 与 fsync 原子写盘；Web codec 生成与 Bridge 统一契约；拆分大文件；CI Actions 固定 SHA、Rust 缓存与 `cargo deny`。
+- 新功能：SSH agent 认证与 `~/.ssh/config` 导入、终端滚动缓冲搜索与高亮、OSC 8 链接安全打开、OSC 52 与多行粘贴确认、iTerm2/Windows Terminal 主题导入与字体导入。
+- 补充当前架构文档并清理失效文档引用与个人绝对路径。
+
+## 1.2.3
+
+- 优化大文本编辑：512 KiB 分页、搜索引擎结果缓存、超长行保护、视口级语法/搜索绘制层。
+- 修复文件拖放数据读取时序、Windows 系统文件剪贴板与 Web 终端中文输入。
+- Web 端内置本地 CJK 字体回退，修复部分中文字符缺字。
+- Linux/macOS 终端接入系统 TextInput/IME，支持 fcitx 中文输入。

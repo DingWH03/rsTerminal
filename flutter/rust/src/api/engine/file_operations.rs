@@ -2,6 +2,17 @@
 
 use super::*;
 
+fn validate_names(names: &[String]) -> Result<(), String> {
+    for name in names {
+        rsterm_fs::validate_relative_path(name)?;
+    }
+    Ok(())
+}
+
+fn validate_entry(name: &str) -> Result<&str, String> {
+    rsterm_fs::validate_entry_name(name)
+}
+
 impl Engine {
     /// Return names from `names` that already exist under `dest_dir`.
     pub fn files_check_conflicts(
@@ -44,13 +55,18 @@ impl Engine {
         match source {
             DestSource::Remote(client) => names
                 .into_iter()
-                .filter(|name| client.entry_info(&join_remote(&dest_dir, name)).is_ok())
+                .filter(|name| {
+                    rsterm_fs::validate_relative_path(name).is_ok()
+                        && client.entry_info(&join_remote(&dest_dir, name)).is_ok()
+                })
                 .collect(),
             DestSource::Local => {
                 let dir = PathBuf::from(&dest_dir);
                 names
                     .into_iter()
-                    .filter(|name| dir.join(name).exists())
+                    .filter(|name| {
+                        rsterm_fs::validate_relative_path(name).is_ok() && dir.join(name).exists()
+                    })
                     .collect()
             }
             DestSource::None => Vec::new(),
@@ -356,6 +372,10 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_create_dir(&self, id: String, pane: String, name: String) -> OpResult {
+        let name = match validate_entry(name.trim()) {
+            Ok(name) => name.to_string(),
+            Err(e) => return err_result(e),
+        };
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
@@ -395,21 +415,18 @@ impl Engine {
         old_name: String,
         new_name: String,
     ) -> OpResult {
+        if let Err(e) = validate_names(std::slice::from_ref(&old_name)) {
+            return err_result(e);
+        }
+        let trimmed = match validate_entry(new_name.trim()) {
+            Ok(name) => name,
+            Err(e) => return err_result(e),
+        };
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
-        let trimmed = new_name.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with('/')
-            || trimmed.starts_with('\\')
-            || trimmed
-                .split(['/', '\\'])
-                .any(|part| part == "." || part == "..")
-        {
-            return err_result("Invalid name");
-        }
         let result = match pane_kind(&pane) {
             Some(FileActivePane::Remote) => fm
                 .remote
@@ -467,6 +484,9 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_delete(&self, id: String, pane: String, names: Vec<String>) -> OpResult {
+        if let Err(e) = validate_names(&names) {
+            return err_result(e);
+        }
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
@@ -537,6 +557,9 @@ impl Engine {
         names: Vec<String>,
         cut: bool,
     ) -> OpResult {
+        if let Err(e) = validate_names(&names) {
+            return err_result(e);
+        }
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
@@ -609,6 +632,9 @@ impl Engine {
         cut: bool,
         conflict: String,
     ) -> OpResult {
+        if let Err(e) = validate_names(&names) {
+            return err_result(e);
+        }
         let mut st = self.state.lock().unwrap();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");

@@ -64,6 +64,9 @@ impl Engine {
             conn.id = uuid::Uuid::new_v4().to_string();
         }
         if let Some(pos) = st.connections.iter().position(|c| c.id == conn.id) {
+            if data.ssh_password.is_none() {
+                conn.ssh_password = st.connections[pos].ssh_password.clone();
+            }
             st.connections[pos] = conn.clone();
         } else {
             st.connections.push(conn.clone());
@@ -72,7 +75,7 @@ impl Engine {
             Ok(()) => OpResult {
                 ok: true,
                 message: None,
-                id: Some(conn.id),
+                id: Some(conn.id.clone()),
             },
             Err(e) => OpResult {
                 ok: false,
@@ -80,6 +83,132 @@ impl Engine {
                 id: None,
             },
         }
+    }
+
+    /// Import concrete `Host` entries from `~/.ssh/config` as saved
+    /// connections. Existing connection names are left untouched; unencrypted
+    /// IdentityFile keys are imported together with an auth user.
+    pub fn import_ssh_config(&self) -> OpResult {
+        let hosts = match rsterm_connection::ssh_config::load_user_ssh_config() {
+            Ok(hosts) => hosts,
+            Err(e) => return err_result(e),
+        };
+        let mut st = self.state.lock().unwrap();
+        let mut new_connections = Vec::new();
+        let mut new_users = Vec::new();
+        let mut new_keys = Vec::new();
+        for host in hosts {
+            if st.connections.iter().any(|c| c.name == host.alias) {
+                continue;
+            }
+            let target = host.host_name.clone().unwrap_or_else(|| host.alias.clone());
+            let username = host
+                .user
+                .clone()
+                .or_else(|| std::env::var("USER").ok())
+                .or_else(|| std::env::var("USERNAME").ok())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "root".to_string());
+            let mut conn =
+                SavedConnection::new_ssh(&host.alias, &target, host.port.unwrap_or(22), &username);
+            if let Some(proxy) = host.proxy_jump.as_deref() {
+                log::warn!(
+                    "SSH config host {} specifies ProxyJump {}; ProxyJump is not yet supported, importing direct connection",
+                    host.alias,
+                    proxy
+                );
+            }
+            let mut key_id = None;
+            if let Some(identity) = host.identity_file.as_deref() {
+                let path = rsterm_connection::ssh_config::expand_identity_path(identity);
+                if path.is_file() {
+                    match ssh_keys::import_key_from_file(&path, None, &host.alias) {
+                        Ok(material) => {
+                            if let Some(existing) = st
+                                .ssh_keys
+                                .iter()
+                                .find(|key| key.public_key == material.public_key)
+                            {
+                                key_id = Some(existing.id.clone());
+                            } else {
+                                let key = SshKey::new(
+                                    &host.alias,
+                                    &material.algorithm,
+                                    &material.public_key,
+                                    &material.private_key,
+                                    None,
+                                    material.passphrase.is_some(),
+                                    &material.fingerprint,
+                                );
+                                key_id = Some(key.id.clone());
+                                new_keys.push(key);
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "SSH config IdentityFile {} for {} was not imported: {error}",
+                                path.display(),
+                                host.alias
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(key_id) = key_id {
+                let user = AuthUser::new(&host.alias, &username, None, Some(&key_id));
+                conn.auth_user_id = Some(user.id.clone());
+                new_users.push(user);
+            }
+            new_connections.push(conn);
+        }
+        if new_connections.is_empty() {
+            return err_result("No new SSH hosts found in ~/.ssh/config");
+        }
+        let imported = new_connections.len();
+        if let Err(e) = st.persist.batch(|batch| {
+            for key in &new_keys {
+                batch.upsert_ssh_key(key)?;
+            }
+            for user in &new_users {
+                batch.upsert_auth_user(user)?;
+            }
+            for conn in &new_connections {
+                batch.upsert_connection(conn)?;
+            }
+            Ok(())
+        }) {
+            return err_result(e);
+        }
+        st.connections.extend(new_connections);
+        st.users.extend(new_users);
+        st.ssh_keys.extend(new_keys);
+        sort_ssh_keys(&mut st.ssh_keys);
+        OpResult {
+            ok: true,
+            message: Some(format!("Imported {imported} SSH host(s)")),
+            id: None,
+        }
+    }
+
+    /// Set or clear the stored SSH password for an existing connection.
+    /// Passing an empty string clears the stored password.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_connection_password(&self, id: String, password: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st.connections.iter().position(|c| c.id == id) else {
+            return err_result("connection not found");
+        };
+        let mut conn = st.connections[pos].clone();
+        conn.ssh_password = if password.is_empty() {
+            None
+        } else {
+            Some(password)
+        };
+        if let Err(e) = st.persist.upsert_connection(&conn) {
+            return err_result(e);
+        }
+        st.connections[pos] = conn;
+        ok_result()
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -103,6 +232,69 @@ impl Engine {
         match st.persist.upsert_connection(&conn) {
             Ok(()) => ok_result(),
             Err(e) => err_result(e),
+        }
+    }
+
+    // ───────────────────────── themes / fonts ─────────────────────────
+
+    /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
+    pub fn read_terminal_theme(&self, path: String) -> ImportedThemeData {
+        let expanded = expand_local_home(path.trim());
+        match rsterm_config::theme_import::import_theme_file(Path::new(&expanded)) {
+            Ok(imported) => ImportedThemeData {
+                name: imported.name,
+                theme: theme_to_data(&imported.theme),
+                error: None,
+            },
+            Err(error) => ImportedThemeData {
+                name: String::new(),
+                theme: theme_to_data(&TerminalTheme::default()),
+                error: Some(error),
+            },
+        }
+    }
+
+    /// Validate and copy a terminal font file into the app config directory.
+    pub fn import_terminal_font(&self, path: String) -> OpResult {
+        let path_text = path.trim();
+        if path_text.is_empty() {
+            return err_result("Font file path is required");
+        }
+        let expanded = expand_local_home(path_text);
+        let source = PathBuf::from(expanded);
+        if !source.is_file() {
+            return err_result("Font file not found");
+        }
+        let extension = source
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "ttf" | "otf" | "ttc") {
+            return err_result("Unsupported font format (use .ttf, .otf or .ttc)");
+        }
+        if std::fs::metadata(&source).is_ok_and(|meta| meta.len() > 64 * 1024 * 1024) {
+            return err_result("Font file is too large (limit 64 MiB)");
+        }
+        let Some(config_dir) = rsterm_data::config_dir() else {
+            return err_result("Could not locate the config directory");
+        };
+        let fonts_dir = config_dir.join("fonts");
+        if let Err(e) = std::fs::create_dir_all(&fonts_dir) {
+            return err_result(format!("Failed to create fonts directory: {e}"));
+        }
+        let Some(file_name) = source.file_name() else {
+            return err_result("Invalid font path");
+        };
+        let destination = fonts_dir.join(file_name);
+        if source != destination
+            && let Err(e) = std::fs::copy(&source, &destination)
+        {
+            return err_result(format!("Failed to import font: {e}"));
+        }
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(destination.display().to_string()),
         }
     }
 
@@ -168,6 +360,11 @@ impl Engine {
         if user.name.trim().is_empty() || user.username.trim().is_empty() {
             return err_result("User name and username are required");
         }
+        if data.password.is_none() {
+            if let Some(existing) = st.users.iter().find(|u| u.id == user.id) {
+                user.password = existing.password.clone();
+            }
+        }
         if user.password.is_none() && user.ssh_key_id.is_none() {
             return err_result("User needs a password or an SSH key");
         }
@@ -191,6 +388,30 @@ impl Engine {
             }
             Err(e) => err_result(e),
         }
+    }
+
+    /// Set or clear the stored password for an existing user.
+    /// Passing an empty string clears the stored password.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_user_password(&self, id: String, password: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st.users.iter().position(|u| u.id == id) else {
+            return err_result("User not found");
+        };
+        let mut user = st.users[pos].clone();
+        user.password = if password.is_empty() {
+            None
+        } else {
+            Some(password)
+        };
+        if user.password.is_none() && user.ssh_key_id.is_none() {
+            return err_result("User needs a password or an SSH key");
+        }
+        if let Err(e) = st.persist.upsert_auth_user(&user) {
+            return err_result(e);
+        }
+        st.users[pos] = user;
+        ok_result()
     }
 
     #[flutter_rust_bridge::frb(sync)]

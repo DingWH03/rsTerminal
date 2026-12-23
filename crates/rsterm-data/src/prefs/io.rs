@@ -43,10 +43,14 @@ pub struct LegacyAppSettings {
 pub(crate) fn load_prefs() -> Prefs {
     if let Some(path) = prefs_path()
         && path.exists()
-        && let Ok(data) = std::fs::read_to_string(&path)
-        && let Ok(prefs) = serde_json::from_str(&data)
     {
-        return prefs;
+        match std::fs::read_to_string(&path) {
+            Ok(data) => match serde_json::from_str(&data) {
+                Ok(prefs) => return prefs,
+                Err(error) => log::warn!("failed to parse {}: {error}", path.display()),
+            },
+            Err(error) => log::warn!("failed to read {}: {error}", path.display()),
+        }
     }
 
     if let Some(legacy) = load_legacy_settings() {
@@ -91,8 +95,13 @@ pub(crate) fn save_prefs(prefs: &Prefs) {
         }
         None => return,
     };
-    if let Ok(data) = serde_json::to_string_pretty(prefs) {
-        let _ = std::fs::write(&path, data);
+    match serde_json::to_string_pretty(prefs) {
+        Ok(data) => {
+            if let Err(error) = std::fs::write(&path, data) {
+                log::warn!("failed to write {}: {error}", path.display());
+            }
+        }
+        Err(error) => log::warn!("failed to serialize preferences: {error}"),
     }
 }
 

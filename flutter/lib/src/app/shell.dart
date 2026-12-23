@@ -41,6 +41,7 @@ part 'shell/sidebar.dart';
 part 'shell/active_sessions.dart';
 part 'shell/workspace.dart';
 part 'shell/task_switcher.dart';
+part 'shell/task_switcher_cards.dart';
 
 enum SidebarTab { home, active, connections, commands, files, monitor }
 
@@ -94,10 +95,73 @@ class _RootShellState extends State<RootShell> {
           allowPasswordFallback: allowPasswordFallback,
         );
       };
+      controller.onRequestHostKeyConfirm = (prompt) {
+        if (!mounted) return Future.value(false);
+        return _confirmSshHostKey(prompt);
+      };
       _controller!.addListener(_onControllerChanged);
       _sidebarWidth ??= controller.prefs.functionPaneWidth;
       _registerGlobalShortcuts();
     }
+  }
+
+  Future<bool> _confirmSshHostKey(HostKeyPromptData prompt) async {
+    final controller = _controller;
+    if (controller == null) return false;
+    final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.t('ssh_host_key_title')),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '${prompt.host}:${prompt.port}',
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                l10n.t('ssh_host_key_key_type', {'type': prompt.keyType}),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                prompt.fingerprint,
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                l10n.t('ssh_host_key_warning'),
+                style: TextStyle(fontSize: 11.5, color: scheme.error),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.t('ssh_host_key_reject')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.t('ssh_host_key_trust')),
+          ),
+        ],
+      ),
+    );
+    return accepted == true;
   }
 
   void _registerGlobalShortcuts() {

@@ -17,22 +17,26 @@ flutter/
 │       └── shared/         # reusable Material widgets
 ├── rust/                   # rsterm_bridge crate (FRB API)
 ├── rust_builder/           # cargokit integration for desktop + mobile
-├── assets/locales/         # copied from ../../locales
+├── assets/locales/         # en.yml / zh-CN.yml (loaded by lib/src/app/l10n.dart)
 └── flutter_rust_bridge.yaml
 ```
 
 ## Build
 
-From the repository root inside the Flutter/Rust container, with this repo
-mounted at `/work`:
+From the repository root (inside the Flutter/Rust container or with Flutter
+installed locally):
 
 ```bash
-cd /work/flutter
-flutter pub get
-flutter run -d linux
-flutter build linux --release
-flutter build apk --release --split-per-abi
+cd flutter
+flutter --no-version-check pub get
+flutter --no-version-check run -d linux
+flutter --no-version-check build linux --release
+flutter --no-version-check build apk --release --split-per-abi
 ```
+
+The repository-helpers in `packaging/dev/build-flutter.sh` accept
+`FLUTTER_RUST_ENV` to point at the shared container environment instead of a
+user-specific absolute path.
 
 Regenerate bindings only after changing `rust/src/api/*.rs` (requires
 `cargo install cargo-expand` in the container):

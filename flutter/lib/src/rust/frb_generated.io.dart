@@ -162,10 +162,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSearchResultData dco_decode_file_search_result_data(dynamic raw);
 
   @protected
+  HostKeyPromptData dco_decode_host_key_prompt_data(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImportedThemeData dco_decode_imported_theme_data(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -206,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<HostKeyPromptData> dco_decode_list_host_key_prompt_data(dynamic raw);
+
+  @protected
   List<MetricsPoint> dco_decode_list_metrics_point(dynamic raw);
 
   @protected
@@ -240,6 +249,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
+
+  @protected
+  List<TerminalLinkData> dco_decode_list_terminal_link_data(dynamic raw);
 
   @protected
   List<TextEditEventData> dco_decode_list_text_edit_event_data(dynamic raw);
@@ -345,6 +357,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
+
+  @protected
+  TerminalLinkData dco_decode_terminal_link_data(dynamic raw);
 
   @protected
   TextEditEventData dco_decode_text_edit_event_data(dynamic raw);
@@ -548,10 +563,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostKeyPromptData sse_decode_host_key_prompt_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImportedThemeData sse_decode_imported_theme_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -608,6 +633,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<HostKeyPromptData> sse_decode_list_host_key_prompt_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MetricsPoint> sse_decode_list_metrics_point(
     SseDeserializer deserializer,
   );
@@ -650,6 +680,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TerminalLinkData> sse_decode_list_terminal_link_data(
     SseDeserializer deserializer,
   );
 
@@ -779,6 +814,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
+
+  @protected
+  TerminalLinkData sse_decode_terminal_link_data(SseDeserializer deserializer);
 
   @protected
   TextEditEventData sse_decode_text_edit_event_data(
@@ -1039,10 +1077,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_host_key_prompt_data(
+    HostKeyPromptData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_imported_theme_data(
+    ImportedThemeData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -1114,6 +1164,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_host_key_prompt_data(
+    List<HostKeyPromptData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_metrics_point(
     List<MetricsPoint> self,
     SseSerializer serializer,
@@ -1176,6 +1232,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_terminal_link_data(
+    List<TerminalLinkData> self,
     SseSerializer serializer,
   );
 
@@ -1334,6 +1396,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_terminal_frame(TerminalFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_terminal_link_data(
+    TerminalLinkData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_text_edit_event_data(
