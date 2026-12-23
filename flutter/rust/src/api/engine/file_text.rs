@@ -4,7 +4,8 @@ use super::*;
 
 pub(super) const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 pub(super) const TEXT_PROBE_BYTES: u64 = 64 * 1024;
-pub(super) const TEXT_PAGE_BYTES: usize = 64 * 1024;
+pub(super) const TEXT_PAGE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_PAGE_LINE_BYTES: usize = 16 * 1024;
 #[cfg(test)]
 pub(super) const MAX_SEARCH_MATCHES: usize = 1000;
 
@@ -13,28 +14,56 @@ pub(super) fn split_text_pages(content: String) -> Vec<String> {
         return vec![String::new()];
     }
     let mut pages = Vec::new();
-    let mut start = 0usize;
-    while start < content.len() {
-        let mut end = (start + TEXT_PAGE_BYTES).min(content.len());
-        if end < content.len() {
-            while end > start && !content.is_char_boundary(end) {
-                end -= 1;
+    let len = content.len();
+    let mut page_start = 0usize;
+    let mut cursor = 0usize;
+
+    let push_range = |pages: &mut Vec<String>, start: usize, end: usize| {
+        if end > start {
+            pages.push(content[start..end].to_string());
+        }
+    };
+
+    while cursor < len {
+        let line_end = content[cursor..]
+            .find('\n')
+            .map(|pos| cursor + pos + 1)
+            .unwrap_or(len);
+        let line_len = line_end - cursor;
+        if line_len > MAX_PAGE_LINE_BYTES {
+            // Do not let an extremely long line force the whole page into a
+            // single unbreakable text paragraph; split it at safe boundaries.
+            if cursor > page_start {
+                push_range(&mut pages, page_start, cursor);
             }
-            let floor = start + TEXT_PAGE_BYTES.saturating_sub(32 * 1024).max(1);
-            if end > floor
-                && let Some(pos) = content[start..end].rfind('\n')
-            {
-                let cut = start + pos + 1;
-                if cut > start && cut <= end {
-                    end = cut;
+            let mut chunk_start = cursor;
+            while line_end - chunk_start > MAX_PAGE_LINE_BYTES {
+                let mut cut = (chunk_start + MAX_PAGE_LINE_BYTES).min(line_end);
+                while cut > chunk_start && !content.is_char_boundary(cut) {
+                    cut -= 1;
                 }
+                if cut <= chunk_start {
+                    cut = line_end;
+                }
+                push_range(&mut pages, chunk_start, cut);
+                chunk_start = cut;
             }
+            page_start = chunk_start;
+            cursor = line_end;
+            continue;
         }
-        if end <= start {
-            break;
+        if cursor > page_start && line_end - page_start > TEXT_PAGE_BYTES {
+            push_range(&mut pages, page_start, cursor);
+            page_start = cursor;
         }
-        pages.push(content[start..end].to_string());
-        start = end;
+        cursor = line_end;
+        if cursor - page_start >= TEXT_PAGE_BYTES {
+            push_range(&mut pages, page_start, cursor);
+            page_start = cursor;
+        }
+    }
+    if page_start < len {
+        push_range(&mut pages, page_start, len);
     }
     if pages.is_empty() {
         pages.push(String::new());

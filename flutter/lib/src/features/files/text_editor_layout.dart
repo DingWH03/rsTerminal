@@ -69,11 +69,79 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         _layoutViewportHeight = viewportHeight;
         _layoutWrapEnabled = wrap;
         _layoutWrapTops = lineTops;
-        _scheduleSyntaxWindowUpdate();
+        final virtualHighlight =
+            !wrap &&
+            _controller.text.length >
+                _TextEditorDocumentState._virtualHighlightThreshold;
+        _virtualHighlight = virtualHighlight;
+        _controller.externalHighlight = virtualHighlight;
+        if (!virtualHighlight) _scheduleSyntaxWindowUpdate();
         final hasHorizontalOverflow =
             !wrap && desiredWidth > availableWidth + 0.5;
         final contentHeight = visualLines * lineHeight + verticalPadding * 2;
         final hasVerticalOverflow = contentHeight > viewportHeight + 0.5;
+        final textField = TextField(
+          controller: _controller,
+          undoController: _undoHistory,
+          focusNode: _editorFocus,
+          scrollController: _verticalScroll,
+          autofocus: true,
+          expands: true,
+          maxLines: null,
+          minLines: null,
+          textAlignVertical: TextAlignVertical.top,
+          keyboardType: TextInputType.multiline,
+          autocorrect: false,
+          enableSuggestions: false,
+          smartDashesType: SmartDashesType.disabled,
+          smartQuotesType: SmartQuotesType.disabled,
+          cursorColor: scheme.primary,
+          cursorWidth: 1.5,
+          style: virtualHighlight
+              ? textStyle.copyWith(color: Colors.transparent)
+              : textStyle,
+          strutStyle: strutStyle,
+          decoration: const InputDecoration(
+            isDense: true,
+            filled: false,
+            fillColor: Colors.transparent,
+            hoverColor: Colors.transparent,
+            contentPadding: EdgeInsets.zero,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            counterText: '',
+          ),
+        );
+        final editorField = virtualHighlight
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  IgnorePointer(
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: EditorSyntaxOverlayPainter(
+                          controller: _controller,
+                          fileName: _data.name,
+                          textStyle: textStyle,
+                          strutStyle: strutStyle,
+                          lineHeight: lineHeight,
+                          lineStarts: _lineStarts,
+                          scrollController: _verticalScroll,
+                          palette: SyntaxPalette.of(
+                            Theme.of(context).brightness == Brightness.dark
+                                ? Brightness.dark
+                                : Brightness.light,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  textField,
+                ],
+              )
+            : textField;
         final editor = SizedBox(
           width: editorWidth,
           height: viewportHeight,
@@ -95,38 +163,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
                 trackVisibility: WidgetStatePropertyAll(false),
                 interactive: false,
               ),
-              child: TextField(
-                controller: _controller,
-                undoController: _undoHistory,
-                focusNode: _editorFocus,
-                scrollController: _verticalScroll,
-                autofocus: true,
-                expands: true,
-                maxLines: null,
-                minLines: null,
-                textAlignVertical: TextAlignVertical.top,
-                keyboardType: TextInputType.multiline,
-                autocorrect: false,
-                enableSuggestions: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                cursorColor: scheme.primary,
-                cursorWidth: 1.5,
-                style: textStyle,
-                strutStyle: strutStyle,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  filled: false,
-                  fillColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  contentPadding: EdgeInsets.zero,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  counterText: '',
-                ),
-              ),
+              child: editorField,
             ),
           ),
         );

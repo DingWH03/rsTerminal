@@ -21,8 +21,18 @@ class HighlightingTextEditingController extends TextEditingController {
   static const int maxHighlightChars = 2 * 1024 * 1024;
   static const int maxSyntaxSpans = 8000;
 
+  /// When true the TextField renders plain text and a viewport painter draws
+  /// syntax/search colors for only the visible lines.
+  bool externalHighlight = false;
+
   int? _syntaxWindowStart;
   int? _syntaxWindowEnd;
+
+  List<(int, int)> get searchRanges => _searchRanges;
+  (int, int)? get currentSearchRange => _currentSearchRange;
+  Color? get searchHighlightColor => _searchHighlightColor;
+  Color? get currentSearchHighlightColor => _currentSearchHighlightColor;
+  int get searchVersion => _searchHighlightVersion;
 
   /// Restricts syntax tokenization to the visible character window. The rest
   /// of the page stays a single plain span, so large files keep highlighting
@@ -101,6 +111,9 @@ class HighlightingTextEditingController extends TextEditingController {
   }) {
     final base = style ?? const TextStyle();
     final text = value.text;
+    if (externalHighlight) {
+      return TextSpan(text: text, style: base);
+    }
     final composing =
         withComposing &&
         value.composing.isValid &&
@@ -190,108 +203,160 @@ class HighlightingTextEditingController extends TextEditingController {
     List<InlineSpan> syntaxSpans,
     TextStyle base,
   ) {
-    final slices = <_StyledSlice>[];
-    var offset = 0;
-    int collect(InlineSpan span, TextStyle? inherited, int start) {
-      if (span is! TextSpan) return start;
-      final effective = span.style == null
-          ? inherited
-          : inherited == null
-          ? span.style
-          : inherited.merge(span.style);
-      var pos = start;
-      final spanText = span.text;
-      if (spanText != null && spanText.isNotEmpty) {
-        final end = (pos + spanText.length).clamp(0, text.length);
-        if (end > pos) slices.add(_StyledSlice(pos, end, effective));
-        pos = end;
-      }
-      final children = span.children;
-      if (children != null) {
-        for (final child in children) {
-          pos = collect(child, effective, pos);
-        }
-      }
-      return pos;
-    }
-
-    for (final span in syntaxSpans) {
-      offset = collect(span, base, offset);
-    }
-    if (offset < text.length) {
-      slices.add(_StyledSlice(offset, text.length, base));
-    }
-
     final normalColor = _searchHighlightColor!;
     final currentColor = _currentSearchHighlightColor ?? normalColor;
-    final current = _normalizedRange(_currentSearchRange, text.length);
-    final runs = <(int, int, Color)>[];
+    return applySearchHighlightsToSyntaxSpans(
+      text: text,
+      syntaxSpans: syntaxSpans,
+      base: base,
+      ranges: _searchRanges,
+      current: _currentSearchRange,
+      normalColor: normalColor,
+      currentColor: currentColor,
+      windowStart: _syntaxWindowStart ?? 0,
+      windowEnd: _syntaxWindowEnd ?? text.length,
+    );
+  }
+}
 
-    void addRun(int start, int end, Color color) {
-      final clampedStart = start.clamp(0, text.length);
-      final clampedEnd = end.clamp(clampedStart, text.length);
-      if (clampedEnd > clampedStart) {
-        runs.add((clampedStart, clampedEnd, color));
+/// Applies search match backgrounds to a syntax-highlighted span list while
+/// restricting work to [windowStart, windowEnd).
+List<InlineSpan> applySearchHighlightsToSyntaxSpans({
+  required String text,
+  required List<InlineSpan> syntaxSpans,
+  required TextStyle base,
+  required List<(int, int)> ranges,
+  required (int, int)? current,
+  required Color normalColor,
+  required Color currentColor,
+  int windowStart = 0,
+  int? windowEnd,
+}) {
+  final slices = <_StyledSlice>[];
+  var offset = 0;
+  int collect(InlineSpan span, TextStyle? inherited, int start) {
+    if (span is! TextSpan) return start;
+    final effective = span.style == null
+        ? inherited
+        : inherited == null
+        ? span.style
+        : inherited.merge(span.style);
+    var pos = start;
+    final spanText = span.text;
+    if (spanText != null && spanText.isNotEmpty) {
+      final end = (pos + spanText.length).clamp(0, text.length);
+      if (end > pos) slices.add(_StyledSlice(pos, end, effective));
+      pos = end;
+    }
+    final children = span.children;
+    if (children != null) {
+      for (final child in children) {
+        pos = collect(child, effective, pos);
       }
     }
-
-    for (final range in _searchRanges) {
-      final normalized = _normalizedRange(range, text.length);
-      if (normalized == null) continue;
-      final start = normalized.$1;
-      final end = normalized.$2;
-      if (current != null && start < current.$2 && end > current.$1) {
-        if (start < current.$1) addRun(start, current.$1, normalColor);
-        if (end > current.$2) addRun(current.$2, end, normalColor);
-      } else {
-        addRun(start, end, normalColor);
-      }
-    }
-    if (current != null) addRun(current.$1, current.$2, currentColor);
-    runs.sort((a, b) => a.$1.compareTo(b.$1));
-
-    final result = <InlineSpan>[];
-    var runIndex = 0;
-    for (final slice in slices) {
-      var pos = slice.start;
-      while (pos < slice.end) {
-        while (runIndex < runs.length && runs[runIndex].$2 <= pos) {
-          runIndex++;
-        }
-        var next = slice.end;
-        Color? background;
-        if (runIndex < runs.length) {
-          final run = runs[runIndex];
-          if (run.$1 < slice.end && run.$2 > pos) {
-            if (run.$1 <= pos) {
-              background = run.$3;
-              if (run.$2 < next) next = run.$2;
-            } else if (run.$1 < next) {
-              next = run.$1;
-            }
-          }
-        }
-        if (next <= pos) next = slice.end;
-        final baseStyle = slice.style ?? base;
-        result.add(
-          TextSpan(
-            text: text.substring(pos, next),
-            style: background == null
-                ? baseStyle
-                : baseStyle.copyWith(backgroundColor: background),
-          ),
-        );
-        pos = next;
-      }
-    }
-    return result.isEmpty ? [TextSpan(text: text, style: base)] : result;
+    return pos;
   }
 
-  (int, int)? _normalizedRange((int, int)? range, int length) {
-    if (range == null) return null;
-    final start = range.$1.clamp(0, length);
-    final end = range.$2.clamp(start, length);
+  for (final span in syntaxSpans) {
+    offset = collect(span, base, offset);
+  }
+  if (offset < text.length) {
+    slices.add(_StyledSlice(offset, text.length, base));
+  }
+
+  final clampedWindowStart = windowStart.clamp(0, text.length);
+  final clampedWindowEnd = (windowEnd ?? text.length).clamp(
+    clampedWindowStart,
+    text.length,
+  );
+  (int, int)? clipToWindow((int, int)? range) {
+    final normalized = normalizeSearchRange(range, text.length);
+    if (normalized == null) return null;
+    final start = normalized.$1 < clampedWindowStart
+        ? clampedWindowStart
+        : normalized.$1;
+    final end = normalized.$2 > clampedWindowEnd
+        ? clampedWindowEnd
+        : normalized.$2;
     if (end <= start) return null;
     return (start, end);
   }
+
+  final activeCurrent = clipToWindow(current);
+  final runs = <(int, int, Color)>[];
+
+  void addRun(int start, int end, Color color) {
+    final clampedStart = start.clamp(0, text.length);
+    final clampedEnd = end.clamp(clampedStart, text.length);
+    if (clampedEnd > clampedStart) {
+      runs.add((clampedStart, clampedEnd, color));
+    }
+  }
+
+  for (final range in ranges) {
+    final normalized = clipToWindow(range);
+    if (normalized == null) continue;
+    final start = normalized.$1;
+    final end = normalized.$2;
+    if (activeCurrent != null &&
+        start < activeCurrent.$2 &&
+        end > activeCurrent.$1) {
+      if (start < activeCurrent.$1) {
+        addRun(start, activeCurrent.$1, normalColor);
+      }
+      if (end > activeCurrent.$2) {
+        addRun(activeCurrent.$2, end, normalColor);
+      }
+    } else {
+      addRun(start, end, normalColor);
+    }
+  }
+  if (activeCurrent != null) {
+    addRun(activeCurrent.$1, activeCurrent.$2, currentColor);
+  }
+  runs.sort((a, b) => a.$1.compareTo(b.$1));
+
+  final result = <InlineSpan>[];
+  var runIndex = 0;
+  for (final slice in slices) {
+    var pos = slice.start;
+    while (pos < slice.end) {
+      while (runIndex < runs.length && runs[runIndex].$2 <= pos) {
+        runIndex++;
+      }
+      var next = slice.end;
+      Color? background;
+      if (runIndex < runs.length) {
+        final run = runs[runIndex];
+        if (run.$1 < slice.end && run.$2 > pos) {
+          if (run.$1 <= pos) {
+            background = run.$3;
+            if (run.$2 < next) next = run.$2;
+          } else if (run.$1 < next) {
+            next = run.$1;
+          }
+        }
+      }
+      if (next <= pos) next = slice.end;
+      final baseStyle = slice.style ?? base;
+      result.add(
+        TextSpan(
+          text: text.substring(pos, next),
+          style: background == null
+              ? baseStyle
+              : baseStyle.copyWith(backgroundColor: background),
+        ),
+      );
+      pos = next;
+    }
+  }
+  return result.isEmpty ? [TextSpan(text: text, style: base)] : result;
+}
+
+(int, int)? normalizeSearchRange((int, int)? range, int length) {
+  if (range == null) return null;
+  final start = range.$1.clamp(0, length);
+  final end = range.$2.clamp(start, length);
+  if (end <= start) return null;
+  return (start, end);
 }

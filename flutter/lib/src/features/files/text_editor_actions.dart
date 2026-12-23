@@ -32,7 +32,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
     if (mounted && _searchActive && textChanged) {
       _scheduleSearchHighlightSync();
     }
-    if (mounted && (metricsChanged || (textChanged && _wrapEnabled))) {
+    if (mounted &&
+        (metricsChanged ||
+            (textChanged && (_wrapEnabled || _virtualHighlight)))) {
       setState(() {});
     }
     if (textChanged) _scheduleSyntaxWindowUpdate();
@@ -84,6 +86,11 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _updateSyntaxWindow({double? scrollOffset}) {
+    if (_virtualHighlight &&
+        _controller.text.length >
+            _TextEditorDocumentState._virtualHighlightThreshold) {
+      return;
+    }
     final text = _controller.text;
     if (text.isEmpty) return;
     final starts = _lineStarts;

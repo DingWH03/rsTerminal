@@ -267,10 +267,10 @@ use terminal_helpers::*;
 #[cfg(test)]
 mod tests {
     use super::{
-        EditMonitor, FilePaneState, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions,
-        apply_monitor_result, build_text_search_cache, decode_text_file, expand_local_home,
-        looks_binary_bytes, navigate_local_pane, resolve_local_source_path, search_text_page,
-        split_path_input, split_text_pages, text_search_window_from_cache,
+        EditMonitor, FilePaneState, MAX_PAGE_LINE_BYTES, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES,
+        TextSearchOptions, apply_monitor_result, build_text_search_cache, decode_text_file,
+        expand_local_home, looks_binary_bytes, navigate_local_pane, resolve_local_source_path,
+        search_text_page, split_path_input, split_text_pages, text_search_window_from_cache,
     };
 
     #[test]
@@ -549,5 +549,25 @@ mod tests {
             (second.matches[1].page_index, second.matches[1].offset),
             (1, 4)
         );
+    }
+
+    #[test]
+    fn text_pages_balance_large_pages_and_long_lines() {
+        let log = "2026 INFO hello world\n".repeat(40_000);
+        let pages = split_text_pages(log.clone());
+        assert!(pages.len() >= 2);
+        assert_eq!(pages.concat(), log);
+        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+        assert!(
+            pages
+                .iter()
+                .all(|p| p.split('\n').all(|line| line.len() <= MAX_PAGE_LINE_BYTES))
+        );
+
+        let long = "x".repeat(TEXT_PAGE_BYTES + 1024);
+        let pages = split_text_pages(long.clone());
+        assert_eq!(pages.concat(), long);
+        assert!(pages.len() >= 2);
+        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
     }
 }

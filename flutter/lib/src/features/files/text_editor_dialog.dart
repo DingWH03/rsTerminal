@@ -12,7 +12,9 @@ import '../../rust/api/types.dart';
 import '../../shared/widgets.dart' show formatBytes;
 import 'editor_search_utils.dart';
 import 'editor_state.dart';
+import 'editor_syntax_painter.dart';
 import 'syntax/highlighting_text_controller.dart';
+import 'syntax/syntax_highlighter.dart';
 
 part 'text_editor_search.dart';
 part 'text_editor_search_sidebar.dart';
@@ -64,6 +66,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _advancedSearchOpen = false;
   bool _searchActive = false;
   static const int _searchPageSize = 100;
+  static const int _virtualHighlightThreshold = 64 * 1024;
   List<TextSearchMatchData> _matches = const [];
   int _matchIndex = -1;
   int _searchTotal = 0;
@@ -85,6 +88,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _layoutWrapEnabled = false;
   List<double>? _layoutWrapTops;
   bool _syntaxSyncScheduled = false;
+  bool _virtualHighlight = false;
   bool _highlightSyncScheduled = false;
   int _lastCursorExtent = -1;
   String? _cursorTextRef;
