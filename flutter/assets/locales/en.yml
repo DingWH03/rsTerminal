@@ -813,3 +813,5 @@ ssh_host_key_warning: "This host key is not in known_hosts. Verify the SHA256 fi
 ssh_host_key_trust: "Trust and Connect"
 ssh_host_key_reject: "Cancel"
 credential_saved_keep_empty_hint: "A password is saved; leave empty to keep it"
+ssh_config_import_tooltip: "Import ~/.ssh/config hosts"
+ssh_config_imported: "Imported SSH hosts from ~/.ssh/config"

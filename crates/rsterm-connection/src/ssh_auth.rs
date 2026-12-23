@@ -3,6 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use russh::client::{Handle, KeyboardInteractiveAuthResponse};
+use russh::keys::agent::AgentIdentity;
+use russh::keys::agent::client::AgentClient;
 use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key, load_secret_key};
 
 use crate::ssh_keys;
@@ -69,6 +71,7 @@ impl ResolvedSshAuth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SshAuthMethod {
     PublicKey,
+    Agent,
     DefaultKey,
     Password,
     KeyboardInteractive,
@@ -195,6 +198,14 @@ pub async fn authenticate_handle<H: russh::client::Handler>(
         }
     }
 
+    if try_agent_auth(handle, user, &mut key_attempted).await {
+        return Ok(SshAuthOutcome {
+            method: SshAuthMethod::Agent,
+            key_attempted,
+            key_accepted: true,
+        });
+    }
+
     if auth.allow_default_keys {
         for path in ssh_keys::default_key_paths() {
             if !path.is_file() {
@@ -264,6 +275,81 @@ pub async fn authenticate_handle<H: russh::client::Handler>(
         Some(err) => format!("{base}: {err}"),
         None => base.to_string(),
     })
+}
+
+async fn try_agent_auth<H: russh::client::Handler>(
+    handle: &mut Handle<H>,
+    user: &str,
+    key_attempted: &mut bool,
+) -> bool {
+    #[cfg(unix)]
+    let client = {
+        let Some(sock) = std::env::var_os("SSH_AUTH_SOCK").filter(|value| !value.is_empty()) else {
+            return false;
+        };
+        match AgentClient::connect_uds(std::path::PathBuf::from(sock)).await {
+            Ok(client) => client,
+            Err(error) => {
+                log::debug!("SSH agent unavailable: {error}");
+                return false;
+            }
+        }
+    };
+    #[cfg(windows)]
+    let client = match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+        Ok(client) => client,
+        Err(error) => {
+            log::debug!("SSH agent unavailable: {error}");
+            return false;
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (handle, user, key_attempted);
+        return false;
+    }
+    #[cfg(any(unix, windows))]
+    {
+        let mut agent = client.dynamic();
+        if let Some(binding) = handle.agent_session_binding().cloned() {
+            let _ = agent.bind_session(&binding, false).await;
+        }
+        let identities = match agent.request_identities().await {
+            Ok(identities) => identities,
+            Err(error) => {
+                log::debug!("SSH agent identity request failed: {error}");
+                return false;
+            }
+        };
+        if identities.is_empty() {
+            return false;
+        }
+        *key_attempted = true;
+        let hash = handle
+            .best_supported_rsa_hash()
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        for identity in identities {
+            let success = match identity {
+                AgentIdentity::PublicKey { key, .. } => handle
+                    .authenticate_publickey_with(user, key, hash, &mut agent)
+                    .await
+                    .map(|result| result.success())
+                    .unwrap_or(false),
+                AgentIdentity::Certificate { certificate, .. } => handle
+                    .authenticate_certificate_with(user, certificate, hash, &mut agent)
+                    .await
+                    .map(|result| result.success())
+                    .unwrap_or(false),
+            };
+            if success {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 async fn try_public_key<H: russh::client::Handler>(

@@ -141,6 +141,9 @@ class Bridge extends BridgeContract {
     await _rpc('saveConnection', {'data': encodeConnectionData(data)}),
   );
   @override
+  Future<OpResult> importSshConfig() async =>
+      decodeOpResult(await _rpc('importSshConfig'));
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       decodeOpResult(
         await _rpc('setConnectionPassword', {'id': id, 'password': password}),

@@ -366,6 +366,11 @@ abstract class Engine implements RustOpaqueInterface {
   /// Currently pending first-use SSH host key confirmations.
   List<HostKeyPromptData> hostKeyPrompts();
 
+  /// Import concrete `Host` entries from `~/.ssh/config` as saved
+  /// connections. Existing connection names are left untouched; unencrypted
+  /// IdentityFile keys are imported together with an auth user.
+  Future<OpResult> importSshConfig();
+
   /// Import a key pair from a private key file. A sibling `.pub` file is
   /// validated when present; otherwise the public key is derived.
   Future<OpResult> importSshKey({

@@ -25,6 +25,7 @@ pub mod sftp_mux;
 pub mod shell_integration;
 pub mod ssh;
 pub mod ssh_auth;
+pub mod ssh_config;
 pub mod ssh_keys;
 pub mod winchg;
 

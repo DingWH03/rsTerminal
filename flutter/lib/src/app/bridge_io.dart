@@ -47,6 +47,8 @@ class Bridge extends BridgeContract {
   Future<OpResult> saveConnection(ConnectionData data) async =>
       engine.saveConnection(data: data);
   @override
+  Future<OpResult> importSshConfig() async => engine.importSshConfig();
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       engine.setConnectionPassword(id: id, password: password);
   @override

@@ -85,6 +85,111 @@ impl Engine {
         }
     }
 
+    /// Import concrete `Host` entries from `~/.ssh/config` as saved
+    /// connections. Existing connection names are left untouched; unencrypted
+    /// IdentityFile keys are imported together with an auth user.
+    pub fn import_ssh_config(&self) -> OpResult {
+        let hosts = match rsterm_connection::ssh_config::load_user_ssh_config() {
+            Ok(hosts) => hosts,
+            Err(e) => return err_result(e),
+        };
+        let mut st = self.state.lock().unwrap();
+        let mut new_connections = Vec::new();
+        let mut new_users = Vec::new();
+        let mut new_keys = Vec::new();
+        for host in hosts {
+            if st.connections.iter().any(|c| c.name == host.alias) {
+                continue;
+            }
+            let target = host.host_name.clone().unwrap_or_else(|| host.alias.clone());
+            let username = host
+                .user
+                .clone()
+                .or_else(|| std::env::var("USER").ok())
+                .or_else(|| std::env::var("USERNAME").ok())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "root".to_string());
+            let mut conn =
+                SavedConnection::new_ssh(&host.alias, &target, host.port.unwrap_or(22), &username);
+            if let Some(proxy) = host.proxy_jump.as_deref() {
+                log::warn!(
+                    "SSH config host {} specifies ProxyJump {}; ProxyJump is not yet supported, importing direct connection",
+                    host.alias,
+                    proxy
+                );
+            }
+            let mut key_id = None;
+            if let Some(identity) = host.identity_file.as_deref() {
+                let path = rsterm_connection::ssh_config::expand_identity_path(identity);
+                if path.is_file() {
+                    match ssh_keys::import_key_from_file(&path, None, &host.alias) {
+                        Ok(material) => {
+                            if let Some(existing) = st
+                                .ssh_keys
+                                .iter()
+                                .find(|key| key.public_key == material.public_key)
+                            {
+                                key_id = Some(existing.id.clone());
+                            } else {
+                                let key = SshKey::new(
+                                    &host.alias,
+                                    &material.algorithm,
+                                    &material.public_key,
+                                    &material.private_key,
+                                    None,
+                                    material.passphrase.is_some(),
+                                    &material.fingerprint,
+                                );
+                                key_id = Some(key.id.clone());
+                                new_keys.push(key);
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "SSH config IdentityFile {} for {} was not imported: {error}",
+                                path.display(),
+                                host.alias
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(key_id) = key_id {
+                let user = AuthUser::new(&host.alias, &username, None, Some(&key_id));
+                conn.auth_user_id = Some(user.id.clone());
+                new_users.push(user);
+            }
+            new_connections.push(conn);
+        }
+        if new_connections.is_empty() {
+            return err_result("No new SSH hosts found in ~/.ssh/config");
+        }
+        let imported = new_connections.len();
+        if let Err(e) = st.persist.batch(|batch| {
+            for key in &new_keys {
+                batch.upsert_ssh_key(key)?;
+            }
+            for user in &new_users {
+                batch.upsert_auth_user(user)?;
+            }
+            for conn in &new_connections {
+                batch.upsert_connection(conn)?;
+            }
+            Ok(())
+        }) {
+            return err_result(e);
+        }
+        st.connections.extend(new_connections);
+        st.users.extend(new_users);
+        st.ssh_keys.extend(new_keys);
+        sort_ssh_keys(&mut st.ssh_keys);
+        OpResult {
+            ok: true,
+            message: Some(format!("Imported {imported} SSH host(s)")),
+            id: None,
+        }
+    }
+
     /// Set or clear the stored SSH password for an existing connection.
     /// Passing an empty string clears the stored password.
     #[flutter_rust_bridge::frb(sync)]

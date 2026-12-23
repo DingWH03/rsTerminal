@@ -813,3 +813,5 @@ ssh_host_key_warning: "该主机密钥尚未记录在 known_hosts 中。请先�
 ssh_host_key_trust: "信任并连接"
 ssh_host_key_reject: "取消"
 credential_saved_keep_empty_hint: "已保存密码；留空则保持不变"
+ssh_config_import_tooltip: "导入 ~/.ssh/config 主机"
+ssh_config_imported: "已从 ~/.ssh/config 导入 SSH 主机"

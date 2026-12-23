@@ -4,6 +4,8 @@ part of 'app_controller.dart';
 extension AppControllerCatalogExtension on AppController {
   Future<bool> saveConnection(ConnectionData data) =>
       _op(bridge.saveConnection(data), refreshCatalog);
+  Future<bool> importSshConfig() =>
+      _op(bridge.importSshConfig(), refreshCatalog);
   Future<bool> setConnectionPassword(String id, String password) =>
       _op(bridge.setConnectionPassword(id, password), refreshCatalog);
   Future<bool> deleteConnection(String id) =>

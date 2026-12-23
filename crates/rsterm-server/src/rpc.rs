@@ -106,6 +106,7 @@ pub(crate) fn dispatch_rpc(
         "bootstrap" => to_value(engine.bootstrap()),
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
+        "importSshConfig" => to_value(engine.import_ssh_config()),
         "setConnectionPassword" => to_value(
             engine.set_connection_password(p_str(params, "id")?, p_str(params, "password")?),
         ),

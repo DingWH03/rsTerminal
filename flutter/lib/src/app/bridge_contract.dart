@@ -15,6 +15,7 @@ abstract class BridgeContract {
   Future<BootstrapData> bootstrap();
   Future<OpResult> savePrefs(PrefsData prefs);
   Future<OpResult> saveConnection(ConnectionData data);
+  Future<OpResult> importSshConfig();
   Future<OpResult> setConnectionPassword(String id, String password);
   Future<OpResult> deleteConnection(String id);
   Future<OpResult> toggleConnectionFavorite(String id);
