@@ -248,7 +248,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     super.dispose();
   }
 
-  bool get _supportsIme => NativePlatform.instance.isAndroid || appIsWindows;
+  bool get _supportsIme =>
+      NativePlatform.instance.isAndroid || appIsWindows || appIsWeb;
+
+  /// Desktop-like text input where Enter/Backspace are handled through the
+  /// hardware key path while printable text comes from [updateEditingValue].
+  bool get _hardwareIme => appIsWindows || appIsWeb;
 
   void _showIme() {
     if (!_supportsIme || !mounted) return;
@@ -306,7 +311,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     }
     final removed = old.substring(prefix, old.length - suffix);
     var inserted = next.substring(prefix, next.length - suffix);
-    if (appIsWindows) {
+    if (_hardwareIme) {
       // Enter is forwarded as a terminal CR from the hardware key path.
       inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
     }
@@ -345,7 +350,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.none) return;
-    if (appIsWindows) return;
+    if (_hardwareIme) return;
     _controller.bridge.sendBytes(
       widget.sessionId,
       Uint8List.fromList(const [0x0d]),
@@ -430,10 +435,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
             child: Focus(
               focusNode: _focus,
               autofocus: true,
-              onKeyEvent: (node, event) {
-                _onKey(event, f);
-                return KeyEventResult.handled;
-              },
+              onKeyEvent: (node, event) => _onKey(event, f),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (details) =>

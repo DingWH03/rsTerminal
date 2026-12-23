@@ -168,3 +168,45 @@ Future<DragConfiguration?> configureFileDrag({
   }
   return DragConfiguration(items: items, allowedOperations: allowedOperations);
 }
+
+/// Collects local filesystem paths from a native file drop.
+///
+/// Callers must await this while their `onPerformDrop` callback is still
+/// running: Windows ends the OLE drop operation and invalidates the drop data
+/// reader as soon as the callback returns, so deferred reads silently lose
+/// the dropped paths.
+Future<List<String>> collectDroppedFilePaths(List<DropItem> items) async {
+  final futures = <Future<List<String>>>[];
+  for (final item in items) {
+    if (item.localData != null) continue;
+    final reader = item.dataReader;
+    if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
+    final completer = Completer<List<String>>();
+    final progress = reader.getValue<Uri>(
+      Formats.fileUri,
+      (uri) {
+        final path = uri != null && uri.isScheme('file')
+            ? uri.toFilePath()
+            : null;
+        if (!completer.isCompleted) {
+          completer.complete(path == null || path.isEmpty ? const [] : [path]);
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) completer.complete(const []);
+      },
+    );
+    if (progress == null) {
+      if (!completer.isCompleted) completer.complete(const []);
+      continue;
+    }
+    futures.add(
+      completer.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => const [],
+      ),
+    );
+  }
+  final lists = await Future.wait(futures);
+  return lists.expand((e) => e).toList(growable: false);
+}

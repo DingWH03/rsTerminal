@@ -9,7 +9,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       _hideIme();
       return;
     }
-    if (appIsWindows) _showIme();
+    if (appIsWindows || appIsWeb) _showIme();
   }
 
   void _handleTerminalPulse() {

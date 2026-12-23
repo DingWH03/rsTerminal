@@ -314,20 +314,26 @@ extension _FilesPageRender on _FilesPageState {
       itemBuilder: (context, index) {
         final row = rows[index];
         if (row.loading) {
-          return FileLoadingRow(depth: row.depth);
+          return KeyedSubtree(
+            key: ValueKey('${pane.pane}:list:loading:$index'),
+            child: FileLoadingRow(depth: row.depth),
+          );
         }
         if (row.error != null) {
-          return Padding(
-            padding: EdgeInsets.only(
-              left: 30 + row.depth * 16.0,
-              top: 4,
-              bottom: 4,
-            ),
-            child: Text(
-              '${l10n.t('fm_children_load_failed')}: ${row.error}',
-              style: TextStyle(
-                fontSize: 11,
-                color: Theme.of(context).colorScheme.error,
+          return KeyedSubtree(
+            key: ValueKey('${pane.pane}:list:error:$index'),
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 30 + row.depth * 16.0,
+                top: 4,
+                bottom: 4,
+              ),
+              child: Text(
+                '${l10n.t('fm_children_load_failed')}: ${row.error}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.error,
+                ),
               ),
             ),
           );
@@ -372,12 +378,16 @@ extension _FilesPageRender on _FilesPageState {
           onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
         );
         final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
-        if (!e.isDir) return draggable;
-        return _folderDropRegion(
-          pane,
-          ui,
-          rel,
-          _folderRowWithDropHighlight(tile, pane, rel, ui),
+        return KeyedSubtree(
+          key: ValueKey('${pane.pane}:list:$rel'),
+          child: e.isDir
+              ? _folderDropRegion(
+                  pane,
+                  ui,
+                  rel,
+                  _folderRowWithDropHighlight(tile, pane, rel, ui),
+                )
+              : draggable,
         );
       },
     );
@@ -507,17 +517,25 @@ extension _FilesPageRender on _FilesPageState {
             itemCount: rows.length,
             itemBuilder: (context, index) {
               final row = rows[index];
-              if (row.loading) return FileLoadingRow(depth: row.depth);
+              if (row.loading) {
+                return KeyedSubtree(
+                  key: ValueKey('${pane.pane}:details:loading:$index'),
+                  child: FileLoadingRow(depth: row.depth),
+                );
+              }
               if (row.error != null) {
-                return Padding(
-                  padding: EdgeInsets.only(
-                    left: 30 + row.depth * 16.0,
-                    top: 4,
-                    bottom: 4,
-                  ),
-                  child: Text(
-                    '${l10n.t('fm_children_load_failed')}: ${row.error}',
-                    style: TextStyle(fontSize: 11, color: scheme.error),
+                return KeyedSubtree(
+                  key: ValueKey('${pane.pane}:details:error:$index'),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: 30 + row.depth * 16.0,
+                      top: 4,
+                      bottom: 4,
+                    ),
+                    child: Text(
+                      '${l10n.t('fm_children_load_failed')}: ${row.error}',
+                      style: TextStyle(fontSize: 11, color: scheme.error),
+                    ),
                   ),
                 );
               }
@@ -567,8 +585,12 @@ extension _FilesPageRender on _FilesPageState {
                 pane,
                 _dragNames(rel, selected),
               );
-              if (!e.isDir) return draggable;
-              return _folderDropRegion(pane, ui, rel, draggable);
+              return KeyedSubtree(
+                key: ValueKey('${pane.pane}:details:$rel'),
+                child: e.isDir
+                    ? _folderDropRegion(pane, ui, rel, draggable)
+                    : draggable,
+              );
             },
           ),
         ),
@@ -648,8 +670,12 @@ extension _FilesPageRender on _FilesPageState {
           ),
         );
         final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
-        if (!e.isDir) return draggable;
-        return _folderDropRegion(pane, ui, rel, draggable);
+        return KeyedSubtree(
+          key: ValueKey('${pane.pane}:grid:$rel'),
+          child: e.isDir
+              ? _folderDropRegion(pane, ui, rel, draggable)
+              : draggable,
+        );
       },
     );
   }
@@ -753,10 +779,13 @@ extension _FilesPageRender on _FilesPageState {
                         details.globalPosition,
                       ),
                     );
-                    return _wrapDraggable(
-                      tile,
-                      pane,
-                      _dragNames(rel, selected),
+                    return KeyedSubtree(
+                      key: ValueKey('${pane.pane}:search:$rel'),
+                      child: _wrapDraggable(
+                        tile,
+                        pane,
+                        _dragNames(rel, selected),
+                      ),
                     );
                   },
                 ),
