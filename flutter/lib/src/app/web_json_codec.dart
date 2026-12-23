@@ -608,6 +608,23 @@ Map<String, dynamic> encodeTerminalCellData(TerminalCellData value) => {
   'flags': value.flags,
 };
 
+TerminalLinkData decodeTerminalLinkData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalLinkData(
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    col: ((m['col'] as num?)?.toInt() ?? 0),
+    length: ((m['length'] as num?)?.toInt() ?? 0),
+    url: (m['url'] as String? ?? ''),
+  );
+}
+
+Map<String, dynamic> encodeTerminalLinkData(TerminalLinkData value) => {
+  'row': value.row,
+  'col': value.col,
+  'length': value.length,
+  'url': value.url,
+};
+
 TerminalFrame decodeTerminalFrame(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return TerminalFrame(
@@ -636,6 +653,9 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
     cells: ((m['cells'] as List?) ?? const [])
         .map((e) => decodeTerminalCellData(e))
         .toList(growable: false),
+    links: ((m['links'] as List?) ?? const [])
+        .map((e) => decodeTerminalLinkData(e))
+        .toList(growable: false),
   );
 }
 
@@ -662,6 +682,9 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
   'cursorColor': value.cursorColor == null ? null : (value.cursorColor),
   'cells': value.cells
       .map((e) => encodeTerminalCellData(e))
+      .toList(growable: false),
+  'links': value.links
+      .map((e) => encodeTerminalLinkData(e))
       .toList(growable: false),
 };
 

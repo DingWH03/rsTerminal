@@ -189,6 +189,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 46);
+    expect(checked, 47);
   });
 }

@@ -303,8 +303,29 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     }
   }
 
+  TerminalLinkData? _linkAt(Offset pos, TerminalFrame f, _CellMetrics metrics) {
+    if (f.links.isEmpty || metrics.width <= 0 || metrics.height <= 0) {
+      return null;
+    }
+    final col = (pos.dx / metrics.width).floor();
+    final row = (pos.dy / metrics.height).floor();
+    for (final link in f.links) {
+      if (link.row == row && col >= link.col && col < link.col + link.length) {
+        return link;
+      }
+    }
+    return null;
+  }
+
   void _onTapUp(Offset pos, TerminalFrame f, _CellMetrics metrics) {
     _showIme();
+    if (!f.mouseReporting) {
+      final link = _linkAt(pos, f, metrics);
+      if (link != null) {
+        widget.onOpenLink?.call(link.url);
+        return;
+      }
+    }
     if (!f.mouseReporting || !_mouseDown) return;
     _mouseDown = false;
     final cell = _cellAt(pos, f, metrics);

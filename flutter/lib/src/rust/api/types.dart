@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -1868,6 +1868,9 @@ class TerminalFrame {
   /// Row-major, `rows * cols` cells.
   final List<TerminalCellData> cells;
 
+  /// Visible OSC 8 hyperlink spans.
+  final List<TerminalLinkData> links;
+
   const TerminalFrame({
     required this.sessionId,
     required this.revision,
@@ -1890,6 +1893,7 @@ class TerminalFrame {
     required this.clipboardText,
     this.cursorColor,
     required this.cells,
+    required this.links,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -1917,7 +1921,8 @@ class TerminalFrame {
       clipboardSeq.hashCode ^
       clipboardText.hashCode ^
       cursorColor.hashCode ^
-      cells.hashCode;
+      cells.hashCode ^
+      links.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1944,7 +1949,40 @@ class TerminalFrame {
           clipboardSeq == other.clipboardSeq &&
           clipboardText == other.clipboardText &&
           cursorColor == other.cursorColor &&
-          cells == other.cells;
+          cells == other.cells &&
+          links == other.links;
+}
+
+/// One visible OSC 8 hyperlink span in a terminal frame.
+class TerminalLinkData {
+  final int row;
+  final int col;
+  final int length;
+  final String url;
+
+  const TerminalLinkData({
+    required this.row,
+    required this.col,
+    required this.length,
+    required this.url,
+  });
+
+  static Future<TerminalLinkData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalLinkDataDefault();
+
+  @override
+  int get hashCode =>
+      row.hashCode ^ col.hashCode ^ length.hashCode ^ url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalLinkData &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          col == other.col &&
+          length == other.length &&
+          url == other.url;
 }
 
 class TextEditEventData {

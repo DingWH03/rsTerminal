@@ -346,6 +346,7 @@ class _TerminalPainter extends CustomPainter {
         }
       }
     }
+    _paintLinkUnderlines(canvas);
   }
 
   TerminalCellData? _cellAt(int row, int col) {
@@ -413,10 +414,27 @@ class _TerminalPainter extends CustomPainter {
     }
   }
 
+  void _paintLinkUnderlines(Canvas canvas) {
+    if (frame.links.isEmpty) return;
+    final color = Color(profile.theme.cyan).withValues(alpha: .65);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    for (final link in frame.links) {
+      final row = link.row;
+      if (row < 0 || row >= frame.rows) continue;
+      final x = link.col * metrics.width;
+      final width = link.length * metrics.width;
+      final y = (row + 1) * metrics.height - 1.5;
+      canvas.drawLine(Offset(x, y), Offset(x + width, y), paint);
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _TerminalPainter old) {
     return old.frame.revision != frame.revision ||
         old.selection != selection ||
+        old.frame.links != frame.links ||
         !identical(old.searchMatches, searchMatches) ||
         old.searchCurrentIndex != searchCurrentIndex ||
         old.metrics.width != metrics.width ||

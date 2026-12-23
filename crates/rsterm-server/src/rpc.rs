@@ -213,6 +213,7 @@ pub(crate) fn dispatch_rpc(
             engine.switch_port(p_str(params, "id")?, p_u32(params, "port")?);
             Ok(json!(null))
         }
+        "openExternalUrl" => to_value(engine.open_external_url(p_str(params, "url")?)),
         "terminalSearch" => to_value(engine.terminal_search(
             p_str(params, "id")?,
             p_str(params, "query")?,

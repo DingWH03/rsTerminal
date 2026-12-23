@@ -3,7 +3,7 @@
 //! Layout helpers, parser event handling, OSC semantic state and termcap
 //! helpers live in focused submodules while keeping a single `Screen` type.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use crate::parser::TermEvent;
 
@@ -174,6 +174,11 @@ pub struct Screen {
     /// Latest text received via OSC 52 from the running application.
     pub clipboard_text: String,
 
+    /// OSC 8 hyperlink URI table; cell.hyperlink indexes this table (0 = none).
+    hyperlinks: Vec<String>,
+    hyperlink_ids: HashMap<String, u32>,
+    active_hyperlink: u32,
+
     /// OSC 1 icon name (kept for completeness; the window UI uses `title`).
     pub icon_name: String,
 
@@ -269,6 +274,9 @@ impl Screen {
             bell_seq: 0,
             clipboard_seq: 0,
             clipboard_text: String::new(),
+            hyperlinks: Vec::new(),
+            hyperlink_ids: HashMap::new(),
+            active_hyperlink: 0,
             icon_name: String::new(),
             default_palette_rgb: DEFAULT_PALETTE_RGB,
             default_fg_rgb: (220, 220, 220),
@@ -447,6 +455,7 @@ impl Screen {
         Cell {
             ch: ' ',
             wide_continuation: false,
+            hyperlink: 0,
             ..attrs
         }
     }
@@ -553,6 +562,7 @@ impl Screen {
             self.scroll_bottom = self.rows.saturating_sub(1);
             self.origin_mode = false;
             self.current_attrs = self.default_attrs;
+            self.active_hyperlink = 0;
             self.pending_cr = false;
             self.pending_double_cr = false;
             self.pending_wrap = false;
@@ -589,6 +599,7 @@ impl Screen {
         self.scroll_bottom = self.rows.saturating_sub(1);
         self.origin_mode = false;
         self.current_attrs = self.default_attrs;
+        self.active_hyperlink = 0;
         self.pending_cr = false;
         self.pending_double_cr = false;
         self.pending_wrap = false;
@@ -604,6 +615,7 @@ impl Screen {
         self.cells = main.cells;
         self.wrapped = main.wrapped;
         self.current_attrs = main.current_attrs;
+        self.active_hyperlink = 0;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
         self.origin_mode = main.origin_mode;
@@ -1163,6 +1175,7 @@ impl Screen {
                 let mut cell = attrs;
                 cell.ch = ' ';
                 cell.wide_continuation = false;
+                cell.hyperlink = self.active_hyperlink;
                 self.cells[row][col] = cell;
                 self.pending_wrap = false;
                 return;
@@ -1191,12 +1204,14 @@ impl Screen {
         let mut cell = attrs;
         cell.ch = c;
         cell.wide_continuation = false;
+        cell.hyperlink = self.active_hyperlink;
         self.cells[row][col] = cell;
 
         if width == 2 {
             self.cells[row][col + 1] = Cell {
                 wide_continuation: true,
                 ch: ' ',
+                hyperlink: self.active_hyperlink,
                 ..attrs
             };
         }
@@ -1551,6 +1566,38 @@ impl Screen {
         } else {
             None
         }
+    }
+
+    /// Register or activate an OSC 8 hyperlink URI.
+    pub(super) fn set_active_hyperlink(&mut self, uri: Option<&str>) {
+        let Some(uri) = uri.map(str::trim).filter(|uri| !uri.is_empty()) else {
+            self.active_hyperlink = 0;
+            return;
+        };
+        if uri.len() > 2048 || uri.chars().any(|ch| ch.is_control()) {
+            self.active_hyperlink = 0;
+            return;
+        }
+        if let Some(id) = self.hyperlink_ids.get(uri) {
+            self.active_hyperlink = *id;
+            return;
+        }
+        if self.hyperlinks.len() >= 1024 {
+            self.active_hyperlink = 0;
+            return;
+        }
+        self.hyperlinks.push(uri.to_string());
+        let id = self.hyperlinks.len() as u32;
+        self.hyperlink_ids.insert(uri.to_string(), id);
+        self.active_hyperlink = id;
+    }
+
+    /// Resolve a cell hyperlink id back to its URI.
+    pub fn hyperlink_url(&self, id: u32) -> Option<&str> {
+        if id == 0 {
+            return None;
+        }
+        self.hyperlinks.get(id as usize - 1).map(String::as_str)
     }
 
     pub fn bracketed_paste_enabled(&self) -> bool {

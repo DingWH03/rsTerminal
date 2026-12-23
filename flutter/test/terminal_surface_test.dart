@@ -95,6 +95,7 @@ TerminalFrame _frame() {
         flags: 0,
       );
     }),
+    links: const [],
   );
 }
 

@@ -248,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
+  List<TerminalLinkData> dco_decode_list_terminal_link_data(dynamic raw);
+
+  @protected
   List<TextEditEventData> dco_decode_list_text_edit_event_data(dynamic raw);
 
   @protected
@@ -351,6 +354,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
+
+  @protected
+  TerminalLinkData dco_decode_terminal_link_data(dynamic raw);
 
   @protected
   TextEditEventData dco_decode_text_edit_event_data(dynamic raw);
@@ -670,6 +676,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TerminalLinkData> sse_decode_list_terminal_link_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TextEditEventData> sse_decode_list_text_edit_event_data(
     SseDeserializer deserializer,
   );
@@ -795,6 +806,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
+
+  @protected
+  TerminalLinkData sse_decode_terminal_link_data(SseDeserializer deserializer);
 
   @protected
   TextEditEventData sse_decode_text_edit_event_data(
@@ -1208,6 +1222,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_terminal_link_data(
+    List<TerminalLinkData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_text_edit_event_data(
     List<TextEditEventData> self,
     SseSerializer serializer,
@@ -1362,6 +1382,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_terminal_frame(TerminalFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_terminal_link_data(
+    TerminalLinkData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_text_edit_event_data(

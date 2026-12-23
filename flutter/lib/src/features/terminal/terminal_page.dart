@@ -114,9 +114,90 @@ class _TerminalPageState extends State<TerminalPage> {
 
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     final text = data?.text;
     if (text == null || text.isEmpty) return;
+    if (text.contains('\n') || text.contains('\r')) {
+      final l10n = _controller.l10n;
+      final lines = text.split(RegExp(r'\r\n|\r|\n')).length;
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.t('terminal_paste_multiline_title')),
+          content: Text(
+            l10n.t('terminal_paste_multiline_body', {'count': lines}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(l10n.t('cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(l10n.t('terminal_paste_multiline_confirm')),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
     _controller.bridge.paste(widget.sessionId, text);
+    _surface.requestFocus();
+  }
+
+  Future<void> _openLink(String url) async {
+    final l10n = _controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.t('terminal_link_open_title')),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableText(
+                url,
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l10n.t('terminal_link_open_warning'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.t('terminal_link_open_confirm')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final result = await _controller.bridge.openExternalUrl(url);
+    if (!mounted) return;
+    if (!result.ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message ?? l10n.t('terminal_link_open_failed')),
+        ),
+      );
+    }
     _surface.requestFocus();
   }
 
@@ -288,6 +369,7 @@ class _TerminalPageState extends State<TerminalPage> {
                 onCopy: _copy,
                 onPaste: _paste,
                 onFind: _openSearch,
+                onOpenLink: _openLink,
                 searchMatches: _searchOpen ? _searchMatches : const [],
                 searchCurrentIndex: _searchIndex,
                 modifiers: _modifiers,

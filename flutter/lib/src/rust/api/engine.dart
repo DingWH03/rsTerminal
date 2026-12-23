@@ -400,6 +400,9 @@ abstract class Engine implements RustOpaqueInterface {
     required String editId,
   });
 
+  /// Open a validated http(s)/mailto URL with the OS default handler.
+  Future<OpResult> openExternalUrl({required String url});
+
   Future<OpResult> openFileManager({String? connectionId, String? initialPath});
 
   /// Cheap poll payload for active file-open jobs.

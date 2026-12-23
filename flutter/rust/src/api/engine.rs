@@ -56,8 +56,8 @@ use super::types::{
     FileSaveResultData, FileSearchResultData, HostKeyPromptData, MetricsPoint, MonitorData,
     OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
     SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData,
-    TerminalFrame, TextEditEventData, TextPageData, TextSearchMatchData, TextSearchResultData,
-    ThemeColors, TransferData, TransferTaskData, UserData,
+    TerminalFrame, TerminalLinkData, TextEditEventData, TextPageData, TextSearchMatchData,
+    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();

@@ -315,6 +315,16 @@ pub struct TerminalCellData {
     pub flags: u32,
 }
 
+/// One visible OSC 8 hyperlink span in a terminal frame.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalLinkData {
+    pub row: u32,
+    pub col: u32,
+    pub length: u32,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalFrame {
@@ -345,6 +355,8 @@ pub struct TerminalFrame {
     pub cursor_color: Option<u32>,
     /// Row-major, `rows * cols` cells.
     pub cells: Vec<TerminalCellData>,
+    /// Visible OSC 8 hyperlink spans.
+    pub links: Vec<TerminalLinkData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

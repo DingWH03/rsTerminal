@@ -109,6 +109,7 @@ class TerminalSurface extends StatefulWidget {
     this.onPaste,
     this.onSelectAll,
     this.onFind,
+    this.onOpenLink,
     this.searchMatches = const [],
     this.searchCurrentIndex = 0,
     this.modifiers,
@@ -120,6 +121,7 @@ class TerminalSurface extends StatefulWidget {
   final VoidCallback? onPaste;
   final VoidCallback? onSelectAll;
   final VoidCallback? onFind;
+  final void Function(String url)? onOpenLink;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
   final TerminalModifierState? modifiers;
@@ -234,7 +236,63 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     _lastClipboardSeq = frame.clipboardSeq;
     final text = frame.clipboardText;
     if (text.isEmpty) return;
-    unawaited(Clipboard.setData(ClipboardData(text: text)).catchError((_) {}));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_requestClipboardWrite(text));
+    });
+  }
+
+  Future<void> _requestClipboardWrite(String text) async {
+    if (!mounted) return;
+    final l10n = AppScope.of(context).l10n;
+    final preview = text.length > 220 ? '${text.substring(0, 220)}…' : text;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.t('terminal_clipboard_request_title')),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.t('terminal_clipboard_request_body')),
+              const SizedBox(height: 8),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 160),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest
+                      .withValues(alpha: .5),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    preview,
+                    style: const TextStyle(
+                      fontFamily: 'RsTerminalMono',
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l10n.t('terminal_clipboard_confirm')),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) {
+      await Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+    }
   }
 
   @override

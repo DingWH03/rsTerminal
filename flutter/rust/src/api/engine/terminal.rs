@@ -158,6 +158,14 @@ impl Engine {
         )
     }
 
+    /// Open a validated http(s)/mailto URL with the OS default handler.
+    pub fn open_external_url(&self, url: String) -> OpResult {
+        match rsterm_platform::open::open_url(&url) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
     /// Search the terminal scrollback and visible rows for a query string.
     pub fn terminal_search(
         &self,
