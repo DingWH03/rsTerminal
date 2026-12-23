@@ -19,9 +19,11 @@ extension _FilesPageRender on _FilesPageState {
       },
       child: Container(
         decoration: BoxDecoration(
-          border: active
-              ? Border.all(color: scheme.primary.withValues(alpha: .32))
-              : null,
+          // Keep the border width constant (transparent when inactive) so
+          // switching focus between left/right panes never changes layout size.
+          border: Border.all(
+            color: scheme.primary.withValues(alpha: active ? .32 : 0),
+          ),
         ),
         child: Column(
           children: [
