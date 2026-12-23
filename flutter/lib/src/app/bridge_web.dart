@@ -131,6 +131,10 @@ class Bridge {
   Future<OpResult> saveConnection(ConnectionData data) async => decodeOpResult(
     await _rpc('saveConnection', {'data': encodeConnectionData(data)}),
   );
+  Future<OpResult> setConnectionPassword(String id, String password) async =>
+      decodeOpResult(
+        await _rpc('setConnectionPassword', {'id': id, 'password': password}),
+      );
   Future<OpResult> deleteConnection(String id) async =>
       decodeOpResult(await _rpc('deleteConnection', {'id': id}));
   Future<OpResult> toggleConnectionFavorite(String id) async =>
@@ -144,6 +148,10 @@ class Bridge {
       decodeOpResult(await _rpc('setDefaultProfile', {'id': id}));
   Future<OpResult> saveUser(UserData data) async =>
       decodeOpResult(await _rpc('saveUser', {'data': encodeUserData(data)}));
+  Future<OpResult> setUserPassword(String id, String password) async =>
+      decodeOpResult(
+        await _rpc('setUserPassword', {'id': id, 'password': password}),
+      );
   Future<OpResult> deleteUser(String id) async =>
       decodeOpResult(await _rpc('deleteUser', {'id': id}));
 

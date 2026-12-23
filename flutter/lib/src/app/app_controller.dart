@@ -247,8 +247,11 @@ class AppController extends ChangeNotifier {
 
   bool get databaseEncrypted => bootstrap.dbEncrypted;
 
-  bool _userHasPassword(String? userId) =>
-      (userById(userId)?.password ?? '').isNotEmpty;
+  bool _userHasPassword(String? userId) {
+    final user = userById(userId);
+    if (user == null) return false;
+    return user.hasPassword || (user.password ?? '').isNotEmpty;
+  }
 
   Future<bool> _ensureKeyReady(
     String? keyId, {

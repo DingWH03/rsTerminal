@@ -106,6 +106,9 @@ pub(crate) fn dispatch_rpc(
         "bootstrap" => to_value(engine.bootstrap()),
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
+        "setConnectionPassword" => to_value(
+            engine.set_connection_password(p_str(params, "id")?, p_str(params, "password")?),
+        ),
         "deleteConnection" => to_value(engine.delete_connection(p_str(params, "id")?)),
         "toggleConnectionFavorite" => {
             to_value(engine.toggle_connection_favorite(p_str(params, "id")?))
@@ -114,6 +117,9 @@ pub(crate) fn dispatch_rpc(
         "deleteProfile" => to_value(engine.delete_profile(p_str(params, "id")?)),
         "setDefaultProfile" => to_value(engine.set_default_profile(p_str(params, "id")?)),
         "saveUser" => to_value(engine.save_user(p_json(params, "data")?)),
+        "setUserPassword" => {
+            to_value(engine.set_user_password(p_str(params, "id")?, p_str(params, "password")?))
+        }
         "deleteUser" => to_value(engine.delete_user(p_str(params, "id")?)),
         "enableDatabaseEncryption" => {
             to_value(engine.enable_database_encryption(p_str(params, "password")?))

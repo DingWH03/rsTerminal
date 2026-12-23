@@ -8,7 +8,7 @@ use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key, load_secret_key};
 use crate::ssh_keys;
 
 /// Authentication material for one SSH connect attempt.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ResolvedSshAuth {
     pub username: String,
     pub password: Option<String>,
@@ -16,6 +16,33 @@ pub struct ResolvedSshAuth {
     pub key_passphrase: Option<String>,
     /// When true, also try `~/.ssh` default keys and env passwords (legacy connections).
     pub allow_default_keys: bool,
+}
+
+impl std::fmt::Debug for ResolvedSshAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedSshAuth")
+            .field("username", &self.username)
+            .field("has_password", &self.password.is_some())
+            .field("has_private_key", &self.private_key_pem.is_some())
+            .field("has_key_passphrase", &self.key_passphrase.is_some())
+            .field("allow_default_keys", &self.allow_default_keys)
+            .finish()
+    }
+}
+
+impl Drop for ResolvedSshAuth {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(password) = self.password.as_mut() {
+            password.zeroize();
+        }
+        if let Some(pem) = self.private_key_pem.as_mut() {
+            pem.zeroize();
+        }
+        if let Some(passphrase) = self.key_passphrase.as_mut() {
+            passphrase.zeroize();
+        }
+    }
 }
 
 impl ResolvedSshAuth {

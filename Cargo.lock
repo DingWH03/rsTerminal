@@ -2213,6 +2213,7 @@ dependencies = [
  "serialport",
  "tokio",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

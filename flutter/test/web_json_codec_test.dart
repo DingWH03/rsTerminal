@@ -116,6 +116,47 @@ void main() {
     expect(decodeTextPageData(pageJson), page);
   });
 
+  test(
+    'credential DTOs expose only has-password flags and stay legacy-compatible',
+    () {
+      final connection = ConnectionData(
+        id: 'c1',
+        name: 'ssh',
+        connType: 'ssh',
+        favorite: false,
+        sshHost: 'example.com',
+        sshPort: 22,
+        sshUser: 'alice',
+        sshPassword: null,
+        hasSshPassword: true,
+        envVars: const [],
+      );
+      final connectionJson = encodeConnectionData(connection);
+      expect(connectionJson['sshPassword'], isNull);
+      expect(connectionJson['hasSshPassword'], isTrue);
+      expect(decodeConnectionData(connectionJson).hasSshPassword, isTrue);
+
+      final legacyConnection = decodeConnectionData(
+        {...connectionJson, 'sshPassword': 'legacy-secret'}
+          ..remove('hasSshPassword'),
+      );
+      expect(legacyConnection.hasSshPassword, isTrue);
+
+      final user = const UserData(
+        id: 'u1',
+        name: 'Alice',
+        username: 'alice',
+        password: null,
+        hasPassword: true,
+        sshKeyId: null,
+      );
+      final userJson = encodeUserData(user);
+      expect(userJson['password'], isNull);
+      expect(userJson['hasPassword'], isTrue);
+      expect(decodeUserData(userJson).hasPassword, isTrue);
+    },
+  );
+
   test('every generated DTO has a complete camelCase codec', () {
     final types = File('lib/src/rust/api/types.dart').readAsStringSync();
     final codec = File('lib/src/app/web_json_codec.dart').readAsStringSync();

@@ -4,6 +4,8 @@ part of 'app_controller.dart';
 extension AppControllerCatalogExtension on AppController {
   Future<bool> saveConnection(ConnectionData data) =>
       _op(bridge.saveConnection(data), refreshCatalog);
+  Future<bool> setConnectionPassword(String id, String password) =>
+      _op(bridge.setConnectionPassword(id, password), refreshCatalog);
   Future<bool> deleteConnection(String id) =>
       _op(bridge.deleteConnection(id), refreshCatalog);
   Future<bool> toggleFavorite(String id) =>
@@ -16,6 +18,8 @@ extension AppControllerCatalogExtension on AppController {
       _op(bridge.setDefaultProfile(id), refreshCatalog);
   Future<bool> saveUser(UserData data) =>
       _op(bridge.saveUser(data), refreshCatalog);
+  Future<bool> setUserPassword(String id, String password) =>
+      _op(bridge.setUserPassword(id, password), refreshCatalog);
   Future<bool> deleteUser(String id) =>
       _op(bridge.deleteUser(id), refreshCatalog);
   Future<bool> generateSshKey({

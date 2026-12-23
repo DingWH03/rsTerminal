@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use log::info;
 use rusqlite::{Connection, MAIN_DB};
+use zeroize::Zeroizing;
 
 use crate::paths::config_dir;
 use crate::persist::db::schema;
@@ -29,7 +30,7 @@ pub use db_security::{database_needs_unlock, unlock_database_with_password};
 
 struct DbCryptoState {
     enabled: bool,
-    key: Option<[u8; 32]>,
+    key: Option<Zeroizing<[u8; 32]>>,
     write_blocked: bool,
 }
 
@@ -53,6 +54,7 @@ impl Persist {
         let key = if enabled {
             dir.as_ref()
                 .and_then(|d| db_security::load_auto_key(d).ok().flatten())
+                .map(Zeroizing::new)
         } else {
             None
         };
@@ -187,7 +189,7 @@ impl Persist {
             return Err(e);
         }
         crypto.enabled = true;
-        crypto.key = Some(key);
+        crypto.key = Some(Zeroizing::new(key));
         Ok(())
     }
 

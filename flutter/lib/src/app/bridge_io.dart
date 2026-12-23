@@ -38,6 +38,8 @@ class Bridge {
 
   Future<OpResult> saveConnection(ConnectionData data) async =>
       engine.saveConnection(data: data);
+  Future<OpResult> setConnectionPassword(String id, String password) async =>
+      engine.setConnectionPassword(id: id, password: password);
   Future<OpResult> deleteConnection(String id) async =>
       engine.deleteConnection(id: id);
   Future<OpResult> toggleConnectionFavorite(String id) async =>
@@ -49,6 +51,8 @@ class Bridge {
   Future<OpResult> setDefaultProfile(String id) async =>
       engine.setDefaultProfile(id: id);
   Future<OpResult> saveUser(UserData data) async => engine.saveUser(data: data);
+  Future<OpResult> setUserPassword(String id, String password) async =>
+      engine.setUserPassword(id: id, password: password);
   Future<OpResult> deleteUser(String id) async => engine.deleteUser(id: id);
 
   // ── database encryption ──

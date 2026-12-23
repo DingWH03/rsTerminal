@@ -120,6 +120,12 @@ Map<String, dynamic> encodeCommandData(CommandData value) => {
 
 ConnectionData decodeConnectionData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
+  final sshPassword = m['sshPassword'] == null
+      ? null
+      : ((m['sshPassword'] as String? ?? ''));
+  final hasSshPassword =
+      m['hasSshPassword'] as bool? ??
+      (sshPassword != null && sshPassword.isNotEmpty);
   return ConnectionData(
     id: (m['id'] as String? ?? ''),
     name: (m['name'] as String? ?? ''),
@@ -137,9 +143,8 @@ ConnectionData decodeConnectionData(Object? raw) {
         ? null
         : (((m['sshPort'] as num?)?.toInt() ?? 0)),
     sshUser: m['sshUser'] == null ? null : ((m['sshUser'] as String? ?? '')),
-    sshPassword: m['sshPassword'] == null
-        ? null
-        : ((m['sshPassword'] as String? ?? '')),
+    sshPassword: sshPassword,
+    hasSshPassword: hasSshPassword,
     authUserId: m['authUserId'] == null
         ? null
         : ((m['authUserId'] as String? ?? '')),
@@ -173,6 +178,7 @@ Map<String, dynamic> encodeConnectionData(ConnectionData value) => {
   'sshPort': value.sshPort == null ? null : (value.sshPort),
   'sshUser': value.sshUser == null ? null : (value.sshUser),
   'sshPassword': value.sshPassword == null ? null : (value.sshPassword),
+  'hasSshPassword': value.hasSshPassword,
   'authUserId': value.authUserId == null ? null : (value.authUserId),
   'profileId': value.profileId == null ? null : (value.profileId),
   'envVars': value.envVars
@@ -1283,11 +1289,17 @@ Map<String, dynamic> encodeTransferTaskData(TransferTaskData value) => {
 
 UserData decodeUserData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
+  final password = m['password'] == null
+      ? null
+      : ((m['password'] as String? ?? ''));
+  final hasPassword =
+      m['hasPassword'] as bool? ?? (password != null && password.isNotEmpty);
   return UserData(
     id: (m['id'] as String? ?? ''),
     name: (m['name'] as String? ?? ''),
     username: (m['username'] as String? ?? ''),
-    password: m['password'] == null ? null : ((m['password'] as String? ?? '')),
+    password: password,
+    hasPassword: hasPassword,
     sshKeyId: m['sshKeyId'] == null ? null : ((m['sshKeyId'] as String? ?? '')),
   );
 }
@@ -1297,5 +1309,6 @@ Map<String, dynamic> encodeUserData(UserData value) => {
   'name': value.name,
   'username': value.username,
   'password': value.password == null ? null : (value.password),
+  'hasPassword': value.hasPassword,
   'sshKeyId': value.sshKeyId == null ? null : (value.sshKeyId),
 };

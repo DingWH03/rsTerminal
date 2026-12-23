@@ -18,6 +18,7 @@ extension ConnectionDataX on ConnectionData {
     int? sshPort,
     String? sshUser,
     String? sshPassword,
+    bool? hasSshPassword,
     String? authUserId,
     String? profileId,
     List<EnvVarData>? envVars,
@@ -37,6 +38,7 @@ extension ConnectionDataX on ConnectionData {
       sshPort: sshPort ?? this.sshPort,
       sshUser: sshUser ?? this.sshUser,
       sshPassword: sshPassword ?? this.sshPassword,
+      hasSshPassword: hasSshPassword ?? this.hasSshPassword,
       authUserId: authUserId ?? this.authUserId,
       profileId: profileId ?? this.profileId,
       envVars: envVars ?? this.envVars,
@@ -151,6 +153,7 @@ extension UserDataX on UserData {
     String? name,
     String? username,
     String? password,
+    bool? hasPassword,
     String? sshKeyId,
   }) {
     return UserData(
@@ -158,6 +161,7 @@ extension UserDataX on UserData {
       name: name ?? this.name,
       username: username ?? this.username,
       password: password ?? this.password,
+      hasPassword: hasPassword ?? this.hasPassword,
       sshKeyId: sshKeyId ?? this.sshKeyId,
     );
   }
@@ -238,6 +242,7 @@ ConnectionData newConnection(String type) {
     sshPort: 22,
     sshUser: null,
     sshPassword: null,
+    hasSshPassword: false,
     authUserId: null,
     profileId: null,
     envVars: const [],
@@ -252,6 +257,7 @@ UserData newUser() => const UserData(
   name: '',
   username: '',
   password: null,
+  hasPassword: false,
   sshKeyId: null,
 );
 

@@ -204,7 +204,13 @@ class ConnectionData {
   final String? sshHost;
   final int? sshPort;
   final String? sshUser;
+
+  /// New password supplied explicitly by the client when saving/connecting.
+  /// Never populated from persistence/bootstrap responses.
   final String? sshPassword;
+
+  /// True when a password is already stored in the Rust core.
+  final bool hasSshPassword;
   final String? authUserId;
   final String? profileId;
   final List<EnvVarData> envVars;
@@ -224,6 +230,7 @@ class ConnectionData {
     this.sshPort,
     this.sshUser,
     this.sshPassword,
+    required this.hasSshPassword,
     this.authUserId,
     this.profileId,
     required this.envVars,
@@ -248,6 +255,7 @@ class ConnectionData {
       sshPort.hashCode ^
       sshUser.hashCode ^
       sshPassword.hashCode ^
+      hasSshPassword.hashCode ^
       authUserId.hashCode ^
       profileId.hashCode ^
       envVars.hashCode ^
@@ -271,6 +279,7 @@ class ConnectionData {
           sshPort == other.sshPort &&
           sshUser == other.sshUser &&
           sshPassword == other.sshPassword &&
+          hasSshPassword == other.hasSshPassword &&
           authUserId == other.authUserId &&
           profileId == other.profileId &&
           envVars == other.envVars &&
@@ -2344,8 +2353,12 @@ class UserData {
   final String name;
   final String username;
 
-  /// Empty / `None` means password auth is not used.
+  /// New password supplied explicitly by the client when saving.
+  /// Never populated from persistence/bootstrap responses.
   final String? password;
+
+  /// True when a password is already stored in the Rust core.
+  final bool hasPassword;
 
   /// Optional reference to an [`SshKeyData`] entry; tried before the password.
   final String? sshKeyId;
@@ -2355,6 +2368,7 @@ class UserData {
     required this.name,
     required this.username,
     this.password,
+    required this.hasPassword,
     this.sshKeyId,
   });
 
@@ -2367,6 +2381,7 @@ class UserData {
       name.hashCode ^
       username.hashCode ^
       password.hashCode ^
+      hasPassword.hashCode ^
       sshKeyId.hashCode;
 
   @override
@@ -2378,5 +2393,6 @@ class UserData {
           name == other.name &&
           username == other.username &&
           password == other.password &&
+          hasPassword == other.hasPassword &&
           sshKeyId == other.sshKeyId;
 }

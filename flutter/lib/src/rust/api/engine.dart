@@ -456,7 +456,18 @@ abstract class Engine implements RustOpaqueInterface {
 
   List<SessionInfo> sessions();
 
+  /// Set or clear the stored SSH password for an existing connection.
+  /// Passing an empty string clears the stored password.
+  OpResult setConnectionPassword({
+    required String id,
+    required String password,
+  });
+
   OpResult setDefaultProfile({required String id});
+
+  /// Set or clear the stored password for an existing user.
+  /// Passing an empty string clears the stored password.
+  OpResult setUserPassword({required String id, required String password});
 
   void switchPort({required String id, required int port});
 

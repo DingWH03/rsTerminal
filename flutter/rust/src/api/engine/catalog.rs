@@ -64,6 +64,9 @@ impl Engine {
             conn.id = uuid::Uuid::new_v4().to_string();
         }
         if let Some(pos) = st.connections.iter().position(|c| c.id == conn.id) {
+            if data.ssh_password.is_none() {
+                conn.ssh_password = st.connections[pos].ssh_password.clone();
+            }
             st.connections[pos] = conn.clone();
         } else {
             st.connections.push(conn.clone());
@@ -72,7 +75,7 @@ impl Engine {
             Ok(()) => OpResult {
                 ok: true,
                 message: None,
-                id: Some(conn.id),
+                id: Some(conn.id.clone()),
             },
             Err(e) => OpResult {
                 ok: false,
@@ -80,6 +83,27 @@ impl Engine {
                 id: None,
             },
         }
+    }
+
+    /// Set or clear the stored SSH password for an existing connection.
+    /// Passing an empty string clears the stored password.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_connection_password(&self, id: String, password: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st.connections.iter().position(|c| c.id == id) else {
+            return err_result("connection not found");
+        };
+        let mut conn = st.connections[pos].clone();
+        conn.ssh_password = if password.is_empty() {
+            None
+        } else {
+            Some(password)
+        };
+        if let Err(e) = st.persist.upsert_connection(&conn) {
+            return err_result(e);
+        }
+        st.connections[pos] = conn;
+        ok_result()
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -168,6 +192,11 @@ impl Engine {
         if user.name.trim().is_empty() || user.username.trim().is_empty() {
             return err_result("User name and username are required");
         }
+        if data.password.is_none() {
+            if let Some(existing) = st.users.iter().find(|u| u.id == user.id) {
+                user.password = existing.password.clone();
+            }
+        }
         if user.password.is_none() && user.ssh_key_id.is_none() {
             return err_result("User needs a password or an SSH key");
         }
@@ -191,6 +220,30 @@ impl Engine {
             }
             Err(e) => err_result(e),
         }
+    }
+
+    /// Set or clear the stored password for an existing user.
+    /// Passing an empty string clears the stored password.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_user_password(&self, id: String, password: String) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st.users.iter().position(|u| u.id == id) else {
+            return err_result("User not found");
+        };
+        let mut user = st.users[pos].clone();
+        user.password = if password.is_empty() {
+            None
+        } else {
+            Some(password)
+        };
+        if user.password.is_none() && user.ssh_key_id.is_none() {
+            return err_result("User needs a password or an SSH key");
+        }
+        if let Err(e) = st.persist.upsert_auth_user(&user) {
+            return err_result(e);
+        }
+        st.users[pos] = user;
+        ok_result()
     }
 
     #[flutter_rust_bridge::frb(sync)]
