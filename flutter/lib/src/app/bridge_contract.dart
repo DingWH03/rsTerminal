@@ -1,0 +1,311 @@
+// Shared contract for the native and Web bridges.
+// Both bridge_io.dart and bridge_web.dart extend this class so analyzer checks
+// that method names, parameters and return types stay in sync.
+import 'dart:typed_data';
+
+import '../rust/api/types.dart';
+import 'editor_ipc.dart';
+
+abstract class BridgeContract {
+  bool get isRemote;
+  RemoteEditorClient? get remoteClient;
+  void Function()? get onUserInput;
+  set onUserInput(void Function()? value);
+  Future<void> authenticate();
+  Future<BootstrapData> bootstrap();
+  Future<OpResult> savePrefs(PrefsData prefs);
+  Future<OpResult> saveConnection(ConnectionData data);
+  Future<OpResult> setConnectionPassword(String id, String password);
+  Future<OpResult> deleteConnection(String id);
+  Future<OpResult> toggleConnectionFavorite(String id);
+  Future<OpResult> saveProfile(ProfileData data);
+  Future<OpResult> deleteProfile(String id);
+  Future<OpResult> setDefaultProfile(String id);
+  Future<OpResult> saveUser(UserData data);
+  Future<OpResult> setUserPassword(String id, String password);
+  Future<OpResult> deleteUser(String id);
+  Future<OpResult> enableDatabaseEncryption(String password);
+  Future<OpResult> changeDatabasePassword({
+    required String currentPassword,
+    required String newPassword,
+  });
+  Future<OpResult> disableDatabaseEncryption(String password);
+  Future<OpResult> generateSshKey({
+    required String name,
+    required String algorithm,
+    String? passphrase,
+    bool savePassphrase = false,
+  });
+  Future<OpResult> importSshKey({
+    required String name,
+    required String path,
+    String? passphrase,
+    bool savePassphrase = false,
+  });
+  Future<OpResult> unlockSshKey(
+    String id,
+    String passphrase, {
+    required bool save,
+  });
+  Future<OpResult> clearSshKeyPassphrase(String id);
+  Future<List<SystemSshKeyData>> listSystemSshKeys();
+  Future<OpResult> renameSshKey(String id, String name);
+  Future<OpResult> deleteSshKey(String id);
+  Future<OpResult> exportSshKey({
+    required String id,
+    required String path,
+    bool overwrite = false,
+  });
+  Future<OpResult> exportSshKeyToSystem({
+    required String id,
+    required String filename,
+    bool overwrite = false,
+  });
+  Future<OpResult> saveCommand(CommandData data);
+  Future<OpResult> deleteCommand(String id);
+  Future<OpResult> connect(String connectionId);
+  Future<OpResult> connectTemporary(ConnectionData data);
+  Future<OpResult> resolveHostKeyPrompt(String id, bool accept);
+  Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
+  Future<List<SessionInfo>> sessions();
+  Future<void> focusSession(String id);
+  Future<OpResult> closeSession(String id);
+  Future<OpResult> duplicateSession(String id);
+  Future<RuntimeDelta> tick({bool editorOnly = false});
+  TerminalFrame? terminalFrame(String id);
+  int terminalFilesRevision(String id);
+  void sendBytes(String id, Uint8List bytes);
+  void sendText(String id, String text);
+  void paste(String id, String text);
+  void resize(String id, int rows, int cols);
+  int scroll(String id, int offset);
+  void switchPort(String id, int port);
+  String selectionText(
+    String id,
+    int startLine,
+    int startCol,
+    int endLine,
+    int endCol,
+  );
+  void sendMouse(
+    String id,
+    int button,
+    int col,
+    int row,
+    bool release,
+    bool motion,
+  );
+  void sendWheel(String id, int delta);
+  SessionFilesData? terminalFiles(String id);
+  Future<OpResult> terminalFilesEnter(String id, String name);
+  Future<OpResult> terminalFilesUp(String id);
+  Future<EntryInfoData?> terminalFilesInfo(String id, String name);
+  Future<BigInt> terminalFilesDirSize(String id, String name);
+  Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names);
+  Future<OpResult> terminalFilesImportExternal(
+    String id,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  });
+  Future<OpResult> terminalFilesMoveCopy(
+    String id,
+    List<String> names,
+    String destDir, {
+    bool cut = false,
+    String conflict = 'rename',
+  });
+  Future<OpResult> terminalFilesSetPermissions(
+    String id,
+    String name,
+    int mode,
+  );
+  Future<OpResult> terminalFilesSetOwner(
+    String id,
+    String name,
+    String owner,
+    String group,
+  );
+  Future<OpResult> openFileManager({String? connectionId, String? initialPath});
+  FileManagerFrame? filesFrame(String id);
+  int filesRevision(String id);
+  Future<OpResult> filesNavigate(String id, String pane, String path);
+  Future<OpResult> filesRefresh(String id);
+  Future<FileOpenData> terminalFilesOpen(
+    String id,
+    String name, {
+    bool withChooser = false,
+  });
+  Future<FileOpenStartData> beginTerminalFileOpen(
+    String id,
+    String name, {
+    String openMode = 'default',
+  });
+  Future<FileOpenStartData> beginFilesOpen(
+    String id,
+    String pane,
+    String name, {
+    String openMode = 'default',
+  });
+  Future<FileOpenData> takeFileOpenResult(
+    String jobId, {
+    bool includeContent = true,
+  });
+  Future<OpResult> cancelFileOpen(String jobId);
+  Future<EditorSnapshotData> editorSnapshot();
+  Future<OpResult> muteTextEditMonitor(String sessionId, String editId);
+  Future<List<String>> filesAutocomplete(String id, String pane, String input);
+  Future<List<FileSearchResultData>> filesSearch(
+    String id,
+    String pane, {
+    required String query,
+    required bool regex,
+    required bool caseSensitive,
+    required bool showHidden,
+    bool recursive = true,
+  });
+  void filesSearchCancel(String id);
+  Future<List<FileEntryData>> filesListChildren(
+    String id,
+    String pane,
+    String path,
+  );
+  Future<List<String>> filesCheckConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+    List<String> names,
+  );
+  Future<List<String>> filesCheckClipboardConflicts(
+    String id,
+    String targetPane,
+    String destDir,
+  );
+  Future<FileDragData> filesPrepareDrag(
+    String id,
+    String pane,
+    List<String> names,
+  );
+  void filesCleanupTempDir(String dir);
+  Future<OpResult> filesImportExternal(
+    String id,
+    String pane,
+    String destDir,
+    List<String> paths, {
+    bool cut = false,
+    String conflict = 'rename',
+  });
+  Future<OpResult> filesSetOptions(
+    String id,
+    String pane, {
+    required String sortKey,
+    required bool sortAsc,
+    required bool showHidden,
+    required String filter,
+  });
+  Future<OpResult> filesCreateDir(String id, String pane, String name);
+  Future<OpResult> filesRename(
+    String id,
+    String pane,
+    String oldName,
+    String newName,
+  );
+  Future<OpResult> filesDelete(String id, String pane, List<String> names);
+  Future<OpResult> filesSetClipboard(
+    String id,
+    String pane,
+    List<String> names,
+    bool cut,
+  );
+  Future<OpResult> filesPaste(
+    String id,
+    String pane, {
+    String conflict = 'rename',
+  });
+  Future<OpResult> filesPasteInto(
+    String id,
+    String sourcePane,
+    List<String> names,
+    String targetPane,
+    String destDir,
+    bool cut, {
+    String conflict = 'rename',
+  });
+  Future<EntryInfoData?> filesInfo(String id, String pane, String name);
+  Future<BigInt> filesDirSize(String id, String pane, String name);
+  Future<OpResult> filesSetPermissions(
+    String id,
+    String pane,
+    String name,
+    int mode,
+  );
+  Future<OpResult> filesSetOwner(
+    String id,
+    String pane,
+    String name,
+    String owner,
+    String group,
+  );
+  Future<FileOpenData> filesOpen(
+    String id,
+    String pane,
+    String name, {
+    bool withChooser = false,
+  });
+  Future<FileSaveResultData> filesSaveText(
+    String id,
+    String pane,
+    String name, {
+    required String content,
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  });
+  Future<List<ExternalOpenData>> filesPollExternal(String id);
+  Future<TextPageData> filesTextPage(String id, String editId, int pageIndex);
+  Future<OpResult> filesTextUpdatePage(
+    String id,
+    String editId,
+    int pageIndex,
+    String content,
+  );
+  Future<FileOpenData> filesTextReload(String id, String editId);
+  Future<FileSaveResultData> filesTextSave(
+    String id,
+    String editId, {
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  });
+  Future<TextSearchResultData> filesTextSearch(
+    String id,
+    String editId, {
+    required String query,
+    required bool caseSensitive,
+    bool wholeWord = false,
+    bool useRegex = false,
+    required bool allPages,
+    required int pageIndex,
+    int offset = 0,
+    int limit = 100,
+  });
+  Future<OpResult> filesTextClose(String id, String editId);
+  Future<FileSaveResultData> filesCommitExternal(
+    String id,
+    String openId, {
+    bool force = false,
+  });
+  Future<OpResult> filesTransferCancel(String id);
+  Future<OpResult> filesTransferClear(String id);
+  Future<OpResult> filesTransferRetry(String id);
+  MonitorData monitor(String id);
+  int monitorRevision(String id);
+  Future<List<SerialPortData>> serialPorts();
+  Future<List<String>> scanBle();
+  Future<void> logMessage({
+    required String level,
+    required String target,
+    required String message,
+  });
+}

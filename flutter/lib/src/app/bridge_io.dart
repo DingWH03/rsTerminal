@@ -2,13 +2,14 @@ import 'dart:typed_data';
 
 import '../rust/api/engine.dart';
 import '../rust/api/types.dart';
+import 'bridge_contract.dart';
 import 'editor_ipc.dart';
 
 /// Thin Dart facade over the generated flutter_rust_bridge API.
 ///
 /// Keeping every generated name in one file makes it cheap to regenerate
 /// bindings without touching the UI layer.
-class Bridge {
+class Bridge extends BridgeContract {
   Bridge([Engine? this.engine]) : _remote = null;
 
   Bridge.remote(RemoteEditorClient remote) : engine = null, _remote = remote;
@@ -17,47 +18,65 @@ class Bridge {
   final dynamic engine;
   final RemoteEditorClient? _remote;
 
+  @override
   bool get isRemote => _remote != null;
+  @override
   RemoteEditorClient? get remoteClient => _remote;
 
   /// Invoked after user input is forwarded so the runtime can poll promptly
   /// instead of waiting for the idle backoff interval.
+  @override
   void Function()? onUserInput;
 
   /// Web-only cookie exchange hook; native bridges need no authentication step.
+  @override
   Future<void> authenticate() async {}
 
+  @override
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   // ── preferences / catalogue ──
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async {
     final remote = _remote;
     if (remote != null) return remote.savePrefs(prefs);
     return engine.savePrefs(prefs: prefs);
   }
 
+  @override
   Future<OpResult> saveConnection(ConnectionData data) async =>
       engine.saveConnection(data: data);
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       engine.setConnectionPassword(id: id, password: password);
+  @override
   Future<OpResult> deleteConnection(String id) async =>
       engine.deleteConnection(id: id);
+  @override
   Future<OpResult> toggleConnectionFavorite(String id) async =>
       engine.toggleConnectionFavorite(id: id);
+  @override
   Future<OpResult> saveProfile(ProfileData data) async =>
       engine.saveProfile(data: data);
+  @override
   Future<OpResult> deleteProfile(String id) async =>
       engine.deleteProfile(id: id);
+  @override
   Future<OpResult> setDefaultProfile(String id) async =>
       engine.setDefaultProfile(id: id);
+  @override
   Future<OpResult> saveUser(UserData data) async => engine.saveUser(data: data);
+  @override
   Future<OpResult> setUserPassword(String id, String password) async =>
       engine.setUserPassword(id: id, password: password);
+  @override
   Future<OpResult> deleteUser(String id) async => engine.deleteUser(id: id);
 
   // ── database encryption ──
+  @override
   Future<OpResult> enableDatabaseEncryption(String password) async =>
       engine.enableDatabaseEncryption(password: password);
+  @override
   Future<OpResult> changeDatabasePassword({
     required String currentPassword,
     required String newPassword,
@@ -65,10 +84,12 @@ class Bridge {
     currentPassword: currentPassword,
     newPassword: newPassword,
   );
+  @override
   Future<OpResult> disableDatabaseEncryption(String password) async =>
       engine.disableDatabaseEncryption(password: password);
 
   // ── SSH keys ──
+  @override
   Future<OpResult> generateSshKey({
     required String name,
     required String algorithm,
@@ -80,6 +101,7 @@ class Bridge {
     passphrase: passphrase,
     savePassphrase: savePassphrase,
   );
+  @override
   Future<OpResult> importSshKey({
     required String name,
     required String path,
@@ -91,23 +113,30 @@ class Bridge {
     passphrase: passphrase,
     savePassphrase: savePassphrase,
   );
+  @override
   Future<OpResult> unlockSshKey(
     String id,
     String passphrase, {
     required bool save,
   }) async => engine.unlockSshKey(id: id, passphrase: passphrase, save: save);
+  @override
   Future<OpResult> clearSshKeyPassphrase(String id) async =>
       engine.clearSshKeyPassphrase(id: id);
+  @override
   Future<List<SystemSshKeyData>> listSystemSshKeys() async =>
       engine.listSystemSshKeys();
+  @override
   Future<OpResult> renameSshKey(String id, String name) async =>
       engine.renameSshKey(id: id, name: name);
+  @override
   Future<OpResult> deleteSshKey(String id) async => engine.deleteSshKey(id: id);
+  @override
   Future<OpResult> exportSshKey({
     required String id,
     required String path,
     bool overwrite = false,
   }) async => engine.exportSshKey(id: id, path: path, overwrite: overwrite);
+  @override
   Future<OpResult> exportSshKeyToSystem({
     required String id,
     required String filename,
@@ -118,55 +147,75 @@ class Bridge {
     overwrite: overwrite,
   );
 
+  @override
   Future<OpResult> saveCommand(CommandData data) async =>
       engine.saveCommand(data: data);
+  @override
   Future<OpResult> deleteCommand(String id) async =>
       engine.deleteCommand(id: id);
 
   // ── sessions ──
+  @override
   Future<OpResult> connect(String connectionId) async =>
       engine.connect(connectionId: connectionId);
+  @override
   Future<OpResult> connectTemporary(ConnectionData data) async =>
       engine.connectTemporary(data: data);
+  @override
   Future<OpResult> resolveHostKeyPrompt(String id, bool accept) async =>
       engine.resolveHostKeyPrompt(id: id, accept: accept);
+  @override
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,
   }) async => engine.openLocalTerminal(shell: shell, workingDir: workingDir);
+  @override
   Future<List<SessionInfo>> sessions() async => engine.sessions();
+  @override
   Future<void> focusSession(String id) async => engine.focusSession(id: id);
+  @override
   Future<OpResult> closeSession(String id) async => engine.closeSession(id: id);
+  @override
   Future<OpResult> duplicateSession(String id) async =>
       engine.duplicateSession(id: id);
+  @override
   Future<RuntimeDelta> tick({bool editorOnly = false}) async => engine.tick();
 
   // ── terminal ──
+  @override
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
+  @override
   int terminalFilesRevision(String id) =>
       engine.terminalFilesRevision(id: id).toInt();
+  @override
   void sendBytes(String id, Uint8List bytes) {
     engine.sendBytes(id: id, bytes: bytes);
     onUserInput?.call();
   }
 
+  @override
   void sendText(String id, String text) {
     engine.sendText(id: id, text: text);
     onUserInput?.call();
   }
 
+  @override
   void paste(String id, String text) {
     engine.paste(id: id, text: text);
     onUserInput?.call();
   }
 
+  @override
   void resize(String id, int rows, int cols) {
     engine.resize(id: id, rows: rows, cols: cols);
     onUserInput?.call();
   }
 
+  @override
   int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
+  @override
   void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
+  @override
   String selectionText(
     String id,
     int startLine,
@@ -180,6 +229,7 @@ class Bridge {
     endLine: endLine,
     endCol: endCol,
   );
+  @override
   void sendMouse(
     String id,
     int button,
@@ -199,25 +249,33 @@ class Bridge {
     onUserInput?.call();
   }
 
+  @override
   void sendWheel(String id, int delta) {
     engine.sendWheel(id: id, delta: delta);
     onUserInput?.call();
   }
 
   // ── sidebar files ──
+  @override
   SessionFilesData? terminalFiles(String id) => engine.terminalFiles(id: id);
+  @override
   Future<OpResult> terminalFilesEnter(String id, String name) async =>
       engine.terminalFilesEnter(id: id, name: name);
+  @override
   Future<OpResult> terminalFilesUp(String id) async =>
       engine.terminalFilesUp(id: id);
+  @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
       engine.terminalFilesInfo(id: id, name: name);
+  @override
   Future<BigInt> terminalFilesDirSize(String id, String name) async =>
       engine.terminalFilesDirSize(id: id, name: name);
+  @override
   Future<FileDragData> terminalFilesPrepareDrag(
     String id,
     List<String> names,
   ) async => engine.terminalFilesPrepareDrag(id: id, names: names);
+  @override
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -231,6 +289,7 @@ class Bridge {
     cut: cut,
     conflict: conflict,
   );
+  @override
   Future<OpResult> terminalFilesMoveCopy(
     String id,
     List<String> names,
@@ -244,11 +303,13 @@ class Bridge {
     cut: cut,
     conflict: conflict,
   );
+  @override
   Future<OpResult> terminalFilesSetPermissions(
     String id,
     String name,
     int mode,
   ) async => engine.terminalFilesSetPermissions(id: id, name: name, mode: mode);
+  @override
   Future<OpResult> terminalFilesSetOwner(
     String id,
     String name,
@@ -262,6 +323,7 @@ class Bridge {
   );
 
   // ── file manager ──
+  @override
   Future<OpResult> openFileManager({
     String? connectionId,
     String? initialPath,
@@ -269,23 +331,30 @@ class Bridge {
     connectionId: connectionId,
     initialPath: initialPath,
   );
+  @override
   FileManagerFrame? filesFrame(String id) => engine.filesFrame(id: id);
+  @override
   int filesRevision(String id) => engine.filesRevision(id: id).toInt();
+  @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       engine.filesNavigate(id: id, pane: pane, path: path);
+  @override
   Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
+  @override
   Future<FileOpenData> terminalFilesOpen(
     String id,
     String name, {
     bool withChooser = false,
   }) async =>
       engine.terminalFilesOpen(id: id, name: name, withChooser: withChooser);
+  @override
   Future<FileOpenStartData> beginTerminalFileOpen(
     String id,
     String name, {
     String openMode = 'default',
   }) async =>
       engine.beginTerminalFileOpen(id: id, name: name, openMode: openMode);
+  @override
   Future<FileOpenStartData> beginFilesOpen(
     String id,
     String pane,
@@ -293,29 +362,35 @@ class Bridge {
     String openMode = 'default',
   }) async =>
       engine.beginFilesOpen(id: id, pane: pane, name: name, openMode: openMode);
+  @override
   Future<FileOpenData> takeFileOpenResult(
     String jobId, {
     bool includeContent = true,
   }) async =>
       engine.takeFileOpenResult(jobId: jobId, includeContent: includeContent);
+  @override
   Future<OpResult> cancelFileOpen(String jobId) async =>
       engine.cancelFileOpen(jobId: jobId);
+  @override
   Future<EditorSnapshotData> editorSnapshot() async {
     final remote = _remote;
     return remote != null ? remote.snapshot() : engine.editorSnapshot();
   }
 
+  @override
   Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async {
     final remote = _remote;
     if (remote != null) return remote.muteMonitor(sessionId, editId);
     return engine.muteTextEditMonitor(sessionId: sessionId, editId: editId);
   }
 
+  @override
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,
     String input,
   ) async => engine.filesAutocomplete(id: id, pane: pane, input: input);
+  @override
   Future<List<FileSearchResultData>> filesSearch(
     String id,
     String pane, {
@@ -333,12 +408,15 @@ class Bridge {
     showHidden: showHidden,
     recursive: recursive,
   );
+  @override
   void filesSearchCancel(String id) => engine.filesSearchCancel(id: id);
+  @override
   Future<List<FileEntryData>> filesListChildren(
     String id,
     String pane,
     String path,
   ) async => engine.filesListChildren(id: id, pane: pane, path: path);
+  @override
   Future<List<String>> filesCheckConflicts(
     String id,
     String targetPane,
@@ -350,6 +428,7 @@ class Bridge {
     destDir: destDir,
     names: names,
   );
+  @override
   Future<List<String>> filesCheckClipboardConflicts(
     String id,
     String targetPane,
@@ -359,12 +438,15 @@ class Bridge {
     targetPane: targetPane,
     destDir: destDir,
   );
+  @override
   Future<FileDragData> filesPrepareDrag(
     String id,
     String pane,
     List<String> names,
   ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
+  @override
   void filesCleanupTempDir(String dir) => engine.filesCleanupTempDir(dir: dir);
+  @override
   Future<OpResult> filesImportExternal(
     String id,
     String pane,
@@ -380,6 +462,7 @@ class Bridge {
     cut: cut,
     conflict: conflict,
   );
+  @override
   Future<OpResult> filesSetOptions(
     String id,
     String pane, {
@@ -395,8 +478,10 @@ class Bridge {
     showHidden: showHidden,
     filter: filter,
   );
+  @override
   Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
       engine.filesCreateDir(id: id, pane: pane, name: name);
+  @override
   Future<OpResult> filesRename(
     String id,
     String pane,
@@ -408,11 +493,13 @@ class Bridge {
     oldName: oldName,
     newName: newName,
   );
+  @override
   Future<OpResult> filesDelete(
     String id,
     String pane,
     List<String> names,
   ) async => engine.filesDelete(id: id, pane: pane, names: names);
+  @override
   Future<OpResult> filesSetClipboard(
     String id,
     String pane,
@@ -420,11 +507,13 @@ class Bridge {
     bool cut,
   ) async =>
       engine.filesSetClipboard(id: id, pane: pane, names: names, cut: cut);
+  @override
   Future<OpResult> filesPaste(
     String id,
     String pane, {
     String conflict = 'rename',
   }) async => engine.filesPaste(id: id, pane: pane, conflict: conflict);
+  @override
   Future<OpResult> filesPasteInto(
     String id,
     String sourcePane,
@@ -442,10 +531,13 @@ class Bridge {
     cut: cut,
     conflict: conflict,
   );
+  @override
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
       engine.filesInfo(id: id, pane: pane, name: name);
+  @override
   Future<BigInt> filesDirSize(String id, String pane, String name) async =>
       engine.filesDirSize(id: id, pane: pane, name: name);
+  @override
   Future<OpResult> filesSetPermissions(
     String id,
     String pane,
@@ -453,6 +545,7 @@ class Bridge {
     int mode,
   ) async =>
       engine.filesSetPermissions(id: id, pane: pane, name: name, mode: mode);
+  @override
   Future<OpResult> filesSetOwner(
     String id,
     String pane,
@@ -466,6 +559,7 @@ class Bridge {
     owner: owner,
     group: group,
   );
+  @override
   Future<FileOpenData> filesOpen(
     String id,
     String pane,
@@ -477,6 +571,7 @@ class Bridge {
     name: name,
     withChooser: withChooser,
   );
+  @override
   Future<FileSaveResultData> filesSaveText(
     String id,
     String pane,
@@ -494,8 +589,10 @@ class Bridge {
     expectedModified: expectedModified,
     force: force,
   );
+  @override
   Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
       engine.filesPollExternal(id: id);
+  @override
   Future<TextPageData> filesTextPage(
     String id,
     String editId,
@@ -506,6 +603,7 @@ class Bridge {
     return engine.filesTextPage(id: id, editId: editId, pageIndex: pageIndex);
   }
 
+  @override
   Future<OpResult> filesTextUpdatePage(
     String id,
     String editId,
@@ -524,12 +622,14 @@ class Bridge {
     );
   }
 
+  @override
   Future<FileOpenData> filesTextReload(String id, String editId) async {
     final remote = _remote;
     if (remote != null) return remote.reload(id, editId);
     return engine.filesTextReload(id: id, editId: editId);
   }
 
+  @override
   Future<FileSaveResultData> filesTextSave(
     String id,
     String editId, {
@@ -556,6 +656,7 @@ class Bridge {
     );
   }
 
+  @override
   Future<TextSearchResultData> filesTextSearch(
     String id,
     String editId, {
@@ -597,6 +698,7 @@ class Bridge {
     );
   }
 
+  @override
   Future<OpResult> filesTextClose(String id, String editId) async {
     final remote = _remote;
     if (remote != null) {
@@ -606,24 +708,33 @@ class Bridge {
     return engine.filesTextClose(id: id, editId: editId);
   }
 
+  @override
   Future<FileSaveResultData> filesCommitExternal(
     String id,
     String openId, {
     bool force = false,
   }) async => engine.filesCommitExternal(id: id, openId: openId, force: force);
+  @override
   Future<OpResult> filesTransferCancel(String id) async =>
       engine.filesTransferCancel(id: id);
+  @override
   Future<OpResult> filesTransferClear(String id) async =>
       engine.filesTransferClear(id: id);
+  @override
   Future<OpResult> filesTransferRetry(String id) async =>
       engine.filesTransferRetry(id: id);
 
   // ── monitor / devices ──
+  @override
   MonitorData monitor(String id) => engine.monitor(id: id);
+  @override
   int monitorRevision(String id) => engine.monitorRevision(id: id).toInt();
+  @override
   Future<List<SerialPortData>> serialPorts() async => engine.serialPorts();
+  @override
   Future<List<String>> scanBle() async => engine.scanBle();
 
+  @override
   Future<void> logMessage({
     required String level,
     required String target,

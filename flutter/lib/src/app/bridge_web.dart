@@ -8,18 +8,23 @@ import 'package:web/web.dart' as web;
 
 import '../rust/api/types.dart';
 import 'app_log.dart';
+import 'bridge_contract.dart';
+import 'editor_ipc.dart';
 import 'web_json_codec.dart';
 
 /// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
 /// Linux server through the same JSON RPC contract as the native bridge.
-class Bridge {
+class Bridge extends BridgeContract {
   Bridge([dynamic engine]);
 
   Bridge.remote(dynamic remote);
 
-  dynamic get remoteClient => null;
+  @override
+  RemoteEditorClient? get remoteClient => null;
+  @override
   bool get isRemote => false;
 
+  @override
   void Function()? onUserInput;
 
   final String _clientId =
@@ -46,6 +51,7 @@ class Bridge {
 
   /// Exchanges a URL token for an HttpOnly SameSite=Strict cookie and removes
   /// the token from the address bar. Reloads then authenticate with the cookie.
+  @override
   Future<void> authenticate() async {
     final token = _token;
     if (token == null) return;
@@ -121,44 +127,58 @@ class Bridge {
     if (method != 'logMessage') onUserInput?.call();
   }
 
+  @override
   Future<BootstrapData> bootstrap() async =>
       decodeBootstrapData(await _rpc('bootstrap'));
 
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async => decodeOpResult(
     await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}),
   );
 
+  @override
   Future<OpResult> saveConnection(ConnectionData data) async => decodeOpResult(
     await _rpc('saveConnection', {'data': encodeConnectionData(data)}),
   );
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       decodeOpResult(
         await _rpc('setConnectionPassword', {'id': id, 'password': password}),
       );
+  @override
   Future<OpResult> deleteConnection(String id) async =>
       decodeOpResult(await _rpc('deleteConnection', {'id': id}));
+  @override
   Future<OpResult> toggleConnectionFavorite(String id) async =>
       decodeOpResult(await _rpc('toggleConnectionFavorite', {'id': id}));
+  @override
   Future<OpResult> saveProfile(ProfileData data) async => decodeOpResult(
     await _rpc('saveProfile', {'data': encodeProfileData(data)}),
   );
+  @override
   Future<OpResult> deleteProfile(String id) async =>
       decodeOpResult(await _rpc('deleteProfile', {'id': id}));
+  @override
   Future<OpResult> setDefaultProfile(String id) async =>
       decodeOpResult(await _rpc('setDefaultProfile', {'id': id}));
+  @override
   Future<OpResult> saveUser(UserData data) async =>
       decodeOpResult(await _rpc('saveUser', {'data': encodeUserData(data)}));
+  @override
   Future<OpResult> setUserPassword(String id, String password) async =>
       decodeOpResult(
         await _rpc('setUserPassword', {'id': id, 'password': password}),
       );
+  @override
   Future<OpResult> deleteUser(String id) async =>
       decodeOpResult(await _rpc('deleteUser', {'id': id}));
 
+  @override
   Future<OpResult> enableDatabaseEncryption(String password) async =>
       decodeOpResult(
         await _rpc('enableDatabaseEncryption', {'password': password}),
       );
+  @override
   Future<OpResult> changeDatabasePassword({
     required String currentPassword,
     required String newPassword,
@@ -168,11 +188,13 @@ class Bridge {
       'newPassword': newPassword,
     }),
   );
+  @override
   Future<OpResult> disableDatabaseEncryption(String password) async =>
       decodeOpResult(
         await _rpc('disableDatabaseEncryption', {'password': password}),
       );
 
+  @override
   Future<OpResult> generateSshKey({
     required String name,
     required String algorithm,
@@ -187,6 +209,7 @@ class Bridge {
     }),
   );
 
+  @override
   Future<OpResult> importSshKey({
     required String name,
     required String path,
@@ -201,6 +224,7 @@ class Bridge {
     }),
   );
 
+  @override
   Future<OpResult> unlockSshKey(
     String id,
     String passphrase, {
@@ -212,16 +236,21 @@ class Bridge {
       'save': save,
     }),
   );
+  @override
   Future<OpResult> clearSshKeyPassphrase(String id) async =>
       decodeOpResult(await _rpc('clearSshKeyPassphrase', {'id': id}));
+  @override
   Future<List<SystemSshKeyData>> listSystemSshKeys() async =>
       ((await _rpc('listSystemSshKeys')) as List? ?? const [])
           .map((e) => decodeSystemSshKeyData(e))
           .toList(growable: false);
+  @override
   Future<OpResult> renameSshKey(String id, String name) async =>
       decodeOpResult(await _rpc('renameSshKey', {'id': id, 'name': name}));
+  @override
   Future<OpResult> deleteSshKey(String id) async =>
       decodeOpResult(await _rpc('deleteSshKey', {'id': id}));
+  @override
   Future<OpResult> exportSshKey({
     required String id,
     required String path,
@@ -233,6 +262,7 @@ class Bridge {
       'overwrite': overwrite,
     }),
   );
+  @override
   Future<OpResult> exportSshKeyToSystem({
     required String id,
     required String filename,
@@ -245,41 +275,52 @@ class Bridge {
     }),
   );
 
+  @override
   Future<OpResult> saveCommand(CommandData data) async => decodeOpResult(
     await _rpc('saveCommand', {'data': encodeCommandData(data)}),
   );
+  @override
   Future<OpResult> deleteCommand(String id) async =>
       decodeOpResult(await _rpc('deleteCommand', {'id': id}));
 
+  @override
   Future<OpResult> connect(String connectionId) async =>
       decodeOpResult(await _rpc('connect', {'connectionId': connectionId}));
+  @override
   Future<OpResult> connectTemporary(ConnectionData data) async =>
       decodeOpResult(
         await _rpc('connectTemporary', {'data': encodeConnectionData(data)}),
       );
+  @override
   Future<OpResult> resolveHostKeyPrompt(String id, bool accept) async =>
       decodeOpResult(
         await _rpc('resolveHostKeyPrompt', {'id': id, 'accept': accept}),
       );
+  @override
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,
   }) async => decodeOpResult(
     await _rpc('openLocalTerminal', {'shell': shell, 'workingDir': workingDir}),
   );
+  @override
   Future<List<SessionInfo>> sessions() async =>
       ((await _rpc('sessions')) as List? ?? const [])
           .map((e) => decodeSessionInfo(e))
           .toList(growable: false);
+  @override
   Future<void> focusSession(String id) async {
     await _rpc('focusSession', {'id': id});
   }
 
+  @override
   Future<OpResult> closeSession(String id) async =>
       decodeOpResult(await _rpc('closeSession', {'id': id}));
+  @override
   Future<OpResult> duplicateSession(String id) async =>
       decodeOpResult(await _rpc('duplicateSession', {'id': id}));
 
+  @override
   Future<RuntimeDelta> tick({bool editorOnly = false}) async {
     final raw = await _rpc('webPoll', {
       'clientId': _clientId,
@@ -333,25 +374,34 @@ class Bridge {
     return delta;
   }
 
+  @override
   TerminalFrame? terminalFrame(String id) => _frames[id];
+  @override
   int terminalFilesRevision(String id) => _terminalFilesRevisions[id] ?? 0;
 
+  @override
   void sendBytes(String id, Uint8List bytes) =>
       _fire('sendBytes', {'id': id, 'bytes': bytes.toList(growable: false)});
+  @override
   void sendText(String id, String text) =>
       _fire('sendText', {'id': id, 'text': text});
+  @override
   void paste(String id, String text) =>
       _fire('paste', {'id': id, 'text': text});
+  @override
   void resize(String id, int rows, int cols) =>
       _fire('resize', {'id': id, 'rows': rows, 'cols': cols});
+  @override
   int scroll(String id, int offset) {
     _fire('scroll', {'id': id, 'offset': offset});
     return offset;
   }
 
+  @override
   void switchPort(String id, int port) =>
       _fire('switchPort', {'id': id, 'port': port});
 
+  @override
   String selectionText(
     String id,
     int startLine,
@@ -389,6 +439,7 @@ class Bridge {
         .join('\n');
   }
 
+  @override
   void sendMouse(
     String id,
     int button,
@@ -405,31 +456,39 @@ class Bridge {
     'motion': motion,
   });
 
+  @override
   void sendWheel(String id, int delta) =>
       _fire('sendWheel', {'id': id, 'delta': delta});
 
+  @override
   SessionFilesData? terminalFiles(String id) => _terminalFilesData[id];
+  @override
   Future<OpResult> terminalFilesEnter(String id, String name) async =>
       decodeOpResult(
         await _rpc('terminalFilesEnter', {'id': id, 'name': name}),
       );
+  @override
   Future<OpResult> terminalFilesUp(String id) async =>
       decodeOpResult(await _rpc('terminalFilesUp', {'id': id}));
+  @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async {
     final raw = await _rpc('terminalFilesInfo', {'id': id, 'name': name});
     return raw == null ? null : decodeEntryInfoData(raw);
   }
 
+  @override
   Future<BigInt> terminalFilesDirSize(String id, String name) async =>
       BigInt.parse(
         '${await _rpc('terminalFilesDirSize', {'id': id, 'name': name})}',
       );
+  @override
   Future<FileDragData> terminalFilesPrepareDrag(
     String id,
     List<String> names,
   ) async => decodeFileDragData(
     await _rpc('terminalFilesPrepareDrag', {'id': id, 'names': names}),
   );
+  @override
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -445,6 +504,7 @@ class Bridge {
       'conflict': conflict,
     }),
   );
+  @override
   Future<OpResult> terminalFilesMoveCopy(
     String id,
     List<String> names,
@@ -460,6 +520,7 @@ class Bridge {
       'conflict': conflict,
     }),
   );
+  @override
   Future<OpResult> terminalFilesSetPermissions(
     String id,
     String name,
@@ -471,6 +532,7 @@ class Bridge {
       'mode': mode,
     }),
   );
+  @override
   Future<OpResult> terminalFilesSetOwner(
     String id,
     String name,
@@ -485,6 +547,7 @@ class Bridge {
     }),
   );
 
+  @override
   Future<OpResult> openFileManager({
     String? connectionId,
     String? initialPath,
@@ -494,14 +557,19 @@ class Bridge {
       'initialPath': initialPath,
     }),
   );
+  @override
   FileManagerFrame? filesFrame(String id) => _filesFramesData[id];
+  @override
   int filesRevision(String id) => _filesRevisions[id] ?? 0;
+  @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       decodeOpResult(
         await _rpc('filesNavigate', {'id': id, 'pane': pane, 'path': path}),
       );
+  @override
   Future<OpResult> filesRefresh(String id) async =>
       decodeOpResult(await _rpc('filesRefresh', {'id': id}));
+  @override
   Future<FileOpenData> terminalFilesOpen(
     String id,
     String name, {
@@ -513,6 +581,7 @@ class Bridge {
       'withChooser': withChooser,
     }),
   );
+  @override
   Future<FileOpenStartData> beginTerminalFileOpen(
     String id,
     String name, {
@@ -524,6 +593,7 @@ class Bridge {
       'openMode': openMode,
     }),
   );
+  @override
   Future<FileOpenStartData> beginFilesOpen(
     String id,
     String pane,
@@ -537,6 +607,7 @@ class Bridge {
       'openMode': openMode,
     }),
   );
+  @override
   Future<FileOpenData> takeFileOpenResult(
     String jobId, {
     bool includeContent = true,
@@ -546,10 +617,13 @@ class Bridge {
       'includeContent': includeContent,
     }),
   );
+  @override
   Future<OpResult> cancelFileOpen(String jobId) async =>
       decodeOpResult(await _rpc('cancelFileOpen', {'jobId': jobId}));
+  @override
   Future<EditorSnapshotData> editorSnapshot() async =>
       decodeEditorSnapshotData(await _rpc('editorSnapshot'));
+  @override
   Future<OpResult> muteTextEditMonitor(String sessionId, String editId) async =>
       decodeOpResult(
         await _rpc('muteTextEditMonitor', {
@@ -558,6 +632,7 @@ class Bridge {
         }),
       );
 
+  @override
   Future<List<String>> filesAutocomplete(
     String id,
     String pane,
@@ -571,6 +646,7 @@ class Bridge {
               const [])
           .map((e) => '$e')
           .toList(growable: false);
+  @override
   Future<List<FileSearchResultData>> filesSearch(
     String id,
     String pane, {
@@ -592,7 +668,9 @@ class Bridge {
               const [])
           .map((e) => decodeFileSearchResultData(e))
           .toList(growable: false);
+  @override
   void filesSearchCancel(String id) => _fire('filesSearchCancel', {'id': id});
+  @override
   Future<List<FileEntryData>> filesListChildren(
     String id,
     String pane,
@@ -603,6 +681,7 @@ class Bridge {
               const [])
           .map((e) => decodeFileEntryData(e))
           .toList(growable: false);
+  @override
   Future<List<String>> filesCheckConflicts(
     String id,
     String targetPane,
@@ -618,6 +697,7 @@ class Bridge {
               const [])
           .map((e) => '$e')
           .toList(growable: false);
+  @override
   Future<List<String>> filesCheckClipboardConflicts(
     String id,
     String targetPane,
@@ -631,6 +711,7 @@ class Bridge {
               const [])
           .map((e) => '$e')
           .toList(growable: false);
+  @override
   Future<FileDragData> filesPrepareDrag(
     String id,
     String pane,
@@ -638,8 +719,10 @@ class Bridge {
   ) async => decodeFileDragData(
     await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
   );
+  @override
   void filesCleanupTempDir(String dir) =>
       _fire('filesCleanupTempDir', {'dir': dir});
+  @override
   Future<OpResult> filesImportExternal(
     String id,
     String pane,
@@ -657,6 +740,7 @@ class Bridge {
       'conflict': conflict,
     }),
   );
+  @override
   Future<OpResult> filesSetOptions(
     String id,
     String pane, {
@@ -674,10 +758,12 @@ class Bridge {
       'filter': filter,
     }),
   );
+  @override
   Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
       decodeOpResult(
         await _rpc('filesCreateDir', {'id': id, 'pane': pane, 'name': name}),
       );
+  @override
   Future<OpResult> filesRename(
     String id,
     String pane,
@@ -691,6 +777,7 @@ class Bridge {
       'newName': newName,
     }),
   );
+  @override
   Future<OpResult> filesDelete(
     String id,
     String pane,
@@ -698,6 +785,7 @@ class Bridge {
   ) async => decodeOpResult(
     await _rpc('filesDelete', {'id': id, 'pane': pane, 'names': names}),
   );
+  @override
   Future<OpResult> filesSetClipboard(
     String id,
     String pane,
@@ -711,6 +799,7 @@ class Bridge {
       'cut': cut,
     }),
   );
+  @override
   Future<OpResult> filesPaste(
     String id,
     String pane, {
@@ -718,6 +807,7 @@ class Bridge {
   }) async => decodeOpResult(
     await _rpc('filesPaste', {'id': id, 'pane': pane, 'conflict': conflict}),
   );
+  @override
   Future<OpResult> filesPasteInto(
     String id,
     String sourcePane,
@@ -737,15 +827,18 @@ class Bridge {
       'conflict': conflict,
     }),
   );
+  @override
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async {
     final raw = await _rpc('filesInfo', {'id': id, 'pane': pane, 'name': name});
     return raw == null ? null : decodeEntryInfoData(raw);
   }
 
+  @override
   Future<BigInt> filesDirSize(String id, String pane, String name) async =>
       BigInt.parse(
         '${await _rpc('filesDirSize', {'id': id, 'pane': pane, 'name': name})}',
       );
+  @override
   Future<OpResult> filesSetPermissions(
     String id,
     String pane,
@@ -759,6 +852,7 @@ class Bridge {
       'mode': mode,
     }),
   );
+  @override
   Future<OpResult> filesSetOwner(
     String id,
     String pane,
@@ -774,6 +868,7 @@ class Bridge {
       'group': group,
     }),
   );
+  @override
   Future<FileOpenData> filesOpen(
     String id,
     String pane,
@@ -787,6 +882,7 @@ class Bridge {
       'withChooser': withChooser,
     }),
   );
+  @override
   Future<FileSaveResultData> filesSaveText(
     String id,
     String pane,
@@ -806,10 +902,12 @@ class Bridge {
       'force': force,
     }),
   );
+  @override
   Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
       ((await _rpc('filesPollExternal', {'id': id})) as List? ?? const [])
           .map((e) => decodeExternalOpenData(e))
           .toList(growable: false);
+  @override
   Future<TextPageData> filesTextPage(
     String id,
     String editId,
@@ -821,6 +919,7 @@ class Bridge {
       'pageIndex': pageIndex,
     }),
   );
+  @override
   Future<OpResult> filesTextUpdatePage(
     String id,
     String editId,
@@ -834,10 +933,12 @@ class Bridge {
       'content': content,
     }),
   );
+  @override
   Future<FileOpenData> filesTextReload(String id, String editId) async =>
       decodeFileOpenData(
         await _rpc('filesTextReload', {'id': id, 'editId': editId}),
       );
+  @override
   Future<FileSaveResultData> filesTextSave(
     String id,
     String editId, {
@@ -853,6 +954,7 @@ class Bridge {
       'force': force,
     }),
   );
+  @override
   Future<TextSearchResultData> filesTextSearch(
     String id,
     String editId, {
@@ -878,10 +980,12 @@ class Bridge {
       'limit': limit,
     }),
   );
+  @override
   Future<OpResult> filesTextClose(String id, String editId) async =>
       decodeOpResult(
         await _rpc('filesTextClose', {'id': id, 'editId': editId}),
       );
+  @override
   Future<FileSaveResultData> filesCommitExternal(
     String id,
     String openId, {
@@ -893,25 +997,33 @@ class Bridge {
       'force': force,
     }),
   );
+  @override
   Future<OpResult> filesTransferCancel(String id) async =>
       decodeOpResult(await _rpc('filesTransferCancel', {'id': id}));
+  @override
   Future<OpResult> filesTransferClear(String id) async =>
       decodeOpResult(await _rpc('filesTransferClear', {'id': id}));
+  @override
   Future<OpResult> filesTransferRetry(String id) async =>
       decodeOpResult(await _rpc('filesTransferRetry', {'id': id}));
 
+  @override
   MonitorData monitor(String id) =>
       _monitorData[id] ?? const MonitorData(available: false, history: []);
+  @override
   int monitorRevision(String id) => _monitorRevisions[id] ?? 0;
+  @override
   Future<List<SerialPortData>> serialPorts() async =>
       ((await _rpc('serialPorts')) as List? ?? const [])
           .map((e) => decodeSerialPortData(e))
           .toList(growable: false);
+  @override
   Future<List<String>> scanBle() async =>
       ((await _rpc('scanBle')) as List? ?? const [])
           .map((e) => '$e')
           .toList(growable: false);
 
+  @override
   Future<void> logMessage({
     required String level,
     required String target,
