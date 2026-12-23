@@ -87,6 +87,9 @@ class AppController extends ChangeNotifier {
   /// Whether the touch/on-screen keyboard panel is visible for terminals.
   bool virtualKeyboardVisible = false;
 
+  /// Whether the floating terminal search bar is visible for the focused terminal.
+  bool terminalSearchVisible = false;
+
   /// True while the task switcher is covering the workspace; hidden terminal
   /// surfaces skip frame updates until it closes.
   bool taskSwitcherOpen = false;
@@ -171,6 +174,19 @@ class AppController extends ChangeNotifier {
 
   void toggleVirtualKeyboard() {
     virtualKeyboardVisible = !virtualKeyboardVisible;
+    notifyListeners();
+  }
+
+  void toggleTerminalSearch() {
+    if (focusedSession?.kind != 'terminal') return;
+    terminalSearchVisible = !terminalSearchVisible;
+    notifyListeners();
+  }
+
+  void setTerminalSearchVisible(bool visible) {
+    if (focusedSession?.kind != 'terminal') visible = false;
+    if (terminalSearchVisible == visible) return;
+    terminalSearchVisible = visible;
     notifyListeners();
   }
 
@@ -466,6 +482,9 @@ class AppController extends ChangeNotifier {
   void _applySessions(List<SessionInfo> next) {
     sessions = next;
     final ids = next.map((s) => s.id).toSet();
+    if (terminalSearchVisible && focusedSession?.kind != 'terminal') {
+      terminalSearchVisible = false;
+    }
     terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     if (_focusedId == null || !ids.contains(_focusedId)) {
       _focusedId = next.isNotEmpty ? next.first.id : null;

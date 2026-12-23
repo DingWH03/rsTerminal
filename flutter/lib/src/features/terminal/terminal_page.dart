@@ -25,7 +25,7 @@ class _TerminalPageState extends State<TerminalPage> {
   final TerminalModifierState _modifiers = TerminalModifierState();
   final TextEditingController _searchQuery = TextEditingController();
   final FocusNode _searchFocus = FocusNode(debugLabel: 'terminal-search');
-  bool _searchOpen = false;
+  bool _searchVisible = false;
   bool _searchCaseSensitive = false;
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
@@ -41,22 +41,31 @@ class _TerminalPageState extends State<TerminalPage> {
 
   AppController get _controller => AppScope.of(context);
 
-  void _openSearch() {
-    setState(() => _searchOpen = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _searchFocus.requestFocus();
-    });
-  }
-
-  void _closeSearch() {
-    _searchSeq++;
-    setState(() {
-      _searchOpen = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = _controller.terminalSearchVisible;
+    if (visible == _searchVisible) return;
+    _searchVisible = visible;
+    if (visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _controller.terminalSearchVisible) {
+          _searchFocus.requestFocus();
+        }
+      });
+    } else {
+      _searchSeq++;
       _searchMatches = const [];
       _searchIndex = 0;
-    });
-    _surface.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _surface.requestFocus();
+      });
+    }
   }
+
+  void _openSearch() => _controller.setTerminalSearchVisible(true);
+
+  void _closeSearch() => _controller.setTerminalSearchVisible(false);
 
   Future<void> _runSearch() async {
     final query = _searchQuery.text;
@@ -355,6 +364,7 @@ class _TerminalPageState extends State<TerminalPage> {
     final keyboardVisible = controller.virtualKeyboardVisible;
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final disconnected = isSessionDisconnected(session);
+    final searchOpen = controller.terminalSearchVisible;
 
     return Column(
       children: [
@@ -370,25 +380,16 @@ class _TerminalPageState extends State<TerminalPage> {
                 onPaste: _paste,
                 onFind: _openSearch,
                 onOpenLink: _openLink,
-                searchMatches: _searchOpen ? _searchMatches : const [],
+                searchMatches: searchOpen ? _searchMatches : const [],
                 searchCurrentIndex: _searchIndex,
                 modifiers: _modifiers,
               ),
-              if (_searchOpen)
+              if (searchOpen)
                 Positioned(
                   top: 6,
                   left: 10,
                   right: 16,
                   child: Center(child: _buildSearchBar(controller)),
-                )
-              else
-                Positioned(
-                  top: 6,
-                  right: 16,
-                  child: _SearchToggleButton(
-                    tooltip: controller.l10n.t('terminal_search_hint'),
-                    onPressed: _openSearch,
-                  ),
                 ),
               if (disconnected)
                 Positioned.fill(
@@ -428,34 +429,6 @@ class _TerminalPageState extends State<TerminalPage> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _SearchToggleButton extends StatelessWidget {
-  const _SearchToggleButton({required this.tooltip, required this.onPressed});
-
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerHigh.withValues(alpha: .86),
-      borderRadius: BorderRadius.circular(7),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
-        child: Tooltip(
-          message: tooltip,
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: Icon(Icons.search, size: 16, color: scheme.onSurfaceVariant),
-          ),
-        ),
-      ),
     );
   }
 }

@@ -65,6 +65,12 @@ List<AnchoredMenuEntry> _appMenuEntries(
         ),
       ),
       AnchoredMenuItem(
+        label: l10n.t('menu_view_terminal_search'),
+        icon: Icons.search,
+        checked: controller.terminalSearchVisible,
+        onSelected: controller.toggleTerminalSearch,
+      ),
+      AnchoredMenuItem(
         label: l10n.t(
           terminalFullscreen
               ? 'menu_view_exit_fullscreen'
@@ -123,6 +129,8 @@ class _MenuBar extends StatelessWidget {
     required this.onToggleSidebar,
     required this.terminalStatusBar,
     required this.onToggleTerminalStatusBar,
+    required this.terminalSearchVisible,
+    required this.onToggleTerminalSearch,
     required this.terminalFullscreen,
     required this.canFullscreen,
     required this.onToggleFullscreen,
@@ -134,6 +142,8 @@ class _MenuBar extends StatelessWidget {
   final VoidCallback onToggleSidebar;
   final bool terminalStatusBar;
   final VoidCallback onToggleTerminalStatusBar;
+  final bool terminalSearchVisible;
+  final VoidCallback onToggleTerminalSearch;
   final bool terminalFullscreen;
   final bool canFullscreen;
   final VoidCallback onToggleFullscreen;
@@ -195,6 +205,13 @@ class _MenuBar extends StatelessWidget {
               checked: terminalStatusBar,
               onSelected: onToggleTerminalStatusBar,
             ),
+            if (canFullscreen)
+              AnchoredMenuItem(
+                label: l10n.t('menu_view_terminal_search'),
+                icon: Icons.search,
+                checked: terminalSearchVisible,
+                onSelected: onToggleTerminalSearch,
+              ),
             if (canFullscreen)
               AnchoredMenuItem(
                 label: l10n.t(
