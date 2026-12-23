@@ -787,6 +787,9 @@ RuntimeDelta decodeRuntimeDelta(Object? raw) {
     textEditEvents: ((m['textEditEvents'] as List?) ?? const [])
         .map((e) => decodeTextEditEventData(e))
         .toList(growable: false),
+    hostKeyPrompts: ((m['hostKeyPrompts'] as List?) ?? const [])
+        .map((e) => decodeHostKeyPromptData(e))
+        .toList(growable: false),
   );
 }
 
@@ -807,6 +810,28 @@ Map<String, dynamic> encodeRuntimeDelta(RuntimeDelta value) => {
   'textEditEvents': value.textEditEvents
       .map((e) => encodeTextEditEventData(e))
       .toList(growable: false),
+  'hostKeyPrompts': value.hostKeyPrompts
+      .map((e) => encodeHostKeyPromptData(e))
+      .toList(growable: false),
+};
+
+HostKeyPromptData decodeHostKeyPromptData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return HostKeyPromptData(
+    id: (m['id'] as String? ?? ''),
+    host: (m['host'] as String? ?? ''),
+    port: (m['port'] as num?)?.toInt() ?? 0,
+    keyType: (m['keyType'] as String? ?? ''),
+    fingerprint: (m['fingerprint'] as String? ?? ''),
+  );
+}
+
+Map<String, dynamic> encodeHostKeyPromptData(HostKeyPromptData value) => {
+  'id': value.id,
+  'host': value.host,
+  'port': value.port,
+  'keyType': value.keyType,
+  'fingerprint': value.fingerprint,
 };
 
 SelectionText decodeSelectionText(Object? raw) {

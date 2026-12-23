@@ -124,6 +124,8 @@ class Bridge {
       engine.connect(connectionId: connectionId);
   Future<OpResult> connectTemporary(ConnectionData data) async =>
       engine.connectTemporary(data: data);
+  Future<OpResult> resolveHostKeyPrompt(String id, bool accept) async =>
+      engine.resolveHostKeyPrompt(id: id, accept: accept);
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,

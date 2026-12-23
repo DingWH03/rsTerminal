@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `ensure_platform`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SessionEntry`, `State`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingHostKeyPrompt`, `SessionEntry`, `State`
 
 /// Platform config directory used for local IPC discovery files.
 String configDirPath() => RustLib.instance.api.crateApiEngineConfigDirPath();
@@ -301,7 +301,7 @@ abstract class Engine implements RustOpaqueInterface {
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId});
 
-  /// Fetch one 2 MiB page of an open text edit session.
+  /// Fetch one page of an open text edit session.
   Future<TextPageData> filesTextPage({
     required String id,
     required String editId,
@@ -363,6 +363,9 @@ abstract class Engine implements RustOpaqueInterface {
     required bool savePassphrase,
   });
 
+  /// Currently pending first-use SSH host key confirmations.
+  List<HostKeyPromptData> hostKeyPrompts();
+
   /// Import a key pair from a private key file. A sibling `.pub` file is
   /// validated when present; otherwise the public key is derived.
   Future<OpResult> importSshKey({
@@ -405,6 +408,12 @@ abstract class Engine implements RustOpaqueInterface {
   OpResult renameSshKey({required String id, required String name});
 
   void resize({required String id, required int rows, required int cols});
+
+  /// Accept or reject a pending first-use SSH host key prompt.
+  Future<OpResult> resolveHostKeyPrompt({
+    required String id,
+    required bool accept,
+  });
 
   OpResult saveCommand({required CommandData data});
 

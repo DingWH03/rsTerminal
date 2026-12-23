@@ -164,6 +164,9 @@ pub(crate) fn dispatch_rpc(
         "connectTemporary" => {
             to_value(engine.connect_temporary(p_json::<ConnectionData>(params, "data")?))
         }
+        "resolveHostKeyPrompt" => to_value(
+            engine.resolve_host_key_prompt(p_str(params, "id")?, p_bool(params, "accept", false)),
+        ),
         "openLocalTerminal" => to_value(
             engine.open_local_terminal(p_opt_str(params, "shell"), p_opt_str(params, "workingDir")),
         ),
@@ -615,6 +618,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
         command_completions: Vec::new(),
         file_open_jobs,
         text_edit_events: events,
+        host_key_prompts: ctx.engine.host_key_prompts(),
     };
     let mut result = to_value(delta)?;
     if let Some(obj) = result.as_object_mut() {

@@ -261,6 +261,17 @@ pub struct CommandCompletion {
     pub cwd: Option<String>,
 }
 
+/// Pending first-use SSH host key confirmation shown by the UI.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyPromptData {
+    pub id: String,
+    pub host: String,
+    pub port: u32,
+    pub key_type: String,
+    pub fingerprint: String,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDelta {
@@ -277,6 +288,8 @@ pub struct RuntimeDelta {
     pub file_open_jobs: Vec<FileOpenJobData>,
     /// External-change notifications for open text editor files.
     pub text_edit_events: Vec<TextEditEventData>,
+    /// First-use SSH host keys waiting for user confirmation.
+    pub host_key_prompts: Vec<HostKeyPromptData>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────

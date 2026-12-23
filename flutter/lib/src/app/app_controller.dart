@@ -96,6 +96,11 @@ class AppController extends ChangeNotifier {
   Future<bool> Function(SshKeyData key, bool allowPasswordFallback)?
   onRequestSshKeyPassphrase;
 
+  /// UI hook for confirming a first-use SSH host key fingerprint.
+  Future<bool> Function(HostKeyPromptData prompt)? onRequestHostKeyConfirm;
+
+  final Set<String> _seenHostKeyPrompts = {};
+
   /// UI hook for showing external file-change dialogs.
   Future<void> Function(TextEditEventData event)? onTextEditEvent;
 
@@ -412,6 +417,11 @@ class AppController extends ChangeNotifier {
           EditorIpcServer.instance.notifyTextEditEvent(event);
         }
       }
+      for (final prompt in delta.hostKeyPrompts) {
+        if (_seenHostKeyPrompts.add(prompt.id)) {
+          unawaited(_resolveHostKeyPrompt(prompt));
+        }
+      }
       if (!editorUiHost &&
           (delta.sessionsChanged || delta.closedIds.isNotEmpty)) {
         EditorIpcServer.instance.notifyDocumentsChanged();
@@ -422,6 +432,31 @@ class AppController extends ChangeNotifier {
     } finally {
       _ticking = false;
       if (!_disposed && !shuttingDown) _scheduleTick();
+    }
+  }
+
+  Future<void> _resolveHostKeyPrompt(HostKeyPromptData prompt) async {
+    var accept = false;
+    final handler = onRequestHostKeyConfirm;
+    if (handler != null) {
+      try {
+        accept = await handler(prompt);
+      } catch (_) {
+        accept = false;
+      }
+    }
+    try {
+      final res = await bridge.resolveHostKeyPrompt(prompt.id, accept);
+      if (!res.ok && res.message != null) {
+        AppLog.warn(
+          'resolveHostKeyPrompt: ${res.message}',
+          target: 'rsterm::ssh',
+        );
+      }
+    } catch (e) {
+      AppLog.warn('resolveHostKeyPrompt failed: $e', target: 'rsterm::ssh');
+    } finally {
+      _seenHostKeyPrompts.remove(prompt.id);
     }
   }
 

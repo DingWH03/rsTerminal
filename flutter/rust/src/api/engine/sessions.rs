@@ -262,6 +262,7 @@ impl Engine {
             profiles,
             file_open_jobs,
             edit_monitors,
+            host_key_prompts,
             ..
         } = &mut *st;
         let profiles: &[TerminalProfile] = profiles;
@@ -410,6 +411,35 @@ impl Engine {
             command_completions,
             file_open_jobs: file_open_jobs_data,
             text_edit_events,
+            host_key_prompts: host_key_prompts
+                .iter()
+                .map(|prompt| prompt.data.clone())
+                .collect(),
         }
+    }
+
+    /// Currently pending first-use SSH host key confirmations.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn host_key_prompts(&self) -> Vec<HostKeyPromptData> {
+        let st = self.state.lock().unwrap();
+        st.host_key_prompts
+            .iter()
+            .map(|prompt| prompt.data.clone())
+            .collect()
+    }
+
+    /// Accept or reject a pending first-use SSH host key prompt.
+    pub fn resolve_host_key_prompt(&self, id: String, accept: bool) -> OpResult {
+        let mut st = self.state.lock().unwrap();
+        let Some(pos) = st
+            .host_key_prompts
+            .iter()
+            .position(|prompt| prompt.data.id == id)
+        else {
+            return err_result("host key prompt not found or expired");
+        };
+        let prompt = st.host_key_prompts.remove(pos);
+        let _ = prompt.reply.send(accept);
+        ok_result()
     }
 }

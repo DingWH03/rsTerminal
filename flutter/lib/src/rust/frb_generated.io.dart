@@ -162,6 +162,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSearchResultData dco_decode_file_search_result_data(dynamic raw);
 
   @protected
+  HostKeyPromptData dco_decode_host_key_prompt_data(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -204,6 +207,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileSearchResultData> dco_decode_list_file_search_result_data(
     dynamic raw,
   );
+
+  @protected
+  List<HostKeyPromptData> dco_decode_list_host_key_prompt_data(dynamic raw);
 
   @protected
   List<MetricsPoint> dco_decode_list_metrics_point(dynamic raw);
@@ -548,6 +554,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostKeyPromptData sse_decode_host_key_prompt_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -604,6 +615,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FileSearchResultData> sse_decode_list_file_search_result_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HostKeyPromptData> sse_decode_list_host_key_prompt_data(
     SseDeserializer deserializer,
   );
 
@@ -1039,6 +1055,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_host_key_prompt_data(
+    HostKeyPromptData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -1110,6 +1132,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_search_result_data(
     List<FileSearchResultData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_host_key_prompt_data(
+    List<HostKeyPromptData> self,
     SseSerializer serializer,
   );
 

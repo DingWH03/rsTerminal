@@ -249,6 +249,10 @@ class Bridge {
       decodeOpResult(
         await _rpc('connectTemporary', {'data': encodeConnectionData(data)}),
       );
+  Future<OpResult> resolveHostKeyPrompt(String id, bool accept) async =>
+      decodeOpResult(
+        await _rpc('resolveHostKeyPrompt', {'id': id, 'accept': accept}),
+      );
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,

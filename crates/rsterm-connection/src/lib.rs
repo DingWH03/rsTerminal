@@ -15,6 +15,7 @@
 
 pub mod ble;
 pub mod enumeration;
+pub mod host_keys;
 pub mod local;
 pub mod params;
 pub mod pty_burst;

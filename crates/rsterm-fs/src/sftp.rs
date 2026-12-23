@@ -29,16 +29,29 @@ pub struct SftpClient {
     repaint: Option<RepaintNotifier>,
 }
 
-struct SftpSshClient;
+struct SftpSshClient {
+    host: String,
+    port: u16,
+    rejection: Arc<Mutex<Option<String>>>,
+}
 
 impl client::Handler for SftpSshClient {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        let key = server_public_key.public_key();
+        match rsterm_connection::host_keys::verify_server_key(&self.host, self.port, &key) {
+            Ok(()) => Ok(true),
+            Err(message) => {
+                if let Ok(mut slot) = self.rejection.lock() {
+                    *slot = Some(message);
+                }
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -489,9 +502,19 @@ async fn connect_sftp(
         nodelay: true,
         ..Default::default()
     });
-    let mut handle = client::connect(ssh_config, (host, port), SftpSshClient)
-        .await
-        .map_err(|e| e.to_string())?;
+    let rejection = Arc::new(Mutex::new(None));
+    let client = SftpSshClient {
+        host: host.to_string(),
+        port,
+        rejection: Arc::clone(&rejection),
+    };
+    let mut handle = match client::connect(ssh_config, (host, port), client).await {
+        Ok(handle) => handle,
+        Err(error) => {
+            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
+            return Err(rejection.unwrap_or_else(|| error.to_string()));
+        }
+    };
 
     authenticate_handle(&mut handle, auth).await?;
     sftp_mux::open_sftp_on_handle(&handle).await

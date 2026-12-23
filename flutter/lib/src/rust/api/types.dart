@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -966,6 +966,45 @@ class FileSearchResultData {
           modified == other.modified;
 }
 
+/// Pending first-use SSH host key confirmation shown by the UI.
+class HostKeyPromptData {
+  final String id;
+  final String host;
+  final int port;
+  final String keyType;
+  final String fingerprint;
+
+  const HostKeyPromptData({
+    required this.id,
+    required this.host,
+    required this.port,
+    required this.keyType,
+    required this.fingerprint,
+  });
+
+  static Future<HostKeyPromptData> default_() =>
+      RustLib.instance.api.crateApiTypesHostKeyPromptDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      host.hashCode ^
+      port.hashCode ^
+      keyType.hashCode ^
+      fingerprint.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostKeyPromptData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          host == other.host &&
+          port == other.port &&
+          keyType == other.keyType &&
+          fingerprint == other.fingerprint;
+}
+
 class MetricsPoint {
   final BigInt tsMs;
   final double load1;
@@ -1404,6 +1443,9 @@ class RuntimeDelta {
   /// External-change notifications for open text editor files.
   final List<TextEditEventData> textEditEvents;
 
+  /// First-use SSH host keys waiting for user confirmation.
+  final List<HostKeyPromptData> hostKeyPrompts;
+
   const RuntimeDelta({
     required this.sessions,
     required this.sessionsChanged,
@@ -1413,6 +1455,7 @@ class RuntimeDelta {
     required this.commandCompletions,
     required this.fileOpenJobs,
     required this.textEditEvents,
+    required this.hostKeyPrompts,
   });
 
   static Future<RuntimeDelta> default_() =>
@@ -1427,7 +1470,8 @@ class RuntimeDelta {
       hasTransfers.hashCode ^
       commandCompletions.hashCode ^
       fileOpenJobs.hashCode ^
-      textEditEvents.hashCode;
+      textEditEvents.hashCode ^
+      hostKeyPrompts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1441,7 +1485,8 @@ class RuntimeDelta {
           hasTransfers == other.hasTransfers &&
           commandCompletions == other.commandCompletions &&
           fileOpenJobs == other.fileOpenJobs &&
-          textEditEvents == other.textEditEvents;
+          textEditEvents == other.textEditEvents &&
+          hostKeyPrompts == other.hostKeyPrompts;
 }
 
 class SelectionText {

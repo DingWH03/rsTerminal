@@ -53,11 +53,11 @@ use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
     EditorSnapshotData, EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData,
     FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
-    FileSaveResultData, FileSearchResultData, MetricsPoint, MonitorData, OpResult, PortInfo,
-    PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData,
-    SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData, TerminalFrame,
-    TextEditEventData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
-    TransferData, TransferTaskData, UserData,
+    FileSaveResultData, FileSearchResultData, HostKeyPromptData, MetricsPoint, MonitorData,
+    OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
+    SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData,
+    TerminalFrame, TextEditEventData, TextPageData, TextSearchMatchData, TextSearchResultData,
+    ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -94,6 +94,12 @@ struct State {
     frame_seq: u64,
     sessions_dirty: bool,
     command_finish_seen: HashMap<String, u64>,
+    host_key_prompts: Vec<PendingHostKeyPrompt>,
+}
+
+struct PendingHostKeyPrompt {
+    data: HostKeyPromptData,
+    reply: std::sync::mpsc::SyncSender<bool>,
 }
 
 /// Opaque handle to the shared Rust runtime state exposed to Flutter/Web.
@@ -194,8 +200,38 @@ pub fn create_engine() -> Engine {
             frame_seq: 0,
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
+            host_key_prompts: Vec::new(),
         }))
     });
+    let prompt_state = Arc::clone(&state);
+    let _ = rsterm_connection::host_keys::set_prompt_handler(Arc::new(move |probe| {
+        let (reply, wait) = std::sync::mpsc::sync_channel(1);
+        let id = uuid::Uuid::new_v4().to_string();
+        {
+            let Ok(mut st) = prompt_state.lock() else {
+                return false;
+            };
+            st.host_key_prompts.push(PendingHostKeyPrompt {
+                data: HostKeyPromptData {
+                    id: id.clone(),
+                    host: probe.host,
+                    port: u32::from(probe.port),
+                    key_type: probe.key_type,
+                    fingerprint: probe.fingerprint,
+                },
+                reply,
+            });
+        }
+        match wait.recv_timeout(Duration::from_secs(120)) {
+            Ok(accepted) => accepted,
+            Err(_) => {
+                if let Ok(mut st) = prompt_state.lock() {
+                    st.host_key_prompts.retain(|prompt| prompt.data.id != id);
+                }
+                false
+            }
+        }
+    }));
     Engine {
         state: Arc::clone(state),
     }

@@ -66,12 +66,23 @@ void main() {
       'commandCompletions': [],
       'fileOpenJobs': [],
       'textEditEvents': [],
+      'hostKeyPrompts': [
+        {
+          'id': 'p1',
+          'host': 'example.com',
+          'port': 2222,
+          'keyType': 'ssh-ed25519',
+          'fingerprint': 'SHA256:abc',
+        },
+      ],
     };
     final delta = decodeRuntimeDelta(json);
     expect(delta.sessionsChanged, isTrue);
     expect(delta.sessions.single.id, 's1');
     expect(delta.closedIds, ['old']);
     expect(delta.changedIds, ['s1']);
+    expect(delta.hostKeyPrompts.single.host, 'example.com');
+    expect(encodeRuntimeDelta(delta)['hostKeyPrompts'], hasLength(1));
   });
 
   test('file open and text page DTOs preserve 64-bit sizes', () {
@@ -137,6 +148,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 45);
+    expect(checked, 46);
   });
 }
