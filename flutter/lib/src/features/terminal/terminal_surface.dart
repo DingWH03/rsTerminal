@@ -251,9 +251,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   bool get _supportsIme => NativePlatform.instance.isAndroid || appIsWindows;
 
   void _showIme() {
-    if (!_supportsIme) return;
+    if (!_supportsIme || !mounted) return;
     if (!_focus.hasFocus) _focus.requestFocus();
-    _ensureImeConnection().show();
+    _ensureImeConnection()?.show();
   }
 
   void _hideIme() {

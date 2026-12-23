@@ -18,7 +18,7 @@ use crate::{
     emit_conn_data,
     ssh_auth::{ResolvedSshAuth, SshAuthState, authenticate_handle},
 };
-use rsterm_remote::AGENT_SCRIPT;
+use rsterm_remote::agent_script_lf;
 use rsterm_remote::protocol::{AgentToClient, push_bytes};
 use rsterm_remote::status::{MetricsEvent, SessionMetrics};
 
@@ -629,10 +629,11 @@ async fn start_status_agent(
     ch.exec(true, cmd).await.map_err(|e| e.to_string())?;
     wait_channel_success(&mut ch, "agent exec").await?;
 
-    ch.data(AGENT_SCRIPT.as_bytes())
+    let script = agent_script_lf();
+    ch.data(script.as_bytes())
         .await
         .map_err(|e| e.to_string())?;
-    if !AGENT_SCRIPT.ends_with('\n') {
+    if !script.ends_with('\n') {
         ch.data(&b"\n"[..]).await.map_err(|e| e.to_string())?;
     }
     ch.eof().await.map_err(|e| e.to_string())?;

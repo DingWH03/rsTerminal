@@ -165,12 +165,16 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     );
   }
 
-  TextInputConnection _ensureImeConnection() {
+  TextInputConnection? _ensureImeConnection() {
     final existing = _imeConnection;
     if (existing != null && existing.attached) return existing;
+    if (!mounted) return null;
+    final viewId = View.maybeOf(context)?.viewId;
+    if (viewId == null) return null;
     final connection = TextInput.attach(
       this,
-      const TextInputConfiguration(
+      TextInputConfiguration(
+        viewId: viewId,
         inputType: TextInputType.multiline,
         inputAction: TextInputAction.newline,
         autocorrect: false,
