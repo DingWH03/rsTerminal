@@ -338,6 +338,7 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> 
     let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
     file.write_all(bytes).map_err(|e| e.to_string())?;
     file.flush().map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
     #[cfg(unix)]
     {
@@ -352,6 +353,13 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> 
         let _ = fs::remove_file(path);
     }
     fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    // Persist the directory entry update for crash consistency (best effort on
+    // platforms/filesystems that do not support directory fsync).
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
     Ok(())
 }
 

@@ -376,6 +376,7 @@ pub(super) fn sort_ssh_keys(keys: &mut [SshKey]) {
 }
 
 pub(super) fn migrate_legacy_auth_users(persist: &Persist) {
+    let mut migrated = Vec::new();
     for legacy in persist.list_legacy_auth_user_keys() {
         let name = format!("{} key", legacy.user_name.trim());
         let material = match ssh_keys::import_key_material(
@@ -403,12 +404,18 @@ pub(super) fn migrate_legacy_auth_users(persist: &Persist) {
             encrypted,
             &material.fingerprint,
         );
-        if let Err(e) = persist.link_legacy_auth_user_key(&legacy.user_id, &key) {
-            log::warn!(
-                "legacy SSH key migration persist failed for user {}: {e}",
-                legacy.user_name
-            );
+        migrated.push((legacy.user_id.clone(), legacy.user_name.clone(), key));
+    }
+    if migrated.is_empty() {
+        return;
+    }
+    if let Err(e) = persist.batch(|batch| {
+        for (user_id, _, key) in &migrated {
+            batch.link_legacy_auth_user_key(user_id, key)?;
         }
+        Ok(())
+    }) {
+        log::warn!("legacy SSH key migration persist failed: {e}");
     }
 }
 
