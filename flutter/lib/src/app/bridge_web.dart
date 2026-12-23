@@ -9,7 +9,6 @@ import 'package:web/web.dart' as web;
 import '../rust/api/types.dart';
 import 'app_log.dart';
 import 'bridge_contract.dart';
-import 'editor_ipc.dart';
 import 'web_json_codec.dart';
 
 /// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
@@ -20,7 +19,7 @@ class Bridge extends BridgeContract {
   Bridge.remote(dynamic remote);
 
   @override
-  RemoteEditorClient? get remoteClient => null;
+  dynamic get remoteClient => null;
   @override
   bool get isRemote => false;
 

@@ -4,11 +4,10 @@
 import 'dart:typed_data';
 
 import '../rust/api/types.dart';
-import 'editor_ipc.dart';
 
 abstract class BridgeContract {
   bool get isRemote;
-  RemoteEditorClient? get remoteClient;
+  dynamic get remoteClient;
   void Function()? get onUserInput;
   set onUserInput(void Function()? value);
   Future<void> authenticate();
