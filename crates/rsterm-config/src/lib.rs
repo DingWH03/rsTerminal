@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub use rsterm_connection::ssh::SSH_OSC7_PROMPT_COMMAND;
 
+pub mod theme_import;
+
 /// Virtual keyboard layout mode (persisted on terminal profiles).
 ///
 /// This lives in the UI-independent config layer so the Flutter bridge and

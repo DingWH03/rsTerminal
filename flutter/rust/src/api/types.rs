@@ -315,6 +315,15 @@ pub struct TerminalCellData {
     pub flags: u32,
 }
 
+/// Parsed terminal theme file result.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedThemeData {
+    pub name: String,
+    pub theme: ThemeColors,
+    pub error: Option<String>,
+}
+
 /// One visible OSC 8 hyperlink span in a terminal frame.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

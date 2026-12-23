@@ -147,6 +147,12 @@ class Bridge extends BridgeContract {
   Future<OpResult> openExternalUrl(String url) async =>
       decodeOpResult(await _rpc('openExternalUrl', {'url': url}));
   @override
+  Future<ImportedThemeData> readTerminalTheme(String path) async =>
+      decodeImportedThemeData(await _rpc('readTerminalTheme', {'path': path}));
+  @override
+  Future<OpResult> importTerminalFont(String path) async =>
+      decodeOpResult(await _rpc('importTerminalFont', {'path': path}));
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       decodeOpResult(
         await _rpc('setConnectionPassword', {'id': id, 'password': password}),

@@ -53,11 +53,12 @@ use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
     EditorSnapshotData, EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData,
     FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
-    FileSaveResultData, FileSearchResultData, HostKeyPromptData, MetricsPoint, MonitorData,
-    OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta, SerialPortData,
-    SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData, TerminalCellData,
-    TerminalFrame, TerminalLinkData, TextEditEventData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
+    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData,
+    TerminalCellData, TerminalFrame, TerminalLinkData, TextEditEventData, TextPageData,
+    TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData, TransferTaskData,
+    UserData,
 };
 
 static PLATFORM_INIT: Once = Once::new();

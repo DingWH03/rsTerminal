@@ -608,6 +608,21 @@ Map<String, dynamic> encodeTerminalCellData(TerminalCellData value) => {
   'flags': value.flags,
 };
 
+ImportedThemeData decodeImportedThemeData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return ImportedThemeData(
+    name: (m['name'] as String? ?? ''),
+    theme: decodeThemeColors(m['theme']),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeImportedThemeData(ImportedThemeData value) => {
+  'name': value.name,
+  'theme': encodeThemeColors(value.theme),
+  'error': value.error == null ? null : (value.error),
+};
+
 TerminalLinkData decodeTerminalLinkData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return TerminalLinkData(

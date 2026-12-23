@@ -114,6 +114,8 @@ pub(crate) fn dispatch_rpc(
         "toggleConnectionFavorite" => {
             to_value(engine.toggle_connection_favorite(p_str(params, "id")?))
         }
+        "readTerminalTheme" => to_value(engine.read_terminal_theme(p_str(params, "path")?)),
+        "importTerminalFont" => to_value(engine.import_terminal_font(p_str(params, "path")?)),
         "saveProfile" => to_value(engine.save_profile(p_json(params, "data")?)),
         "deleteProfile" => to_value(engine.delete_profile(p_str(params, "id")?)),
         "setDefaultProfile" => to_value(engine.set_default_profile(p_str(params, "id")?)),

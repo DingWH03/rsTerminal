@@ -235,6 +235,69 @@ impl Engine {
         }
     }
 
+    // ───────────────────────── themes / fonts ─────────────────────────
+
+    /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
+    pub fn read_terminal_theme(&self, path: String) -> ImportedThemeData {
+        let expanded = expand_local_home(path.trim());
+        match rsterm_config::theme_import::import_theme_file(Path::new(&expanded)) {
+            Ok(imported) => ImportedThemeData {
+                name: imported.name,
+                theme: theme_to_data(&imported.theme),
+                error: None,
+            },
+            Err(error) => ImportedThemeData {
+                name: String::new(),
+                theme: theme_to_data(&TerminalTheme::default()),
+                error: Some(error),
+            },
+        }
+    }
+
+    /// Validate and copy a terminal font file into the app config directory.
+    pub fn import_terminal_font(&self, path: String) -> OpResult {
+        let path_text = path.trim();
+        if path_text.is_empty() {
+            return err_result("Font file path is required");
+        }
+        let expanded = expand_local_home(path_text);
+        let source = PathBuf::from(expanded);
+        if !source.is_file() {
+            return err_result("Font file not found");
+        }
+        let extension = source
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "ttf" | "otf" | "ttc") {
+            return err_result("Unsupported font format (use .ttf, .otf or .ttc)");
+        }
+        if std::fs::metadata(&source).is_ok_and(|meta| meta.len() > 64 * 1024 * 1024) {
+            return err_result("Font file is too large (limit 64 MiB)");
+        }
+        let Some(config_dir) = rsterm_data::config_dir() else {
+            return err_result("Could not locate the config directory");
+        };
+        let fonts_dir = config_dir.join("fonts");
+        if let Err(e) = std::fs::create_dir_all(&fonts_dir) {
+            return err_result(format!("Failed to create fonts directory: {e}"));
+        }
+        let Some(file_name) = source.file_name() else {
+            return err_result("Invalid font path");
+        };
+        let destination = fonts_dir.join(file_name);
+        if source != destination
+            && let Err(e) = std::fs::copy(&source, &destination)
+        {
+            return err_result(format!("Failed to import font: {e}"));
+        }
+        OpResult {
+            ok: true,
+            message: None,
+            id: Some(destination.display().to_string()),
+        }
+    }
+
     // ───────────────────────── profiles CRUD ─────────────────────────
 
     #[flutter_rust_bridge::frb(sync)]

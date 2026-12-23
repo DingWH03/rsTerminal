@@ -380,6 +380,9 @@ abstract class Engine implements RustOpaqueInterface {
     required bool savePassphrase,
   });
 
+  /// Validate and copy a terminal font file into the app config directory.
+  Future<OpResult> importTerminalFont({required String path});
+
   /// Discover key pairs under the local `~/.ssh` directory.
   Future<List<SystemSshKeyData>> listSystemSshKeys();
 
@@ -412,6 +415,9 @@ abstract class Engine implements RustOpaqueInterface {
   Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
 
   void paste({required String id, required String text});
+
+  /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
+  Future<ImportedThemeData> readTerminalTheme({required String path});
 
   OpResult renameSshKey({required String id, required String name});
 

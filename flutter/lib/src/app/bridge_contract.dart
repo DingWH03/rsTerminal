@@ -17,6 +17,8 @@ abstract class BridgeContract {
   Future<OpResult> saveConnection(ConnectionData data);
   Future<OpResult> importSshConfig();
   Future<OpResult> openExternalUrl(String url);
+  Future<ImportedThemeData> readTerminalTheme(String path);
+  Future<OpResult> importTerminalFont(String path);
   Future<OpResult> setConnectionPassword(String id, String password);
   Future<OpResult> deleteConnection(String id);
   Future<OpResult> toggleConnectionFavorite(String id);

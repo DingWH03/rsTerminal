@@ -52,6 +52,12 @@ class Bridge extends BridgeContract {
   Future<OpResult> openExternalUrl(String url) async =>
       engine.openExternalUrl(url: url);
   @override
+  Future<ImportedThemeData> readTerminalTheme(String path) async =>
+      engine.readTerminalTheme(path: path);
+  @override
+  Future<OpResult> importTerminalFont(String path) async =>
+      engine.importTerminalFont(path: path);
+  @override
   Future<OpResult> setConnectionPassword(String id, String password) async =>
       engine.setConnectionPassword(id: id, password: password);
   @override
