@@ -3,6 +3,7 @@ name = "rust_lib_rsterm"
 version.workspace = true
 edition.workspace = true
 publish = false
+license.workspace = true
 
 [lib]
 name = "rust_lib_rsterm"
