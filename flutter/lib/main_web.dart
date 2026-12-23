@@ -1,3 +1,7 @@
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show FontLoader;
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'src/app/app.dart';
@@ -10,7 +14,21 @@ import 'src/app/l10n.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _loadBundledCjkFont();
   runApp(const _WebBootGate());
+}
+
+Future<void> _loadBundledCjkFont() async {
+  try {
+    final response = await http.get(
+      Uri.base.resolve('/fonts/RsCjkFallback.ttf'),
+    );
+    if (response.statusCode != 200 || response.bodyBytes.isEmpty) return;
+    final bytes = ByteData.sublistView(response.bodyBytes);
+    await (FontLoader('RsCjkFallback')..addFont(Future.value(bytes))).load();
+  } catch (_) {
+    // Fall back to the engine's built-in font fallback service.
+  }
 }
 
 class _WebBootGate extends StatefulWidget {

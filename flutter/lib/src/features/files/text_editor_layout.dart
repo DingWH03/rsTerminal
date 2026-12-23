@@ -15,12 +15,14 @@ extension _TextEditorLayout on _TextEditorDocumentState {
     _wrapEnabled = wrap;
     final textStyle = TextStyle(
       fontFamily: 'RsTerminalMono',
+      fontFamilyFallback: appFontFamilyFallback,
       fontSize: fontSize,
       height: 1.4,
       color: scheme.onSurface,
     );
     final strutStyle = StrutStyle(
       fontFamily: 'RsTerminalMono',
+      fontFamilyFallback: appFontFamilyFallback,
       fontSize: fontSize,
       height: 1.4,
       forceStrutHeight: true,

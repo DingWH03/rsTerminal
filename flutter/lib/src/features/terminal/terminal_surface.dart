@@ -249,11 +249,15 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   bool get _supportsIme =>
-      NativePlatform.instance.isAndroid || appIsWindows || appIsWeb;
+      NativePlatform.instance.isAndroid ||
+      appIsWindows ||
+      appIsLinux ||
+      appIsMacOS ||
+      appIsWeb;
 
   /// Desktop-like text input where Enter/Backspace are handled through the
   /// hardware key path while printable text comes from [updateEditingValue].
-  bool get _hardwareIme => appIsWindows || appIsWeb;
+  bool get _hardwareIme => appIsWindows || appIsLinux || appIsMacOS || appIsWeb;
 
   void _showIme() {
     if (!_supportsIme || !mounted) return;

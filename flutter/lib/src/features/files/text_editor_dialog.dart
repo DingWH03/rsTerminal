@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
 import '../../app/l10n.dart';
+import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart' show formatBytes;
 import 'editor_search_utils.dart';
@@ -92,6 +93,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _controller = HighlightingTextEditingController(
       text: _data.content,
       fileName: _data.name,
+      syntaxHighlighting:
+          _data.size.toInt() <=
+          HighlightingTextEditingController.largeFileSyntaxLimit,
     );
     _controller.selection = const TextSelection.collapsed(offset: 0);
     _searchController = TextEditingController();

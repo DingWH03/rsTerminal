@@ -82,11 +82,36 @@ pub struct TransferTaskEntry {
     pub message: Option<String>,
 }
 
+/// Compact match location cached from a full-document text search.
+#[derive(Clone, Debug)]
+pub struct TextSearchMatchSpan {
+    pub page_index: u32,
+    pub byte_start: u32,
+    pub byte_end: u32,
+    pub offset: u32,
+    pub length: u32,
+}
+
+/// Cached result of an editor search, reused while paging through matches.
+#[derive(Clone, Debug)]
+pub struct TextSearchCache {
+    pub query: String,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+    pub all_pages: bool,
+    pub page_index: u32,
+    pub matches: Vec<TextSearchMatchSpan>,
+    pub total: u32,
+    pub complete: bool,
+}
+
 /// Mutable working state for an open text-file editor session.
 pub struct TextEditInner {
     pub pages: Vec<String>,
     pub size: u64,
     pub modified: String,
+    pub search_cache: Option<TextSearchCache>,
 }
 
 /// Rust-owned text editing session. Pages are loaded on demand by Flutter so

@@ -193,20 +193,31 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
     final meta = keyboard.isMetaPressed;
+    if ((appIsLinux || appIsMacOS) &&
+        event is KeyUpEvent &&
+        _imeConnection?.attached == true) {
+      // GTK/macOS input methods expect matching release events too.
+      return KeyEventResult.ignored;
+    }
     if (_hardwareIme && (event is KeyDownEvent || event is KeyRepeatEvent)) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
-      final letInputHandle = appIsWeb && _imeConnection?.attached == true;
+      final letInputHandle =
+          (appIsWeb || appIsLinux || appIsMacOS) &&
+          _imeConnection?.attached == true;
       if (_imeComposing && plain) {
         return letInputHandle ? KeyEventResult.ignored : KeyEventResult.handled;
       }
       if (plain && key == LogicalKeyboardKey.backspace) {
-        // Let the attached text input remove composed buffer text; when the
-        // buffer is empty fall through to the terminal DEL byte.
+        // Web deletes through the hidden input's text buffer; Windows keeps
+        // the attached IME buffer in sync. Linux/macOS send the DEL byte.
         if (_syncedImeText.isNotEmpty) {
-          return letInputHandle
-              ? KeyEventResult.ignored
-              : KeyEventResult.handled;
+          if (appIsWeb) {
+            return letInputHandle
+                ? KeyEventResult.ignored
+                : KeyEventResult.handled;
+          }
+          if (appIsWindows) return KeyEventResult.handled;
         }
       }
       final character = event.character;

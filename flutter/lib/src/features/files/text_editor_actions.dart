@@ -77,8 +77,11 @@ extension _TextEditorActions on _TextEditorDocumentState {
       tops[i] = visualRow * lineHeight;
       var rows = 1;
       if (line.isNotEmpty) {
-        // Fast path: even all wide CJK glyphs fit on one visual row.
-        if (line.length * approxCharWidth * 2 > maxWidth) {
+        // Cheap conservative estimate first: only long or wide-glyph lines
+        // need a real TextPainter layout pass.
+        final wide = line.codeUnits.any((unit) => unit > 0x7f);
+        final estimated = line.length * approxCharWidth * (wide ? 2.0 : 1.0);
+        if (estimated > maxWidth) {
           final painter = TextPainter(
             text: TextSpan(text: line, style: style),
             strutStyle: strut,
@@ -274,11 +277,16 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _pageIndex = target;
         _pageCount = page.pageCount;
         _syncedPageText = page.content;
-        _controller.text = page.content;
-        _controller.selection = const TextSelection.collapsed(offset: 0);
+        _controller.value = TextEditingValue(
+          text: page.content,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
         _loadingPage = false;
         _error = null;
       });
+      // Highlight the freshly loaded page before the next frame so the
+      // editor does not have to lay out the page twice while searching.
+      if (_searchActive) _applySearchHighlights();
       _undoHistory.value = UndoHistoryValue.empty;
       _syncPageInput();
       _resetScroll();
@@ -447,8 +455,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _size = data.size;
         _modified = data.modified;
         _syncedPageText = data.content;
-        _controller.text = data.content;
-        _controller.selection = const TextSelection.collapsed(offset: 0);
+        _controller.value = TextEditingValue(
+          text: data.content,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
         _dirtyNotifier.value = false;
         _loadingPage = false;
         _matches = const [];

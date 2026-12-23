@@ -14,11 +14,21 @@ class _StyledSlice {
 /// Text controller that renders syntax-highlighted spans while preserving the
 /// native editing, selection, IME and undo behavior of [TextField].
 class HighlightingTextEditingController extends TextEditingController {
-  HighlightingTextEditingController({super.text, required this.fileName});
+  HighlightingTextEditingController({
+    super.text,
+    required this.fileName,
+    this.syntaxHighlighting = true,
+  });
 
   final String fileName;
 
+  /// Large files render as plain text so page turns never build tens of
+  /// thousands of styled text runs.
+  final bool syntaxHighlighting;
+
   static const int maxHighlightChars = 2 * 1024 * 1024;
+  static const int maxSyntaxSpans = 12000;
+  static const int largeFileSyntaxLimit = 1024 * 1024;
 
   String? _cacheText;
   bool? _cacheDark;
@@ -126,8 +136,10 @@ class HighlightingTextEditingController extends TextEditingController {
         _cacheSpans != null) {
       return _cacheSpans!;
     }
-    final highlighter = SyntaxHighlighterRegistry.instance.forFile(fileName);
-    final spans = highlighter == null
+    final highlighter = syntaxHighlighting
+        ? SyntaxHighlighterRegistry.instance.forFile(fileName)
+        : null;
+    var spans = highlighter == null
         ? <InlineSpan>[TextSpan(text: text, style: base)]
         : highlighter.highlight(
             text,
@@ -136,6 +148,9 @@ class HighlightingTextEditingController extends TextEditingController {
               dark ? Brightness.dark : Brightness.light,
             ),
           );
+    if (spans.length > maxSyntaxSpans) {
+      spans = <InlineSpan>[TextSpan(text: text, style: base)];
+    }
     _cacheText = text;
     _cacheDark = dark;
     _cacheBase = base;

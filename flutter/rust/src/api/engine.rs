@@ -43,8 +43,8 @@ use rsterm_session_core::{
     ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, ExternalOpenState,
     FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode, FileManagerSession,
     FilePaneState, PasteTarget, TerminalSessionCore, TerminalViewState, TextEditInner,
-    TextEditState, apply_transfer_done, connect_params, drain_connection, extract_range_text,
-    tick_session_files,
+    TextEditState, TextSearchCache, TextSearchMatchSpan, apply_transfer_done, connect_params,
+    drain_connection, extract_range_text, tick_session_files,
 };
 use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{Cell, Color, Screen};
@@ -268,9 +268,9 @@ use terminal_helpers::*;
 mod tests {
     use super::{
         EditMonitor, FilePaneState, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions,
-        apply_monitor_result, decode_text_file, expand_local_home, looks_binary_bytes,
-        navigate_local_pane, resolve_local_source_path, search_text_page, split_path_input,
-        split_text_pages,
+        apply_monitor_result, build_text_search_cache, decode_text_file, expand_local_home,
+        looks_binary_bytes, navigate_local_pane, resolve_local_source_path, search_text_page,
+        split_path_input, split_text_pages, text_search_window_from_cache,
     };
 
     #[test]
@@ -508,6 +508,46 @@ mod tests {
                 &mut total,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn text_search_cache_serves_match_windows() {
+        let pages = vec!["a cat b cat".to_string(), "cat cat".to_string()];
+        let cache = build_text_search_cache(
+            &pages,
+            &[0, 1],
+            "cat",
+            TextSearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+            true,
+            0,
+        )
+        .unwrap();
+        assert_eq!(cache.total, 4);
+        let first = text_search_window_from_cache(&cache, &pages, 1, 2);
+        assert_eq!(first.total, 4);
+        assert_eq!(first.matches.len(), 2);
+        assert_eq!(
+            (first.matches[0].page_index, first.matches[0].offset),
+            (0, 8)
+        );
+        assert_eq!(
+            (first.matches[1].page_index, first.matches[1].offset),
+            (1, 0)
+        );
+        let second = text_search_window_from_cache(&cache, &pages, 2, 2);
+        assert_eq!(second.matches.len(), 2);
+        assert_eq!(
+            (second.matches[0].page_index, second.matches[0].offset),
+            (1, 0)
+        );
+        assert_eq!(
+            (second.matches[1].page_index, second.matches[1].offset),
+            (1, 4)
         );
     }
 }
