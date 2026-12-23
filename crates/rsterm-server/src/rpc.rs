@@ -501,7 +501,8 @@ pub(crate) fn dispatch_rpc(
     let result = result?;
     if matches!(
         method,
-        "openLocalTerminal"
+        "focusSession"
+            | "openLocalTerminal"
             | "connect"
             | "connectTemporary"
             | "closeSession"

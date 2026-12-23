@@ -273,6 +273,24 @@ impl Engine {
         let connections: &[SavedConnection] = connections;
         let users: &[AuthUser] = users;
         let ssh_keys: &[SshKey] = ssh_keys;
+        if sessions.is_empty() && file_open_jobs.is_empty() && edit_monitors.is_empty() {
+            let sessions_changed = *sessions_dirty;
+            *sessions_dirty = false;
+            return RuntimeDelta {
+                sessions: Vec::new(),
+                sessions_changed,
+                closed_ids: Vec::new(),
+                changed_ids: Vec::new(),
+                has_transfers: false,
+                command_completions: Vec::new(),
+                file_open_jobs: Vec::new(),
+                text_edit_events: Vec::new(),
+                host_key_prompts: host_key_prompts
+                    .iter()
+                    .map(|prompt| prompt.data.clone())
+                    .collect(),
+            };
+        }
         let mut any_terminal_changed = false;
         let has_local_terminal = sessions.iter().any(|s| {
             matches!(

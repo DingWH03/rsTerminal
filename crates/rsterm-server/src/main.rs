@@ -29,7 +29,10 @@ use http::{
     write_response, write_response_with_headers,
 };
 use rpc::dispatch_rpc;
-use state::{ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches};
+use state::{
+    ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
+    sessions_metadata_changed,
+};
 use static_files::{discover_web_dir, resolve_static};
 
 fn main() {
@@ -192,31 +195,30 @@ fn main() {
                     poisoned.into_inner()
                 }
             };
+            let mut slow_refresh = false;
             if delta.sessions_changed {
-                cache.sessions = tick_engine.sessions();
-                cache.session_version = cache.session_version.wrapping_add(1);
+                let metadata_changed = sessions_metadata_changed(&cache.sessions, &delta.sessions);
+                cache.sessions = delta.sessions.clone();
+                if metadata_changed {
+                    cache.focused = tick_engine.focused_session_id();
+                    cache.session_version = cache.session_version.wrapping_add(1);
+                    let terminal_ids: std::collections::HashSet<String> = cache
+                        .sessions
+                        .iter()
+                        .filter(|s| s.kind == "terminal")
+                        .map(|s| s.id.clone())
+                        .collect();
+                    cache.frames.retain(|id, _| terminal_ids.contains(id));
+                    slow_refresh = true;
+                }
             }
-            cache.focused = tick_engine.focused_session_id();
             for id in &delta.changed_ids {
                 if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
                     cache.frames.insert(id.clone(), frame);
                 }
             }
-            let terminal_ids: Vec<String> = cache
-                .sessions
-                .iter()
-                .filter(|s| s.kind == "terminal")
-                .map(|s| s.id.clone())
-                .collect();
-            for id in &terminal_ids {
-                if !cache.frames.contains_key(id)
-                    && let Some(frame) = tick_engine.terminal_frame(id.clone())
-                {
-                    cache.frames.insert(id.clone(), frame);
-                }
-            }
-            cache.frames.retain(|id, _| terminal_ids.contains(id));
             cache.has_transfers = delta.has_transfers;
+            let has_text_events = !delta.text_edit_events.is_empty();
             for event in delta.text_edit_events {
                 let seq = cache.next_event_seq.wrapping_add(1);
                 cache.next_event_seq = seq;
@@ -226,7 +228,7 @@ fn main() {
                 let remove = cache.text_events.len() - 256;
                 cache.text_events.drain(0..remove);
             }
-            if tick_count.is_multiple_of(10) {
+            if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
                 refresh_slow_caches(&tick_engine, &mut cache);
             }
             if tick_count.is_multiple_of(1200) {
@@ -235,9 +237,10 @@ fn main() {
                     .clients
                     .retain(|_, cursor| cursor.last_seen.is_none_or(|seen| seen >= cutoff));
             }
+            let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
             tick_count = tick_count.wrapping_add(1);
             drop(cache);
-            thread::sleep(Duration::from_millis(16));
+            thread::sleep(tick_sleep(active));
         }
     });
 
@@ -308,6 +311,14 @@ fn main() {
             }
             Err(e) => log::warn!("accept error: {e}"),
         }
+    }
+}
+
+fn tick_sleep(active: bool) -> Duration {
+    if active {
+        Duration::from_millis(16)
+    } else {
+        Duration::from_millis(120)
     }
 }
 
@@ -558,6 +569,12 @@ mod tests {
         assert!(!bind_is_loopback("0.0.0.0:7337"));
         assert!(!bind_is_loopback("[::]:7337"));
         assert!(!bind_is_loopback("192.168.1.5:7337"));
+    }
+
+    #[test]
+    fn idle_tick_backs_off_when_no_sessions_are_active() {
+        assert_eq!(tick_sleep(true), Duration::from_millis(16));
+        assert_eq!(tick_sleep(false), Duration::from_millis(120));
     }
 
     #[test]
