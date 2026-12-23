@@ -4,9 +4,13 @@
 //! single-request-per-connection parser is enough and keeps the server free of
 //! extra runtime dependencies.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, TcpStream};
+
+pub const MAX_HEADER_BYTES: usize = 64 * 1024;
+pub const MAX_RPC_BODY_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_OTHER_BODY_BYTES: usize = 64 * 1024;
 
 pub struct Request {
     pub method: String,
@@ -15,23 +19,151 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
+#[derive(Debug)]
+pub enum RequestError {
+    Io(std::io::Error),
+    BadRequest(&'static str),
+    PayloadTooLarge,
+}
+
+impl From<std::io::Error> for RequestError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let max = left.len().max(right.len());
+    let mut diff = left.len() ^ right.len();
+    for index in 0..max {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        diff |= usize::from(a ^ b);
+    }
+    diff == 0
+}
+
 pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
     let Some(token) = expected else {
         return true;
     };
-    if request
+    if token.is_empty() {
+        return false;
+    }
+    let header_ok = request
         .headers
         .get("x-rsterm-token")
-        .is_some_and(|value| value == token)
-    {
-        return true;
-    }
-    parse_query(query)
-        .get("token")
-        .is_some_and(|value| value == token)
+        .is_some_and(|value| constant_time_eq(value.as_bytes(), token.as_bytes()));
+    let query_value = parse_query(query).remove("token");
+    let query_ok = query_value
+        .as_deref()
+        .is_some_and(|value| constant_time_eq(value.as_bytes(), token.as_bytes()));
+    header_ok | query_ok
 }
 
-pub fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
+fn request_host(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\' | '@'))
+    {
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = &rest[..end];
+        let after = &rest[end + 1..];
+        if !after.is_empty()
+            && !(after.starts_with(':')
+                && after[1..].chars().all(|ch| ch.is_ascii_digit())
+                && after.len() > 1)
+        {
+            return None;
+        }
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        return Some(host.to_ascii_lowercase());
+    }
+    if let Some((host, port)) = value.rsplit_once(':') {
+        if host.contains(':') {
+            return None;
+        }
+        if port.is_empty() || !port.chars().all(|ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        if host.is_empty() {
+            return None;
+        }
+        return Some(host.to_ascii_lowercase());
+    }
+    Some(value.to_ascii_lowercase())
+}
+
+fn origin_host(origin: &str) -> Option<String> {
+    let origin = origin.trim();
+    let rest = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))?;
+    if rest.contains('/') {
+        return None;
+    }
+    request_host(rest)
+}
+
+/// Allowed Host/Origin names used to block DNS-rebinding requests.
+#[derive(Clone, Debug, Default)]
+pub struct HostPolicy {
+    pub allowed_hosts: HashSet<String>,
+    pub allow_ip_literals: bool,
+}
+
+impl HostPolicy {
+    pub fn new(allowed_hosts: impl IntoIterator<Item = String>, allow_ip_literals: bool) -> Self {
+        Self {
+            allowed_hosts: allowed_hosts
+                .into_iter()
+                .filter_map(|host| request_host(&host))
+                .collect(),
+            allow_ip_literals,
+        }
+    }
+
+    pub fn allows_host(&self, value: &str) -> bool {
+        let Some(host) = request_host(value) else {
+            return false;
+        };
+        if self.allowed_hosts.contains(&host) {
+            return true;
+        }
+        self.allow_ip_literals && host.parse::<IpAddr>().is_ok()
+    }
+
+    pub fn allows_request(&self, request: &Request) -> bool {
+        let Some(host) = request.headers.get("host") else {
+            return false;
+        };
+        if !self.allows_host(host) {
+            return false;
+        }
+        if let Some(origin) = request.headers.get("origin") {
+            let Some(host) = origin_host(origin) else {
+                return false;
+            };
+            if !self.allows_host(&host) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub fn normalize_host_input(value: &str) -> Option<String> {
+    request_host(value)
+}
+
+pub fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, RequestError> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
     let header_end = loop {
@@ -43,8 +175,8 @@ pub fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> 
         if let Some(pos) = find_header_end(&data) {
             break pos;
         }
-        if data.len() > 64 * 1024 {
-            return Ok(None);
+        if data.len() > MAX_HEADER_BYTES {
+            return Err(RequestError::BadRequest("request headers too large"));
         }
     };
     let header_text = String::from_utf8_lossy(&data[..header_end]).to_string();
@@ -53,25 +185,52 @@ pub fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> 
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
+    if method.is_empty() || !path.starts_with('/') {
+        return Err(RequestError::BadRequest("invalid request line"));
+    }
     let mut headers = HashMap::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
         }
     }
-    let content_length = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(16 * 1024 * 1024);
+    if headers
+        .get("transfer-encoding")
+        .is_some_and(|value| !value.eq_ignore_ascii_case("identity"))
+    {
+        return Err(RequestError::BadRequest(
+            "transfer-encoding is not supported",
+        ));
+    }
+    let raw_path = path.split('?').next().unwrap_or("/");
+    let max_body = if raw_path.starts_with("/api/rpc") || raw_path.starts_with("/api/") {
+        MAX_RPC_BODY_BYTES
+    } else {
+        MAX_OTHER_BODY_BYTES
+    };
+    let content_length = match headers.get("content-length") {
+        Some(value) => value
+            .parse::<usize>()
+            .map_err(|_| RequestError::BadRequest("invalid content-length"))?,
+        None => 0,
+    };
+    if content_length > max_body {
+        return Err(RequestError::PayloadTooLarge);
+    }
     let body_start = header_end + 4;
     let mut body = data[body_start..].to_vec();
+    if body.len() > MAX_HEADER_BYTES + content_length {
+        body.truncate(content_length);
+    }
     while body.len() < content_length {
         let n = stream.read(&mut buf)?;
         if n == 0 {
             break;
         }
         body.extend_from_slice(&buf[..n]);
+        if body.len() > max_body {
+            return Err(RequestError::PayloadTooLarge);
+        }
     }
     body.truncate(content_length);
     Ok(Some(Request {
@@ -149,7 +308,9 @@ pub fn write_response_with_headers(
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "OK",
     };
     let mut headers = String::new();
@@ -212,7 +373,64 @@ mod tests {
         assert!(!authorized(&with_header, "", Some("other")));
         assert!(authorized(&without_header, "token=secret", Some("secret")));
         assert!(!authorized(&without_header, "token=nope", Some("secret")));
+        assert!(!authorized(&without_header, "token=", Some("")));
         assert!(authorized(&without_header, "", None));
+    }
+
+    #[test]
+    fn host_policy_blocks_rebinding_hosts_and_origins() {
+        let policy = HostPolicy::new(["localhost".into()], false);
+        let request = |host: Option<&str>, origin: Option<&str>| {
+            let mut headers = HashMap::new();
+            if let Some(host) = host {
+                headers.insert("host".into(), host.into());
+            }
+            if let Some(origin) = origin {
+                headers.insert("origin".into(), origin.into());
+            }
+            Request {
+                method: "POST".into(),
+                path: "/api/rpc".into(),
+                headers,
+                body: Vec::new(),
+            }
+        };
+        assert!(policy.allows_request(&request(Some("localhost:7337"), None)));
+        assert!(policy.allows_request(&request(
+            Some("LOCALHOST:7337"),
+            Some("http://localhost:7337")
+        )));
+        assert!(!policy.allows_request(&request(Some("evil.example:7337"), None)));
+        assert!(!policy.allows_request(&request(
+            Some("localhost:7337"),
+            Some("https://evil.example")
+        )));
+        assert!(!policy.allows_request(&request(None, None)));
+        let ip_policy = HostPolicy::new(["localhost".into()], true);
+        assert!(ip_policy.allows_host("192.168.1.10:7337"));
+        assert!(!ip_policy.allows_host("evil.example:7337"));
+    }
+
+    #[test]
+    fn rejects_oversized_rpc_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_request(&mut stream)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(
+                format!(
+                    "POST /api/rpc HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+                    MAX_RPC_BODY_BYTES + 1
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let result = server.join().unwrap();
+        assert!(matches!(result, Err(RequestError::PayloadTooLarge)));
     }
 
     #[test]

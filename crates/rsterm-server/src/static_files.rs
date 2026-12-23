@@ -70,6 +70,24 @@ fn serve_file(
 ///
 /// `if_none_match` enables cheap conditional GETs (304) so browser refreshes
 /// do not re-download the full Flutter JS/WASM bundle.
+fn resolve_under_root(
+    root: &Path,
+    relative: &str,
+    content_type: &'static str,
+    if_none_match: Option<&str>,
+) -> Option<StaticResponse> {
+    let candidate = root.join(relative);
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    if !canonical.starts_with(root) {
+        return Some(text(403, "forbidden"));
+    }
+    if canonical.is_file() {
+        Some(serve_file(&canonical, content_type, if_none_match))
+    } else {
+        None
+    }
+}
+
 pub fn resolve_static(web_dir: &Path, path: &str, if_none_match: Option<&str>) -> StaticResponse {
     let is_index_route = matches!(path, "/" | "/index.html" | "/editor" | "/editor/");
     let relative = if is_index_route {
@@ -77,20 +95,30 @@ pub fn resolve_static(web_dir: &Path, path: &str, if_none_match: Option<&str>) -
     } else {
         path.trim_start_matches('/')
     };
-    if relative.contains("..") {
+    if relative.contains("..")
+        || relative.contains('\0')
+        || relative.contains('\\')
+        || relative.starts_with('/')
+    {
         return text(400, "bad path");
     }
-    let file_path = web_dir.join(relative);
-    if file_path.is_file() {
-        return serve_file(&file_path, content_type(relative), if_none_match);
+    let root = fs::canonicalize(web_dir).unwrap_or_else(|_| web_dir.to_path_buf());
+    if let Some(response) =
+        resolve_under_root(&root, relative, content_type(relative), if_none_match)
+    {
+        return response;
     }
-    if !is_index_route {
-        let index = web_dir.join("index.html");
-        if index.is_file() {
-            return serve_file(&index, "text/html; charset=utf-8", if_none_match);
-        }
+    if !is_index_route
+        && let Some(response) = resolve_under_root(
+            &root,
+            "index.html",
+            "text/html; charset=utf-8",
+            if_none_match,
+        )
+    {
+        return response;
     }
-    if !web_dir.join("index.html").is_file() {
+    if !root.join("index.html").is_file() {
         return text(404, "Flutter web assets not found (missing index.html)");
     }
     text(404, "not found")
@@ -218,6 +246,22 @@ mod tests {
         assert!(body.contains("missing index.html"), "{body}");
         let _ = fs::remove_dir_all(empty);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let base = temp_web_dir();
+        let outside = temp_web_dir();
+        let secret = outside.join("secret.txt");
+        fs::write(&secret, b"secret").unwrap();
+        symlink(&secret, base.join("leak.txt")).unwrap();
+        let response = resolve_static(&base, "/leak.txt", None);
+        assert_eq!(response.status, 403);
+        assert!(response.body != b"secret");
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(outside);
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub(crate) struct ServerContext {
     pub(crate) cache: Arc<Mutex<WebCache>>,
     pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
+    pub(crate) host_policy: crate::http::HostPolicy,
 }
 
 /// Refresh session/frame projections immediately after a mutating command.
