@@ -42,7 +42,8 @@
 `flutter/rust/src/api/engine.rs` 定义 `Engine`，内部通过 `OnceLock<Arc<Mutex<State>>>` 持有所有运行态：
 
 - `sessions`：终端（`ActiveSession`）与文件管理器（`FileManagerSession`）会话列表。
-- `connections` / `users` / `ssh_keys` / `profiles` / `prefs`：来自持久化存储的配置与凭据。
+- `connections` / `users` / `ssh_keys` / `profiles` / `prefs`：来自持久化存储的配置与凭据。凭据 DTO 只向 UI 下发 `has_password`/`has_ssh_password` 等状态标记，不回传明文密码；编辑已有凭据通过独立设置接口更新。
+- `host_key_prompts`：首次连接未知 SSH 主机时挂起连接线程并下发主机、密钥类型与 SHA256 指纹确认请求，用户确认后写入 `known_hosts`。
 - `edit_monitors`：打开文本文件的外部修改监视器。
 - `file_open_jobs`：异步文件打开任务。
 
@@ -55,7 +56,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/52/133/633 等。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY。
-  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。
+  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误。
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
   - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。
@@ -75,7 +76,8 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 ### 2.4 持久化与日志
 
-- `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）：随机数据密钥由用户口令经 Argon2id 派生的 KEK 包装，数据库以 AES-256-GCM 整体加密保存。自动解锁使用的权限受限 `db.key` 与数据库同目录，威胁模型依赖本机账户/文件权限隔离；如不需要自动解锁可后续提供关闭选项。修改按当前实现整体序列化并原子写盘，后续可在保持格式兼容的前提下优化写入策略。
+- `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）：随机数据密钥由用户口令经 Argon2id 派生的 KEK 包装，数据库以 AES-256-GCM 整体加密保存。自动解锁使用的权限受限 `db.key` 与数据库同目录，威胁模型依赖本机账户/文件权限隔离；如不需要自动解锁可后续提供关闭选项。未开启数据库加密时，连接/用户/SSH 密钥凭据仅保存在本地数据库（系统 keyring 后端仍待接入）。修改按当前实现整体序列化并原子写盘，后续可在保持格式兼容的前提下优化写入策略。
+- 凭据安全：`ConnectionData` / `UserData` 的密码字段只作为客户端显式输入，持久化到 UI 的 DTO 始终为 `None` 并仅携带 `has_*_password`；连接/用户/SSH 密钥/密钥记录等敏感类型的 `Debug` 输出已脱敏，内存中的 SSH 凭据、密钥材料和数据库数据密钥使用 `zeroize`/`Zeroizing` 清理。
 - `rsterm-config` 定义默认偏好、主题、终端配置；`VERSION` 为唯一版本源，`scripts/set-version.sh` 同步 `Cargo.toml`、Flutter pubspec 等。
 - `rsterm-logging` 统一处理 Rust 与 Flutter 日志转发、轮转与保留；Web 服务端同样复用该日志初始化。
 
@@ -101,7 +103,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - `main.rs`：解析 CLI/环境变量，校验绑定与认证策略，启动 Engine 与后台 16 ms tick 缓存线程，限制并发连接并处理连接。
 - 认证与边界：
   - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
-  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。
+  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
   - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
   - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。
   - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
