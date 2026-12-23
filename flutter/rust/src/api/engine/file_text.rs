@@ -452,6 +452,7 @@ pub(super) fn resolve_file_source(
     pane: &str,
     name: &str,
 ) -> Result<FileSource, String> {
+    rsterm_fs::validate_relative_path(name)?;
     match pane_kind(pane) {
         Some(FileActivePane::Remote) => {
             let remote = fm
@@ -498,6 +499,7 @@ pub(super) fn resolve_terminal_file_source(
     term: &ActiveSession,
     name: &str,
 ) -> Result<FileSource, String> {
+    rsterm_fs::validate_relative_path(name)?;
     let cwd = term
         .core
         .files
