@@ -88,6 +88,11 @@ abstract class BridgeContract {
     int endLine,
     int endCol,
   );
+  Future<List<TextSearchMatchData>> terminalSearch(
+    String id,
+    String query,
+    bool caseSensitive,
+  );
   void sendMouse(
     String id,
     int button,

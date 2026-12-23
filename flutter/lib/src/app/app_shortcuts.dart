@@ -311,6 +311,14 @@ class AppShortcutRegistry {
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.terminal,
+      action: 'terminal.find',
+      labelKey: 'shortcut_terminal_find',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyF, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
       action: 'terminal.zoomIn',
       labelKey: 'shortcut_terminal_zoom_in',
       defaultChords: [

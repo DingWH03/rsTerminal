@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
+import '../../rust/api/types.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'key_encoder.dart';
 import 'terminal_status_bar.dart';
@@ -22,14 +23,86 @@ class TerminalPage extends StatefulWidget {
 class _TerminalPageState extends State<TerminalPage> {
   late final TerminalSurfaceController _surface = TerminalSurfaceController();
   final TerminalModifierState _modifiers = TerminalModifierState();
+  final TextEditingController _searchQuery = TextEditingController();
+  final FocusNode _searchFocus = FocusNode(debugLabel: 'terminal-search');
+  bool _searchOpen = false;
+  bool _searchCaseSensitive = false;
+  List<TextSearchMatchData> _searchMatches = const [];
+  int _searchIndex = 0;
+  int _searchSeq = 0;
 
   @override
   void dispose() {
+    _searchQuery.dispose();
+    _searchFocus.dispose();
     _surface.dispose();
     super.dispose();
   }
 
   AppController get _controller => AppScope.of(context);
+
+  void _openSearch() {
+    setState(() => _searchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  void _closeSearch() {
+    _searchSeq++;
+    setState(() {
+      _searchOpen = false;
+      _searchMatches = const [];
+      _searchIndex = 0;
+    });
+    _surface.requestFocus();
+  }
+
+  Future<void> _runSearch() async {
+    final query = _searchQuery.text;
+    final seq = ++_searchSeq;
+    if (query.isEmpty) {
+      setState(() {
+        _searchMatches = const [];
+        _searchIndex = 0;
+      });
+      return;
+    }
+    final matches = await _controller.bridge.terminalSearch(
+      widget.sessionId,
+      query,
+      _searchCaseSensitive,
+    );
+    if (!mounted || seq != _searchSeq) return;
+    setState(() {
+      _searchMatches = matches;
+      _searchIndex = 0;
+    });
+    if (matches.isNotEmpty) _jumpToMatch(matches[0]);
+  }
+
+  void _jumpToMatch(TextSearchMatchData match) {
+    final frame = _controller.bridge.terminalFrame(widget.sessionId);
+    if (frame == null) return;
+    final targetStart = (match.pageIndex - frame.rows ~/ 3).clamp(
+      0,
+      frame.maxScrollOffset,
+    );
+    final offset = (frame.maxScrollOffset - targetStart).clamp(
+      0,
+      frame.maxScrollOffset,
+    );
+    _controller.bridge.scroll(widget.sessionId, offset);
+    _surface.refresh();
+  }
+
+  void _selectMatch(int index) {
+    if (_searchMatches.isEmpty) return;
+    final total = _searchMatches.length;
+    final next = (index % total + total) % total;
+    setState(() => _searchIndex = next);
+    _jumpToMatch(_searchMatches[next]);
+  }
 
   Future<void> _copy() async {
     if (!_surface.hasSelection) return;
@@ -70,6 +143,125 @@ class _TerminalPageState extends State<TerminalPage> {
     _surface.requestFocus();
   }
 
+  Widget _buildSearchBar(AppController controller) {
+    final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final total = _searchMatches.length;
+    final status = _searchQuery.text.isEmpty
+        ? ''
+        : total == 0
+        ? l10n.t('terminal_search_no_results')
+        : l10n.t('terminal_search_count', {
+            'current': _searchIndex + 1,
+            'total': total,
+          });
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      elevation: 4,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 520,
+        height: 34,
+        child: Row(
+          children: [
+            const SizedBox(width: 8),
+            Icon(Icons.search, size: 15, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Expanded(
+              child: TextField(
+                controller: _searchQuery,
+                focusNode: _searchFocus,
+                style: const TextStyle(fontSize: 12.5),
+                decoration: InputDecoration(
+                  hintText: l10n.t('terminal_search_hint'),
+                  hintStyle: const TextStyle(fontSize: 12),
+                  isDense: true,
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+                onChanged: (_) => unawaited(_runSearch()),
+                onSubmitted: (_) => _selectMatch(_searchIndex + 1),
+              ),
+            ),
+            if (status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            Tooltip(
+              message: l10n.t('terminal_search_case'),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () {
+                  setState(() => _searchCaseSensitive = !_searchCaseSensitive);
+                  unawaited(_runSearch());
+                },
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _searchCaseSensitive
+                        ? scheme.primary.withValues(alpha: .18)
+                        : null,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    l10n.t('terminal_search_case'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: _searchCaseSensitive
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: l10n.t('terminal_search_prev'),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              onPressed: total == 0
+                  ? null
+                  : () => _selectMatch(_searchIndex - 1),
+              icon: const Icon(Icons.keyboard_arrow_up, size: 18),
+            ),
+            IconButton(
+              tooltip: l10n.t('terminal_search_next'),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              onPressed: total == 0
+                  ? null
+                  : () => _selectMatch(_searchIndex + 1),
+              icon: const Icon(Icons.keyboard_arrow_down, size: 18),
+            ),
+            IconButton(
+              tooltip: l10n.t('terminal_search_close'),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              onPressed: _closeSearch,
+              icon: const Icon(Icons.close, size: 16),
+            ),
+            const SizedBox(width: 2),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
@@ -95,8 +287,27 @@ class _TerminalPageState extends State<TerminalPage> {
                 surfaceController: _surface,
                 onCopy: _copy,
                 onPaste: _paste,
+                onFind: _openSearch,
+                searchMatches: _searchOpen ? _searchMatches : const [],
+                searchCurrentIndex: _searchIndex,
                 modifiers: _modifiers,
               ),
+              if (_searchOpen)
+                Positioned(
+                  top: 6,
+                  left: 10,
+                  right: 16,
+                  child: Center(child: _buildSearchBar(controller)),
+                )
+              else
+                Positioned(
+                  top: 6,
+                  right: 16,
+                  child: _SearchToggleButton(
+                    tooltip: controller.l10n.t('terminal_search_hint'),
+                    onPressed: _openSearch,
+                  ),
+                ),
               if (disconnected)
                 Positioned.fill(
                   child: DisconnectedSessionOverlay(
@@ -135,6 +346,34 @@ class _TerminalPageState extends State<TerminalPage> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _SearchToggleButton extends StatelessWidget {
+  const _SearchToggleButton({required this.tooltip, required this.onPressed});
+
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHigh.withValues(alpha: .86),
+      borderRadius: BorderRadius.circular(7),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            width: 28,
+            height: 28,
+            child: Icon(Icons.search, size: 16, color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ),
     );
   }
 }

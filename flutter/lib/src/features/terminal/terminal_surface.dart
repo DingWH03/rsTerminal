@@ -108,6 +108,9 @@ class TerminalSurface extends StatefulWidget {
     this.onCopy,
     this.onPaste,
     this.onSelectAll,
+    this.onFind,
+    this.searchMatches = const [],
+    this.searchCurrentIndex = 0,
     this.modifiers,
   });
 
@@ -116,6 +119,9 @@ class TerminalSurface extends StatefulWidget {
   final VoidCallback? onCopy;
   final VoidCallback? onPaste;
   final VoidCallback? onSelectAll;
+  final VoidCallback? onFind;
+  final List<TextSearchMatchData> searchMatches;
+  final int searchCurrentIndex;
   final TerminalModifierState? modifiers;
 
   @override
@@ -498,6 +504,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                               profile: profile,
                               metrics: metrics,
                               selection: selection,
+                              searchMatches: widget.searchMatches,
+                              searchCurrentIndex: widget.searchCurrentIndex,
                             ),
                           ),
                         ),

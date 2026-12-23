@@ -153,6 +153,9 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         case 'terminal.selectAll':
           _selectAll(f);
           return true;
+        case 'terminal.find':
+          widget.onFind?.call();
+          return true;
         case 'terminal.zoomIn':
           _setZoom(_zoom * 1.1);
           return true;

@@ -443,6 +443,21 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<List<TextSearchMatchData>> terminalSearch(
+    String id,
+    String query,
+    bool caseSensitive,
+  ) async =>
+      ((await _rpc('terminalSearch', {
+            'id': id,
+            'query': query,
+            'caseSensitive': caseSensitive,
+          })) as List?)
+          ?.map((e) => decodeTextSearchMatchData(e))
+          .toList(growable: false) ??
+      const [];
+
+  @override
   void sendMouse(
     String id,
     int button,

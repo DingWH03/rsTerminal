@@ -6,6 +6,7 @@ mod selection_state;
 mod state;
 
 pub use selection_state::{
-    CellPos, Point2, TerminalSelection, TerminalTouchState, extract_range_text,
+    CellPos, Point2, TerminalSearchMatch, TerminalSelection, TerminalTouchState,
+    extract_range_text, search_screen,
 };
 pub use state::{PortViewState, TerminalViewState};

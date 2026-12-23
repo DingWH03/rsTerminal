@@ -232,6 +232,13 @@ class Bridge extends BridgeContract {
     endCol: endCol,
   );
   @override
+  Future<List<TextSearchMatchData>> terminalSearch(
+    String id,
+    String query,
+    bool caseSensitive,
+  ) async =>
+      engine.terminalSearch(id: id, query: query, caseSensitive: caseSensitive);
+  @override
   void sendMouse(
     String id,
     int button,

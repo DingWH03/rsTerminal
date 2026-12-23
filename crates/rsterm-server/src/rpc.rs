@@ -213,6 +213,11 @@ pub(crate) fn dispatch_rpc(
             engine.switch_port(p_str(params, "id")?, p_u32(params, "port")?);
             Ok(json!(null))
         }
+        "terminalSearch" => to_value(engine.terminal_search(
+            p_str(params, "id")?,
+            p_str(params, "query")?,
+            p_bool(params, "caseSensitive", false),
+        )),
         "selectionText" => to_value(engine.selection_text(
             p_str(params, "id")?,
             p_u32(params, "startLine")?,

@@ -546,6 +546,13 @@ abstract class Engine implements RustOpaqueInterface {
 
   TerminalFrame? terminalFrame({required String id});
 
+  /// Search the terminal scrollback and visible rows for a query string.
+  Future<List<TextSearchMatchData>> terminalSearch({
+    required String id,
+    required String query,
+    required bool caseSensitive,
+  });
+
   /// Advance every session and report changes. Flutter calls this on a timer.
   Future<RuntimeDelta> tick();
 
