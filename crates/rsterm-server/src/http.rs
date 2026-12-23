@@ -11,6 +11,7 @@ use std::net::{IpAddr, TcpStream};
 pub const MAX_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_RPC_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_OTHER_BODY_BYTES: usize = 64 * 1024;
+pub const AUTH_COOKIE_NAME: &str = "rsterm_token";
 
 pub struct Request {
     pub method: String,
@@ -43,6 +44,57 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
+pub fn token_matches(candidate: &str, expected: &str) -> bool {
+    !expected.is_empty() && constant_time_eq(candidate.as_bytes(), expected.as_bytes())
+}
+
+pub fn cookie_token(request: &Request) -> Option<String> {
+    let cookie = request.headers.get("cookie")?;
+    for pair in cookie.split(';') {
+        let (name, value) = pair.trim().split_once('=')?;
+        if name.trim() == AUTH_COOKIE_NAME {
+            return Some(value.trim().to_string());
+        }
+    }
+    None
+}
+
+pub fn auth_cookie_header(token: &str) -> String {
+    format!("{AUTH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/")
+}
+
+pub fn login_authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
+    let Some(token) = expected else {
+        return true;
+    };
+    if token.is_empty() {
+        return false;
+    }
+    if request
+        .headers
+        .get("x-rsterm-token")
+        .is_some_and(|value| token_matches(value, token))
+    {
+        return true;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&request.body)
+        && value
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| token_matches(value, token))
+    {
+        return true;
+    }
+    if parse_query(query)
+        .remove("token")
+        .as_deref()
+        .is_some_and(|value| token_matches(value, token))
+    {
+        return true;
+    }
+    cookie_token(request).is_some_and(|value| token_matches(&value, token))
+}
+
 pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
     let Some(token) = expected else {
         return true;
@@ -53,12 +105,13 @@ pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> boo
     let header_ok = request
         .headers
         .get("x-rsterm-token")
-        .is_some_and(|value| constant_time_eq(value.as_bytes(), token.as_bytes()));
+        .is_some_and(|value| token_matches(value, token));
     let query_value = parse_query(query).remove("token");
     let query_ok = query_value
         .as_deref()
-        .is_some_and(|value| constant_time_eq(value.as_bytes(), token.as_bytes()));
-    header_ok | query_ok
+        .is_some_and(|value| token_matches(value, token));
+    let cookie_ok = cookie_token(request).is_some_and(|value| token_matches(&value, token));
+    header_ok | query_ok | cookie_ok
 }
 
 fn request_host(value: &str) -> Option<String> {
@@ -375,6 +428,36 @@ mod tests {
         assert!(!authorized(&without_header, "token=nope", Some("secret")));
         assert!(!authorized(&without_header, "token=", Some("")));
         assert!(authorized(&without_header, "", None));
+        let mut cookie_headers = HashMap::new();
+        cookie_headers.insert(
+            "cookie".to_string(),
+            format!("theme=dark; {}={}", AUTH_COOKIE_NAME, "secret"),
+        );
+        let with_cookie = Request {
+            method: "GET".into(),
+            path: "/api/state".into(),
+            headers: cookie_headers,
+            body: Vec::new(),
+        };
+        assert!(authorized(&with_cookie, "", Some("secret")));
+        assert!(!authorized(&with_cookie, "", Some("other")));
+        assert!(auth_cookie_header("secret").contains("HttpOnly"));
+        assert!(auth_cookie_header("secret").contains("SameSite=Strict"));
+        let login = Request {
+            method: "POST".into(),
+            path: "/api/login".into(),
+            headers: HashMap::new(),
+            body: br#"{"token":"secret"}"#.to_vec(),
+        };
+        assert!(login_authorized(&login, "", Some("secret")));
+        assert!(!login_authorized(&login, "", Some("other")));
+        let empty_login = Request {
+            method: "POST".into(),
+            path: "/api/login".into(),
+            headers: HashMap::new(),
+            body: b"{}".to_vec(),
+        };
+        assert!(login_authorized(&empty_login, "", None));
     }
 
     #[test]

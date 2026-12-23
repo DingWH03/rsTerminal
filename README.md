@@ -103,7 +103,7 @@ flutter --no-version-check build web -t lib/main_web.dart --release --no-wasm-dr
 Web security notes:
 
 - Binding a non-loopback address (`--bind 0.0.0.0:7337`, etc.) requires `--token <secret>` or `RSTERM_WEB_TOKEN`; otherwise the server refuses to start.
-- The browser sends the token in the `X-Rsterm-Token` header; `?token=` remains supported for local/controlled entry and should not be left in shared URLs.
+- The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
 - `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
 - Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
 - Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body.

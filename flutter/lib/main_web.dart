@@ -67,6 +67,7 @@ class _WebBootGateState extends State<_WebBootGate> {
       );
       AppLog.installFlutterErrorHandlers();
       AppLog.info('web application starting');
+      await bridge.authenticate();
       final bootstrap = await bridge.bootstrap();
       final l10n = await L10n.load(bootstrap.prefs.language);
       final editorPage = isEditorPageRoute(Uri.base);

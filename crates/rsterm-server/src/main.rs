@@ -400,7 +400,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 br#"{"ok":false,"error":"forbidden host or origin"}"#,
             );
         }
-        if !http::authorized(&request, query, ctx.token.as_deref()) {
+        if path != "/api/login" && !http::authorized(&request, query, ctx.token.as_deref()) {
             return write_response(
                 &mut stream,
                 403,
@@ -410,6 +410,27 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
         }
     }
     match (request.method.as_str(), path.as_str()) {
+        ("POST", "/api/login") => {
+            if !http::login_authorized(&request, query, ctx.token.as_deref()) {
+                return write_response(
+                    &mut stream,
+                    403,
+                    "application/json",
+                    br#"{"ok":false,"error":"unauthorized"}"#,
+                );
+            }
+            if let Some(token) = ctx.token.as_deref() {
+                let cookie = http::auth_cookie_header(token);
+                return write_response_with_headers(
+                    &mut stream,
+                    200,
+                    "application/json",
+                    br#"{"ok":true}"#,
+                    &[("Set-Cookie", cookie.as_str())],
+                );
+            }
+            write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
+        }
         ("GET", "/api/state") => {
             let body = {
                 let cache = ctx.cache.lock().unwrap();

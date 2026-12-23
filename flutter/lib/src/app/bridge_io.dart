@@ -24,6 +24,9 @@ class Bridge {
   /// instead of waiting for the idle backoff interval.
   void Function()? onUserInput;
 
+  /// Web-only cookie exchange hook; native bridges need no authentication step.
+  Future<void> authenticate() async {}
+
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   // ── preferences / catalogue ──

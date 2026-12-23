@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:web/web.dart' as web;
 
 import '../rust/api/types.dart';
 import 'app_log.dart';
@@ -34,9 +35,47 @@ class Bridge {
 
   Uri get _endpoint => Uri.base.resolve('/api/rpc');
 
+  String? _sessionToken;
+
   String? get _token {
+    final stored = _sessionToken;
+    if (stored != null && stored.isNotEmpty) return stored;
     final value = Uri.base.queryParameters['token'];
     return value == null || value.isEmpty ? null : value;
+  }
+
+  /// Exchanges a URL token for an HttpOnly SameSite=Strict cookie and removes
+  /// the token from the address bar. Reloads then authenticate with the cookie.
+  Future<void> authenticate() async {
+    final token = _token;
+    if (token == null) return;
+    _sessionToken = token;
+    final response = await http
+        .post(
+          Uri.base.resolve('/api/login'),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Rsterm-Token': token,
+          },
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw StateError(
+        'Web authentication failed (HTTP ${response.statusCode})',
+      );
+    }
+    try {
+      final uri = Uri.base;
+      final params = Map<String, String>.from(uri.queryParameters)
+        ..remove('token');
+      final clean = uri.replace(
+        queryParameters: params.isEmpty ? null : params,
+      );
+      web.window.history.replaceState(null, '', clean.toString());
+    } catch (_) {
+      // Address-bar cleanup is best effort; the session cookie is already set.
+    }
   }
 
   Future<dynamic> _rpc(
