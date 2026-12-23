@@ -3,12 +3,14 @@
 use std::sync::{Arc, Mutex};
 
 use russh::client::{Handle, KeyboardInteractiveAuthResponse};
+use russh::keys::agent::AgentIdentity;
+use russh::keys::agent::client::AgentClient;
 use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key, load_secret_key};
 
 use crate::ssh_keys;
 
 /// Authentication material for one SSH connect attempt.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ResolvedSshAuth {
     pub username: String,
     pub password: Option<String>,
@@ -16,6 +18,33 @@ pub struct ResolvedSshAuth {
     pub key_passphrase: Option<String>,
     /// When true, also try `~/.ssh` default keys and env passwords (legacy connections).
     pub allow_default_keys: bool,
+}
+
+impl std::fmt::Debug for ResolvedSshAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedSshAuth")
+            .field("username", &self.username)
+            .field("has_password", &self.password.is_some())
+            .field("has_private_key", &self.private_key_pem.is_some())
+            .field("has_key_passphrase", &self.key_passphrase.is_some())
+            .field("allow_default_keys", &self.allow_default_keys)
+            .finish()
+    }
+}
+
+impl Drop for ResolvedSshAuth {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(password) = self.password.as_mut() {
+            password.zeroize();
+        }
+        if let Some(pem) = self.private_key_pem.as_mut() {
+            pem.zeroize();
+        }
+        if let Some(passphrase) = self.key_passphrase.as_mut() {
+            passphrase.zeroize();
+        }
+    }
 }
 
 impl ResolvedSshAuth {
@@ -42,6 +71,7 @@ impl ResolvedSshAuth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SshAuthMethod {
     PublicKey,
+    Agent,
     DefaultKey,
     Password,
     KeyboardInteractive,
@@ -84,8 +114,14 @@ impl SshAuthState {
         }
     }
 
+    fn lock_report(&self) -> std::sync::MutexGuard<'_, SshAuthReport> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn complete_ok(&self, outcome: SshAuthOutcome) {
-        let mut report = self.inner.lock().unwrap();
+        let mut report = self.lock_report();
         report.completed = true;
         report.success = true;
         report.method = Some(outcome.method);
@@ -95,7 +131,7 @@ impl SshAuthState {
     }
 
     pub fn fail(&self, error: impl Into<String>) {
-        let mut report = self.inner.lock().unwrap();
+        let mut report = self.lock_report();
         report.completed = true;
         report.success = false;
         report.error = Some(error.into());
@@ -104,7 +140,7 @@ impl SshAuthState {
     /// True when a key was configured, key auth did not succeed, and a
     /// password-based method actually authenticated the connection.
     pub fn password_fallback(&self) -> bool {
-        let report = self.inner.lock().unwrap();
+        let report = self.lock_report();
         report.completed
             && report.success
             && report.key_configured
@@ -117,7 +153,7 @@ impl SshAuthState {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.inner.lock().unwrap().error.clone()
+        self.lock_report().error.clone()
     }
 }
 
@@ -160,6 +196,14 @@ pub async fn authenticate_handle<H: russh::client::Handler>(
                 key_error = Some(message);
             }
         }
+    }
+
+    if try_agent_auth(handle, user, &mut key_attempted).await {
+        return Ok(SshAuthOutcome {
+            method: SshAuthMethod::Agent,
+            key_attempted,
+            key_accepted: true,
+        });
     }
 
     if auth.allow_default_keys {
@@ -231,6 +275,81 @@ pub async fn authenticate_handle<H: russh::client::Handler>(
         Some(err) => format!("{base}: {err}"),
         None => base.to_string(),
     })
+}
+
+async fn try_agent_auth<H: russh::client::Handler>(
+    handle: &mut Handle<H>,
+    user: &str,
+    key_attempted: &mut bool,
+) -> bool {
+    #[cfg(unix)]
+    let client = {
+        let Some(sock) = std::env::var_os("SSH_AUTH_SOCK").filter(|value| !value.is_empty()) else {
+            return false;
+        };
+        match AgentClient::connect_uds(std::path::PathBuf::from(sock)).await {
+            Ok(client) => client,
+            Err(error) => {
+                log::debug!("SSH agent unavailable: {error}");
+                return false;
+            }
+        }
+    };
+    #[cfg(windows)]
+    let client = match AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+        Ok(client) => client,
+        Err(error) => {
+            log::debug!("SSH agent unavailable: {error}");
+            return false;
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (handle, user, key_attempted);
+        return false;
+    }
+    #[cfg(any(unix, windows))]
+    {
+        let mut agent = client.dynamic();
+        if let Some(binding) = handle.agent_session_binding().cloned() {
+            let _ = agent.bind_session(&binding, false).await;
+        }
+        let identities = match agent.request_identities().await {
+            Ok(identities) => identities,
+            Err(error) => {
+                log::debug!("SSH agent identity request failed: {error}");
+                return false;
+            }
+        };
+        if identities.is_empty() {
+            return false;
+        }
+        *key_attempted = true;
+        let hash = handle
+            .best_supported_rsa_hash()
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+        for identity in identities {
+            let success = match identity {
+                AgentIdentity::PublicKey { key, .. } => handle
+                    .authenticate_publickey_with(user, key, hash, &mut agent)
+                    .await
+                    .map(|result| result.success())
+                    .unwrap_or(false),
+                AgentIdentity::Certificate { certificate, .. } => handle
+                    .authenticate_certificate_with(user, certificate, hash, &mut agent)
+                    .await
+                    .map(|result| result.success())
+                    .unwrap_or(false),
+            };
+            if success {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 async fn try_public_key<H: russh::client::Handler>(

@@ -429,7 +429,9 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     ),
     LabeledField(
       label: l10n.t('dialog_password'),
-      hint: l10n.t('dialog_ssh_password_hint'),
+      hint: (_draft.hasSshPassword && widget.existing != null)
+          ? l10n.t('credential_saved_keep_empty_hint')
+          : l10n.t('dialog_ssh_password_hint'),
       child: TextField(controller: _sshPassword, obscureText: true),
     ),
   ];
@@ -564,7 +566,10 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
         EnvVarData(key: row.key.text.trim(), value: row.value.text),
   ];
 
-  ConnectionData? _collectDraft({required bool forSave}) {
+  ConnectionData? _collectDraft({
+    required bool forSave,
+    bool includePassword = true,
+  }) {
     final l10n = widget.controller.l10n;
     if (forSave && _name.text.trim().isEmpty) {
       setState(() => _error = l10n.t('dialog_name'));
@@ -586,7 +591,9 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       sshHost: _sshHost.text.trim().isEmpty ? null : _sshHost.text.trim(),
       sshPort: port,
       sshUser: _sshUser.text.trim().isEmpty ? null : _sshUser.text.trim(),
-      sshPassword: _sshPassword.text.isEmpty ? null : _sshPassword.text,
+      sshPassword: includePassword && _sshPassword.text.isNotEmpty
+          ? _sshPassword.text
+          : null,
       serialBaud: baud,
       bleDevice: _bleDevice.text.trim().isEmpty ? null : _bleDevice.text.trim(),
       envVars: _collectEnv(),
@@ -629,13 +636,24 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
   }
 
   Future<void> _save() async {
-    final data = _collectDraft(forSave: true);
+    final existing = widget.existing;
+    final newPassword = _sshPassword.text.isEmpty ? null : _sshPassword.text;
+    final data = _collectDraft(
+      forSave: true,
+      includePassword: existing == null,
+    );
     if (data == null || !_validateDraft(data, forSave: true)) return;
     setState(() {
       _busy = true;
       _error = null;
     });
-    final ok = await widget.controller.saveConnection(data);
+    var ok = await widget.controller.saveConnection(data);
+    if (ok && existing != null && newPassword != null) {
+      ok = await widget.controller.setConnectionPassword(
+        existing.id,
+        newPassword,
+      );
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {

@@ -41,7 +41,8 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<SavedConnecti
 }
 
 pub fn upsert(conn: &Connection, c: &SavedConnection) -> rusqlite::Result<()> {
-    let env_json = serde_json::to_string(&c.env_vars).unwrap_or_else(|_| "{}".into());
+    let env_json = serde_json::to_string(&c.env_vars)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     conn.execute(
         r#"
         INSERT INTO connections (

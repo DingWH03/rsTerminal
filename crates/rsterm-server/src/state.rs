@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use rust_lib_rsterm::api::engine::Engine;
@@ -47,17 +47,32 @@ pub(crate) struct ServerContext {
     pub(crate) cache: Arc<Mutex<WebCache>>,
     pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
+    pub(crate) host_policy: crate::http::HostPolicy,
+}
+
+fn lock_guard<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
+    mutex
+        .lock()
+        .map_err(|_| "web server cache lock poisoned".to_string())
+}
+
+pub(crate) fn lock_cache(cache: &Mutex<WebCache>) -> Result<MutexGuard<'_, WebCache>, String> {
+    lock_guard(cache)
+}
+
+/// True when the session list or its summary metadata changed.
+pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]) -> bool {
+    old.len() != new.len()
+        || old.iter().zip(new.iter()).any(|(a, b)| {
+            a.id != b.id || a.state != b.state || a.title != b.title || a.label != b.label
+        })
 }
 
 /// Refresh session/frame projections immediately after a mutating command.
-pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) {
+pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) -> Result<(), String> {
     let sessions = engine.sessions();
-    let mut cache = cache.lock().unwrap();
-    if cache.sessions.len() != sessions.len()
-        || cache.sessions.iter().zip(sessions.iter()).any(|(a, b)| {
-            a.id != b.id || a.state != b.state || a.title != b.title || a.label != b.label
-        })
-    {
+    let mut cache = lock_cache(cache)?;
+    if sessions_metadata_changed(&cache.sessions, &sessions) {
         cache.session_version = cache.session_version.wrapping_add(1);
     }
     cache.sessions = sessions.clone();
@@ -68,6 +83,7 @@ pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) {
         }
     }
     refresh_slow_caches(engine, &mut cache);
+    Ok(())
 }
 
 /// Refresh file listings, file-manager frames and monitor snapshots.
@@ -113,4 +129,44 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
         .retain(|id, _| terminal_ids.contains(id));
     cache.files_frames.retain(|id, _| files_ids.contains(id));
     cache.monitors.retain(|id, _| all_ids.contains(id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_metadata_changes_only_on_structure_or_summary_fields() {
+        let base = SessionInfo {
+            id: "s1".into(),
+            kind: "terminal".into(),
+            title: "shell".into(),
+            label: "bash".into(),
+            state: "running".into(),
+            conn_type: "local".into(),
+            ..SessionInfo::default()
+        };
+        assert!(!sessions_metadata_changed(
+            std::slice::from_ref(&base),
+            std::slice::from_ref(&base)
+        ));
+        let mut renamed = base.clone();
+        renamed.title = "vim".into();
+        assert!(sessions_metadata_changed(
+            std::slice::from_ref(&base),
+            std::slice::from_ref(&renamed)
+        ));
+        let one = [base];
+        assert!(sessions_metadata_changed(&one, &[]));
+    }
+
+    #[test]
+    fn poisoned_lock_is_reported_instead_of_panicking() {
+        let mutex = Mutex::new(1u32);
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison cache");
+        });
+        assert!(lock_guard(&mutex).is_err());
+    }
 }

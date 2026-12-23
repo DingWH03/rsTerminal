@@ -13,7 +13,7 @@ jobs:
     name: Version check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
       - name: Tag and project versions must match
         run: ./scripts/check-version.sh "${GITHUB_REF_NAME}"
@@ -36,9 +36,9 @@ jobs:
     needs: [build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
           path: dist
           pattern: rsTerminal-*
@@ -74,7 +74,7 @@ jobs:
             dist/SHA256SUMS
           echo "Signed dist/SHA256SUMS -> dist/SHA256SUMS.asc"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           files: dist/*
           fail_on_unmatched_files: true

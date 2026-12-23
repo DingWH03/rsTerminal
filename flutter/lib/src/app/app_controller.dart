@@ -87,6 +87,9 @@ class AppController extends ChangeNotifier {
   /// Whether the touch/on-screen keyboard panel is visible for terminals.
   bool virtualKeyboardVisible = false;
 
+  /// Whether the floating terminal search bar is visible for the focused terminal.
+  bool terminalSearchVisible = false;
+
   /// True while the task switcher is covering the workspace; hidden terminal
   /// surfaces skip frame updates until it closes.
   bool taskSwitcherOpen = false;
@@ -95,6 +98,11 @@ class AppController extends ChangeNotifier {
   /// Returning `true` means proceed (unlocked or use password fallback).
   Future<bool> Function(SshKeyData key, bool allowPasswordFallback)?
   onRequestSshKeyPassphrase;
+
+  /// UI hook for confirming a first-use SSH host key fingerprint.
+  Future<bool> Function(HostKeyPromptData prompt)? onRequestHostKeyConfirm;
+
+  final Set<String> _seenHostKeyPrompts = {};
 
   /// UI hook for showing external file-change dialogs.
   Future<void> Function(TextEditEventData event)? onTextEditEvent;
@@ -166,6 +174,19 @@ class AppController extends ChangeNotifier {
 
   void toggleVirtualKeyboard() {
     virtualKeyboardVisible = !virtualKeyboardVisible;
+    notifyListeners();
+  }
+
+  void toggleTerminalSearch() {
+    if (focusedSession?.kind != 'terminal') return;
+    terminalSearchVisible = !terminalSearchVisible;
+    notifyListeners();
+  }
+
+  void setTerminalSearchVisible(bool visible) {
+    if (focusedSession?.kind != 'terminal') visible = false;
+    if (terminalSearchVisible == visible) return;
+    terminalSearchVisible = visible;
     notifyListeners();
   }
 
@@ -242,8 +263,11 @@ class AppController extends ChangeNotifier {
 
   bool get databaseEncrypted => bootstrap.dbEncrypted;
 
-  bool _userHasPassword(String? userId) =>
-      (userById(userId)?.password ?? '').isNotEmpty;
+  bool _userHasPassword(String? userId) {
+    final user = userById(userId);
+    if (user == null) return false;
+    return user.hasPassword || (user.password ?? '').isNotEmpty;
+  }
 
   Future<bool> _ensureKeyReady(
     String? keyId, {
@@ -412,6 +436,11 @@ class AppController extends ChangeNotifier {
           EditorIpcServer.instance.notifyTextEditEvent(event);
         }
       }
+      for (final prompt in delta.hostKeyPrompts) {
+        if (_seenHostKeyPrompts.add(prompt.id)) {
+          unawaited(_resolveHostKeyPrompt(prompt));
+        }
+      }
       if (!editorUiHost &&
           (delta.sessionsChanged || delta.closedIds.isNotEmpty)) {
         EditorIpcServer.instance.notifyDocumentsChanged();
@@ -425,9 +454,37 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _resolveHostKeyPrompt(HostKeyPromptData prompt) async {
+    var accept = false;
+    final handler = onRequestHostKeyConfirm;
+    if (handler != null) {
+      try {
+        accept = await handler(prompt);
+      } catch (_) {
+        accept = false;
+      }
+    }
+    try {
+      final res = await bridge.resolveHostKeyPrompt(prompt.id, accept);
+      if (!res.ok && res.message != null) {
+        AppLog.warn(
+          'resolveHostKeyPrompt: ${res.message}',
+          target: 'rsterm::ssh',
+        );
+      }
+    } catch (e) {
+      AppLog.warn('resolveHostKeyPrompt failed: $e', target: 'rsterm::ssh');
+    } finally {
+      _seenHostKeyPrompts.remove(prompt.id);
+    }
+  }
+
   void _applySessions(List<SessionInfo> next) {
     sessions = next;
     final ids = next.map((s) => s.id).toSet();
+    if (terminalSearchVisible && focusedSession?.kind != 'terminal') {
+      terminalSearchVisible = false;
+    }
     terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     if (_focusedId == null || !ids.contains(_focusedId)) {
       _focusedId = next.isNotEmpty ? next.first.id : null;

@@ -636,3 +636,42 @@ async fn remote_path_bytes(sftp: &SftpSession, path: &str) -> Result<u64, String
     }
     Ok(total)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_unix_modes_and_epoch_dates() {
+        assert_eq!(format_unix_mode(0o755), "rwxr-xr-x (755)");
+        assert_eq!(format_unix_mode(0o644), "rw-r--r-- (644)");
+        assert_eq!(format_unix_mode(0o4755), "rwxr-xr-x (4755)");
+        assert_eq!(epoch_days_to_ymd(0), (1970, 1, 1));
+        assert_eq!(epoch_days_to_ymd(19_723), (2024, 1, 1));
+        assert_eq!(format_time(None), "—");
+        assert_eq!(format_time(Some(UNIX_EPOCH)), "1970-01-01 00:00:00 UTC");
+    }
+
+    #[test]
+    fn resolves_owner_and_group_names_with_numeric_fallback() {
+        let mut meta = russh_sftp::protocol::FileAttributes {
+            uid: Some(1000),
+            gid: Some(2000),
+            ..Default::default()
+        };
+        let mut ids = RemoteIds::default();
+        ids.user_by_uid.insert(1000, "alice".into());
+        ids.group_by_gid.insert(2000, "staff".into());
+        assert_eq!(owner_from_meta(&meta, &ids).as_deref(), Some("alice"));
+        assert_eq!(group_from_meta(&meta, &ids).as_deref(), Some("staff"));
+
+        let empty = RemoteIds::default();
+        assert_eq!(owner_from_meta(&meta, &empty).as_deref(), Some("1000"));
+        assert_eq!(group_from_meta(&meta, &empty).as_deref(), Some("2000"));
+
+        meta.user = Some("bob".into());
+        meta.group = Some("dev".into());
+        assert_eq!(owner_from_meta(&meta, &ids).as_deref(), Some("bob"));
+        assert_eq!(group_from_meta(&meta, &ids).as_deref(), Some("dev"));
+    }
+}

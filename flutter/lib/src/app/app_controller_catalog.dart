@@ -4,6 +4,10 @@ part of 'app_controller.dart';
 extension AppControllerCatalogExtension on AppController {
   Future<bool> saveConnection(ConnectionData data) =>
       _op(bridge.saveConnection(data), refreshCatalog);
+  Future<bool> importSshConfig() =>
+      _op(bridge.importSshConfig(), refreshCatalog);
+  Future<bool> setConnectionPassword(String id, String password) =>
+      _op(bridge.setConnectionPassword(id, password), refreshCatalog);
   Future<bool> deleteConnection(String id) =>
       _op(bridge.deleteConnection(id), refreshCatalog);
   Future<bool> toggleFavorite(String id) =>
@@ -14,8 +18,33 @@ extension AppControllerCatalogExtension on AppController {
       _op(bridge.deleteProfile(id), refreshCatalog);
   Future<bool> setDefaultProfile(String id) =>
       _op(bridge.setDefaultProfile(id), refreshCatalog);
+  Future<ImportedThemeData?> readTerminalTheme(String path) async {
+    try {
+      final data = await bridge.readTerminalTheme(path);
+      if (data.error != null) {
+        _fail(data.error!);
+        return null;
+      }
+      return data;
+    } catch (e) {
+      _fail('$e');
+      return null;
+    }
+  }
+
+  Future<String?> importTerminalFont(String path) async {
+    final result = await bridge.importTerminalFont(path);
+    if (!result.ok) {
+      _fail(result.message ?? 'operation failed');
+      return null;
+    }
+    return result.id;
+  }
+
   Future<bool> saveUser(UserData data) =>
       _op(bridge.saveUser(data), refreshCatalog);
+  Future<bool> setUserPassword(String id, String password) =>
+      _op(bridge.setUserPassword(id, password), refreshCatalog);
   Future<bool> deleteUser(String id) =>
       _op(bridge.deleteUser(id), refreshCatalog);
   Future<bool> generateSshKey({

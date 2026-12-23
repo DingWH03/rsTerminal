@@ -77,7 +77,7 @@ pub struct PrefsData {
     pub shortcuts: Vec<ShortcutData>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionData {
     pub id: String,
@@ -91,7 +91,11 @@ pub struct ConnectionData {
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u32>,
     pub ssh_user: Option<String>,
+    /// New password supplied explicitly by the client when saving/connecting.
+    /// Never populated from persistence/bootstrap responses.
     pub ssh_password: Option<String>,
+    /// True when a password is already stored in the Rust core.
+    pub has_ssh_password: bool,
     pub auth_user_id: Option<String>,
     pub profile_id: Option<String>,
     pub env_vars: Vec<EnvVarData>,
@@ -162,14 +166,17 @@ pub struct ProfileData {
     pub is_default: bool,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserData {
     pub id: String,
     pub name: String,
     pub username: String,
-    /// Empty / `None` means password auth is not used.
+    /// New password supplied explicitly by the client when saving.
+    /// Never populated from persistence/bootstrap responses.
     pub password: Option<String>,
+    /// True when a password is already stored in the Rust core.
+    pub has_password: bool,
     /// Optional reference to an [`SshKeyData`] entry; tried before the password.
     pub ssh_key_id: Option<String>,
 }
@@ -261,6 +268,17 @@ pub struct CommandCompletion {
     pub cwd: Option<String>,
 }
 
+/// Pending first-use SSH host key confirmation shown by the UI.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyPromptData {
+    pub id: String,
+    pub host: String,
+    pub port: u32,
+    pub key_type: String,
+    pub fingerprint: String,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDelta {
@@ -277,6 +295,8 @@ pub struct RuntimeDelta {
     pub file_open_jobs: Vec<FileOpenJobData>,
     /// External-change notifications for open text editor files.
     pub text_edit_events: Vec<TextEditEventData>,
+    /// First-use SSH host keys waiting for user confirmation.
+    pub host_key_prompts: Vec<HostKeyPromptData>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────
@@ -293,6 +313,25 @@ pub struct TerminalCellData {
     /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
     /// 5 dim, 6 strikethrough, 7 wide continuation.
     pub flags: u32,
+}
+
+/// Parsed terminal theme file result.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedThemeData {
+    pub name: String,
+    pub theme: ThemeColors,
+    pub error: Option<String>,
+}
+
+/// One visible OSC 8 hyperlink span in a terminal frame.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalLinkData {
+    pub row: u32,
+    pub col: u32,
+    pub length: u32,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -325,6 +364,8 @@ pub struct TerminalFrame {
     pub cursor_color: Option<u32>,
     /// Row-major, `rows * cols` cells.
     pub cells: Vec<TerminalCellData>,
+    /// Visible OSC 8 hyperlink spans.
+    pub links: Vec<TerminalLinkData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -680,6 +721,37 @@ pub struct OpResult {
     pub id: Option<String>,
 }
 
+impl std::fmt::Debug for ConnectionData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionData")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("conn_type", &self.conn_type)
+            .field("ssh_host", &self.ssh_host)
+            .field("ssh_port", &self.ssh_port)
+            .field("ssh_user", &self.ssh_user)
+            .field(
+                "ssh_password",
+                &self.ssh_password.as_ref().map(|_| "<redacted>"),
+            )
+            .field("has_ssh_password", &self.has_ssh_password)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for UserData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserData")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("has_password", &self.has_password)
+            .field("ssh_key_id", &self.ssh_key_id)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,5 +777,25 @@ mod tests {
         };
         let caps_value = serde_json::to_value(&caps).unwrap();
         assert_eq!(caps_value["localTerminal"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn sensitive_dtos_redact_debug_output() {
+        let connection = ConnectionData {
+            ssh_password: Some("conn-secret-value".into()),
+            has_ssh_password: true,
+            ..ConnectionData::default()
+        };
+        let user = UserData {
+            password: Some("user-secret-value".into()),
+            has_password: true,
+            ..UserData::default()
+        };
+        let connection_debug = format!("{connection:?}");
+        let user_debug = format!("{user:?}");
+        assert!(!connection_debug.contains("conn-secret-value"));
+        assert!(!user_debug.contains("user-secret-value"));
+        assert!(connection_debug.contains("<redacted>"));
+        assert!(user_debug.contains("<redacted>"));
     }
 }

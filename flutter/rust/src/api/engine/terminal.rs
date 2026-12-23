@@ -158,6 +158,36 @@ impl Engine {
         )
     }
 
+    /// Open a validated http(s)/mailto URL with the OS default handler.
+    pub fn open_external_url(&self, url: String) -> OpResult {
+        match rsterm_platform::open::open_url(&url) {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Search the terminal scrollback and visible rows for a query string.
+    pub fn terminal_search(
+        &self,
+        id: String,
+        query: String,
+        case_sensitive: bool,
+    ) -> Vec<TextSearchMatchData> {
+        let st = self.state.lock().unwrap();
+        let Some(term) = find_terminal(&st.sessions, &id) else {
+            return Vec::new();
+        };
+        rsterm_session_core::search_screen(&term.core.terminal.screen, &query, case_sensitive, 1000)
+            .into_iter()
+            .map(|m| TextSearchMatchData {
+                page_index: m.line as u32,
+                offset: m.col as u32,
+                length: m.length as u32,
+                preview: m.preview,
+            })
+            .collect()
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_mouse(
         &self,

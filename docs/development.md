@@ -1,5 +1,7 @@
 # rsTerminal 开发规范
 
+架构与模块边界见 [architecture.md](architecture.md)。
+
 本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。
 
 ## 1. 分支模型

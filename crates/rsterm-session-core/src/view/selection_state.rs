@@ -24,6 +24,15 @@ pub struct CellPos {
     pub col: usize,
 }
 
+/// One match found by [`search_screen`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSearchMatch {
+    pub line: usize,
+    pub col: usize,
+    pub length: usize,
+    pub preview: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct TerminalSelection {
     pub anchor: CellPos,
@@ -109,4 +118,131 @@ fn line_slice_text(
         col += cell_display_width(cells, col).max(1);
     }
     out.trim_end().to_string()
+}
+
+/// Search terminal scrollback and visible rows line by line.
+pub fn search_screen(
+    screen: &Screen,
+    query: &str,
+    case_sensitive: bool,
+    max_matches: usize,
+) -> Vec<TerminalSearchMatch> {
+    if query.is_empty() || max_matches == 0 {
+        return Vec::new();
+    }
+    let total = if screen.in_alternate_screen() {
+        screen.rows
+    } else {
+        screen.scrollback_lines() + screen.rows
+    };
+    let needle_chars: Vec<char> = if case_sensitive {
+        query.chars().collect()
+    } else {
+        query.to_lowercase().chars().collect()
+    };
+    if needle_chars.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for line in 0..total {
+        let Some(cells) = screen.line_at_virtual(line) else {
+            continue;
+        };
+        let mut chars = Vec::new();
+        let mut cols = Vec::new();
+        let mut widths = Vec::new();
+        for (col, cell) in cells.iter().enumerate().take(screen.cols) {
+            if cell.wide_continuation {
+                continue;
+            }
+            let ch = if cell.ch == '\0' { ' ' } else { cell.ch };
+            let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation {
+                2
+            } else {
+                1
+            };
+            chars.push(ch);
+            cols.push(col);
+            widths.push(width);
+        }
+        while chars.last().is_some_and(|ch| ch.is_whitespace()) {
+            chars.pop();
+            cols.pop();
+            widths.pop();
+        }
+        if chars.len() < needle_chars.len() {
+            continue;
+        }
+        let hay: Vec<char> = if case_sensitive {
+            chars.clone()
+        } else {
+            chars.iter().flat_map(|ch| ch.to_lowercase()).collect()
+        };
+        if hay.len() < needle_chars.len() {
+            continue;
+        }
+        let preview: String = chars.iter().take(240).collect();
+        let mut start = 0usize;
+        while start + needle_chars.len() <= hay.len() {
+            if hay[start..start + needle_chars.len()] == needle_chars[..] {
+                let end = start + needle_chars.len() - 1;
+                if end < cols.len() {
+                    let col = cols[start];
+                    let length = cols[end] + widths[end] - col;
+                    out.push(TerminalSearchMatch {
+                        line,
+                        col,
+                        length,
+                        preview: preview.clone(),
+                    });
+                    if out.len() >= max_matches {
+                        return out;
+                    }
+                }
+            }
+            start += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsterm_terminal::Terminal;
+
+    #[test]
+    fn extracts_selection_ranges_across_lines_and_wide_cells() {
+        let mut term = Terminal::new(4, 40);
+        term.write(b"hello \xe4\xb8\xad\xe6\x96\x87\r\nworld");
+        let screen = &term.screen;
+        let text = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 0 }, CellPos { line: 1, col: 4 }),
+        );
+        assert_eq!(text, "hello 中文\nworld");
+        let partial = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 6 }, CellPos { line: 0, col: 9 }),
+        );
+        assert_eq!(partial, "中文");
+    }
+
+    #[test]
+    fn searches_visible_and_scrollback_rows_case_sensitively() {
+        let mut term = Terminal::new(3, 20);
+        term.write(b"Alpha beta alpha\r\n");
+        term.write(b"beta ALPHA\r\n");
+        let matches = search_screen(&term.screen, "alpha", false, 100);
+        assert_eq!(matches.len(), 3);
+        assert_eq!(
+            (matches[0].line, matches[0].col, matches[0].length),
+            (0, 0, 5)
+        );
+        assert_eq!((matches[1].line, matches[1].col), (0, 11));
+        let sensitive = search_screen(&term.screen, "ALPHA", true, 100);
+        assert_eq!(sensitive.len(), 1);
+        assert_eq!(sensitive[0].line, 1);
+        assert_eq!(sensitive[0].col, 5);
+    }
 }

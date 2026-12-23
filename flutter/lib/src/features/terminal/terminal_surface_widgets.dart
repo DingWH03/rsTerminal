@@ -145,12 +145,16 @@ class _TerminalPainter extends CustomPainter {
     required this.profile,
     required this.metrics,
     required this.selection,
+    required this.searchMatches,
+    required this.searchCurrentIndex,
   });
 
   final TerminalFrame frame;
   final ProfileData profile;
   final _CellMetrics metrics;
   final (CellPos, CellPos)? selection;
+  final List<TextSearchMatchData> searchMatches;
+  final int searchCurrentIndex;
 
   int _cellIndex(int row, int col) => row * frame.cols + col;
 
@@ -228,6 +232,7 @@ class _TerminalPainter extends CustomPainter {
     final bgPaint = Paint()..color = argb(theme.bg);
     canvas.drawRect(Offset.zero & size, bgPaint);
 
+    _paintSearchMatches(canvas);
     _paintSelection(canvas);
 
     final regular = <String, TextPainter>{};
@@ -341,12 +346,49 @@ class _TerminalPainter extends CustomPainter {
         }
       }
     }
+    _paintLinkUnderlines(canvas);
   }
 
   TerminalCellData? _cellAt(int row, int col) {
     final index = _cellIndex(row, col);
     if (index < 0 || index >= frame.cells.length) return null;
     return frame.cells[index];
+  }
+
+  void _paintSearchMatches(Canvas canvas) {
+    if (searchMatches.isEmpty) return;
+    final base = Color(profile.theme.yellow);
+    for (var index = 0; index < searchMatches.length; index++) {
+      final match = searchMatches[index];
+      final row = match.pageIndex - frame.viewportStart;
+      if (row < 0 || row >= frame.rows) continue;
+      final from = match.offset.clamp(0, frame.cols - 1);
+      final to = (match.offset + match.length - 1).clamp(from, frame.cols - 1);
+      final current = index == searchCurrentIndex;
+      canvas.drawRect(
+        Rect.fromLTWH(
+          from * metrics.width,
+          row * metrics.height,
+          (to - from + 1) * metrics.width,
+          metrics.height + 0.5,
+        ),
+        Paint()..color = base.withValues(alpha: current ? .58 : .28),
+      );
+      if (current) {
+        canvas.drawRect(
+          Rect.fromLTWH(
+            from * metrics.width,
+            row * metrics.height,
+            (to - from + 1) * metrics.width,
+            metrics.height,
+          ),
+          Paint()
+            ..color = base.withValues(alpha: .95)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      }
+    }
   }
 
   void _paintSelection(Canvas canvas) {
@@ -372,10 +414,29 @@ class _TerminalPainter extends CustomPainter {
     }
   }
 
+  void _paintLinkUnderlines(Canvas canvas) {
+    if (frame.links.isEmpty) return;
+    final color = Color(profile.theme.cyan).withValues(alpha: .65);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    for (final link in frame.links) {
+      final row = link.row;
+      if (row < 0 || row >= frame.rows) continue;
+      final x = link.col * metrics.width;
+      final width = link.length * metrics.width;
+      final y = (row + 1) * metrics.height - 1.5;
+      canvas.drawLine(Offset(x, y), Offset(x + width, y), paint);
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _TerminalPainter old) {
     return old.frame.revision != frame.revision ||
         old.selection != selection ||
+        old.frame.links != frame.links ||
+        !identical(old.searchMatches, searchMatches) ||
+        old.searchCurrentIndex != searchCurrentIndex ||
         old.metrics.width != metrics.width ||
         old.metrics.height != metrics.height ||
         old.profile.theme != profile.theme;

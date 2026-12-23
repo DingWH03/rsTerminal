@@ -69,7 +69,7 @@ pub fn default_ssh_env_vars() -> HashMap<String, String> {
     ])
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SavedConnection {
     pub id: String,
     pub name: String,
@@ -283,7 +283,11 @@ pub fn resolve_profile<'a>(
         .iter()
         .find(|p| p.is_default)
         .or_else(|| profiles.first())
-        .expect("at least one terminal profile")
+        .unwrap_or_else(|| {
+            static FALLBACK: std::sync::LazyLock<TerminalProfile> =
+                std::sync::LazyLock::new(TerminalProfile::default);
+            &FALLBACK
+        })
 }
 
 /// Shape of a profile entry inside legacy `settings.json`.
@@ -365,7 +369,7 @@ impl LegacyProfileJson {
 
 /// Stored SSH key pair. Private material stays in the local database and is
 /// never exposed through the UI-facing DTO layer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SshKey {
     pub id: String,
     pub name: String,
@@ -417,7 +421,7 @@ impl SshKey {
 
 /// SSH login credentials. Password and key reference may both be present;
 /// key auth is attempted first and password is the fallback.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AuthUser {
     pub id: String,
     pub name: String,
@@ -444,12 +448,102 @@ impl AuthUser {
 }
 
 /// Legacy inline private key stored on an old `auth_users` row.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct LegacyAuthUserKey {
     pub user_id: String,
     pub user_name: String,
     pub private_key: String,
     pub key_passphrase: Option<String>,
+}
+
+impl Drop for SavedConnection {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(password) = self.ssh_password.as_mut() {
+            password.zeroize();
+        }
+    }
+}
+
+impl Drop for SshKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.private_key.zeroize();
+        if let Some(passphrase) = self.passphrase.as_mut() {
+            passphrase.zeroize();
+        }
+    }
+}
+
+impl Drop for AuthUser {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if let Some(password) = self.password.as_mut() {
+            password.zeroize();
+        }
+    }
+}
+
+impl Drop for LegacyAuthUserKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.private_key.zeroize();
+        if let Some(passphrase) = self.key_passphrase.as_mut() {
+            passphrase.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for SavedConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedConnection")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("conn_type", &self.conn_type)
+            .field("ssh_host", &self.ssh_host)
+            .field("ssh_port", &self.ssh_port)
+            .field("ssh_user", &self.ssh_user)
+            .field("has_ssh_password", &self.ssh_password.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for SshKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshKey")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("algorithm", &self.algorithm)
+            .field("fingerprint", &self.fingerprint)
+            .field("encrypted", &self.encrypted)
+            .field("passphrase_saved", &self.passphrase_saved)
+            .field("has_passphrase", &self.passphrase.is_some())
+            .field("private_key", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AuthUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthUser")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("username", &self.username)
+            .field("has_password", &self.password.is_some())
+            .field("ssh_key_id", &self.ssh_key_id)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for LegacyAuthUserKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LegacyAuthUserKey")
+            .field("user_id", &self.user_id)
+            .field("user_name", &self.user_name)
+            .field("private_key", &"<redacted>")
+            .field("has_key_passphrase", &self.key_passphrase.is_some())
+            .finish()
+    }
 }
 
 fn now_secs() -> i64 {
@@ -503,7 +597,7 @@ impl SecretBackendKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SecretRecord {
     pub id: String,
     pub name: String,
@@ -511,6 +605,26 @@ pub struct SecretRecord {
     pub payload: String,
     pub backend: SecretBackendKind,
     pub created_at: i64,
+}
+
+impl std::fmt::Debug for SecretRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretRecord")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("payload", &"<redacted>")
+            .field("backend", &self.backend)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
+}
+
+impl Drop for SecretRecord {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.payload.zeroize();
+    }
 }
 
 impl SecretRecord {
@@ -526,5 +640,46 @@ impl SecretRecord {
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_persisted_types_redact_debug_output() {
+        let mut conn = SavedConnection::new_ssh("host", "example.com", 22, "root");
+        conn.ssh_password = Some("conn-secret".into());
+        let user = AuthUser::new("alice", "alice", Some("user-secret"), None);
+        let key = SshKey::new(
+            "work",
+            "ed25519",
+            "ssh-ed25519 AAAA test",
+            "PRIVATE-KEY-SECRET",
+            Some("pass-secret"),
+            true,
+            "SHA256:test",
+        );
+        let legacy = LegacyAuthUserKey {
+            user_id: "u".into(),
+            user_name: "alice".into(),
+            private_key: "LEGACY-KEY-SECRET".into(),
+            key_passphrase: Some("legacy-pass-secret".into()),
+        };
+        let secret = SecretRecord::new_local("name", "token", "payload-secret");
+        let output = format!("{conn:?} {user:?} {key:?} {legacy:?} {secret:?}");
+        for leaked in [
+            "conn-secret",
+            "user-secret",
+            "PRIVATE-KEY-SECRET",
+            "pass-secret",
+            "LEGACY-KEY-SECRET",
+            "legacy-pass-secret",
+            "payload-secret",
+        ] {
+            assert!(!output.contains(leaked), "debug leaked {leaked}");
+        }
+        assert!(output.contains("<redacted>"));
     }
 }

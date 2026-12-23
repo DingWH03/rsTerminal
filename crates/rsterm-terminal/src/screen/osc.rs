@@ -29,9 +29,8 @@ impl Screen {
                 }
             }
             "8" => {
-                // OSC 8 params;uri toggles an active hyperlink. The text is
-                // rendered normally; clickable hyperlink metadata is not yet
-                // exposed to the Flutter UI.
+                let uri = rest.split_once(';').map(|(_, uri)| uri);
+                self.set_active_hyperlink(uri);
             }
             "10" => self.handle_osc_color(10, rest),
             "11" => self.handle_osc_color(11, rest),

@@ -63,11 +63,13 @@ class _UserEditorState extends State<_UserEditor> {
     final username = _username.text.trim();
     final password = _password.text.isEmpty ? null : _password.text;
     final keyId = _validSelectedKeyId();
+    final existing = widget.existing;
+    final hasSavedPassword = existing?.hasPassword ?? false;
     if (name.isEmpty || username.isEmpty) {
       setState(() => _error = l10n.t('auth_user_required'));
       return;
     }
-    if (password == null && keyId == null) {
+    if (password == null && keyId == null && !hasSavedPassword) {
       setState(() => _error = l10n.t('auth_user_credentials_required'));
       return;
     }
@@ -76,13 +78,17 @@ class _UserEditorState extends State<_UserEditor> {
       _error = null;
     });
     final data = UserData(
-      id: widget.existing?.id ?? '',
+      id: existing?.id ?? '',
       name: name,
       username: username,
-      password: password,
+      password: existing == null ? password : null,
+      hasPassword: hasSavedPassword,
       sshKeyId: keyId,
     );
-    final ok = await widget.controller.saveUser(data);
+    var ok = await widget.controller.saveUser(data);
+    if (ok && existing != null && password != null) {
+      ok = await widget.controller.setUserPassword(existing.id, password);
+    }
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
@@ -123,7 +129,9 @@ class _UserEditorState extends State<_UserEditor> {
               ),
               LabeledField(
                 label: l10n.t('auth_user_password'),
-                hint: l10n.t('auth_user_password_optional_hint'),
+                hint: (widget.existing?.hasPassword ?? false)
+                    ? l10n.t('credential_saved_keep_empty_hint')
+                    : l10n.t('auth_user_password_optional_hint'),
                 child: TextField(
                   controller: _password,
                   obscureText: _obscurePassword,

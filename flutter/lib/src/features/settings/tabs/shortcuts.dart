@@ -1,10 +1,7 @@
 part of '../settings_page.dart';
 
 class _ShortcutsSettings extends StatelessWidget {
-  const _ShortcutsSettings({
-    required this.controller,
-    required this.scopes,
-  });
+  const _ShortcutsSettings({required this.controller, required this.scopes});
 
   final AppController controller;
   final List<ShortcutScope> scopes;

@@ -25,4 +25,21 @@ void main() {
           '$missing',
     );
   });
+
+  test('native and web bridges share the generated contract', () {
+    for (final path in [
+      'lib/src/app/bridge_io.dart',
+      'lib/src/app/bridge_web.dart',
+    ]) {
+      final source = File(path).readAsStringSync();
+      expect(
+        source,
+        contains('class Bridge extends BridgeContract'),
+        reason: '$path must implement the shared BridgeContract',
+      );
+    }
+    final contract = File('lib/src/app/bridge_contract.dart')
+        .readAsStringSync();
+    expect(contract, contains('abstract class BridgeContract'));
+  });
 }

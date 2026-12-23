@@ -289,6 +289,9 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_enter(&self, id: String, name: String) -> OpResult {
+        if let Err(e) = rsterm_fs::validate_entry_name(&name) {
+            return err_result(e);
+        }
         let mut st = self.state.lock().unwrap();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return err_result("session not found");
@@ -369,6 +372,15 @@ impl Engine {
 
     /// Materialize terminal sidebar entries as local paths for dragging out.
     pub fn terminal_files_prepare_drag(&self, id: String, names: Vec<String>) -> FileDragData {
+        if let Err(e) = names
+            .iter()
+            .try_for_each(|name| rsterm_fs::validate_relative_path(name).map(|_| ()))
+        {
+            return FileDragData {
+                error: Some(e),
+                ..Default::default()
+            };
+        }
         let info = {
             let st = self.state.lock().unwrap();
             let Some(term) = find_terminal(&st.sessions, &id) else {
@@ -552,6 +564,12 @@ impl Engine {
     ) -> OpResult {
         if names.is_empty() {
             return ok_result();
+        }
+        if let Err(e) = names
+            .iter()
+            .try_for_each(|name| rsterm_fs::validate_relative_path(name).map(|_| ()))
+        {
+            return err_result(e);
         }
         let info = {
             let st = self.state.lock().unwrap();

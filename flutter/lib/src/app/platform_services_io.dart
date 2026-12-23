@@ -9,7 +9,9 @@ class NativePlatform {
   NativePlatform._();
 
   static final NativePlatform instance = NativePlatform._();
-  static const MethodChannel _channel = MethodChannel('com.dingvero.rsterminal/platform');
+  static const MethodChannel _channel = MethodChannel(
+    'com.dingvero.rsterminal/platform',
+  );
 
   bool _initialized = false;
   VoidCallback? onNotificationExit;

@@ -437,4 +437,64 @@ mod tests {
         let err = profiles::delete(&conn, &profile.id).unwrap_err();
         assert!(err.to_string().contains("FOREIGN KEY") || err.to_string().contains("constraint"));
     }
+
+    #[test]
+    fn migrate_from_v1_keeps_connections_and_adds_latest_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE connections (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                conn_type TEXT NOT NULL,
+                favorite INTEGER NOT NULL DEFAULT 0,
+                last_connected TEXT,
+                shell TEXT,
+                working_dir TEXT,
+                ssh_host TEXT,
+                ssh_port INTEGER,
+                ssh_user TEXT,
+                ssh_password TEXT,
+                serial_port TEXT,
+                serial_baud INTEGER,
+                ble_device TEXT
+            );
+            CREATE TABLE secrets (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                backend TEXT NOT NULL DEFAULT 'local',
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE favorite_commands (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                command TEXT NOT NULL,
+                auto_execute INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO connections (id, name, conn_type, ssh_host, ssh_user)
+            VALUES ('c1', 'Box', 'Ssh', 'example.com', 'alice');
+            "#,
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        migrate(&conn).unwrap();
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let name: String = conn
+            .query_row("SELECT name FROM connections WHERE id = 'c1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(name, "Box");
+        assert!(column_exists(&conn, "connections", "profile_id").unwrap());
+        assert!(column_exists(&conn, "connections", "env_vars").unwrap());
+        assert!(column_exists(&conn, "connections", "auth_user_id").unwrap());
+        assert!(column_exists(&conn, "auth_users", "ssh_key_id").unwrap());
+    }
 }

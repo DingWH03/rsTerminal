@@ -15,6 +15,7 @@
 
 pub mod ble;
 pub mod enumeration;
+pub mod host_keys;
 pub mod local;
 pub mod params;
 pub mod pty_burst;
@@ -24,6 +25,7 @@ pub mod sftp_mux;
 pub mod shell_integration;
 pub mod ssh;
 pub mod ssh_auth;
+pub mod ssh_config;
 pub mod ssh_keys;
 pub mod winchg;
 

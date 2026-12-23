@@ -200,7 +200,6 @@ class _WindowEvents with WindowListener {
   void onWindowMinimize() => controller._setMinimized(true);
 }
 
-
 /// Native desktop resize border. On web this is a transparent passthrough.
 class DesktopResizeArea extends StatelessWidget {
   const DesktopResizeArea({
@@ -214,9 +213,6 @@ class DesktopResizeArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DragToResizeArea(
-      resizeEdgeSize: resizeEdgeSize,
-      child: child,
-    );
+    return DragToResizeArea(resizeEdgeSize: resizeEdgeSize, child: child);
   }
 }

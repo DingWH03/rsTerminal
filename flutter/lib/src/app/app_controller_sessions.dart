@@ -95,6 +95,9 @@ extension AppControllerSessionsExtension on AppController {
       virtualKeyboardVisible = false;
     }
     _focusedId = id;
+    if (sessionById(id)?.kind != 'terminal') {
+      terminalSearchVisible = false;
+    }
     await bridge.focusSession(id);
     notifyChanged();
   }
