@@ -317,6 +317,10 @@ pub struct TerminalFrame {
     pub cwd: Option<String>,
     /// Monotonic BEL counter; the Flutter shell plays a bell when it changes.
     pub bell_seq: u64,
+    /// Monotonic OSC 52 clipboard-write counter.
+    pub clipboard_seq: u64,
+    /// Latest OSC 52 clipboard text; Flutter copies it when `clipboard_seq` changes.
+    pub clipboard_text: String,
     /// Row-major, `rows * cols` cells.
     pub cells: Vec<TerminalCellData>,
 }

@@ -3,6 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import 'builtin_syntax_highlighter.dart';
 import 'syntax_highlighter.dart';
 
+class _StyledSlice {
+  const _StyledSlice(this.start, this.end, this.style);
+
+  final int start;
+  final int end;
+  final TextStyle? style;
+}
+
 /// Text controller that renders syntax-highlighted spans while preserving the
 /// native editing, selection, IME and undo behavior of [TextField].
 class HighlightingTextEditingController extends TextEditingController {
@@ -16,6 +24,50 @@ class HighlightingTextEditingController extends TextEditingController {
   bool? _cacheDark;
   TextStyle? _cacheBase;
   List<InlineSpan>? _cacheSpans;
+
+  List<(int, int)> _searchRanges = const [];
+  (int, int)? _currentSearchRange;
+  Color? _searchHighlightColor;
+  Color? _currentSearchHighlightColor;
+  int _searchHighlightVersion = 0;
+
+  String? _cacheSearchText;
+  bool? _cacheSearchDark;
+  TextStyle? _cacheSearchBase;
+  int _cacheSearchVersion = -1;
+  List<InlineSpan>? _cacheSearchSpans;
+
+  /// Replaces the active search highlight ranges (UTF-16 offsets in the
+  /// current page) and refreshes the rendered spans.
+  void setSearchHighlights({
+    required List<(int, int)> ranges,
+    (int, int)? current,
+    required Color highlightColor,
+    required Color currentColor,
+  }) {
+    final sameRanges = _sameRanges(_searchRanges, ranges);
+    if (sameRanges &&
+        _currentSearchRange == current &&
+        _searchHighlightColor == highlightColor &&
+        _currentSearchHighlightColor == currentColor) {
+      return;
+    }
+    _searchRanges = ranges;
+    _currentSearchRange = current;
+    _searchHighlightColor = highlightColor;
+    _currentSearchHighlightColor = currentColor;
+    _searchHighlightVersion++;
+    _cacheSearchVersion = -1;
+    notifyListeners();
+  }
+
+  bool _sameRanges(List<(int, int)> a, List<(int, int)> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   @override
   TextSpan buildTextSpan({
@@ -45,11 +97,34 @@ class HighlightingTextEditingController extends TextEditingController {
     }
     registerBuiltinSyntaxHighlighters();
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final syntaxSpans = _syntaxSpans(text, base, dark);
+    final normalColor = _searchHighlightColor;
+    if (normalColor == null ||
+        (_searchRanges.isEmpty && _currentSearchRange == null)) {
+      return TextSpan(style: base, children: syntaxSpans);
+    }
+    if (identical(_cacheSearchText, text) &&
+        _cacheSearchDark == dark &&
+        _cacheSearchBase == base &&
+        _cacheSearchVersion == _searchHighlightVersion &&
+        _cacheSearchSpans != null) {
+      return TextSpan(style: base, children: _cacheSearchSpans);
+    }
+    final highlighted = _applySearchHighlights(text, syntaxSpans, base);
+    _cacheSearchText = text;
+    _cacheSearchDark = dark;
+    _cacheSearchBase = base;
+    _cacheSearchVersion = _searchHighlightVersion;
+    _cacheSearchSpans = highlighted;
+    return TextSpan(style: base, children: highlighted);
+  }
+
+  List<InlineSpan> _syntaxSpans(String text, TextStyle base, bool dark) {
     if (identical(_cacheText, text) &&
         _cacheDark == dark &&
         _cacheBase == base &&
         _cacheSpans != null) {
-      return TextSpan(style: base, children: _cacheSpans);
+      return _cacheSpans!;
     }
     final highlighter = SyntaxHighlighterRegistry.instance.forFile(fileName);
     final spans = highlighter == null
@@ -65,6 +140,116 @@ class HighlightingTextEditingController extends TextEditingController {
     _cacheDark = dark;
     _cacheBase = base;
     _cacheSpans = spans;
-    return TextSpan(style: base, children: spans);
+    return spans;
+  }
+
+  List<InlineSpan> _applySearchHighlights(
+    String text,
+    List<InlineSpan> syntaxSpans,
+    TextStyle base,
+  ) {
+    final slices = <_StyledSlice>[];
+    var offset = 0;
+    int collect(InlineSpan span, TextStyle? inherited, int start) {
+      if (span is! TextSpan) return start;
+      final effective = span.style == null
+          ? inherited
+          : inherited == null
+          ? span.style
+          : inherited.merge(span.style);
+      var pos = start;
+      final spanText = span.text;
+      if (spanText != null && spanText.isNotEmpty) {
+        final end = (pos + spanText.length).clamp(0, text.length);
+        if (end > pos) slices.add(_StyledSlice(pos, end, effective));
+        pos = end;
+      }
+      final children = span.children;
+      if (children != null) {
+        for (final child in children) {
+          pos = collect(child, effective, pos);
+        }
+      }
+      return pos;
+    }
+
+    for (final span in syntaxSpans) {
+      offset = collect(span, base, offset);
+    }
+    if (offset < text.length) {
+      slices.add(_StyledSlice(offset, text.length, base));
+    }
+
+    final normalColor = _searchHighlightColor!;
+    final currentColor = _currentSearchHighlightColor ?? normalColor;
+    final current = _normalizedRange(_currentSearchRange, text.length);
+    final runs = <(int, int, Color)>[];
+
+    void addRun(int start, int end, Color color) {
+      final clampedStart = start.clamp(0, text.length);
+      final clampedEnd = end.clamp(clampedStart, text.length);
+      if (clampedEnd > clampedStart) {
+        runs.add((clampedStart, clampedEnd, color));
+      }
+    }
+
+    for (final range in _searchRanges) {
+      final normalized = _normalizedRange(range, text.length);
+      if (normalized == null) continue;
+      final start = normalized.$1;
+      final end = normalized.$2;
+      if (current != null && start < current.$2 && end > current.$1) {
+        if (start < current.$1) addRun(start, current.$1, normalColor);
+        if (end > current.$2) addRun(current.$2, end, normalColor);
+      } else {
+        addRun(start, end, normalColor);
+      }
+    }
+    if (current != null) addRun(current.$1, current.$2, currentColor);
+    runs.sort((a, b) => a.$1.compareTo(b.$1));
+
+    final result = <InlineSpan>[];
+    var runIndex = 0;
+    for (final slice in slices) {
+      var pos = slice.start;
+      while (pos < slice.end) {
+        while (runIndex < runs.length && runs[runIndex].$2 <= pos) {
+          runIndex++;
+        }
+        var next = slice.end;
+        Color? background;
+        if (runIndex < runs.length) {
+          final run = runs[runIndex];
+          if (run.$1 < slice.end && run.$2 > pos) {
+            if (run.$1 <= pos) {
+              background = run.$3;
+              if (run.$2 < next) next = run.$2;
+            } else if (run.$1 < next) {
+              next = run.$1;
+            }
+          }
+        }
+        if (next <= pos) next = slice.end;
+        final baseStyle = slice.style ?? base;
+        result.add(
+          TextSpan(
+            text: text.substring(pos, next),
+            style: background == null
+                ? baseStyle
+                : baseStyle.copyWith(backgroundColor: background),
+          ),
+        );
+        pos = next;
+      }
+    }
+    return result.isEmpty ? [TextSpan(text: text, style: base)] : result;
+  }
+
+  (int, int)? _normalizedRange((int, int)? range, int length) {
+    if (range == null) return null;
+    final start = range.$1.clamp(0, length);
+    final end = range.$2.clamp(start, length);
+    if (end <= start) return null;
+    return (start, end);
   }
 }

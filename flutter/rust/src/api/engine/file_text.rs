@@ -283,6 +283,19 @@ pub(super) enum FileSource {
     Remote(Arc<SftpClient>, String),
 }
 
+/// Resolve local symlinks to their target before opening/saving so relative
+/// targets (and links into symlinked parent directories) work consistently.
+pub(super) fn resolve_local_source_path(path: PathBuf) -> PathBuf {
+    let is_symlink = std::fs::symlink_metadata(&path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        std::fs::canonicalize(&path).unwrap_or(path)
+    } else {
+        path
+    }
+}
+
 pub(super) fn resolve_file_source(
     fm: &FileManagerSession,
     pane: &str,
@@ -304,11 +317,13 @@ pub(super) fn resolve_file_source(
                 .left_local
                 .as_ref()
                 .ok_or_else(|| "no left pane".to_string())?;
-            Ok(FileSource::Local(local_fs::join_path(&left.cwd, name)))
+            Ok(FileSource::Local(resolve_local_source_path(
+                local_fs::join_path(&left.cwd, name),
+            )))
         }
-        Some(FileActivePane::Right) => {
-            Ok(FileSource::Local(local_fs::join_path(&fm.right.cwd, name)))
-        }
+        Some(FileActivePane::Right) => Ok(FileSource::Local(resolve_local_source_path(
+            local_fs::join_path(&fm.right.cwd, name),
+        ))),
         None => Err("unknown pane".into()),
     }
 }
@@ -339,9 +354,8 @@ pub(super) fn resolve_terminal_file_source(
         .ok_or_else(|| "current directory not ready".to_string())?
         .to_string();
     match term.core.conn_type {
-        ConnectionType::Local => Ok(FileSource::Local(local_fs::join_path(
-            Path::new(&cwd),
-            name,
+        ConnectionType::Local => Ok(FileSource::Local(resolve_local_source_path(
+            local_fs::join_path(Path::new(&cwd), name),
         ))),
         ConnectionType::Ssh => {
             let client = term

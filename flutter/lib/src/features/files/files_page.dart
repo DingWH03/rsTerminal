@@ -168,6 +168,23 @@ class _FilesPageState extends State<FilesPage> {
               old.sortAsc != pane.sortAsc ||
               old.showHidden != pane.showHidden);
       if (cwdChanged) {
+        final history = ui.history;
+        final idx = ui.historyIndex;
+        if (history.isEmpty) {
+          history.add(pane.cwd);
+          ui.historyIndex = 0;
+        } else if (idx < 0 ||
+            idx >= history.length ||
+            history[idx] != pane.cwd) {
+          if (idx >= 0 && idx + 1 < history.length) {
+            history.removeRange(idx + 1, history.length);
+          }
+          if (history.isEmpty || history.last != pane.cwd) {
+            history.add(pane.cwd);
+          }
+          ui.historyIndex = history.length - 1;
+        }
+        ui.lastCwd = pane.cwd;
         _selectedFor(pane.pane).clear();
         _anchor[pane.pane] = null;
         ui.searchResults = null;

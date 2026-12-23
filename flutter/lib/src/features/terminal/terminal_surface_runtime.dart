@@ -212,6 +212,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       _scheduleRetry();
       return;
     }
+    _applyClipboard(frame);
     _retryTimer?.cancel();
     _retryTimer = null;
     final profile = _profile();

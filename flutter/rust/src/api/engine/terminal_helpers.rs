@@ -88,6 +88,8 @@ pub(super) fn build_frame(
         title: screen.title.clone(),
         cwd: screen.cwd.clone(),
         bell_seq: screen.bell_seq,
+        clipboard_seq: screen.clipboard_seq,
+        clipboard_text: screen.clipboard_text.clone(),
         cells,
     }
 }

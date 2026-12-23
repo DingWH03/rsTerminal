@@ -172,6 +172,20 @@ fn xtgettcap_co_reply_then_smcup() {
 }
 
 #[test]
+fn osc52_clipboard_write_updates_sequence_and_text() {
+    let mut term = Terminal::new(4, 20);
+    // "hello 中文" base64 without padding edge cases.
+    term.write(b"\x1b]52;c;aGVsbG8g5Lit5paH\x07");
+    assert_eq!(term.screen.clipboard_seq, 1);
+    assert_eq!(term.screen.clipboard_text, "hello 中文");
+    // Primary selection writes are ignored; malformed base64 is ignored.
+    term.write(b"\x1b]52;p;cHJpbWFyeQ==\x1b\\");
+    term.write(b"\x1b]52;c;***\x1b\\");
+    assert_eq!(term.screen.clipboard_seq, 1);
+    assert_eq!(term.screen.clipboard_text, "hello 中文");
+}
+
+#[test]
 fn malformed_osc_does_not_swallow_tui_startup() {
     let mut term = Terminal::new(24, 80);
     term.write(b"\x1b]133;C\x1b$(__systemd_osc_context_ps0)\x1b[?1049h\x1b[2J\x1b[HOK");

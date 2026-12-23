@@ -267,9 +267,10 @@ use terminal_helpers::*;
 #[cfg(test)]
 mod tests {
     use super::{
-        EditMonitor, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions, apply_monitor_result,
-        decode_text_file, expand_local_home, looks_binary_bytes, search_text_page,
-        split_path_input, split_text_pages,
+        EditMonitor, FilePaneState, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES, TextSearchOptions,
+        apply_monitor_result, decode_text_file, expand_local_home, looks_binary_bytes,
+        navigate_local_pane, resolve_local_source_path, search_text_page, split_path_input,
+        split_text_pages,
     };
 
     #[test]
@@ -360,6 +361,55 @@ mod tests {
         let expanded = expand_local_home("~/docs");
         assert!(expanded.ends_with("/docs"));
         assert!(!expanded.starts_with('~'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_symlink_source_path_resolves_relative_target() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-symlink-open-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = root.join("dir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("real.txt");
+        std::fs::write(&target, "content").unwrap();
+        symlink("real.txt", dir.join("link.txt")).unwrap();
+        let resolved = resolve_local_source_path(dir.join("link.txt"));
+        assert_eq!(resolved, std::fs::canonicalize(&target).unwrap());
+        assert_eq!(std::fs::read(&resolved).unwrap(), b"content");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn failed_local_navigation_keeps_current_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-nav-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let good = root.join("good");
+        let child = good.join("child");
+        std::fs::create_dir_all(&child).unwrap();
+        let file = root.join("plain.txt");
+        std::fs::write(&file, "x").unwrap();
+        let mut pane = FilePaneState::new_local(good.clone());
+        pane.loading = false;
+        assert!(navigate_local_pane(&mut pane, file).is_err());
+        assert_eq!(pane.cwd, good);
+        assert!(navigate_local_pane(&mut pane, root.join("missing")).is_err());
+        assert_eq!(pane.cwd, good);
+        assert!(navigate_local_pane(&mut pane, child.clone()).is_ok());
+        assert_eq!(pane.cwd, child);
+        let _ = std::fs::remove_dir_all(root);
     }
     #[test]
     fn monitor_events_emit_once_per_change_and_reset_baseline() {

@@ -133,6 +133,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   TerminalFrame? _frame;
   BigInt? _lastRevision;
   BigInt? _lastBellSeq;
+  BigInt _lastClipboardSeq = BigInt.zero;
+  bool _clipboardInitialized = false;
   int _lastRows = -1;
   int _lastCols = -1;
   CellPos? _anchor;
@@ -210,9 +212,23 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _lastRows = frame.rows;
       _lastCols = frame.cols;
       _lastBellSeq = frame.bellSeq;
+      _applyClipboard(frame);
       _lastControllerRevision =
           controller.terminalRevisions[widget.sessionId] ?? 0;
     } catch (_) {}
+  }
+
+  void _applyClipboard(TerminalFrame frame) {
+    if (!_clipboardInitialized) {
+      _clipboardInitialized = true;
+      _lastClipboardSeq = frame.clipboardSeq;
+      return;
+    }
+    if (frame.clipboardSeq == _lastClipboardSeq) return;
+    _lastClipboardSeq = frame.clipboardSeq;
+    final text = frame.clipboardText;
+    if (text.isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)).catchError((_) {}));
   }
 
   @override

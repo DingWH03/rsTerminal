@@ -78,6 +78,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   double _wrapCacheFontSize = 0;
   List<double>? _wrapLineTops;
   int _wrapVisualLines = 1;
+  bool _highlightSyncScheduled = false;
+  String? _appliedHighlightKey;
+  String? _highlightTextRef;
 
   ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
   FileOpenData get _data => widget.handle.data;
@@ -160,6 +163,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final showSearch = controller.prefs.editorShowSearch;
+    _scheduleSearchHighlightSync();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

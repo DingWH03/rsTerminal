@@ -1802,6 +1802,12 @@ class TerminalFrame {
   /// Monotonic BEL counter; the Flutter shell plays a bell when it changes.
   final BigInt bellSeq;
 
+  /// Monotonic OSC 52 clipboard-write counter.
+  final BigInt clipboardSeq;
+
+  /// Latest OSC 52 clipboard text; Flutter copies it when `clipboard_seq` changes.
+  final String clipboardText;
+
   /// Row-major, `rows * cols` cells.
   final List<TerminalCellData> cells;
 
@@ -1823,6 +1829,8 @@ class TerminalFrame {
     required this.title,
     this.cwd,
     required this.bellSeq,
+    required this.clipboardSeq,
+    required this.clipboardText,
     required this.cells,
   });
 
@@ -1848,6 +1856,8 @@ class TerminalFrame {
       title.hashCode ^
       cwd.hashCode ^
       bellSeq.hashCode ^
+      clipboardSeq.hashCode ^
+      clipboardText.hashCode ^
       cells.hashCode;
 
   @override
@@ -1872,6 +1882,8 @@ class TerminalFrame {
           title == other.title &&
           cwd == other.cwd &&
           bellSeq == other.bellSeq &&
+          clipboardSeq == other.clipboardSeq &&
+          clipboardText == other.clipboardText &&
           cells == other.cells;
 }
 

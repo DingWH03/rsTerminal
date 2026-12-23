@@ -145,6 +145,13 @@ pub struct Screen {
     /// Monotonic BEL counter. The UI polls this to play a bell without
     /// depending on a UI framework.
     pub bell_seq: u64,
+
+    /// Monotonic counter for OSC 52 clipboard writes; the UI copies
+    /// [`Self::clipboard_text`] to the system clipboard when it changes.
+    pub clipboard_seq: u64,
+
+    /// Latest text received via OSC 52 from the running application.
+    pub clipboard_text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +230,8 @@ impl Screen {
             postdisplay_leading_space: false,
             scroll_scratch: Vec::new(),
             bell_seq: 0,
+            clipboard_seq: 0,
+            clipboard_text: String::new(),
         }
     }
 

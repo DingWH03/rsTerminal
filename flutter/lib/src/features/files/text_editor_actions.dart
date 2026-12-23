@@ -23,6 +23,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       }
     }
     _updateCursorInfo(text);
+    if (mounted && _searchActive) _scheduleSearchHighlightSync();
     if (mounted && (metricsChanged || _wrapEnabled)) setState(() {});
   }
 

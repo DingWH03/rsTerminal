@@ -311,6 +311,8 @@ pub struct RemotePane {
     pub home_pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     pub list_pending: Option<RemoteListPending>,
     pub disk_pending: Option<RemoteDiskPending>,
+    /// Directory requested by navigation, committed only after listing succeeds.
+    pub pending_navigate: Option<String>,
     /// Editable path bar buffer.
     pub path_edit: String,
     pub all_entries: Vec<FileEntry>,
@@ -568,6 +570,7 @@ impl FileManagerSession {
                 home_pending: None,
                 list_pending: None,
                 disk_pending: None,
+                pending_navigate: None,
                 path_edit: "/".to_string(),
                 all_entries: Vec::new(),
                 entries: Vec::new(),

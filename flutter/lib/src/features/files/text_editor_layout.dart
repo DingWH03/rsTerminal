@@ -45,6 +45,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           constraints.maxWidth - gutterWidth,
         );
         late final double editorWidth;
+        var visualLines = lineCount;
         List<double>? lineTops;
         if (wrap) {
           editorWidth = math.max(1.0, availableWidth);
@@ -58,11 +59,14 @@ extension _TextEditorLayout on _TextEditorDocumentState {
             lineHeight,
           );
           lineTops = metrics.lineTops;
+          visualLines = metrics.visualLines;
         } else {
           editorWidth = math.max(availableWidth, desiredWidth);
         }
         final hasHorizontalOverflow =
             !wrap && desiredWidth > availableWidth + 0.5;
+        final contentHeight = visualLines * lineHeight + verticalPadding * 2;
+        final hasVerticalOverflow = contentHeight > viewportHeight + 0.5;
         final editor = SizedBox(
           width: editorWidth,
           height: viewportHeight,
@@ -73,36 +77,48 @@ extension _TextEditorLayout on _TextEditorDocumentState {
               16,
               verticalPadding,
             ),
-            child: TextField(
-              controller: _controller,
-              undoController: _undoHistory,
-              focusNode: _editorFocus,
-              scrollController: _verticalScroll,
-              autofocus: true,
-              expands: true,
-              maxLines: null,
-              minLines: null,
-              textAlignVertical: TextAlignVertical.top,
-              keyboardType: TextInputType.multiline,
-              autocorrect: false,
-              enableSuggestions: false,
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              cursorColor: scheme.primary,
-              cursorWidth: 1.5,
-              style: textStyle,
-              strutStyle: strutStyle,
-              decoration: const InputDecoration(
-                isDense: true,
-                filled: false,
-                fillColor: Colors.transparent,
-                hoverColor: Colors.transparent,
-                contentPadding: EdgeInsets.zero,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                counterText: '',
+            // EditableText always enables its internal vertical scrollbar for
+            // multiline fields; when lines do not wrap that bar sits at the far
+            // right edge of the wide content instead of the viewport. Hide it
+            // and show the outer viewport scrollbar below instead.
+            child: ScrollbarTheme(
+              data: const ScrollbarThemeData(
+                thumbVisibility: WidgetStatePropertyAll(false),
+                thickness: WidgetStatePropertyAll(0),
+                trackVisibility: WidgetStatePropertyAll(false),
+                interactive: false,
+              ),
+              child: TextField(
+                controller: _controller,
+                undoController: _undoHistory,
+                focusNode: _editorFocus,
+                scrollController: _verticalScroll,
+                autofocus: true,
+                expands: true,
+                maxLines: null,
+                minLines: null,
+                textAlignVertical: TextAlignVertical.top,
+                keyboardType: TextInputType.multiline,
+                autocorrect: false,
+                enableSuggestions: false,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                cursorColor: scheme.primary,
+                cursorWidth: 1.5,
+                style: textStyle,
+                strutStyle: strutStyle,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  filled: false,
+                  fillColor: Colors.transparent,
+                  hoverColor: Colors.transparent,
+                  contentPadding: EdgeInsets.zero,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  counterText: '',
+                ),
               ),
             ),
           ),
@@ -120,22 +136,32 @@ extension _TextEditorLayout on _TextEditorDocumentState {
                 ),
               );
         return ClipRect(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _LineNumberGutter(
-                lineCount: lineCount,
-                lineHeight: lineHeight,
-                topPadding: verticalPadding,
-                viewportHeight: viewportHeight,
-                width: gutterWidth,
-                height: viewportHeight,
-                scrollController: _verticalScroll,
-                scheme: scheme,
-                lineTops: lineTops,
-              ),
-              Expanded(child: scrolledEditor),
-            ],
+          child: Scrollbar(
+            controller: _verticalScroll,
+            thumbVisibility: hasVerticalOverflow,
+            interactive: true,
+            // The vertical scrollable lives inside the horizontal one when
+            // wrapping is disabled; accept its notifications regardless of
+            // nesting depth so the track stays at the viewport edge.
+            notificationPredicate: (notification) =>
+                notification.metrics.axis == Axis.vertical,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _LineNumberGutter(
+                  lineCount: lineCount,
+                  lineHeight: lineHeight,
+                  topPadding: verticalPadding,
+                  viewportHeight: viewportHeight,
+                  width: gutterWidth,
+                  height: viewportHeight,
+                  scrollController: _verticalScroll,
+                  scheme: scheme,
+                  lineTops: lineTops,
+                ),
+                Expanded(child: scrolledEditor),
+              ],
+            ),
           ),
         );
       },
