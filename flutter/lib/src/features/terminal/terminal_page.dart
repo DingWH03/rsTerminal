@@ -26,6 +26,8 @@ class _TerminalPageState extends State<TerminalPage> {
   final TextEditingController _searchQuery = TextEditingController();
   final FocusNode _searchFocus = FocusNode(debugLabel: 'terminal-search');
   bool _searchVisible = false;
+  bool? _wasDisconnected;
+  bool _editorWasVisible = false;
   bool _searchCaseSensitive = false;
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
@@ -63,7 +65,13 @@ class _TerminalPageState extends State<TerminalPage> {
     }
   }
 
-  void _openSearch() => _controller.setTerminalSearchVisible(true);
+  void _openSearch() {
+    if (_controller.terminalSearchVisible) {
+      _searchFocus.requestFocus();
+    } else {
+      _controller.setTerminalSearchVisible(true);
+    }
+  }
 
   void _closeSearch() => _controller.setTerminalSearchVisible(false);
 
@@ -245,108 +253,135 @@ class _TerminalPageState extends State<TerminalPage> {
             'current': _searchIndex + 1,
             'total': total,
           });
-    return Material(
-      color: scheme.surfaceContainerHigh,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(8),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: 520,
-        height: 34,
-        child: Row(
-          children: [
-            const SizedBox(width: 8),
-            Icon(Icons.search, size: 15, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 4),
-            Expanded(
-              child: TextField(
-                controller: _searchQuery,
-                focusNode: _searchFocus,
-                style: const TextStyle(fontSize: 12.5),
-                decoration: InputDecoration(
-                  hintText: l10n.t('terminal_search_hint'),
-                  hintStyle: const TextStyle(fontSize: 12),
-                  isDense: true,
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                ),
-                onChanged: (_) => unawaited(_runSearch()),
-                onSubmitted: (_) => _selectMatch(_searchIndex + 1),
-              ),
-            ),
-            if (status.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  status,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          _closeSearch();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 4,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: 520,
+          height: 34,
+          child: Row(
+            children: [
+              const SizedBox(width: 8),
+              Icon(Icons.search, size: 15, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 4),
+              Expanded(
+                child: TextField(
+                  controller: _searchQuery,
+                  focusNode: _searchFocus,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: InputDecoration(
+                    hintText: l10n.t('terminal_search_hint'),
+                    hintStyle: const TextStyle(fontSize: 12),
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
                   ),
+                  onChanged: (_) => unawaited(_runSearch()),
+                  onSubmitted: (_) {
+                    final shift = HardwareKeyboard.instance.isShiftPressed;
+                    _selectMatch(_searchIndex + (shift ? -1 : 1));
+                  },
                 ),
               ),
-            Tooltip(
-              message: l10n.t('terminal_search_case'),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(6),
-                onTap: () {
-                  setState(() => _searchCaseSensitive = !_searchCaseSensitive);
-                  unawaited(_runSearch());
-                },
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _searchCaseSensitive
-                        ? scheme.primary.withValues(alpha: .18)
-                        : null,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
+              if (status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Text(
-                    l10n.t('terminal_search_case'),
+                    status,
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              Tooltip(
+                message: l10n.t('terminal_search_case'),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    setState(
+                      () => _searchCaseSensitive = !_searchCaseSensitive,
+                    );
+                    unawaited(_runSearch());
+                  },
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
                       color: _searchCaseSensitive
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
+                          ? scheme.primary.withValues(alpha: .18)
+                          : null,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      l10n.t('terminal_search_case'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _searchCaseSensitive
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: l10n.t('terminal_search_prev'),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: total == 0
-                  ? null
-                  : () => _selectMatch(_searchIndex - 1),
-              icon: const Icon(Icons.keyboard_arrow_up, size: 18),
-            ),
-            IconButton(
-              tooltip: l10n.t('terminal_search_next'),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: total == 0
-                  ? null
-                  : () => _selectMatch(_searchIndex + 1),
-              icon: const Icon(Icons.keyboard_arrow_down, size: 18),
-            ),
-            IconButton(
-              tooltip: l10n.t('terminal_search_close'),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              onPressed: _closeSearch,
-              icon: const Icon(Icons.close, size: 16),
-            ),
-            const SizedBox(width: 2),
-          ],
+              IconButton(
+                tooltip: l10n.t('terminal_search_prev'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                onPressed: total == 0
+                    ? null
+                    : () => _selectMatch(_searchIndex - 1),
+                icon: const Icon(Icons.keyboard_arrow_up, size: 18),
+              ),
+              IconButton(
+                tooltip: l10n.t('terminal_search_next'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                onPressed: total == 0
+                    ? null
+                    : () => _selectMatch(_searchIndex + 1),
+                icon: const Icon(Icons.keyboard_arrow_down, size: 18),
+              ),
+              IconButton(
+                tooltip: l10n.t('terminal_search_close'),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                onPressed: _closeSearch,
+                icon: const Icon(Icons.close, size: 16),
+              ),
+              const SizedBox(width: 2),
+            ],
+          ),
         ),
       ),
     );
@@ -365,6 +400,23 @@ class _TerminalPageState extends State<TerminalPage> {
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final disconnected = isSessionDisconnected(session);
     final searchOpen = controller.terminalSearchVisible;
+
+    void restoreTerminalFocus() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_controller.terminalSearchVisible) {
+          _surface.requestFocus();
+        }
+      });
+    }
+
+    if (_wasDisconnected == true && !disconnected) {
+      restoreTerminalFocus();
+    }
+    _wasDisconnected = disconnected;
+    if (_editorWasVisible && !controller.editorVisible) {
+      restoreTerminalFocus();
+    }
+    _editorWasVisible = controller.editorVisible;
 
     return Column(
       children: [
