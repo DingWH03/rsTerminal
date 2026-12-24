@@ -205,31 +205,31 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (_hardwareIme && (event is KeyDownEvent || event is KeyRepeatEvent)) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
-      final letInputHandle =
-          (appIsWeb || appIsLinux || appIsMacOS) &&
-          _imeConnection?.attached == true;
-      if (_imeComposing && plain) {
-        return letInputHandle ? KeyEventResult.ignored : KeyEventResult.handled;
+      final usesImeBuffer = appIsWindows || appIsWeb;
+      if (plain &&
+          usesImeBuffer &&
+          key == LogicalKeyboardKey.backspace &&
+          _syncedImeText.isNotEmpty) {
+        // Windows/Web delete through the attached text input buffer; when the
+        // buffer is empty fall through to the terminal DEL byte.
+        _showIme();
+        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
       }
-      if (plain && key == LogicalKeyboardKey.backspace) {
-        // Web deletes through the hidden input's text buffer; Windows keeps
-        // the attached IME buffer in sync. Linux/macOS send the DEL byte.
-        if (_syncedImeText.isNotEmpty) {
-          if (appIsWeb) {
-            return letInputHandle
-                ? KeyEventResult.ignored
-                : KeyEventResult.handled;
-          }
-          if (appIsWindows) return KeyEventResult.handled;
-        }
+      if (_imeComposing && plain) {
+        _showIme();
+        return _imeConnection?.attached == true
+            ? KeyEventResult.ignored
+            : KeyEventResult.handled;
       }
       final character = event.character;
       if (plain &&
           character != null &&
           character.isNotEmpty &&
           character.codeUnitAt(0) >= 0x20) {
+        // Let the platform text input phase deliver printable text (including
+        // Windows IME); returning handled here would stop it before phase 3.
         _showIme();
-        return letInputHandle ? KeyEventResult.ignored : KeyEventResult.handled;
+        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
       }
     }
     final bytes = _TerminalSurfaceState._encoder.encode(
