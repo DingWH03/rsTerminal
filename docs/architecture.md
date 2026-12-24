@@ -60,7 +60,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
   - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。
-- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘。
+- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的粘滞修饰键同样作用于特殊键，发送控制序列后会重置 IME 隐藏缓冲。
 
 ### 2.3 文件管理器与文本编辑器
 
@@ -71,7 +71,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
 - 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、页更新、保存与冲突检测由 Engine 提供，保存时拼接所有页。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。
-- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）使用透明文本 `TextField` 负责编辑/光标/选择/IME，`EditorSyntaxOverlayPainter` 仅对可见行及缓冲行绘制语法与搜索高亮，避免整页生成大量 `TextSpan`。行号栏、滚动条与页面布局由 Flutter 维护。
+- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）使用透明文本 `TextField` 负责编辑/光标/选择/IME，`EditorSyntaxOverlayPainter` 仅对可见行及缓冲行绘制语法与搜索高亮，避免整页生成大量 `TextSpan`。行号栏、滚动条与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
 - 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
 ### 2.4 持久化与日志

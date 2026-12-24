@@ -28,6 +28,7 @@ import 'app.dart';
 import 'app_icons.dart';
 import 'app_tokens.dart';
 import 'app_shortcuts.dart';
+import 'editor_chrome.dart';
 import 'platform_info.dart';
 import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
@@ -328,13 +329,19 @@ class _RootShellState extends State<RootShell> {
     final showEditor = controller.editorVisible && !fullscreen;
     final splitEditor = showEditor && wide && width >= 1120;
     final editorWidth = math.min(640.0, math.max(420.0, width * 0.40));
+    final editorPane = EditorShortcutLayer(
+      controller: controller,
+      registerGlobalShortcuts: false,
+      onOpenSettings: () => unawaited(openEditorSettings(context)),
+      child: const TextEditorWorkspace(),
+    );
     final Widget mainArea;
     if (splitEditor) {
       mainArea = Row(
         children: [
           Expanded(child: workspace),
           const VerticalDivider(width: 1),
-          SizedBox(width: editorWidth, child: const TextEditorWorkspace()),
+          SizedBox(width: editorWidth, child: editorPane),
         ],
       );
     } else if (showEditor) {
@@ -348,7 +355,7 @@ class _RootShellState extends State<RootShell> {
                 elevation: 8,
                 borderRadius: BorderRadius.circular(12),
                 clipBehavior: Clip.antiAlias,
-                child: const TextEditorWorkspace(),
+                child: editorPane,
               ),
             ),
           ),
@@ -533,15 +540,16 @@ class _RootShellState extends State<RootShell> {
               !keyboard.isControlPressed &&
               !keyboard.isAltPressed &&
               !keyboard.isMetaPressed;
-          if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
-            unawaited(controller.reconnect(session.id));
-            return KeyEventResult.handled;
-          }
-          if (plain &&
-              (event.logicalKey == LogicalKeyboardKey.enter ||
-                  event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-            unawaited(controller.closeSession(session.id));
-            return KeyEventResult.handled;
+          if (event is KeyDownEvent && plain) {
+            if (event.logicalKey == LogicalKeyboardKey.keyR) {
+              unawaited(controller.reconnect(session.id));
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+              unawaited(controller.closeSession(session.id));
+              return KeyEventResult.handled;
+            }
           }
         }
         return KeyEventResult.ignored;

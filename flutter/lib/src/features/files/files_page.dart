@@ -56,6 +56,7 @@ class _FilesPageState extends State<FilesPage> {
   int _tileLevel = 1;
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
+  bool _editorWasVisible = false;
   AppController? _cachedController;
 
   AppController get _controller => AppScope.of(context);
@@ -302,6 +303,12 @@ class _FilesPageState extends State<FilesPage> {
     if (frame == null) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (_editorWasVisible && !controller.editorVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_controller.editorVisible) _pageFocus.requestFocus();
+      });
+    }
+    _editorWasVisible = controller.editorVisible;
     final panes = _allPanes(frame);
     final singlePref = controller.prefs.filePaneLayout == 'single';
     final active = singlePref ? _primaryPane(panes) : _activePaneData(panes);
@@ -409,8 +416,12 @@ class _FilesPageState extends State<FilesPage> {
             ui.path.text = active.cwd;
             ui.suggestions = [];
           });
+          _pageFocus.requestFocus();
         } else if (ui.search.text.isNotEmpty || ui.searchResults != null) {
           _clearSearch(active, ui);
+        } else {
+          ui.searchFocus.unfocus();
+          _pageFocus.requestFocus();
         }
         return KeyEventResult.handled;
       }

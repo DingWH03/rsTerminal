@@ -218,6 +218,19 @@ void main() {
     expect(bridge.sentBytes, isNotEmpty);
     expect(bridge.sentBytes.last, [1]);
 
+    final bytesBeforeShortcut = bridge.sentBytes.length;
+    final selectionsBeforeShortcut = bridge.selectionCalls;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(bridge.sentBytes.length, bytesBeforeShortcut);
+    expect(bridge.selectionCalls, selectionsBeforeShortcut + 1);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

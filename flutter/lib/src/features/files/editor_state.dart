@@ -36,6 +36,7 @@ class EditorDocumentHandle {
   VoidCallback? copy;
   VoidCallback? paste;
   VoidCallback? selectAll;
+  VoidCallback? focusEditor;
   VoidCallback? focusSearch;
   Future<void> Function()? findNext;
   Future<void> Function()? findPrev;

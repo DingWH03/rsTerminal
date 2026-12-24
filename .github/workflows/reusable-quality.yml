@@ -38,6 +38,7 @@ jobs:
         with:
           command: check
           arguments: --all-features
+          rust-version: stable
 
       - name: cargo fmt --check
         run: cargo fmt --all -- --check

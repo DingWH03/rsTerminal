@@ -402,6 +402,7 @@ extension _FilesPageActions on _FilesPageState {
                     ui.suggestions = [];
                     ui.editingPath = false;
                   });
+                  _pageFocus.requestFocus();
                   unawaited(_navigate(pane.pane, path));
                 },
                 child: Padding(

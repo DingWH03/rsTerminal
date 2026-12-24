@@ -71,14 +71,9 @@ impl TermHandler for Screen {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8) {
         self.flush_pending_cr(false); // SS3 (ESC O x): same cursor motion as CSI ESC [ x
-        if intermediates == *b"O" {
-            match final_byte {
-                b'A' | b'B' | b'C' | b'D' => {
-                    self.csi_dispatch(&[1], &[], final_byte);
-                    return;
-                }
-                _ => {}
-            }
+        if intermediates == *b"O" && matches!(final_byte, b'A'..=b'D') {
+            self.csi_dispatch(&[1], &[], final_byte);
+            return;
         }
         // SCS designations arrive as ESC ( <final> / ESC ) <final>; the
         // parenthesis is an intermediate, not the final byte.
