@@ -172,41 +172,47 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
   }
 
   KeyEventResult _onKey(KeyEvent event, TerminalFrame f) {
-    if (_handleWorkspaceShortcut(event, f)) return KeyEventResult.handled;
-    final session = _controller.sessionById(widget.sessionId);
-    if (session != null && isSessionDisconnected(session)) {
-      if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final keyboard = HardwareKeyboard.instance;
-        final plain =
-            !keyboard.isControlPressed &&
-            !keyboard.isAltPressed &&
-            !keyboard.isMetaPressed;
-        if (plain && event.logicalKey == LogicalKeyboardKey.keyR) {
-          unawaited(_controller.reconnect(widget.sessionId));
-        } else if (plain &&
-            (event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-          unawaited(_controller.closeSession(widget.sessionId));
-        }
-      }
-      return KeyEventResult.handled;
-    }
     final keyboard = HardwareKeyboard.instance;
     final ctrl = keyboard.isControlPressed;
     final alt = keyboard.isAltPressed;
     final shift = keyboard.isShiftPressed;
     final meta = keyboard.isMetaPressed;
+    final altGr =
+        keyboard.isLogicalKeyPressed(LogicalKeyboardKey.altGraph) ||
+        (ctrl &&
+            alt &&
+            keyboard.isPhysicalKeyPressed(PhysicalKeyboardKey.altRight));
+    if (!altGr && _handleWorkspaceShortcut(event, f)) {
+      return KeyEventResult.handled;
+    }
+    final session = _controller.sessionById(widget.sessionId);
+    if (session != null && isSessionDisconnected(session)) {
+      if (event is KeyDownEvent || event is KeyRepeatEvent) {
+        final plain = !ctrl && !alt && !meta;
+        if (event is KeyDownEvent && plain) {
+          if (event.logicalKey == LogicalKeyboardKey.keyR) {
+            unawaited(_controller.reconnect(widget.sessionId));
+          } else if (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+            unawaited(_controller.closeSession(widget.sessionId));
+          }
+        }
+      }
+      return KeyEventResult.handled;
+    }
     if ((appIsLinux || appIsMacOS) &&
         event is KeyUpEvent &&
         _imeConnection?.attached == true) {
       // GTK/macOS input methods expect matching release events too.
       return KeyEventResult.ignored;
     }
-    if (_hardwareIme && (event is KeyDownEvent || event is KeyRepeatEvent)) {
+    final keyDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
+    if (keyDownOrRepeat && _supportsIme) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
       final usesImeBuffer = appIsWindows || appIsWeb;
-      if (plain &&
+      if (_hardwareIme &&
+          plain &&
           usesImeBuffer &&
           key == LogicalKeyboardKey.backspace &&
           _syncedImeText.isNotEmpty) {
@@ -215,19 +221,21 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         _showIme();
         if (_imeConnection?.attached == true) return KeyEventResult.ignored;
       }
-      if (_imeComposing && plain) {
+      if (_imeComposing && (plain || altGr)) {
         _showIme();
         return _imeConnection?.attached == true
             ? KeyEventResult.ignored
             : KeyEventResult.handled;
       }
       final character = event.character;
-      if (plain &&
+      if (_hardwareIme &&
+          (plain || altGr) &&
           character != null &&
           character.isNotEmpty &&
           character.codeUnitAt(0) >= 0x20) {
         // Let the platform text input phase deliver printable text (including
-        // Windows IME); returning handled here would stop it before phase 3.
+        // Windows IME and AltGr compositions); returning handled here would
+        // stop it before phase 3.
         _showIme();
         if (_imeConnection?.attached == true) return KeyEventResult.ignored;
       }
@@ -238,14 +246,19 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       ctrl: ctrl,
       alt: alt,
       shift: shift,
+      altGr: altGr,
     );
     if (bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (_hardwareIme &&
-          event is KeyDownEvent &&
-          (event.logicalKey == LogicalKeyboardKey.enter ||
-              event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-        _resetImeState();
+      if (_hardwareIme && keyDownOrRepeat) {
+        final hasImeState =
+            _imeConnection?.attached == true &&
+            (_syncedImeText.isNotEmpty ||
+                _imeValue.text.isNotEmpty ||
+                _imeComposing ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter);
+        if (hasImeState) _resetImeState();
       }
       if (f.scrollOffset != 0) {
         _controller.bridge.scroll(widget.sessionId, 0);
