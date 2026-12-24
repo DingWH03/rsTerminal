@@ -6,7 +6,7 @@ description = "SSH, serial, BLE, and local PTY connections for rsTerminal"
 license.workspace = true
 
 [dependencies]
-rsterm-platform = { workspace = true, default-features = false }
+rsterm-platform = { workspace = true }
 rsterm-remote = { workspace = true }
 log = "0.4"
 directories = "6"
