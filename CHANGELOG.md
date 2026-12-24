@@ -10,6 +10,7 @@
 - 收敛凭据 DTO 与日志：bootstrap 不再下发 SSH/用户明文密码，新增独立密码设置接口，敏感类型脱敏 `Debug` 与 `zeroize` 清理。
 - 收敛生产路径锁中毒/静默失败；Web 服务空闲轮询退避；数据库批量 savepoint 与 fsync 原子写盘；Web codec 生成与 Bridge 统一契约；拆分大文件；CI Actions 固定 SHA、Rust 缓存与 `cargo deny`。
 - 新功能：SSH agent 认证与 `~/.ssh/config` 导入、终端滚动缓冲搜索与高亮、OSC 8 链接安全打开、OSC 52 与多行粘贴确认、iTerm2/Windows Terminal 主题导入与字体导入。
+- 统一修复基础快捷键与输入行为：快捷键连发不再重复触发或泄漏控制字节，终端支持 AltGr、数字键盘、Shift 字符与带修饰键的导航/功能键，虚拟键盘修饰键作用于特殊键；完善任务切换器按键隔离、终端搜索框 Esc/Shift+Enter、文件管理与编辑器焦点恢复，以及集成编辑器快捷键作用域。
 - 补充当前架构文档并清理失效文档引用与个人绝对路径。
 
 ## 1.2.3
