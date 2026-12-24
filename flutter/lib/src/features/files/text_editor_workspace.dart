@@ -20,6 +20,7 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
   AppController? _controller;
   final Map<String, TextEditEventData> _pendingEvents = {};
   String? _activeEventEditId;
+  String? _lastActiveKey;
   bool _eventDialogOpen = false;
 
   @override
@@ -156,6 +157,19 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     if (!controller.editorVisible) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final activeKey = controller.activeEditorTabKey;
+    if (activeKey != _lastActiveKey) {
+      _lastActiveKey = activeKey;
+      final editId = activeKey != null && activeKey.startsWith('doc:')
+          ? activeKey.substring(4)
+          : null;
+      if (editId != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || controller.activeEditorTabKey != activeKey) return;
+          if (ModalRoute.of(context)?.isCurrent == false) return;
+          controller.editorDocuments[editId]?.focusEditor?.call();
+        });
+      }
+    }
     return Material(
       color: scheme.surface,
       child: Column(

@@ -292,14 +292,15 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   bool _handleKey(KeyEvent event) {
+    if (!_active) return false;
     if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.escape &&
-        _active &&
         _phase == _SwitcherPhase.open) {
       dismiss();
-      return true;
     }
-    return false;
+    // The switcher is modal: never let keys typed while it is open leak
+    // through to the terminal or trigger workspace shortcuts behind it.
+    return true;
   }
 
   void _syncPreviews() {
