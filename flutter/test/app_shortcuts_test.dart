@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/app/app_shortcuts.dart';
 
@@ -52,5 +53,59 @@ void main() {
     expect(has(ShortcutScope.editor, 'editor.save'), isTrue);
     expect(has(ShortcutScope.editor, 'editor.find'), isTrue);
     expect(has(ShortcutScope.editor, 'editor.findNext'), isTrue);
+  });
+
+  testWidgets('repeated shortcut keys are consumed without reacting twice', (
+    tester,
+  ) async {
+    final registry = AppShortcutRegistry.instance;
+    final owner = Object();
+    var globalCalls = 0;
+    var localCalls = 0;
+    registry.applyOverrides(const {});
+    registry.setGlobalHandlers(owner, {
+      'app.newLocalTerminal': () => globalCalls++,
+    });
+    addTearDown(() {
+      registry.clearGlobalHandlers(owner);
+      registry.applyOverrides(const {});
+    });
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) {
+            final handled = registry.handle(event, ShortcutScope.terminal, (
+              action,
+            ) {
+              if (action == 'terminal.copy') {
+                localCalls++;
+                return true;
+              }
+              return false;
+            });
+            return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+          },
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyT);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyT);
+    expect(globalCalls, 1);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyT);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyC);
+    expect(localCalls, 1);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
   });
 }

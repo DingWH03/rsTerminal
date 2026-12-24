@@ -64,6 +64,179 @@ void main() {
     expect(bytes, [0x1b, 0x4f, 0x41]);
   });
 
+  test('modified navigation and function keys use xterm CSI', () {
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.arrowUp, null),
+        appCursorKeys: true,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      [0x1b, 0x5b, ...'1;2A'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.arrowRight, null),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: false,
+      ),
+      [0x1b, 0x5b, ...'1;5C'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.arrowLeft, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: true,
+        shift: false,
+      ),
+      [0x1b, 0x5b, ...'1;3D'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.delete, null),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: false,
+      ),
+      [0x1b, 0x5b, ...'3;5~'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.home, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      [0x1b, 0x5b, ...'1;2H'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.f1, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      [0x1b, 0x5b, ...'1;2P'.codeUnits],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.f5, null),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: false,
+      ),
+      [0x1b, 0x5b, ...'15;5~'.codeUnits],
+    );
+  });
+
+  test('Tab, Backspace and Ctrl+Shift shortcuts encode normally', () {
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.tab, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      [0x1b, 0x5b, 0x5a],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.backspace, null),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: false,
+      ),
+      [0x08],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.keyC, 'C'),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: true,
+      ),
+      [3],
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.keyV, 'V'),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: false,
+        shift: true,
+      ),
+      [0x16],
+    );
+  });
+
+  test('AltGr composition bypasses Ctrl/Alt control encoding', () {
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.keyQ, '@'),
+        appCursorKeys: false,
+        ctrl: true,
+        alt: true,
+        shift: false,
+        altGr: true,
+      ),
+      [0x40],
+    );
+  });
+
+  test('missing characters fall back to shifted and numpad keys', () {
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.digit1, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      '!'.codeUnits,
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.bracketLeft, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: true,
+      ),
+      '{'.codeUnits,
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.numpad5, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+      ),
+      '5'.codeUnits,
+    );
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.numpadAdd, null),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+      ),
+      '+'.codeUnits,
+    );
+  });
+
   test('text encoding applies sticky modifiers', () {
     expect(encodeTerminalText('c', ctrl: true), [3]);
     expect(encodeTerminalText('a', alt: true), [0x1b, 0x61]);

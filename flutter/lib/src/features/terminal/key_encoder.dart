@@ -12,18 +12,27 @@ class TerminalKeyEncoder {
     required bool ctrl,
     required bool alt,
     required bool shift,
+    bool altGr = false,
   }) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return null;
     final key = event.logicalKey;
 
-    // Custom shortcuts handled by the shell.
-    if (ctrl && shift && key == LogicalKeyboardKey.keyC) return null;
-    if (ctrl && shift && key == LogicalKeyboardKey.keyV) return null;
-
-    final special = _special(key, appCursorKeys: appCursorKeys, shift: shift);
-    if (special != null) {
-      return Uint8List.fromList(alt ? [0x1b, ...special] : special);
+    if (altGr) {
+      // AltGr produces printable text (often via Ctrl+Alt on Windows); never
+      // turn it into a control byte or prepend ESC for the Alt modifier.
+      final composed = _printableCharacter(event, key: key, shift: shift);
+      if (composed == null) return null;
+      return Uint8List.fromList(utf8.encode(composed));
     }
+
+    final special = _special(
+      key,
+      appCursorKeys: appCursorKeys,
+      ctrl: ctrl,
+      alt: alt,
+      shift: shift,
+    );
+    if (special != null) return Uint8List.fromList(special);
 
     if (ctrl) {
       // Windows may report no printable character for Ctrl combinations;
@@ -33,16 +42,44 @@ class TerminalKeyEncoder {
       return Uint8List.fromList(alt ? [0x1b, code] : [code]);
     }
 
-    var character = event.character;
-    if (character == null ||
-        character.isEmpty ||
-        character.codeUnitAt(0) < 0x20) {
-      character = _printableFromKey(key, shift: shift);
-    }
-    if (character == null || character.isEmpty) return null;
+    final character = _printableCharacter(event, key: key, shift: shift);
+    if (character == null) return null;
 
     final bytes = Uint8List.fromList(utf8.encode(character));
     return alt ? Uint8List.fromList([0x1b, ...bytes]) : bytes;
+  }
+
+  /// Encodes a non-printable key (used by the on-screen terminal keyboard)
+  /// with the sticky Ctrl/Alt/Shift modifiers applied.
+  Uint8List? encodeSpecialKey(
+    LogicalKeyboardKey key, {
+    required bool appCursorKeys,
+    required bool ctrl,
+    required bool alt,
+    required bool shift,
+  }) {
+    final special = _special(
+      key,
+      appCursorKeys: appCursorKeys,
+      ctrl: ctrl,
+      alt: alt,
+      shift: shift,
+    );
+    return special == null ? null : Uint8List.fromList(special);
+  }
+
+  String? _printableCharacter(
+    KeyEvent event, {
+    required LogicalKeyboardKey key,
+    required bool shift,
+  }) {
+    final character = event.character;
+    if (character != null &&
+        character.isNotEmpty &&
+        character.codeUnitAt(0) >= 0x20) {
+      return character;
+    }
+    return _printableFromKey(key, shift: shift);
   }
 
   int? _ctrlByteFromKey(LogicalKeyboardKey key) {
@@ -89,9 +126,30 @@ class TerminalKeyEncoder {
     }
     if (key.keyId >= LogicalKeyboardKey.digit0.keyId &&
         key.keyId <= LogicalKeyboardKey.digit9.keyId) {
-      return String.fromCharCode(
-        0x30 + key.keyId - LogicalKeyboardKey.digit0.keyId,
-      );
+      final digit = key.keyId - LogicalKeyboardKey.digit0.keyId;
+      if (!shift) return '$digit';
+      return const [')', '!', '@', '#', r'$', '%', '^', '&', '*', '('][digit];
+    }
+    if (key.keyId >= LogicalKeyboardKey.numpad0.keyId &&
+        key.keyId <= LogicalKeyboardKey.numpad9.keyId) {
+      return '${key.keyId - LogicalKeyboardKey.numpad0.keyId}';
+    }
+    if (shift) {
+      final shifted = switch (key) {
+        LogicalKeyboardKey.period => '>',
+        LogicalKeyboardKey.comma => '<',
+        LogicalKeyboardKey.slash => '?',
+        LogicalKeyboardKey.backslash => '|',
+        LogicalKeyboardKey.minus => '_',
+        LogicalKeyboardKey.equal => '+',
+        LogicalKeyboardKey.semicolon => ':',
+        LogicalKeyboardKey.quote => '"',
+        LogicalKeyboardKey.bracketLeft => '{',
+        LogicalKeyboardKey.bracketRight => '}',
+        LogicalKeyboardKey.backquote => '~',
+        _ => null,
+      };
+      if (shifted != null) return shifted;
     }
     return switch (key) {
       LogicalKeyboardKey.space => ' ',
@@ -106,6 +164,12 @@ class TerminalKeyEncoder {
       LogicalKeyboardKey.bracketLeft => '[',
       LogicalKeyboardKey.bracketRight => ']',
       LogicalKeyboardKey.backquote => '`',
+      LogicalKeyboardKey.numpadDecimal => '.',
+      LogicalKeyboardKey.numpadDivide => '/',
+      LogicalKeyboardKey.numpadMultiply => '*',
+      LogicalKeyboardKey.numpadSubtract => '-',
+      LogicalKeyboardKey.numpadAdd => '+',
+      LogicalKeyboardKey.numpadEqual => '=',
       _ => null,
     };
   }
@@ -113,41 +177,68 @@ class TerminalKeyEncoder {
   List<int>? _special(
     LogicalKeyboardKey key, {
     required bool appCursorKeys,
+    required bool ctrl,
+    required bool alt,
     required bool shift,
   }) {
+    final modified = ctrl || alt || shift;
+    final modifier = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+
+    List<int> csiCursor(int finalByte) {
+      if (!modified) {
+        return appCursorKeys
+            ? [0x1b, 0x4f, finalByte]
+            : [0x1b, 0x5b, finalByte];
+      }
+      return [0x1b, 0x5b, ...'1;$modifier'.codeUnits, finalByte];
+    }
+
+    List<int> csiTilde(int code) {
+      if (!modified) return [0x1b, 0x5b, ...'$code~'.codeUnits];
+      return [0x1b, 0x5b, ...'$code;$modifier~'.codeUnits];
+    }
+
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
-      return [0x0d];
+      return alt ? [0x1b, 0x0d] : [0x0d];
     }
     if (key == LogicalKeyboardKey.tab) {
-      return shift ? [0x1b, 0x5b, 0x5a] : [0x09];
+      final sequence = shift ? [0x1b, 0x5b, 0x5a] : [0x09];
+      return alt ? [0x1b, ...sequence] : sequence;
     }
-    if (key == LogicalKeyboardKey.backspace) return [0x7f];
-    if (key == LogicalKeyboardKey.escape) return [0x1b];
-    if (key == LogicalKeyboardKey.delete) return [0x1b, 0x5b, 0x33, 0x7e];
-    if (key == LogicalKeyboardKey.insert) return [0x1b, 0x5b, 0x32, 0x7e];
-    if (key == LogicalKeyboardKey.home) return [0x1b, 0x5b, 0x48];
-    if (key == LogicalKeyboardKey.end) return [0x1b, 0x5b, 0x46];
-    if (key == LogicalKeyboardKey.pageUp) return [0x1b, 0x5b, 0x35, 0x7e];
-    if (key == LogicalKeyboardKey.pageDown) return [0x1b, 0x5b, 0x36, 0x7e];
-    if (key == LogicalKeyboardKey.arrowUp) {
-      return appCursorKeys ? [0x1b, 0x4f, 0x41] : [0x1b, 0x5b, 0x41];
+    if (key == LogicalKeyboardKey.backspace) {
+      final byte = ctrl ? 0x08 : 0x7f;
+      return alt ? [0x1b, byte] : [byte];
     }
-    if (key == LogicalKeyboardKey.arrowDown) {
-      return appCursorKeys ? [0x1b, 0x4f, 0x42] : [0x1b, 0x5b, 0x42];
+    if (key == LogicalKeyboardKey.escape) {
+      return alt ? [0x1b, 0x1b] : [0x1b];
     }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      return appCursorKeys ? [0x1b, 0x4f, 0x43] : [0x1b, 0x5b, 0x43];
+    if (key == LogicalKeyboardKey.delete) return csiTilde(3);
+    if (key == LogicalKeyboardKey.insert) return csiTilde(2);
+    if (key == LogicalKeyboardKey.home) {
+      if (!modified) return [0x1b, 0x5b, 0x48];
+      return [0x1b, 0x5b, ...'1;${modifier}H'.codeUnits];
     }
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      return appCursorKeys ? [0x1b, 0x4f, 0x44] : [0x1b, 0x5b, 0x44];
+    if (key == LogicalKeyboardKey.end) {
+      if (!modified) return [0x1b, 0x5b, 0x46];
+      return [0x1b, 0x5b, ...'1;${modifier}F'.codeUnits];
     }
-    final f = _functionKey(key);
+    if (key == LogicalKeyboardKey.pageUp) return csiTilde(5);
+    if (key == LogicalKeyboardKey.pageDown) return csiTilde(6);
+    if (key == LogicalKeyboardKey.arrowUp) return csiCursor(0x41);
+    if (key == LogicalKeyboardKey.arrowDown) return csiCursor(0x42);
+    if (key == LogicalKeyboardKey.arrowRight) return csiCursor(0x43);
+    if (key == LogicalKeyboardKey.arrowLeft) return csiCursor(0x44);
+    final f = _functionKey(key, modified: modified, modifier: modifier);
     if (f != null) return f;
     return null;
   }
 
-  List<int>? _functionKey(LogicalKeyboardKey key) {
+  List<int>? _functionKey(
+    LogicalKeyboardKey key, {
+    required bool modified,
+    required int modifier,
+  }) {
     const keys = [
       LogicalKeyboardKey.f1,
       LogicalKeyboardKey.f2,
@@ -165,9 +256,16 @@ class TerminalKeyEncoder {
     final index = keys.indexOf(key);
     if (index < 0) return null;
     final n = index + 1;
-    if (n <= 4) return [0x1b, 0x4f, 0x50 + n - 1];
-    if (n <= 10) return [0x1b, 0x5b, ...('${n + 10}~').codeUnits];
-    return [0x1b, 0x5b, ...('${n + 12}~').codeUnits];
+    if (n <= 4) {
+      if (modified) {
+        final finalByte = String.fromCharCode(0x50 + n - 1);
+        return [0x1b, 0x5b, ...'1;$modifier$finalByte'.codeUnits];
+      }
+      return [0x1b, 0x4f, 0x50 + n - 1];
+    }
+    final code = n <= 10 ? n + 10 : n + 12;
+    if (!modified) return [0x1b, 0x5b, ...'$code~'.codeUnits];
+    return [0x1b, 0x5b, ...'$code;$modifier~'.codeUnits];
   }
 }
 

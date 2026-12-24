@@ -277,6 +277,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
     unawaited(_goToPage(target));
   }
 
+  void _focusEditor() {
+    if (mounted) _editorFocus.requestFocus();
+  }
+
   void _cut() {
     _copy();
     _replaceSelection('');

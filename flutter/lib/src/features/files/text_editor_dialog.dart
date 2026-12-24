@@ -138,6 +138,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     widget.handle.copy = _copy;
     widget.handle.paste = _paste;
     widget.handle.selectAll = _selectAll;
+    widget.handle.focusEditor = _focusEditor;
     widget.handle.focusSearch = _focusSearch;
     widget.handle.findNext = _findNext;
     widget.handle.findPrev = _findPrev;
@@ -167,6 +168,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     widget.handle.copy = null;
     widget.handle.paste = null;
     widget.handle.selectAll = null;
+    widget.handle.focusEditor = null;
     widget.handle.focusSearch = null;
     widget.handle.findNext = null;
     widget.handle.findPrev = null;

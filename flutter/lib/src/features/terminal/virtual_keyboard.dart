@@ -1,4 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'key_encoder.dart';
 
 /// Sticky modifiers shared between the on-screen keyboard and the Android IME.
 /// Screen-keyboard input bypasses application shortcuts and is encoded for the
@@ -59,6 +62,19 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
 
   void _bytes(List<int> bytes) => widget.onBytes(bytes);
 
+  static const _encoder = TerminalKeyEncoder();
+
+  void _specialKey(LogicalKeyboardKey key) {
+    final bytes = _encoder.encodeSpecialKey(
+      key,
+      appCursorKeys: false,
+      ctrl: _ctrl,
+      alt: _alt,
+      shift: _shift,
+    );
+    if (bytes != null) _bytes(bytes.toList(growable: false));
+  }
+
   void _text(String value) {
     // Modifiers (including Ctrl/Alt combined with the Android IME) are applied
     // by TerminalPage/TerminalSurface; screen-keyboard input never triggers app
@@ -67,13 +83,21 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   }
 
   void _fkey(int n) {
-    if (n <= 4) {
-      _bytes([0x1b, 0x4f, 0x50 + n - 1]);
-    } else if (n <= 10) {
-      _bytes([0x1b, 0x5b, ...('${n + 10}~').codeUnits]);
-    } else {
-      _bytes([0x1b, 0x5b, ...('${n + 12}~').codeUnits]);
-    }
+    const keys = [
+      LogicalKeyboardKey.f1,
+      LogicalKeyboardKey.f2,
+      LogicalKeyboardKey.f3,
+      LogicalKeyboardKey.f4,
+      LogicalKeyboardKey.f5,
+      LogicalKeyboardKey.f6,
+      LogicalKeyboardKey.f7,
+      LogicalKeyboardKey.f8,
+      LogicalKeyboardKey.f9,
+      LogicalKeyboardKey.f10,
+      LogicalKeyboardKey.f11,
+      LogicalKeyboardKey.f12,
+    ];
+    _specialKey(keys[n - 1]);
   }
 
   @override
@@ -126,34 +150,34 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
           const SizedBox(height: 4),
           if (_mode == _Mode.special) ...[
             _row([
-              _k('Esc', () => _bytes([0x1b])),
+              _k('Esc', () => _specialKey(LogicalKeyboardKey.escape)),
               for (var i = 1; i <= 12; i++) _k('F$i', () => _fkey(i), flex: 1),
             ]),
             const SizedBox(height: 3),
             _row([
-              _k('Tab', () => _bytes([0x09])),
-              _k('⌫', () => _bytes([0x7f])),
-              _k('Del', () => _bytes([0x1b, 0x5b, 0x33, 0x7e])),
-              _k('Ins', () => _bytes([0x1b, 0x5b, 0x32, 0x7e])),
-              _k('↑', () => _bytes([0x1b, 0x5b, 0x41])),
-              _k('↓', () => _bytes([0x1b, 0x5b, 0x42])),
-              _k('←', () => _bytes([0x1b, 0x5b, 0x44])),
-              _k('→', () => _bytes([0x1b, 0x5b, 0x43])),
-              _k('Hom', () => _bytes([0x1b, 0x5b, 0x48])),
-              _k('End', () => _bytes([0x1b, 0x5b, 0x46])),
-              _k('PU', () => _bytes([0x1b, 0x5b, 0x35, 0x7e])),
-              _k('PD', () => _bytes([0x1b, 0x5b, 0x36, 0x7e])),
-              _k('↵', () => _bytes([0x0d]), flex: 2),
+              _k('Tab', () => _specialKey(LogicalKeyboardKey.tab)),
+              _k('⌫', () => _specialKey(LogicalKeyboardKey.backspace)),
+              _k('Del', () => _specialKey(LogicalKeyboardKey.delete)),
+              _k('Ins', () => _specialKey(LogicalKeyboardKey.insert)),
+              _k('↑', () => _specialKey(LogicalKeyboardKey.arrowUp)),
+              _k('↓', () => _specialKey(LogicalKeyboardKey.arrowDown)),
+              _k('←', () => _specialKey(LogicalKeyboardKey.arrowLeft)),
+              _k('→', () => _specialKey(LogicalKeyboardKey.arrowRight)),
+              _k('Hom', () => _specialKey(LogicalKeyboardKey.home)),
+              _k('End', () => _specialKey(LogicalKeyboardKey.end)),
+              _k('PU', () => _specialKey(LogicalKeyboardKey.pageUp)),
+              _k('PD', () => _specialKey(LogicalKeyboardKey.pageDown)),
+              _k('↵', () => _specialKey(LogicalKeyboardKey.enter), flex: 2),
             ]),
           ] else ...[
             _row([
-              _k('Esc', () => _bytes([0x1b])),
+              _k('Esc', () => _specialKey(LogicalKeyboardKey.escape)),
               for (var i = 1; i <= 10; i++)
                 _k(
                   _shift ? _shiftedDigit(i) : '$i',
                   () => _text(_shift ? _shiftedDigit(i) : '$i'),
                 ),
-              _k('⌫', () => _bytes([0x7f]), flex: 2),
+              _k('⌫', () => _specialKey(LogicalKeyboardKey.backspace), flex: 2),
             ]),
             if (_showFn) ...[
               const SizedBox(height: 3),
@@ -175,10 +199,18 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => widget.modifiers.shift = !_shift), active: _shift),
+                _k(
+                  '⇧',
+                  () => setState(() => widget.modifiers.shift = !_shift),
+                  active: _shift,
+                ),
                 for (final c in 'zxcvbnm'.split(''))
                   _k(_shift ? c.toUpperCase() : c, () => _text(c)),
-                _k('⌫', () => _bytes([0x7f]), flex: 2),
+                _k(
+                  '⌫',
+                  () => _specialKey(LogicalKeyboardKey.backspace),
+                  flex: 2,
+                ),
               ]),
             ] else ...[
               _row([
@@ -186,14 +218,22 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ]),
               const SizedBox(height: 3),
               _row([
-                _k('⇧', () => setState(() => widget.modifiers.shift = !_shift), active: _shift),
+                _k(
+                  '⇧',
+                  () => setState(() => widget.modifiers.shift = !_shift),
+                  active: _shift,
+                ),
                 for (final c in r'~|{}<>?"+'.split('')) _k(c, () => _text(c)),
-                _k('⌫', () => _bytes([0x7f]), flex: 2),
+                _k(
+                  '⌫',
+                  () => _specialKey(LogicalKeyboardKey.backspace),
+                  flex: 2,
+                ),
               ]),
             ],
             const SizedBox(height: 3),
             _row([
-              _k('Tab', () => _bytes([0x09])),
+              _k('Tab', () => _specialKey(LogicalKeyboardKey.tab)),
               _k(_layer == _Layer.alpha ? '#+=' : 'ABC', () {
                 setState(() {
                   _layer = _layer == _Layer.alpha
@@ -208,7 +248,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                       : ['[', ']', ':', ';', "'", '`', '\\', '"'])
                 _k(c, () => _text(c)),
               _k('Space', () => _text(' '), flex: 4),
-              _k('↵', () => _bytes([0x0d]), flex: 2),
+              _k('↵', () => _specialKey(LogicalKeyboardKey.enter), flex: 2),
             ]),
           ],
         ],

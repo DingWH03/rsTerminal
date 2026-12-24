@@ -1,4 +1,5 @@
 # cargo-deny configuration: advisory, license, duplicate and source checks.
+[graph]
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",

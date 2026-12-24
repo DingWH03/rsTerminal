@@ -106,6 +106,7 @@ extension _FilesPageRender on _FilesPageState {
                 ui.path.text = pane.cwd;
                 ui.suggestions = [];
               });
+              _pageFocus.requestFocus();
             }),
           ),
           onSubmitted: (value) {
@@ -113,6 +114,7 @@ extension _FilesPageRender on _FilesPageState {
               ui.editingPath = false;
               ui.suggestions = [];
             });
+            _pageFocus.requestFocus();
             unawaited(_navigate(pane.pane, value.trim()));
           },
           onChanged: (value) => _requestAutocomplete(pane.pane, value),

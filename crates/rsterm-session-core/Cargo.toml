@@ -13,5 +13,5 @@ rsterm-fs = { workspace = true }
 rsterm-terminal = { workspace = true }
 rsterm-remote = { workspace = true }
 rsterm-data = { workspace = true }
-rsterm-platform = { workspace = true, default-features = false }
+rsterm-platform = { workspace = true }
 regex = "1"

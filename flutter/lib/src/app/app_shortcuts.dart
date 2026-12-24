@@ -135,6 +135,8 @@ class ShortcutChord {
       key == LogicalKeyboardKey.meta ||
       key == LogicalKeyboardKey.metaLeft ||
       key == LogicalKeyboardKey.metaRight ||
+      key == LogicalKeyboardKey.altGraph ||
+      key == LogicalKeyboardKey.fn ||
       key == LogicalKeyboardKey.capsLock;
 
   factory ShortcutChord.capture(
@@ -521,12 +523,16 @@ class AppShortcutRegistry {
   }
 
   /// Returns true when the event was consumed by an application shortcut.
+  ///
+  /// Auto-repeat events for a bound chord are consumed without invoking the
+  /// action again, so held shortcuts never leak their terminal control byte.
   bool handle(
     KeyEvent event,
     ShortcutScope scope,
     bool Function(String action) onLocalAction,
   ) {
-    if (event is! KeyDownEvent) return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final repeated = event is KeyRepeatEvent;
     final keyboard = HardwareKeyboard.instance;
     final key = event.logicalKey;
     for (final binding in _activeBindings) {
@@ -545,11 +551,12 @@ class AppShortcutRegistry {
       if (binding.scope == ShortcutScope.global) {
         final handler = _globalHandlers[binding.action];
         if (handler != null) {
-          handler();
+          if (!repeated) handler();
           return true;
         }
         continue;
       }
+      if (repeated) return true;
       if (onLocalAction(binding.action)) return true;
     }
     return false;

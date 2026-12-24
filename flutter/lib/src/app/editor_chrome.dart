@@ -54,12 +54,17 @@ class EditorShortcutLayer extends StatefulWidget {
     required this.onOpenSettings,
     required this.child,
     this.onToggleFullscreen,
+    this.registerGlobalShortcuts = true,
   });
 
   final AppController controller;
   final VoidCallback onOpenSettings;
   final VoidCallback? onToggleFullscreen;
   final Widget child;
+
+  /// Whether this layer owns the process-wide global shortcut handlers.
+  /// Embedded editor panes share the main shell's handlers instead.
+  final bool registerGlobalShortcuts;
 
   @override
   State<EditorShortcutLayer> createState() => _EditorShortcutLayerState();
@@ -76,13 +81,19 @@ class _EditorShortcutLayerState extends State<EditorShortcutLayer> {
   void didUpdateWidget(covariant EditorShortcutLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.onOpenSettings != widget.onOpenSettings ||
-        oldWidget.onToggleFullscreen != widget.onToggleFullscreen) {
+        oldWidget.onToggleFullscreen != widget.onToggleFullscreen ||
+        oldWidget.registerGlobalShortcuts != widget.registerGlobalShortcuts) {
       register();
     }
   }
 
   void register() {
-    AppShortcutRegistry.instance.setGlobalHandlers(this, {
+    final registry = AppShortcutRegistry.instance;
+    if (!widget.registerGlobalShortcuts) {
+      registry.clearGlobalHandlers(this);
+      return;
+    }
+    registry.setGlobalHandlers(this, {
       'app.openSettings': widget.onOpenSettings,
       if (widget.onToggleFullscreen != null)
         'app.toggleFullscreen': widget.onToggleFullscreen!,
