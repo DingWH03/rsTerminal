@@ -8,6 +8,7 @@ import 'package:rsterm/src/app/app.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/features/terminal/terminal_input.dart';
 import 'package:rsterm/src/features/terminal/terminal_surface.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
@@ -16,6 +17,7 @@ class _TerminalBridge extends Bridge {
 
   final TerminalFrame frame;
   final List<List<int>> sentBytes = [];
+  final List<String> sentText = [];
   int selectionCalls = 0;
 
   @override
@@ -28,7 +30,9 @@ class _TerminalBridge extends Bridge {
   }
 
   @override
-  void sendText(String id, String text) {}
+  void sendText(String id, String text) {
+    sentText.add(text);
+  }
 
   @override
   void resize(String id, int rows, int cols) {}
@@ -230,6 +234,27 @@ void main() {
     await tester.pump();
     expect(bridge.sentBytes.length, bytesBeforeShortcut);
     expect(bridge.selectionCalls, selectionsBeforeShortcut + 1);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(bridge.sentBytes.last, [0x7f]);
+
+    surfaceController.sendVirtualText('a', const TerminalModifiers());
+    await tester.pump();
+    expect(bridge.sentText.last, 'a');
+    surfaceController.sendVirtualText(
+      'b',
+      const TerminalModifiers(shift: true),
+    );
+    await tester.pump();
+    expect(bridge.sentBytes.last, [0x42]);
+    surfaceController.sendVirtualKey(
+      LogicalKeyboardKey.arrowUp,
+      const TerminalModifiers(ctrl: true),
+    );
+    await tester.pump();
+    expect(bridge.sentBytes.last, [0x1b, 0x5b, ...'1;5A'.codeUnits]);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

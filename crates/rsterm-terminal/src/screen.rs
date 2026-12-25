@@ -476,9 +476,18 @@ impl Screen {
         };
         let mut erased_whole_visible_row = false;
         if let Some(row) = self.cells.get_mut(y) {
-            let visible_end = x_end.min(self.cols).min(row.len());
-            for x in x_start.min(row.len())..visible_end {
-                row[x] = blank;
+            // Never leave half of a wide glyph behind when an erase range starts
+            // or ends inside its two cells.
+            let mut start = x_start.min(row.len());
+            let mut end = x_end.min(self.cols).min(row.len());
+            if start > 0 && start < row.len() && row[start].wide_continuation {
+                start -= 1;
+            }
+            if end > 0 && end < row.len() && row[end].wide_continuation {
+                end += 1;
+            }
+            for cell in row.iter_mut().take(end).skip(start) {
+                *cell = blank;
             }
             erased_whole_visible_row = x_start == 0 && x_end >= self.cols;
             if erased_whole_visible_row {
@@ -1199,6 +1208,11 @@ impl Screen {
 
         let row = self.cursor_y;
         let col = self.cursor_x;
+        if col > 0 && self.cells[row][col].wide_continuation {
+            // Overwriting the trailing cell of a wide glyph must also clear its
+            // leading cell instead of leaving an orphaned half-glyph behind.
+            self.cells[row][col - 1] = Cell::default();
+        }
         self.clear_wide_trailer(row, col);
 
         let mut cell = attrs;
@@ -1208,6 +1222,9 @@ impl Screen {
         self.cells[row][col] = cell;
 
         if width == 2 {
+            if col + 2 < self.cols && self.cells[row][col + 2].wide_continuation {
+                self.cells[row][col + 2] = Cell::default();
+            }
             self.cells[row][col + 1] = Cell {
                 wide_continuation: true,
                 ch: ' ',
@@ -1262,23 +1279,28 @@ impl Screen {
         if cur == 0 {
             return;
         }
-        self.set_cursor_display_col_exact(cur - 1);
+        self.set_cursor_display_col(cur - 1);
     }
 
-    /// DEL (0x7f): erase the cell before the cursor.
+    /// DEL (0x7f): erase the logical character before the cursor.
     pub fn erase_left(&mut self) {
         if self.cursor_x == 0 {
             return;
         }
-        self.backspace();
         let y = self.cursor_y;
-        let x = self.cursor_x;
-        let erase_w = cell_display_width(&self.cells[y], x);
+        let row = &self.cells[y];
+        let mut x = self.cursor_x - 1;
+        if x > 0 && row.get(x).is_some_and(|c| c.wide_continuation) {
+            x -= 1;
+        }
+        let erase_w = cell_display_width(row, x).max(1);
         for i in 0..erase_w {
             if x + i < self.cols {
                 self.cells[y][x + i] = Cell::default();
             }
         }
+        self.cursor_x = x;
+        self.pending_wrap = false;
     }
 
     /// Display-column index of the cursor (for CUB/CUF/CHA/BS).
@@ -1304,32 +1326,8 @@ impl Screen {
         display_col
     }
 
+    /// Move to a display column; may land on a wide-char continuation cell.
     fn set_cursor_display_col(&mut self, target: usize) {
-        self.pending_wrap = false;
-        let row = &self.cells[self.cursor_y];
-        let mut display_col = 0usize;
-        let mut col = 0usize;
-        while col < self.cols {
-            if row[col].wide_continuation {
-                col += 1;
-                continue;
-            }
-            let w = cell_display_width(row, col).max(1);
-            if display_col + w > target {
-                // CUB/CUF: snap to the leading cell of a wide glyph.
-                self.cursor_x = col;
-                self.normalize_cursor_x();
-                return;
-            }
-            display_col += w;
-            col += w;
-        }
-        self.cursor_x = self.cols.saturating_sub(1);
-        self.normalize_cursor_x();
-    }
-
-    /// Move to a display column; may land on a wide-char continuation cell (BS).
-    fn set_cursor_display_col_exact(&mut self, target: usize) {
         self.pending_wrap = false;
         let row = &self.cells[self.cursor_y];
         let mut display_col = 0usize;

@@ -137,6 +137,24 @@ void main() {
     );
   });
 
+  test('control characters are not treated as printable text', () {
+    expect(isPrintableTerminalText('\x08'), isFalse);
+    expect(isPrintableTerminalText('\x7f'), isFalse);
+    expect(isPrintableTerminalText('\x9f'), isFalse);
+    expect(isPrintableTerminalText('a'), isTrue);
+    expect(isPrintableTerminalText('中'), isTrue);
+    expect(
+      encoder.encode(
+        _key(LogicalKeyboardKey.delete, '\x7f'),
+        appCursorKeys: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+      ),
+      [0x1b, 0x5b, 0x33, 0x7e],
+    );
+  });
+
   test('Tab, Backspace and Ctrl+Shift shortcuts encode normally', () {
     expect(
       encoder.encode(

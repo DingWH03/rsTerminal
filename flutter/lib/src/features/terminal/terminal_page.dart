@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../shared/disconnected_overlay.dart';
-import 'key_encoder.dart';
 import 'terminal_status_bar.dart';
 import 'terminal_surface.dart';
 import 'virtual_keyboard.dart';
@@ -214,29 +213,6 @@ class _TerminalPageState extends State<TerminalPage> {
           content: Text(result.message ?? l10n.t('terminal_link_open_failed')),
         ),
       );
-    }
-    _surface.requestFocus();
-  }
-
-  void _send(List<int> bytes) {
-    _controller.bridge.sendBytes(widget.sessionId, Uint8List.fromList(bytes));
-    _surface.requestFocus();
-  }
-
-  void _sendText(String text) {
-    final hasModifiers = _modifiers.ctrl || _modifiers.alt || _modifiers.shift;
-    if (hasModifiers) {
-      final bytes = encodeTerminalText(
-        text,
-        ctrl: _modifiers.ctrl,
-        alt: _modifiers.alt,
-        shift: _modifiers.shift,
-      );
-      if (bytes != null) {
-        _controller.bridge.sendBytes(widget.sessionId, bytes);
-      }
-    } else {
-      _controller.bridge.sendText(widget.sessionId, text);
     }
     _surface.requestFocus();
   }
@@ -471,8 +447,8 @@ class _TerminalPageState extends State<TerminalPage> {
               child: VirtualKeyboardPanel(
                 keyboardMode: profile?.keyboardMode ?? 'full',
                 modifiers: _modifiers,
-                onBytes: _send,
-                onText: _sendText,
+                onSpecialKey: _surface.sendVirtualKey,
+                onText: _surface.sendVirtualText,
                 onHide: () {
                   controller.hideVirtualKeyboard();
                   _surface.requestFocus();

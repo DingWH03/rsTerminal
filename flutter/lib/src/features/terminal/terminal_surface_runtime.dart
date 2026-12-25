@@ -186,8 +186,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     );
     connection.setEditingState(TextEditingValue.empty);
     _imeConnection = connection;
-    _imeValue = TextEditingValue.empty;
-    _syncedImeText = '';
+    _input.resetImeState();
     return connection;
   }
 
