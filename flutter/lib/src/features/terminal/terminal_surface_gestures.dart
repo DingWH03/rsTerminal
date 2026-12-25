@@ -229,9 +229,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       final character = event.character;
       if (_hardwareIme &&
           (plain || altGr) &&
-          character != null &&
-          character.isNotEmpty &&
-          character.codeUnitAt(0) >= 0x20) {
+          isPrintableTerminalText(character)) {
         // Let the platform text input phase deliver printable text (including
         // Windows IME and AltGr compositions); returning handled here would
         // stop it before phase 3.

@@ -2,6 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+/// Whether [character] is printable text rather than a control character
+/// (notably Backspace `\b` and Delete/DEL `\x7f`).
+bool isPrintableTerminalText(String? character) {
+  if (character == null || character.isEmpty) return false;
+  final code = character.codeUnitAt(0);
+  return code >= 0x20 && !(code >= 0x7f && code <= 0x9f);
+}
+
 /// Encodes Flutter hardware key events into xterm-compatible byte sequences.
 class TerminalKeyEncoder {
   const TerminalKeyEncoder();
@@ -74,9 +82,7 @@ class TerminalKeyEncoder {
     required bool shift,
   }) {
     final character = event.character;
-    if (character != null &&
-        character.isNotEmpty &&
-        character.codeUnitAt(0) >= 0x20) {
+    if (isPrintableTerminalText(character)) {
       return character;
     }
     return _printableFromKey(key, shift: shift);
