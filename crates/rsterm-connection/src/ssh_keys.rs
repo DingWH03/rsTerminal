@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use russh::keys::decode_secret_key;
 use russh::keys::ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
@@ -31,8 +32,19 @@ pub struct SystemKeyCandidate {
     pub has_public_key: bool,
 }
 
-/// User home directory (`$HOME` / `%USERPROFILE%`).
+static SSH_HOME_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Override the base directory used for `.ssh` lookups (Android app sandbox).
+/// Must be called before the first SSH key/host-key access.
+pub fn set_ssh_home_dir(path: PathBuf) -> bool {
+    SSH_HOME_OVERRIDE.set(path).is_ok()
+}
+
+/// User home directory (`$HOME` / `%USERPROFILE%`, or the Android app sandbox).
 pub fn ssh_home_dir() -> Option<PathBuf> {
+    if let Some(dir) = SSH_HOME_OVERRIDE.get() {
+        return Some(dir.clone());
+    }
     if let Some(u) = directories::UserDirs::new() {
         return Some(u.home_dir().to_path_buf());
     }

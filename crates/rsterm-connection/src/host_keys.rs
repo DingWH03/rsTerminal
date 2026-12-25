@@ -118,8 +118,8 @@ mod tests {
             std::process::id(),
             NEXT_TEST.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("known_hosts");
+        // Use a not-yet-created nested path to cover Android sandbox first use.
+        let path = dir.join(".ssh").join("known_hosts");
         let key_a = public_key(&generate_key_pair("ed25519", "a", None).unwrap());
         let key_b = public_key(&generate_key_pair("ed25519", "b", None).unwrap());
 

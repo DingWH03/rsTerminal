@@ -491,7 +491,7 @@ packages:
       path: rust_builder
       relative: true
     source: path
-    version: "1.2.5"
+    version: "1.2.6"
   screen_retriever:
     dependency: "direct main"
     description:

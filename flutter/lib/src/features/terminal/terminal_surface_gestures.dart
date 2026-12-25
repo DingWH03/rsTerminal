@@ -171,25 +171,56 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     });
   }
 
+  void _sendVirtualSpecialKey(
+    LogicalKeyboardKey key,
+    TerminalModifiers modifiers,
+  ) {
+    final decision = _input.handleVirtualSpecialKey(
+      key,
+      modifiers: modifiers,
+      appCursorKeys: _frame?.appCursorKeys ?? false,
+      imeAttached: _imeConnection?.attached == true,
+    );
+    if (decision.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
+      _scrollToLiveIfNeeded();
+    }
+    if (decision.resetIme) _resetImeState();
+    _focus.requestFocus();
+  }
+
+  void _sendVirtualText(String text, TerminalModifiers modifiers) {
+    final change = _input.handleVirtualText(
+      text,
+      modifiers: modifiers,
+      imeAttached: _imeConnection?.attached == true,
+    );
+    if (change.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, change.bytes!);
+      _scrollToLiveIfNeeded();
+    } else if (change.text != null) {
+      _controller.bridge.sendText(widget.sessionId, change.text!);
+      _scrollToLiveIfNeeded();
+    }
+    if (change.resetIme) _resetImeState();
+    _focus.requestFocus();
+  }
+
+  void _scrollToLiveIfNeeded() {
+    if ((_frame?.scrollOffset ?? 0) != 0) {
+      _controller.bridge.scroll(widget.sessionId, 0);
+    }
+  }
+
   KeyEventResult _onKey(KeyEvent event, TerminalFrame f) {
-    final keyboard = HardwareKeyboard.instance;
-    final ctrl = keyboard.isControlPressed;
-    final alt = keyboard.isAltPressed;
-    final shift = keyboard.isShiftPressed;
-    final meta = keyboard.isMetaPressed;
-    final altGr =
-        keyboard.isLogicalKeyPressed(LogicalKeyboardKey.altGraph) ||
-        (ctrl &&
-            alt &&
-            keyboard.isPhysicalKeyPressed(PhysicalKeyboardKey.altRight));
-    if (!altGr && _handleWorkspaceShortcut(event, f)) {
+    final modifiers = TerminalModifiers.capture(HardwareKeyboard.instance);
+    if (!modifiers.altGr && _handleWorkspaceShortcut(event, f)) {
       return KeyEventResult.handled;
     }
     final session = _controller.sessionById(widget.sessionId);
     if (session != null && isSessionDisconnected(session)) {
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final plain = !ctrl && !alt && !meta;
-        if (event is KeyDownEvent && plain) {
+        if (event is KeyDownEvent && modifiers.plain) {
           if (event.logicalKey == LogicalKeyboardKey.keyR) {
             unawaited(_controller.reconnect(widget.sessionId));
           } else if (event.logicalKey == LogicalKeyboardKey.enter ||
@@ -200,71 +231,19 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       }
       return KeyEventResult.handled;
     }
-    if ((appIsLinux || appIsMacOS) &&
-        event is KeyUpEvent &&
-        _imeConnection?.attached == true) {
-      // GTK/macOS input methods expect matching release events too.
-      return KeyEventResult.ignored;
-    }
-    final keyDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
-    if (keyDownOrRepeat && _supportsIme) {
-      final key = event.logicalKey;
-      final plain = !ctrl && !alt && !meta;
-      final usesImeBuffer = appIsWindows || appIsWeb;
-      if (_hardwareIme &&
-          plain &&
-          usesImeBuffer &&
-          key == LogicalKeyboardKey.backspace &&
-          _syncedImeText.isNotEmpty) {
-        // Windows/Web delete through the attached text input buffer; when the
-        // buffer is empty fall through to the terminal DEL byte.
-        _showIme();
-        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
-      }
-      if (_imeComposing && (plain || altGr)) {
-        _showIme();
-        return _imeConnection?.attached == true
-            ? KeyEventResult.ignored
-            : KeyEventResult.handled;
-      }
-      final character = event.character;
-      if (_hardwareIme &&
-          (plain || altGr) &&
-          character != null &&
-          character.isNotEmpty &&
-          character.codeUnitAt(0) >= 0x20) {
-        // Let the platform text input phase deliver printable text (including
-        // Windows IME and AltGr compositions); returning handled here would
-        // stop it before phase 3.
-        _showIme();
-        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
-      }
-    }
-    final bytes = _TerminalSurfaceState._encoder.encode(
+    final decision = _input.handleKey(
       event,
+      modifiers: modifiers,
       appCursorKeys: f.appCursorKeys,
-      ctrl: ctrl,
-      alt: alt,
-      shift: shift,
-      altGr: altGr,
+      imeAttached: _imeConnection?.attached == true,
     );
-    if (bytes != null) {
-      _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (_hardwareIme && keyDownOrRepeat) {
-        final hasImeState =
-            _imeConnection?.attached == true &&
-            (_syncedImeText.isNotEmpty ||
-                _imeValue.text.isNotEmpty ||
-                _imeComposing ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter);
-        if (hasImeState) _resetImeState();
-      }
-      if (f.scrollOffset != 0) {
-        _controller.bridge.scroll(widget.sessionId, 0);
-      }
+    if (decision.ensureIme) _showIme();
+    if (decision.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
+      _scrollToLiveIfNeeded();
     }
-    return KeyEventResult.handled;
+    if (decision.resetIme) _resetImeState();
+    return decision.result;
   }
 
   void _onTapDown(Offset pos, TerminalFrame f, _CellMetrics metrics) {

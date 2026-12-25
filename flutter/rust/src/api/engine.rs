@@ -149,7 +149,9 @@ pub fn unlock_database(password: String) -> OpResult {
 pub fn set_data_dir(path: String) {
     #[cfg(target_os = "android")]
     {
-        rsterm_data::init_android_base_dir(std::path::PathBuf::from(path));
+        let base = PathBuf::from(path);
+        rsterm_data::init_android_base_dir(base.clone());
+        let _ = ssh_keys::set_ssh_home_dir(base);
     }
     #[cfg(not(target_os = "android"))]
     {
