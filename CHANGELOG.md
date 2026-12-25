@@ -7,7 +7,7 @@
 - 修复 Windows 终端退格键无法删除输入：直接发送 DEL 并重置隐藏 IME 缓冲。
 - 修复 Delete 等控制字符被误当作可打印文本路由到隐藏输入法缓冲的问题；修复 Delete 删除中文宽字符时显示多删字符/误删提示符：CUB/CUF 按显示列精确移动，DEL 完整擦除宽字符，擦除区间不再残留半个宽字符。
 - 修复 Android 无法定位 `known_hosts` 的问题：Android 使用应用数据目录下的 `.ssh` 目录并自动创建父目录。
-- 重构终端输入路由：将平台差异、硬件按键与 IME 文本同步、隐藏缓冲重置统一到 `TerminalInputController`，并补充 Windows/Web/Android 输入路径的单元测试。
+- 重构终端输入路由：将平台差异、硬件按键、虚拟键盘特殊键/文本、IME 文本同步与隐藏缓冲重置统一到 `TerminalInputController`，并补充 Windows/Web/Android 及虚拟键盘输入路径的单元测试。
 
 ## 1.2.5
 

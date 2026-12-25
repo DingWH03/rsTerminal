@@ -219,6 +219,61 @@ class TerminalInputController {
     );
   }
 
+  /// Routes a special key from the on-screen virtual keyboard through the
+  /// same encoder and IME cleanup path as hardware keys.
+  TerminalKeyDecision handleVirtualSpecialKey(
+    LogicalKeyboardKey key, {
+    required TerminalModifiers modifiers,
+    required bool appCursorKeys,
+    required bool imeAttached,
+  }) {
+    final bytes = _encoder.encodeSpecialKey(
+      key,
+      appCursorKeys: appCursorKeys,
+      ctrl: modifiers.ctrl,
+      alt: modifiers.alt,
+      shift: modifiers.shift,
+    );
+    if (bytes == null) {
+      return const TerminalKeyDecision(result: KeyEventResult.handled);
+    }
+    final shouldReset =
+        platform.supportsIme && imeAttached && ime.hasBufferedText;
+    if (shouldReset) ime.reset();
+    return TerminalKeyDecision(
+      result: KeyEventResult.handled,
+      bytes: bytes,
+      resetIme: shouldReset,
+    );
+  }
+
+  /// Routes committed text from the on-screen virtual keyboard with the same
+  /// sticky-modifier and IME cleanup semantics as IME input.
+  TerminalImeChange handleVirtualText(
+    String text, {
+    required TerminalModifiers modifiers,
+    required bool imeAttached,
+  }) {
+    if (text.isEmpty) return const TerminalImeChange();
+    final hasModifiers = modifiers.ctrl || modifiers.alt || modifiers.shift;
+    Uint8List? bytes;
+    String? plain;
+    if (hasModifiers) {
+      bytes = encodeTerminalText(
+        text,
+        ctrl: modifiers.ctrl,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
+      );
+    } else {
+      plain = text;
+    }
+    final shouldReset =
+        platform.supportsIme && imeAttached && ime.hasBufferedText;
+    if (shouldReset) ime.reset();
+    return TerminalImeChange(text: plain, bytes: bytes, resetIme: shouldReset);
+  }
+
   /// Computes the terminal changes for an IME/text-input update.
   TerminalImeChange handleEditingValue(
     TextEditingValue value, {

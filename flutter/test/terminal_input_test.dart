@@ -250,6 +250,56 @@ void main() {
     expect(next.deletedRunes, 0);
   });
 
+  test('virtual keyboard special keys share encoding and IME cleanup', () {
+    final input = TerminalInputController(platform: _linux);
+    input.handleEditingValue(_value('中'));
+    final backspace = input.handleVirtualSpecialKey(
+      LogicalKeyboardKey.backspace,
+      modifiers: const TerminalModifiers(),
+      appCursorKeys: true,
+      imeAttached: true,
+    );
+    expect(backspace.bytes, [0x7f]);
+    expect(backspace.resetIme, isTrue);
+    expect(input.currentTextEditingValue, TextEditingValue.empty);
+
+    final arrow = input.handleVirtualSpecialKey(
+      LogicalKeyboardKey.arrowUp,
+      modifiers: const TerminalModifiers(ctrl: true),
+      appCursorKeys: true,
+      imeAttached: true,
+    );
+    expect(arrow.bytes, [0x1b, 0x5b, ...'1;5A'.codeUnits]);
+  });
+
+  test('virtual keyboard text applies sticky modifiers and cleanup', () {
+    final input = TerminalInputController(platform: _android);
+    final plain = input.handleVirtualText(
+      '中',
+      modifiers: const TerminalModifiers(),
+      imeAttached: true,
+    );
+    expect(plain.text, '中');
+    expect(plain.bytes, isNull);
+
+    input.handleEditingValue(_value('中'));
+    final shifted = input.handleVirtualText(
+      'a',
+      modifiers: const TerminalModifiers(shift: true),
+      imeAttached: true,
+    );
+    expect(shifted.bytes, [0x41]);
+    expect(shifted.text, isNull);
+    expect(shifted.resetIme, isTrue);
+
+    final ctrl = input.handleVirtualText(
+      'c',
+      modifiers: const TerminalModifiers(ctrl: true),
+      imeAttached: true,
+    );
+    expect(ctrl.bytes, [0x03]);
+  });
+
   test('TextInput actions submit CR only on soft-keyboard platforms', () {
     final android = TerminalInputController(platform: _android);
     final submitted = android.handleTextInputAction(TextInputAction.done);

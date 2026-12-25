@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'key_encoder.dart';
+import 'terminal_input.dart';
 
 /// Sticky modifiers shared between the on-screen keyboard and the Android IME.
 /// Screen-keyboard input bypasses application shortcuts and is encoded for the
@@ -19,15 +19,16 @@ class TerminalModifierState {
 class VirtualKeyboardPanel extends StatefulWidget {
   const VirtualKeyboardPanel({
     super.key,
-    required this.onBytes,
+    required this.onSpecialKey,
     required this.onText,
     required this.modifiers,
     this.onHide,
     this.keyboardMode = 'full',
   });
 
-  final ValueChanged<List<int>> onBytes;
-  final ValueChanged<String> onText;
+  final void Function(LogicalKeyboardKey key, TerminalModifiers modifiers)
+  onSpecialKey;
+  final void Function(String text, TerminalModifiers modifiers) onText;
   final TerminalModifierState modifiers;
   final VoidCallback? onHide;
   final String keyboardMode;
@@ -60,26 +61,20 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     }
   }
 
-  void _bytes(List<int> bytes) => widget.onBytes(bytes);
-
-  static const _encoder = TerminalKeyEncoder();
+  TerminalModifiers get _modifiers =>
+      TerminalModifiers(ctrl: _ctrl, alt: _alt, shift: _shift);
 
   void _specialKey(LogicalKeyboardKey key) {
-    final bytes = _encoder.encodeSpecialKey(
-      key,
-      appCursorKeys: false,
-      ctrl: _ctrl,
-      alt: _alt,
-      shift: _shift,
-    );
-    if (bytes != null) _bytes(bytes.toList(growable: false));
+    // Screen-keyboard input bypasses application shortcuts and is encoded by
+    // the shared terminal input pipeline.
+    widget.onSpecialKey(key, _modifiers);
   }
 
   void _text(String value) {
     // Modifiers (including Ctrl/Alt combined with the Android IME) are applied
-    // by TerminalPage/TerminalSurface; screen-keyboard input never triggers app
+    // by TerminalInputController; screen-keyboard input never triggers app
     // shortcuts.
-    widget.onText(_shift ? value.toUpperCase() : value);
+    widget.onText(value, _modifiers);
   }
 
   void _fkey(int n) {

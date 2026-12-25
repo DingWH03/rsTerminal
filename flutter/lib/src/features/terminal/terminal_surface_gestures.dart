@@ -171,6 +171,47 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     });
   }
 
+  void _sendVirtualSpecialKey(
+    LogicalKeyboardKey key,
+    TerminalModifiers modifiers,
+  ) {
+    final decision = _input.handleVirtualSpecialKey(
+      key,
+      modifiers: modifiers,
+      appCursorKeys: _frame?.appCursorKeys ?? false,
+      imeAttached: _imeConnection?.attached == true,
+    );
+    if (decision.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
+      _scrollToLiveIfNeeded();
+    }
+    if (decision.resetIme) _resetImeState();
+    _focus.requestFocus();
+  }
+
+  void _sendVirtualText(String text, TerminalModifiers modifiers) {
+    final change = _input.handleVirtualText(
+      text,
+      modifiers: modifiers,
+      imeAttached: _imeConnection?.attached == true,
+    );
+    if (change.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, change.bytes!);
+      _scrollToLiveIfNeeded();
+    } else if (change.text != null) {
+      _controller.bridge.sendText(widget.sessionId, change.text!);
+      _scrollToLiveIfNeeded();
+    }
+    if (change.resetIme) _resetImeState();
+    _focus.requestFocus();
+  }
+
+  void _scrollToLiveIfNeeded() {
+    if ((_frame?.scrollOffset ?? 0) != 0) {
+      _controller.bridge.scroll(widget.sessionId, 0);
+    }
+  }
+
   KeyEventResult _onKey(KeyEvent event, TerminalFrame f) {
     final modifiers = TerminalModifiers.capture(HardwareKeyboard.instance);
     if (!modifiers.altGr && _handleWorkspaceShortcut(event, f)) {
@@ -199,9 +240,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (decision.ensureIme) _showIme();
     if (decision.bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
-      if (f.scrollOffset != 0) {
-        _controller.bridge.scroll(widget.sessionId, 0);
-      }
+      _scrollToLiveIfNeeded();
     }
     if (decision.resetIme) _resetImeState();
     return decision.result;

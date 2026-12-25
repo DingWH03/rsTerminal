@@ -45,6 +45,8 @@ class TerminalSurfaceController extends ChangeNotifier {
   VoidCallback? _showInputCallback;
   VoidCallback? _hideInputCallback;
   VoidCallback? _refreshCallback;
+  void Function(LogicalKeyboardKey, TerminalModifiers)? _sendVirtualKeyCallback;
+  void Function(String, TerminalModifiers)? _sendVirtualTextCallback;
 
   bool get hasSelection => _hasSelection;
 
@@ -60,6 +62,16 @@ class TerminalSurfaceController extends ChangeNotifier {
   /// Requests an immediate frame refresh from the Rust core.
   void refresh() => _refreshCallback?.call();
 
+  /// Routes a virtual-keyboard special key through the terminal input pipeline.
+  void sendVirtualKey(LogicalKeyboardKey key, TerminalModifiers modifiers) {
+    _sendVirtualKeyCallback?.call(key, modifiers);
+  }
+
+  /// Routes virtual-keyboard text through the terminal input pipeline.
+  void sendVirtualText(String text, TerminalModifiers modifiers) {
+    _sendVirtualTextCallback?.call(text, modifiers);
+  }
+
   Object? _surfaceOwner;
 
   void _bindSurface(
@@ -68,12 +80,17 @@ class TerminalSurfaceController extends ChangeNotifier {
     required VoidCallback showInput,
     required VoidCallback hideInput,
     required VoidCallback refresh,
+    required void Function(LogicalKeyboardKey, TerminalModifiers)
+    sendVirtualKey,
+    required void Function(String, TerminalModifiers) sendVirtualText,
   }) {
     _surfaceOwner = owner;
     _requestFocusCallback = requestFocus;
     _showInputCallback = showInput;
     _hideInputCallback = hideInput;
     _refreshCallback = refresh;
+    _sendVirtualKeyCallback = sendVirtualKey;
+    _sendVirtualTextCallback = sendVirtualText;
   }
 
   void _unbindSurface(Object owner) {
@@ -83,6 +100,8 @@ class TerminalSurfaceController extends ChangeNotifier {
     _showInputCallback = null;
     _hideInputCallback = null;
     _refreshCallback = null;
+    _sendVirtualKeyCallback = null;
+    _sendVirtualTextCallback = null;
   }
 
   Future<void> copyToClipboard() async {
@@ -189,6 +208,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       refresh: () {
         if (mounted) _poll(force: true);
       },
+      sendVirtualKey: _sendVirtualSpecialKey,
+      sendVirtualText: _sendVirtualText,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _focus.requestFocus();
