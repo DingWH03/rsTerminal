@@ -174,8 +174,9 @@ impl TermHandler for Screen {
                     self.cursor_x = (self.cursor_x + n).min(self.cols.saturating_sub(1));
                     self.normalize_cursor_x();
                 } else {
+                    // Move by display columns exactly; repeated `CSI 1 C` over a
+                    // wide glyph must not skip the whole glyph each time.
                     self.cursor_step_right(n);
-                    self.normalize_cursor_x();
                 }
             }
             b'D' => {

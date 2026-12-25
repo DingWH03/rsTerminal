@@ -106,6 +106,46 @@ fn del_erases_cell_before_cursor() {
 }
 
 #[test]
+fn del_erases_wide_character_before_cursor() {
+    let mut term = Terminal::new(1, 20);
+    term.write("a中".as_bytes());
+    term.write(&[0x7f]);
+    assert_eq!(row_plaintext(&term, 0), "a");
+    assert_eq!(term.screen.cursor_x, 1);
+    assert!(!term.screen.cells[0][1].wide_continuation);
+}
+
+#[test]
+fn cub_per_column_over_cjk_preserves_prompt() {
+    let mut term = Terminal::new(1, 40);
+    term.write(b"PROMPT> ");
+    term.write("中".as_bytes());
+    // A single-column CUB repeated over a wide glyph must advance one display
+    // column per sequence instead of snapping past the whole glyph twice.
+    term.write(b"\x1b[D\x1b[D\x1b[K");
+    assert_eq!(row_plaintext(&term, 0), "PROMPT>");
+    assert_eq!(term.screen.cells[0][7].ch, ' ');
+    assert_eq!(term.screen.cursor_x, 8);
+
+    term.write("中文".as_bytes());
+    term.write(b"\x1b[D\x1b[D\x1b[K");
+    assert_eq!(row_plaintext(&term, 0), "PROMPT> 中");
+    assert_eq!(term.screen.cursor_x, 10);
+}
+
+#[test]
+fn cuf_per_column_over_cjk_moves_one_display_column() {
+    let mut term = Terminal::new(1, 20);
+    term.write("中".as_bytes());
+    term.write(b"\r\x1b[2C");
+    assert_eq!(term.screen.cursor_x, 2);
+    term.write(b"\r\x1b[C");
+    assert_eq!(term.screen.cursor_x, 1);
+    term.write(b"\x1b[C");
+    assert_eq!(term.screen.cursor_x, 2);
+}
+
+#[test]
 fn alternate_screen_1049_save_restore() {
     let mut term = Terminal::new(5, 40);
     term.write(b"saved");
