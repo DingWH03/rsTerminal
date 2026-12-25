@@ -210,14 +210,13 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (keyDownOrRepeat && _supportsIme) {
       final key = event.logicalKey;
       final plain = !ctrl && !alt && !meta;
-      final usesImeBuffer = appIsWindows || appIsWeb;
       if (_hardwareIme &&
+          appIsWeb &&
           plain &&
-          usesImeBuffer &&
           key == LogicalKeyboardKey.backspace &&
           _syncedImeText.isNotEmpty) {
-        // Windows/Web delete through the attached text input buffer; when the
-        // buffer is empty fall through to the terminal DEL byte.
+        // Web deletes through the hidden input buffer; Windows/Linux/macOS
+        // send DEL directly (the hidden buffer is reset after control keys).
         _showIme();
         if (_imeConnection?.attached == true) return KeyEventResult.ignored;
       }

@@ -231,6 +231,11 @@ void main() {
     expect(bridge.sentBytes.length, bytesBeforeShortcut);
     expect(bridge.selectionCalls, selectionsBeforeShortcut + 1);
 
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.backspace);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(bridge.sentBytes.last, [0x7f]);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
