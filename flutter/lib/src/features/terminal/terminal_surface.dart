@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import '../../app/platform_info.dart';
-
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -15,9 +13,9 @@ import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/disconnected_overlay.dart';
-import 'key_encoder.dart';
-import 'virtual_keyboard.dart';
 import 'terminal_fonts.dart';
+import 'terminal_input.dart';
+import 'virtual_keyboard.dart';
 
 part 'terminal_surface_widgets.dart';
 
@@ -132,10 +130,12 @@ class TerminalSurface extends StatefulWidget {
 
 class _TerminalSurfaceState extends State<TerminalSurface>
     with TextInputClient {
-  static const _encoder = TerminalKeyEncoder();
   static const _minZoom = 0.6;
   static const _maxZoom = 2.5;
 
+  final TerminalInputController _input = TerminalInputController(
+    platform: TerminalInputPlatform.current(),
+  );
   final FocusNode _focus = FocusNode(debugLabel: 'terminal');
   final GlobalKey _surfaceKey = GlobalKey();
   TerminalFrame? _frame;
@@ -163,9 +163,6 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   String _fontFamily = TerminalFonts.fallback;
   String _fontPath = '';
   TextInputConnection? _imeConnection;
-  TextEditingValue _imeValue = TextEditingValue.empty;
-  String _syncedImeText = '';
-  bool _imeComposing = false;
   OverlayEntry? _selectionToolbarEntry;
   bool _touchGesture = false;
   bool _touchScrolling = false;
@@ -312,16 +309,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     super.dispose();
   }
 
-  bool get _supportsIme =>
-      NativePlatform.instance.isAndroid ||
-      appIsWindows ||
-      appIsLinux ||
-      appIsMacOS ||
-      appIsWeb;
+  bool get _supportsIme => _input.platform.supportsIme;
 
   /// Desktop-like text input where Enter/Backspace are handled through the
   /// hardware key path while printable text comes from [updateEditingValue].
-  bool get _hardwareIme => appIsWindows || appIsLinux || appIsMacOS || appIsWeb;
+  bool get _hardwareIme => _input.platform.hardwareIme;
 
   void _showIme() {
     if (!_supportsIme || !mounted) return;
@@ -333,15 +325,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final connection = _imeConnection;
     _imeConnection = null;
     connection?.close();
-    _imeValue = TextEditingValue.empty;
-    _syncedImeText = '';
-    _imeComposing = false;
+    _input.resetImeState();
   }
 
   void _resetImeState() {
-    _imeValue = TextEditingValue.empty;
-    _syncedImeText = '';
-    _imeComposing = false;
+    _input.resetImeState();
     final connection = _imeConnection;
     if (connection != null && connection.attached) {
       connection.setEditingState(TextEditingValue.empty);
@@ -349,88 +337,54 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   }
 
   @override
-  TextEditingValue? get currentTextEditingValue => _imeValue;
+  TextEditingValue? get currentTextEditingValue =>
+      _input.currentTextEditingValue;
 
   @override
   AutofillScope? get currentAutofillScope => null;
 
   @override
   void updateEditingValue(TextEditingValue value) {
-    _imeValue = value;
-    _imeComposing = value.composing.isValid && !value.composing.isCollapsed;
-    // Do not forward pinyin/CJK candidate composition until the IME commits it.
-    if (_imeComposing) return;
-    final next = value.text;
-    final old = _syncedImeText;
-    if (next == old) return;
-
-    var prefix = 0;
-    while (prefix < old.length &&
-        prefix < next.length &&
-        old.codeUnitAt(prefix) == next.codeUnitAt(prefix)) {
-      prefix++;
-    }
-    var suffix = 0;
-    while (suffix < old.length - prefix &&
-        suffix < next.length - prefix &&
-        old.codeUnitAt(old.length - 1 - suffix) ==
-            next.codeUnitAt(next.length - 1 - suffix)) {
-      suffix++;
-    }
-    final removed = old.substring(prefix, old.length - suffix);
-    var inserted = next.substring(prefix, next.length - suffix);
-    if (_hardwareIme) {
-      // Enter is forwarded as a terminal CR from the hardware key path.
-      inserted = inserted.replaceAll('\r', '').replaceAll('\n', '');
-    }
-    if (removed.isNotEmpty) {
-      final count = removed.runes.length;
+    final mods = widget.modifiers;
+    final change = _input.handleEditingValue(
+      value,
+      modifiers: mods == null
+          ? const TerminalModifiers()
+          : TerminalModifiers(
+              ctrl: mods.ctrl,
+              alt: mods.alt,
+              shift: mods.shift,
+            ),
+    );
+    if (change.deletedRunes > 0) {
       _controller.bridge.sendBytes(
         widget.sessionId,
-        Uint8List.fromList(List<int>.filled(count, 0x7f)),
+        Uint8List.fromList(
+          List<int>.filled(change.deletedRunes, 0x7f, growable: false),
+        ),
       );
     }
-    if (inserted.isNotEmpty) {
-      final normalized = inserted
-          .replaceAll('\r\n', '\r')
-          .replaceAll('\n', '\r');
-      final mods = widget.modifiers;
-      if (mods != null && (mods.ctrl || mods.alt || mods.shift)) {
-        final bytes = encodeTerminalText(
-          normalized,
-          ctrl: mods.ctrl,
-          alt: mods.alt,
-          shift: mods.shift,
-        );
-        if (bytes != null) {
-          _controller.bridge.sendBytes(widget.sessionId, bytes);
-        }
-      } else {
-        _controller.bridge.sendText(widget.sessionId, normalized);
-      }
+    if (change.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, change.bytes!);
+    } else if (change.text != null) {
+      _controller.bridge.sendText(widget.sessionId, change.text!);
     }
-    _syncedImeText = next;
-    if (next.contains('\n') || next.contains('\r')) {
-      _resetImeState();
-    }
+    if (change.resetIme) _resetImeState();
   }
 
   @override
   void performAction(TextInputAction action) {
-    if (action == TextInputAction.none) return;
-    if (_hardwareIme) return;
-    _controller.bridge.sendBytes(
-      widget.sessionId,
-      Uint8List.fromList(const [0x0d]),
-    );
-    _resetImeState();
+    final change = _input.handleTextInputAction(action);
+    if (change.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, change.bytes!);
+    }
+    if (change.resetIme) _resetImeState();
   }
 
   @override
   void connectionClosed() {
     _imeConnection = null;
-    _imeValue = TextEditingValue.empty;
-    _syncedImeText = '';
+    _input.resetImeState();
   }
 
   @override

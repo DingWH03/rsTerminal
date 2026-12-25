@@ -172,24 +172,14 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
   }
 
   KeyEventResult _onKey(KeyEvent event, TerminalFrame f) {
-    final keyboard = HardwareKeyboard.instance;
-    final ctrl = keyboard.isControlPressed;
-    final alt = keyboard.isAltPressed;
-    final shift = keyboard.isShiftPressed;
-    final meta = keyboard.isMetaPressed;
-    final altGr =
-        keyboard.isLogicalKeyPressed(LogicalKeyboardKey.altGraph) ||
-        (ctrl &&
-            alt &&
-            keyboard.isPhysicalKeyPressed(PhysicalKeyboardKey.altRight));
-    if (!altGr && _handleWorkspaceShortcut(event, f)) {
+    final modifiers = TerminalModifiers.capture(HardwareKeyboard.instance);
+    if (!modifiers.altGr && _handleWorkspaceShortcut(event, f)) {
       return KeyEventResult.handled;
     }
     final session = _controller.sessionById(widget.sessionId);
     if (session != null && isSessionDisconnected(session)) {
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
-        final plain = !ctrl && !alt && !meta;
-        if (event is KeyDownEvent && plain) {
+        if (event is KeyDownEvent && modifiers.plain) {
           if (event.logicalKey == LogicalKeyboardKey.keyR) {
             unawaited(_controller.reconnect(widget.sessionId));
           } else if (event.logicalKey == LogicalKeyboardKey.enter ||
@@ -200,68 +190,21 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       }
       return KeyEventResult.handled;
     }
-    if ((appIsLinux || appIsMacOS) &&
-        event is KeyUpEvent &&
-        _imeConnection?.attached == true) {
-      // GTK/macOS input methods expect matching release events too.
-      return KeyEventResult.ignored;
-    }
-    final keyDownOrRepeat = event is KeyDownEvent || event is KeyRepeatEvent;
-    if (keyDownOrRepeat && _supportsIme) {
-      final key = event.logicalKey;
-      final plain = !ctrl && !alt && !meta;
-      if (_hardwareIme &&
-          appIsWeb &&
-          plain &&
-          key == LogicalKeyboardKey.backspace &&
-          _syncedImeText.isNotEmpty) {
-        // Web deletes through the hidden input buffer; Windows/Linux/macOS
-        // send DEL directly (the hidden buffer is reset after control keys).
-        _showIme();
-        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
-      }
-      if (_imeComposing && (plain || altGr)) {
-        _showIme();
-        return _imeConnection?.attached == true
-            ? KeyEventResult.ignored
-            : KeyEventResult.handled;
-      }
-      final character = event.character;
-      if (_hardwareIme &&
-          (plain || altGr) &&
-          isPrintableTerminalText(character)) {
-        // Let the platform text input phase deliver printable text (including
-        // Windows IME and AltGr compositions); returning handled here would
-        // stop it before phase 3.
-        _showIme();
-        if (_imeConnection?.attached == true) return KeyEventResult.ignored;
-      }
-    }
-    final bytes = _TerminalSurfaceState._encoder.encode(
+    final decision = _input.handleKey(
       event,
+      modifiers: modifiers,
       appCursorKeys: f.appCursorKeys,
-      ctrl: ctrl,
-      alt: alt,
-      shift: shift,
-      altGr: altGr,
+      imeAttached: _imeConnection?.attached == true,
     );
-    if (bytes != null) {
-      _controller.bridge.sendBytes(widget.sessionId, bytes);
-      if (_hardwareIme && keyDownOrRepeat) {
-        final hasImeState =
-            _imeConnection?.attached == true &&
-            (_syncedImeText.isNotEmpty ||
-                _imeValue.text.isNotEmpty ||
-                _imeComposing ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter);
-        if (hasImeState) _resetImeState();
-      }
+    if (decision.ensureIme) _showIme();
+    if (decision.bytes != null) {
+      _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
       if (f.scrollOffset != 0) {
         _controller.bridge.scroll(widget.sessionId, 0);
       }
     }
-    return KeyEventResult.handled;
+    if (decision.resetIme) _resetImeState();
+    return decision.result;
   }
 
   void _onTapDown(Offset pos, TerminalFrame f, _CellMetrics metrics) {

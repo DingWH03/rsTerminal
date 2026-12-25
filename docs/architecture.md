@@ -60,7 +60,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
   - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。
-- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的粘滞修饰键同样作用于特殊键，发送控制序列后会重置 IME 隐藏缓冲。屏幕模型按显示列处理 BS/CUB/CUF，宽字符删除与行擦除会同步清理其两列，避免 CJK 宽字符光标错位。
+- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；终端硬件按键与 IME 输入由 `terminal_input.dart` 的 `TerminalInputController` 统一路由（平台差异、AltGr/修饰键判断、隐藏输入缓冲同步与重置），按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的粘滞修饰键同样作用于特殊键。屏幕模型按显示列处理 BS/CUB/CUF，宽字符删除与行擦除会同步清理其两列，避免 CJK 宽字符光标错位。
 
 ### 2.3 文件管理器与文本编辑器
 
