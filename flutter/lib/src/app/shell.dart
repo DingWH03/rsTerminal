@@ -32,6 +32,7 @@ import 'editor_chrome.dart';
 import 'platform_info.dart';
 import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
+import 'models.dart';
 import '../rust/api/types.dart';
 import 'theme.dart';
 import 'window_chrome.dart';
@@ -66,6 +67,8 @@ class _RootShellState extends State<RootShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AppController? _controller;
   String? _lastError;
+  String? _notifiedUpdateVersion;
+  bool _autoUpdateCheckStarted = false;
 
   @override
   void initState() {
@@ -103,7 +106,36 @@ class _RootShellState extends State<RootShell> {
       _controller!.addListener(_onControllerChanged);
       _sidebarWidth ??= controller.prefs.functionPaneWidth;
       _registerGlobalShortcuts();
+      if (!_autoUpdateCheckStarted) {
+        _autoUpdateCheckStarted = true;
+        unawaited(_checkUpdatesAfterStartup());
+      }
     }
+  }
+
+  Future<void> _checkUpdatesAfterStartup() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    final controller = _controller;
+    if (controller == null) return;
+    final info = await controller.checkForUpdates();
+    if (!mounted || info == null) return;
+    if (_notifiedUpdateVersion == info.version) return;
+    _notifiedUpdateVersion = info.version;
+    final l10n = controller.l10n;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n.t('update_available_message', {'version': info.version}),
+        ),
+        duration: const Duration(seconds: 12),
+        action: SnackBarAction(
+          label: l10n.t('update_view'),
+          onPressed: () =>
+              unawaited(controller.bridge.openExternalUrl(info.releaseUrl)),
+        ),
+      ),
+    );
   }
 
   Future<bool> _confirmSshHostKey(HostKeyPromptData prompt) async {
@@ -174,6 +206,7 @@ class _RootShellState extends State<RootShell> {
         final controller = _controller;
         if (controller != null) unawaited(controller.openLocalTerminal());
       },
+      'app.toggleTaskSwitcher': _toggleTaskSwitcher,
       'app.nextSession': () => _switchSession(1),
       'app.prevSession': () => _switchSession(-1),
       'app.toggleSidebar': _toggleSidebarShortcut,
@@ -290,7 +323,8 @@ class _RootShellState extends State<RootShell> {
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
 
-  void _handleTitleTap() {
+  void _toggleTaskSwitcher() {
+    if (!mounted) return;
     if (_taskSwitcherOpen) {
       _switcherKey.currentState?.dismiss();
       return;
@@ -299,6 +333,8 @@ class _RootShellState extends State<RootShell> {
     if (controller == null || controller.sessions.isEmpty) return;
     setState(() => _taskSwitcherOpen = true);
   }
+
+  void _handleTitleTap() => _toggleTaskSwitcher();
 
   @override
   Widget build(BuildContext context) {

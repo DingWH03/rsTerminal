@@ -16,6 +16,7 @@ extension _TextEditorSearch on _TextEditorDocumentState {
   void _applySearchHighlights() {
     if (!mounted) return;
     final text = _controller.text;
+    final windowStart = _virtualMode ? _windowStartOffset : 0;
     final query = _searchController.text;
     final active = _searchActive && query.isNotEmpty;
     final useRegex = _advancedSearchOpen && _searchRegex;
@@ -26,14 +27,16 @@ extension _TextEditorSearch on _TextEditorDocumentState {
     if (active && _matchIndex >= 0 && _matchIndex < _matches.length) {
       final match = _matches[_matchIndex];
       if (match.pageIndex == _pageIndex) {
-        final start = match.offset.clamp(0, text.length);
-        final end = (match.offset + match.length).clamp(start, text.length);
+        final localStart = match.offset - windowStart;
+        final localEnd = localStart + match.length;
+        final start = localStart.clamp(0, text.length);
+        final end = localEnd.clamp(start, text.length);
         if (end > start) current = (start, end);
       }
     }
     final key =
         '$active|$query|$useRegex|$_searchCaseSensitive|$_searchWholeWord|'
-        '$_matchIndex|$_pageIndex|${current?.$1}|${current?.$2}|'
+        '$_matchIndex|$_pageIndex|$windowStart|${current?.$1}|${current?.$2}|'
         '${normalColor.toARGB32()}|${currentColor.toARGB32()}';
     if (_appliedHighlightKey == key && identical(_highlightTextRef, text)) {
       return;
@@ -217,11 +220,18 @@ extension _TextEditorSearch on _TextEditorDocumentState {
       await _goToPage(match.pageIndex);
       if (!mounted) return;
     }
-    final length = _controller.text.length;
+    final length = _fullText.length;
     final start = match.offset.clamp(0, length);
     final end = (match.offset + match.length).clamp(start, length);
     setState(() => _matchIndex = index);
-    _controller.selection = TextSelection(baseOffset: start, extentOffset: end);
+    if (_virtualMode) {
+      _revealVirtualRange(start, end);
+    } else {
+      _controller.selection = TextSelection(
+        baseOffset: start,
+        extentOffset: end,
+      );
+    }
     _editorFocus.requestFocus();
   }
 
@@ -286,10 +296,7 @@ extension _TextEditorSearch on _TextEditorDocumentState {
   }
 
   void _focusSearch() {
-    final selected = searchQueryFromSelection(
-      _controller.text,
-      _controller.selection,
-    );
+    final selected = searchQueryFromSelection(_fullText, _effectiveSelection);
     if (selected != null && selected != _searchController.text) {
       _searchController.text = selected;
       _clearSearchResults();

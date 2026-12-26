@@ -109,9 +109,102 @@ pub struct TextSearchCache {
 /// Mutable working state for an open text-file editor session.
 pub struct TextEditInner {
     pub pages: Vec<String>,
+    /// Newline count per page, used for global line numbering across pages.
+    pub page_newlines: Vec<u32>,
+    pub page_revisions: Vec<u64>,
+    pub highlights: Vec<rsterm_highlight::HighlightHandle>,
     pub size: u64,
     pub modified: String,
     pub search_cache: Option<TextSearchCache>,
+}
+
+fn count_newlines(text: &str) -> u32 {
+    text.bytes().filter(|b| *b == b'\n').count() as u32
+}
+
+impl TextEditInner {
+    pub fn new(pages: Vec<String>, size: u64, modified: String) -> Self {
+        let page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
+        let page_revisions = vec![1; pages.len()];
+        let highlights = pages
+            .iter()
+            .map(|_| rsterm_highlight::HighlightHandle::new(1))
+            .collect();
+        Self {
+            pages,
+            page_newlines,
+            page_revisions,
+            highlights,
+            size,
+            modified,
+            search_cache: None,
+        }
+    }
+
+    /// Start background syntax tokenization for one page.
+    pub fn start_page_highlight(&mut self, page_index: usize, file_name: &str) {
+        let revision = self.page_revisions.get(page_index).copied();
+        let (Some(revision), Some(page)) = (revision, self.pages.get(page_index)) else {
+            return;
+        };
+        if let Some(handle) = self.highlights.get_mut(page_index) {
+            handle.start(page, file_name, revision);
+        }
+    }
+
+    /// Keep only the highlight cache for the active page so a large file
+    /// does not accumulate token caches for every visited page.
+    pub fn release_other_highlights(&mut self, keep_page: usize) {
+        for (index, handle) in self.highlights.iter_mut().enumerate() {
+            if index == keep_page {
+                continue;
+            }
+            if let Some(revision) = self.page_revisions.get(index).copied() {
+                handle.reset(revision);
+            }
+        }
+    }
+
+    /// Update one page and its cached newline metadata.
+    pub fn set_page(&mut self, page_index: usize, content: String) -> bool {
+        let Some(page) = self.pages.get_mut(page_index) else {
+            return false;
+        };
+        if *page == content {
+            return false;
+        }
+        if let Some(newlines) = self.page_newlines.get_mut(page_index) {
+            *newlines = count_newlines(&content);
+        }
+        *page = content;
+        self.search_cache = None;
+        let revision = self
+            .page_revisions
+            .get(page_index)
+            .copied()
+            .unwrap_or(1)
+            .wrapping_add(1)
+            .max(1);
+        if let Some(slot) = self.page_revisions.get_mut(page_index) {
+            *slot = revision;
+        }
+        if let Some(highlight) = self.highlights.get_mut(page_index) {
+            highlight.reset(revision);
+        }
+        true
+    }
+
+    /// Replace all pages after reload, resetting cached highlights.
+    pub fn replace_pages(&mut self, pages: Vec<String>) {
+        self.page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
+        self.page_revisions = vec![1; pages.len()];
+        self.highlights = pages
+            .iter()
+            .map(|_| rsterm_highlight::HighlightHandle::new(1))
+            .collect();
+        self.pages = pages;
+        self.search_cache = None;
+    }
 }
 
 /// Rust-owned text editing session. Pages are loaded on demand by Flutter so
@@ -525,6 +618,8 @@ impl RecursiveSearchState {
 
 pub struct FileManagerSession {
     pub id: String,
+    /// Stable display name for the session header/sidebar/task switcher.
+    pub name: String,
     pub title: String,
     /// Bumped whenever the UI-visible frame data may have changed.
     pub revision: u64,
@@ -553,25 +648,19 @@ pub struct FileManagerSession {
 }
 
 impl FileManagerSession {
-    /// Sidebar label: left pane path only (remote for SFTP, left local for dual-local).
+    /// Stable session name shown in headers, sidebar rows and task cards.
+    /// The current working path is projected separately as `SessionInfo.cwd`.
     pub fn tab_label(&self) -> String {
-        match self.mode {
-            FileManagerMode::SshSftp => {
-                let host = self
-                    .title
-                    .strip_prefix("Remote: ")
-                    .unwrap_or(self.title.as_str());
-                self.remote
-                    .as_ref()
-                    .map(|r| format!("{host}:{}", r.cwd))
-                    .unwrap_or_else(|| self.title.clone())
-            }
-            FileManagerMode::LocalDual => self
-                .left_local
-                .as_ref()
-                .map(|p| p.cwd.display().to_string())
-                .unwrap_or_else(|| "File Manager".to_string()),
-        }
+        let name = self.name.trim();
+        let fallback = self.title.trim();
+        let label = if !name.is_empty() {
+            name
+        } else if !fallback.is_empty() {
+            fallback
+        } else {
+            "File Manager"
+        };
+        rsterm_platform::get().truncate_label(label, 32)
     }
 
     pub fn open_ssh(
@@ -585,6 +674,7 @@ impl FileManagerSession {
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            name: title.clone(),
             title,
             saved_conn_id: Some(saved_conn_id),
             mode: FileManagerMode::SshSftp,
@@ -638,6 +728,7 @@ impl FileManagerSession {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            name: "File Manager".to_string(),
             title: "File Manager".to_string(),
             saved_conn_id: None,
             mode: FileManagerMode::LocalDual,
@@ -659,5 +750,37 @@ impl FileManagerSession {
             external_opens: Vec::new(),
             text_edits: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileManagerSession, TextEditInner};
+
+    #[test]
+    fn page_newlines_track_edits_for_global_line_numbers() {
+        let mut inner = TextEditInner::new(
+            vec!["line 1\nline 2\n".to_string(), "line 3\n".to_string()],
+            17,
+            "m".to_string(),
+        );
+        assert_eq!(inner.page_newlines, vec![2, 1]);
+        assert!(inner.set_page(1, "line 3\nline 4\nline 5\n".to_string()));
+        assert_eq!(inner.page_newlines, vec![2, 3]);
+        assert!(!inner.set_page(1, "line 3\nline 4\nline 5\n".to_string()));
+        inner.release_other_highlights(1);
+        assert_eq!(inner.highlights.len(), 2);
+    }
+
+    #[test]
+    fn tab_label_stays_session_name_when_path_changes() {
+        rsterm_platform::init_platform();
+        let mut fm = FileManagerSession::open_local();
+        let before = fm.tab_label();
+        if let Some(left) = fm.left_local.as_mut() {
+            left.cwd = std::path::PathBuf::from("/tmp/another/working/path");
+        }
+        assert_eq!(fm.tab_label(), before);
+        assert!(!fm.tab_label().contains('/'));
     }
 }

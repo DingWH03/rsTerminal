@@ -109,6 +109,11 @@ pub struct Screen {
     /// Auto-wrap mode
     auto_wrap: bool,
 
+    /// zsh line-editor compatibility heuristics (deferred CR, blank-line CRLF
+    /// collapsing, prompt padding and POSTDISPLAY quirks). Disabled for shells
+    /// such as Windows cmd/PowerShell where plain VT semantics are required.
+    pub(crate) zsh_quirks: bool,
+
     /// Delayed auto-wrap state: after printing in the last column, xterm keeps the
     /// cursor in the last column and wraps only before the next printable cell.
     /// Immediate wrapping here makes full-screen TUIs such as btop scroll/tear.
@@ -253,6 +258,7 @@ impl Screen {
             outgoing: Vec::new(),
             origin_mode: false,
             auto_wrap: true,
+            zsh_quirks: true,
             pending_wrap: false,
             insert_mode: false,
             app_cursor_keys: false,
@@ -515,7 +521,7 @@ impl Screen {
     /// land on a blank row, the LF is swallowed, and zsh's cursor row diverges from ours
     /// (history completion / heredoc redraw then shows stray prompts and garbled text).
     fn newline_from_lf(&mut self, preceded_by_cr: bool, double_cr: bool) {
-        if self.in_alternate_screen() {
+        if self.in_alternate_screen() || !self.zsh_quirks {
             self.newline();
             return;
         }
@@ -670,6 +676,13 @@ impl Screen {
     /// the line.
     fn flush_pending_cr(&mut self, clear_row_on_direct_print: bool) {
         if self.pending_cr {
+            if !self.zsh_quirks {
+                self.cursor_x = 0;
+                self.pending_cr = false;
+                self.pending_double_cr = false;
+                self.pending_wrap = false;
+                return;
+            }
             let double_cr = self.pending_double_cr;
             if double_cr && !self.in_alternate_screen() {
                 // zsh SIGWINCH and multiline redraw use `\r\r` before rewriting a
@@ -1154,7 +1167,7 @@ impl Screen {
             return;
         }
 
-        let shell_heuristics = !self.in_alternate_screen();
+        let shell_heuristics = self.zsh_quirks && !self.in_alternate_screen();
         if shell_heuristics && c == '%' && self.cursor_x == 0 {
             self.in_zsh_line_pad = true;
         }

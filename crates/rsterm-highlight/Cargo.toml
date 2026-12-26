@@ -1,0 +1,9 @@
+[package]
+name = "rsterm-highlight"
+version.workspace = true
+edition.workspace = true
+description = "Extensible background syntax highlighting engine for rsTerminal"
+license.workspace = true
+
+[dependencies]
+regex = "1"

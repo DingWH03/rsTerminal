@@ -101,5 +101,21 @@ void main() {
     );
     expect(textEditEventFromMap(textEditEventToMap(event)), event);
     expect(textEditEventFromMap({'sessionId': 'only'}), isNull);
+    final highlight = TextHighlightData(
+      pageIndex: 1,
+      revision: BigInt.from(9),
+      spans: const [TextHighlightSpanData(start: 2, end: 6, kind: 'keyword')],
+      complete: true,
+      error: null,
+    );
+    final decodedHighlight = textHighlightFromJson(
+      textHighlightToJson(highlight),
+    );
+    expect(decodedHighlight.pageIndex, 1);
+    expect(decodedHighlight.revision, BigInt.from(9));
+    expect(decodedHighlight.complete, isTrue);
+    expect(decodedHighlight.spans.single.start, 2);
+    expect(decodedHighlight.spans.single.end, 6);
+    expect(decodedHighlight.spans.single.kind, 'keyword');
   });
 }

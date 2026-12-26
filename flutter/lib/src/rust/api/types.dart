@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -2051,6 +2051,79 @@ class TextEditEventData {
           name == other.name &&
           kind == other.kind &&
           message == other.message;
+}
+
+/// Incremental syntax-highlight snapshot for a visible page range.
+class TextHighlightData {
+  final int pageIndex;
+
+  /// Page content revision; changes invalidate cached spans.
+  final BigInt revision;
+  final List<TextHighlightSpanData> spans;
+
+  /// True once the background worker has tokenized the whole page.
+  final bool complete;
+  final String? error;
+
+  const TextHighlightData({
+    required this.pageIndex,
+    required this.revision,
+    required this.spans,
+    required this.complete,
+    this.error,
+  });
+
+  static Future<TextHighlightData> default_() =>
+      RustLib.instance.api.crateApiTypesTextHighlightDataDefault();
+
+  @override
+  int get hashCode =>
+      pageIndex.hashCode ^
+      revision.hashCode ^
+      spans.hashCode ^
+      complete.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextHighlightData &&
+          runtimeType == other.runtimeType &&
+          pageIndex == other.pageIndex &&
+          revision == other.revision &&
+          spans == other.spans &&
+          complete == other.complete &&
+          error == other.error;
+}
+
+/// One cached syntax token span (UTF-16 offsets relative to its page).
+class TextHighlightSpanData {
+  final int start;
+  final int end;
+
+  /// Semantic token kind (`keyword`, `string`, `comment`, `number`, ...).
+  final String kind;
+
+  const TextHighlightSpanData({
+    required this.start,
+    required this.end,
+    required this.kind,
+  });
+
+  static Future<TextHighlightSpanData> default_() =>
+      RustLib.instance.api.crateApiTypesTextHighlightSpanDataDefault();
+
+  @override
+  int get hashCode => start.hashCode ^ end.hashCode ^ kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextHighlightSpanData &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          end == other.end &&
+          kind == other.kind;
 }
 
 class TextPageData {

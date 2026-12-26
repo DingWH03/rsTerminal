@@ -261,6 +261,14 @@ class AppShortcutRegistry {
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.global,
+      action: 'app.toggleTaskSwitcher',
+      labelKey: 'shortcut_toggle_task_switcher',
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.keyP, ctrl: true, shift: true),
+      ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.global,
       action: 'app.nextSession',
       labelKey: 'shortcut_next_session',
       defaultChords: [ShortcutChord(LogicalKeyboardKey.tab, ctrl: true)],
@@ -520,6 +528,22 @@ class AppShortcutRegistry {
     if (!identical(_globalOwner, owner)) return;
     _globalOwner = null;
     _globalHandlers = const {};
+  }
+
+  /// Whether [event] matches the currently configured chord for [action].
+  bool matchesAction(String action, KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    for (final chord in currentChords(action)) {
+      if (chord.matches(keyboard, key)) return true;
+      if (!chord.matchesModifiers(keyboard)) continue;
+      final ch = event.character;
+      if (ch == null || ch.length != 1) continue;
+      final altKey = ShortcutChord.parseKey(ch.toUpperCase());
+      if (altKey == chord.key) return true;
+    }
+    return false;
   }
 
   /// Returns true when the event was consumed by an application shortcut.

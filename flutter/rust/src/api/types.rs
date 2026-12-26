@@ -493,6 +493,29 @@ pub struct TextPageData {
     pub error: Option<String>,
 }
 
+/// One cached syntax token span (UTF-16 offsets relative to its page).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextHighlightSpanData {
+    pub start: u32,
+    pub end: u32,
+    /// Semantic token kind (`keyword`, `string`, `comment`, `number`, ...).
+    pub kind: String,
+}
+
+/// Incremental syntax-highlight snapshot for a visible page range.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextHighlightData {
+    pub page_index: u32,
+    /// Page content revision; changes invalidate cached spans.
+    pub revision: u64,
+    pub spans: Vec<TextHighlightSpanData>,
+    /// True once the background worker has tokenized the whole page.
+    pub complete: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextSearchMatchData {

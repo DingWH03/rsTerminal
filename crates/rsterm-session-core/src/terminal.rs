@@ -279,6 +279,12 @@ impl ActiveSession {
                 {
                     return rsterm_platform::get().truncate_label(title, 32);
                 }
+                // Prefer the saved connection name / host label over the
+                // generic `user@host`, so multiple sessions stay distinguishable.
+                let name = self.core.name.trim();
+                if !name.is_empty() {
+                    return rsterm_platform::get().truncate_label(name, 32);
+                }
                 self.core.user_at_host.clone()
             }
         }

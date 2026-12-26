@@ -918,6 +918,41 @@ Map<String, dynamic> encodeTextPageData(TextPageData value) => {
   'error': value.error == null ? null : (value.error),
 };
 
+TextHighlightSpanData decodeTextHighlightSpanData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TextHighlightSpanData(
+    start: ((m['start'] as num?)?.toInt() ?? 0),
+    end: ((m['end'] as num?)?.toInt() ?? 0),
+    kind: (m['kind'] as String? ?? ''),
+  );
+}
+
+Map<String, dynamic> encodeTextHighlightSpanData(TextHighlightSpanData value) =>
+    {'start': value.start, 'end': value.end, 'kind': value.kind};
+
+TextHighlightData decodeTextHighlightData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TextHighlightData(
+    pageIndex: ((m['pageIndex'] as num?)?.toInt() ?? 0),
+    revision: BigInt.parse('${m['revision'] ?? 0}'),
+    spans: ((m['spans'] as List?) ?? const [])
+        .map((e) => decodeTextHighlightSpanData(e))
+        .toList(growable: false),
+    complete: (m['complete'] as bool? ?? false),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeTextHighlightData(TextHighlightData value) => {
+  'pageIndex': value.pageIndex,
+  'revision': value.revision.toString(),
+  'spans': value.spans
+      .map((e) => encodeTextHighlightSpanData(e))
+      .toList(growable: false),
+  'complete': value.complete,
+  'error': value.error == null ? null : (value.error),
+};
+
 TextSearchMatchData decodeTextSearchMatchData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return TextSearchMatchData(

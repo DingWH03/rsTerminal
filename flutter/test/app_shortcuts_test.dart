@@ -46,6 +46,9 @@ void main() {
         .definitions
         .any((d) => d.scope == scope && d.action == action);
     expect(has(ShortcutScope.global, 'app.openSettings'), isTrue);
+    expect(has(ShortcutScope.global, 'app.toggleTaskSwitcher'), isTrue);
+    expect(has(ShortcutScope.global, 'app.nextSession'), isTrue);
+    expect(has(ShortcutScope.global, 'app.prevSession'), isTrue);
     expect(has(ShortcutScope.terminal, 'terminal.copy'), isTrue);
     expect(has(ShortcutScope.terminal, 'terminal.zoomIn'), isTrue);
     expect(has(ShortcutScope.files, 'files.copy'), isTrue);

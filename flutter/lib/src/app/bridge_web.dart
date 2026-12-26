@@ -1007,6 +1007,30 @@ class Bridge extends BridgeContract {
     }),
   );
   @override
+  Future<TextHighlightData> filesTextHighlight(
+    String id,
+    String editId,
+    int pageIndex,
+    int rangeStart,
+    int rangeEnd,
+  ) async => decodeTextHighlightData(
+    await _rpc('filesTextHighlight', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'rangeStart': rangeStart,
+      'rangeEnd': rangeEnd,
+    }),
+  );
+  @override
+  Future<List<int>> filesTextLayout(String id, String editId) async {
+    final raw = await _rpc('filesTextLayout', {'id': id, 'editId': editId});
+    return ((raw as List?) ?? const [])
+        .map((e) => (e as num).toInt())
+        .toList(growable: false);
+  }
+
+  @override
   Future<OpResult> filesTextClose(String id, String editId) async =>
       decodeOpResult(
         await _rpc('filesTextClose', {'id': id, 'editId': editId}),

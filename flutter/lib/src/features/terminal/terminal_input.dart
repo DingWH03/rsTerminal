@@ -137,6 +137,18 @@ class TerminalInputController {
 
   TextEditingValue get currentTextEditingValue => ime.value;
 
+  /// The uncommitted IME preedit text, suitable for a UI preview.
+  String get composingText {
+    if (!ime.composing) return '';
+    final value = ime.value;
+    final range = value.composing;
+    if (!range.isValid) return '';
+    final start = range.start.clamp(0, value.text.length);
+    final end = range.end.clamp(start, value.text.length);
+    final text = value.text.substring(start, end);
+    return text.trim().isEmpty ? '' : text;
+  }
+
   void resetImeState() => ime.reset();
 
   /// Routes a hardware key event after application shortcuts and disconnected

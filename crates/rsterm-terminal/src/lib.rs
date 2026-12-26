@@ -51,6 +51,13 @@ impl Terminal {
         self.raw_mode = raw;
     }
 
+    /// Enable/disable zsh line-editor compatibility heuristics on the main
+    /// screen. Shells that use plain VT semantics (Windows cmd/PowerShell)
+    /// should disable them so CRLF and carriage-return redraws are exact.
+    pub fn set_zsh_quirks(&mut self, enabled: bool) {
+        self.screen.zsh_quirks = enabled;
+    }
+
     /// Process a chunk of bytes from the terminal host.
     pub fn write(&mut self, data: &[u8]) {
         if self.raw_mode {

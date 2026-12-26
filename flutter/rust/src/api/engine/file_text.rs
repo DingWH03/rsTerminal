@@ -130,13 +130,11 @@ pub(super) fn build_text_edit(
         remote,
         path,
         client,
-        inner: Arc::new(Mutex::new(TextEditInner {
-            pages,
-            size,
-            modified,
-            search_cache: None,
-        })),
+        inner: Arc::new(Mutex::new(TextEditInner::new(pages, size, modified))),
     };
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.start_page_highlight(0, &state.name);
+    }
     (state, page_count, first_page)
 }
 

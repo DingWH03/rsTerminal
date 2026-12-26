@@ -115,7 +115,7 @@ class _TaskCardState extends State<_TaskCard> {
                               const SizedBox(width: 5),
                               Expanded(
                                 child: Text(
-                                  '${widget.number}. ${session.label}',
+                                  '${widget.number}. ${session.displayLabel(l10n)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(

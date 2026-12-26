@@ -298,6 +298,16 @@ abstract class BridgeContract {
     int offset = 0,
     int limit = 100,
   });
+  Future<TextHighlightData> filesTextHighlight(
+    String id,
+    String editId,
+    int pageIndex,
+    int rangeStart,
+    int rangeEnd,
+  );
+
+  /// Per-page newline counts used for global line numbering across pages.
+  Future<List<int>> filesTextLayout(String id, String editId);
   Future<OpResult> filesTextClose(String id, String editId);
   Future<FileSaveResultData> filesCommitExternal(
     String id,

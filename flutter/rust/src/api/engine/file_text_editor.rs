@@ -11,7 +11,7 @@ impl Engine {
                 ..Default::default()
             };
         };
-        let inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock().unwrap();
         let count = inner.pages.len();
         let index = page_index as usize;
         if index >= count {
@@ -24,6 +24,8 @@ impl Engine {
                 ..Default::default()
             };
         }
+        inner.release_other_highlights(index);
+        inner.start_page_highlight(index, &handle.name);
         TextPageData {
             index: page_index,
             page_count: count as u32,
@@ -46,12 +48,80 @@ impl Engine {
             return err_result("text edit session not found");
         };
         let mut inner = handle.inner.lock().unwrap();
-        let Some(page) = inner.pages.get_mut(page_index as usize) else {
+        let index = page_index as usize;
+        if index >= inner.pages.len() {
             return err_result("page out of range");
-        };
-        *page = content;
-        inner.search_cache = None;
+        }
+        if !inner.set_page(index, content) {
+            return ok_result();
+        }
+        inner.start_page_highlight(index, &handle.name);
         ok_result()
+    }
+
+    /// Return per-page newline counts for global line numbering across pages.
+    pub fn files_text_layout(&self, id: String, edit_id: String) -> Vec<u32> {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return Vec::new();
+        };
+        handle.inner.lock().unwrap().page_newlines.clone()
+    }
+
+    /// Query cached syntax tokens for a visible slice of one page.
+    ///
+    /// The first call starts a background worker that tokenizes the full page
+    /// incrementally. Subsequent calls return cached spans immediately and
+    /// report whether background processing has finished.
+    pub fn files_text_highlight(
+        &self,
+        id: String,
+        edit_id: String,
+        page_index: u32,
+        range_start: u32,
+        range_end: u32,
+    ) -> TextHighlightData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return TextHighlightData {
+                page_index,
+                error: Some("text edit session not found".into()),
+                ..Default::default()
+            };
+        };
+        let mut inner = handle.inner.lock().unwrap();
+        let index = page_index as usize;
+        let TextEditInner {
+            pages,
+            page_revisions,
+            highlights,
+            ..
+        } = &mut *inner;
+        let (Some(page), Some(revision), Some(highlight)) = (
+            pages.get(index),
+            page_revisions.get(index).copied(),
+            highlights.get_mut(index),
+        ) else {
+            return TextHighlightData {
+                page_index,
+                error: Some("page out of range".into()),
+                ..Default::default()
+            };
+        };
+        let snapshot = highlight.query(page, &handle.name, revision, range_start, range_end);
+        TextHighlightData {
+            page_index,
+            revision: snapshot.revision,
+            spans: snapshot
+                .spans
+                .into_iter()
+                .map(|span| TextHighlightSpanData {
+                    start: span.start,
+                    end: span.end,
+                    kind: span.kind.as_str().to_string(),
+                })
+                .collect(),
+            complete: snapshot.complete,
+            error: None,
+        }
     }
 
     /// Save all pages of an open text edit session, with conflict detection.

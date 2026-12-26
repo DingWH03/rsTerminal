@@ -76,6 +76,8 @@ impl RemoteStatus {
 
 /// Rolling window length for sidebar performance charts (≈1 sample/sec).
 pub const METRICS_HISTORY_LEN: usize = 60;
+/// Maximum age of chart samples (one minute of history).
+pub const METRICS_HISTORY_WINDOW_MS: u64 = 60_000;
 
 /// One compressed sample for charting (fixed-size, no strings).
 #[derive(Debug, Clone, Copy, Default)]
@@ -263,6 +265,15 @@ impl SessionMetrics {
                     g.history.pop_front();
                 }
                 g.history.push_back(sample);
+                while g.history.len() > 1 {
+                    let newest = g.history.back().map(|s| s.ts_ms).unwrap_or(0);
+                    let oldest = g.history.front().map(|s| s.ts_ms).unwrap_or(0);
+                    if newest.saturating_sub(oldest) > METRICS_HISTORY_WINDOW_MS {
+                        g.history.pop_front();
+                    } else {
+                        break;
+                    }
+                }
             } else if let Some(last) = g.history.back_mut() {
                 // Same second: refresh ratios (delta patches within the tick).
                 *last = sample;
@@ -591,5 +602,36 @@ mod tests {
         }
         assert_eq!(m.history_len(), METRICS_HISTORY_LEN);
         assert_eq!(m.history().first().unwrap().ts_ms, 11_000);
+    }
+
+    #[test]
+    fn history_keeps_only_last_minute() {
+        let m = SessionMetrics::new();
+        for i in 0..10u64 {
+            m.apply_agent_status(RemoteStatus {
+                schema: 2,
+                ts_ms: i * 15_000,
+                cwd: None,
+                hostname: Some("box".into()),
+                mem: Some(MemInfo {
+                    total: 1000,
+                    avail: 500,
+                    used: 500,
+                }),
+                disk: Vec::new(),
+                cpu: Some(CpuInfo {
+                    load1: 0.1,
+                    load5: 0.0,
+                    load15: 0.0,
+                    usage_percent: None,
+                }),
+                uptime_secs: None,
+                ext: serde_json::Value::Null,
+            });
+        }
+        let hist = m.history();
+        assert_eq!(hist.len(), 5);
+        assert_eq!(hist.first().unwrap().ts_ms, 75_000);
+        assert_eq!(hist.last().unwrap().ts_ms, 135_000);
     }
 }
