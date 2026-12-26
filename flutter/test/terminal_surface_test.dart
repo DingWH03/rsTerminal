@@ -265,6 +265,11 @@ void main() {
     );
     await tester.pump();
     expect(find.text('zhong'), findsOneWidget);
+    // The preedit overlay tracks the terminal cursor instead of the center.
+    final surfaceRect = tester.getRect(find.byType(TerminalSurface));
+    final previewRect = tester.getRect(find.text('zhong'));
+    expect(previewRect.left, lessThan(surfaceRect.center.dx));
+    expect(previewRect.top, lessThan(surfaceRect.center.dy));
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
         text: '中',

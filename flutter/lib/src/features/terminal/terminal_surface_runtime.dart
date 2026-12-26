@@ -196,15 +196,53 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     return connection;
   }
 
+  Offset? _imeCursorOffset(TerminalFrame frame, _CellMetrics metrics) {
+    final row = frame.cursorRow;
+    final col = frame.cursorCol;
+    if (row < 0 || col < 0 || row >= frame.rows || col >= frame.cols) {
+      return null;
+    }
+    return Offset(col * metrics.width, row * metrics.height);
+  }
+
+  Rect? _imeCursorGlobalRect() {
+    final frame = _frame;
+    final profile = _profile();
+    if (frame == null || profile == null) return null;
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final local = _imeCursorOffset(frame, metrics);
+    if (local == null ||
+        local.dx >= box.size.width ||
+        local.dy >= box.size.height) {
+      return null;
+    }
+    final topLeft = box.localToGlobal(local);
+    return Rect.fromLTWH(topLeft.dx, topLeft.dy, metrics.width, metrics.height);
+  }
+
   void _updateImeWindowRect() {
     final connection = _imeConnection;
     if (connection == null || !connection.attached) return;
     final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final center = box.localToGlobal(box.size.center(Offset.zero));
-    final rect = Rect.fromCenter(center: center, width: 64, height: 24);
+    final cursorRect = _imeCursorGlobalRect();
+    final rect =
+        cursorRect ??
+        Rect.fromCenter(
+          center: box.localToGlobal(box.size.center(Offset.zero)),
+          width: 64,
+          height: 24,
+        );
     connection.setComposingRect(rect);
     connection.setCaretRect(rect);
+  }
+
+  void _scheduleImeWindowRectUpdate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateImeWindowRect();
+    });
   }
 
   TerminalFrame? _fetch() {
@@ -259,6 +297,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       if (_selectionToolbarEntry != null) {
         _selectionToolbarEntry!.markNeedsBuild();
       }
+      _updateImeWindowRect();
     }
   }
 

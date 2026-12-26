@@ -166,6 +166,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
     });
     _scheduleLabelClear();
+    _scheduleImeWindowRectUpdate();
   }
 
   /// Workspace-scoped shortcuts. The central registry consumes mapped chords;

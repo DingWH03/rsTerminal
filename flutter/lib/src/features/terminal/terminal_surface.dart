@@ -455,6 +455,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       TerminalFonts.ensure(profile.terminalFont).then((family) {
         if (mounted && family != _fontFamily) {
           setState(() => _fontFamily = family);
+          _scheduleImeWindowRectUpdate();
         }
       });
     }
@@ -617,7 +618,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                           final scheme = Theme.of(context).colorScheme;
                           return Positioned.fill(
                             child: IgnorePointer(
-                              child: Center(
+                              child: CustomSingleChildLayout(
+                                delegate: _ImePreviewLayout(
+                                  anchor: _imeCursorOffset(f, metrics),
+                                  cellHeight: metrics.height,
+                                ),
                                 child: ConstrainedBox(
                                   constraints: const BoxConstraints(
                                     maxWidth: 420,
