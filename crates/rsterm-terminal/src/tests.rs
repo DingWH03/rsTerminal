@@ -1390,3 +1390,53 @@ fn osc8_hyperlinks_attach_to_cells_and_clear() {
     assert_eq!(term.screen.cells[0][3].hyperlink, linked);
     assert_eq!(term.screen.cells[0][5].hyperlink, 0);
 }
+
+#[test]
+fn plain_vt_crlf_preserves_blank_lines_without_zsh_quirks() {
+    let mut term = Terminal::new(6, 40);
+    term.set_zsh_quirks(false);
+    term.write(b"one\r\ntwo\r\n\r\nthree");
+    let row = |y: usize| -> String {
+        term.screen.cells[y]
+            .iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(row(0), "one");
+    assert_eq!(row(1), "two");
+    assert_eq!(row(2), "");
+    assert_eq!(row(3), "three");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (3, 5));
+}
+
+#[test]
+fn plain_vt_carriage_return_overwrites_without_clearing_tail() {
+    let mut term = Terminal::new(4, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"abcdef\rXY");
+    let row: String = term.screen.cells[0]
+        .iter()
+        .map(|c| c.ch)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    assert_eq!(row, "XYcdef");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (0, 2));
+}
+
+#[test]
+fn plain_vt_tab_completion_redraw_stays_on_prompt_line() {
+    let mut term = Terminal::new(6, 40);
+    term.set_zsh_quirks(false);
+    term.write(b"prompt> fo\r\x1b[Kprompt> foo.txt");
+    let row: String = term.screen.cells[0]
+        .iter()
+        .map(|c| c.ch)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    assert_eq!(row, "prompt> foo.txt");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (0, 15));
+}

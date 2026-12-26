@@ -53,6 +53,13 @@ impl TermHandler for Screen {
             }
             0x0D => {
                 self.pending_wrap = false;
+                if !self.zsh_quirks {
+                    self.cursor_x = 0;
+                    self.pending_cr = false;
+                    self.pending_double_cr = false;
+                    self.suppress_extra_crlf_newline = false;
+                    return;
+                }
                 self.pending_double_cr = self.pending_cr;
                 self.pending_cr = true;
                 self.suppress_extra_crlf_newline = false;
