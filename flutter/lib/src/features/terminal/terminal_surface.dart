@@ -183,6 +183,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   String _fontPath = '';
   TextInputConnection? _imeConnection;
   final ValueNotifier<String> _composingPreview = ValueNotifier<String>('');
+  final GlobalKey _imePreviewKey = GlobalKey();
   OverlayEntry? _selectionToolbarEntry;
   bool _touchGesture = false;
   bool _touchScrolling = false;
@@ -394,6 +395,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final composing = _composingPreview.value.isNotEmpty;
     if (composing || wasComposing) {
       _updateImeWindowRect(force: composing && !wasComposing);
+      _scheduleImeWindowRectUpdate();
     }
     if (change.deletedRunes > 0) {
       _controller.bridge.sendBytes(
@@ -628,6 +630,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                                   cellHeight: metrics.height,
                                 ),
                                 child: ConstrainedBox(
+                                  key: _imePreviewKey,
                                   constraints: const BoxConstraints(
                                     maxWidth: 420,
                                   ),

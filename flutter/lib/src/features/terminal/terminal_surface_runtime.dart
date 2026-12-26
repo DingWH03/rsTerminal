@@ -219,6 +219,45 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     return Rect.fromLTWH(local.dx, local.dy, metrics.width, metrics.height);
   }
 
+  Rect? _imePreviewLocalRect(RenderBox surfaceBox) {
+    if (_composingPreview.value.isEmpty) return null;
+    final previewBox =
+        _imePreviewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (previewBox == null || !previewBox.hasSize || previewBox.size.isEmpty) {
+      return null;
+    }
+    final topLeft = surfaceBox.globalToLocal(
+      previewBox.localToGlobal(Offset.zero),
+    );
+    return topLeft & previewBox.size;
+  }
+
+  Rect _imeWindowAnchorRect(RenderBox box) {
+    final preview = _imePreviewLocalRect(box);
+    final cursor = _imeCursorLocalRect(box);
+    if (_input.platform.isLinux && preview != null) {
+      // GTK opens the candidate below the reported cursor point. Anchor it at
+      // the preview's bottom edge in both layouts so the candidate always sits
+      // between the preview and the terminal cursor instead of below the
+      // cursor (bottom layout) or over the preview (top layout).
+      return Rect.fromLTWH(preview.left, preview.bottom, 0, 0);
+    }
+    if (preview != null &&
+        cursor != null &&
+        preview.top >= cursor.bottom - 0.5) {
+      // Top-of-terminal layout: cursor -> preview -> IME candidate. Anchor
+      // the candidate beyond the preview's outer edge.
+      return preview;
+    }
+    if (cursor != null) return cursor;
+    if (preview != null) return preview;
+    return Rect.fromCenter(
+      center: box.size.center(Offset.zero),
+      width: 64,
+      height: 24,
+    );
+  }
+
   void _updateImeWindowRect({bool force = false}) {
     final connection = _imeConnection;
     if (connection == null || !connection.attached) return;
@@ -228,14 +267,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     // view coordinates with this matrix. Without it, Linux/Windows treat the
     // matrix as zero and pin the system IME window to the top-left corner.
     connection.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
-    final cursorRect = _imeCursorLocalRect(box);
-    final rect =
-        cursorRect ??
-        Rect.fromCenter(
-          center: box.size.center(Offset.zero),
-          width: 64,
-          height: 24,
-        );
+    final rect = _imeWindowAnchorRect(box);
     if (force) {
       // TextInputConnection caches the last rect. Linux ignores cursor rect
       // updates until preedit-start, so the pre-composition rect never reached
@@ -243,10 +275,10 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       // and force the real rect to be delivered while composing.
       const reset = Rect.fromLTWH(0, 0, 0, 0);
       connection.setComposingRect(reset);
-      connection.setCaretRect(reset);
+      if (_input.platform.isMacOS) connection.setCaretRect(reset);
     }
     connection.setComposingRect(rect);
-    connection.setCaretRect(rect);
+    if (_input.platform.isMacOS) connection.setCaretRect(rect);
   }
 
   void _scheduleImeWindowRectUpdate() {
@@ -308,6 +340,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
         _selectionToolbarEntry!.markNeedsBuild();
       }
       _updateImeWindowRect();
+      _scheduleImeWindowRectUpdate();
     }
   }
 
