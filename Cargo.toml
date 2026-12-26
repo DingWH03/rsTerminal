@@ -4,6 +4,7 @@ members = [
     "crates/rsterm-terminal",
     "crates/rsterm-platform",
     "crates/rsterm-remote",
+    "crates/rsterm-highlight",
     "crates/rsterm-connection",
     "crates/rsterm-fs",
     "crates/rsterm-config",
@@ -24,6 +25,7 @@ unicode-width = "0.2"
 rsterm-terminal = { path = "crates/rsterm-terminal" }
 rsterm-platform = { path = "crates/rsterm-platform", default-features = false }
 rsterm-remote = { path = "crates/rsterm-remote" }
+rsterm-highlight = { path = "crates/rsterm-highlight" }
 rsterm-connection = { path = "crates/rsterm-connection" }
 rsterm-fs = { path = "crates/rsterm-fs" }
 rsterm-config = { path = "crates/rsterm-config" }

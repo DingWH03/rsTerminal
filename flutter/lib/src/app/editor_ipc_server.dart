@@ -337,6 +337,15 @@ class EditorIpcServer {
           limit: (params['limit'] as num?)?.toInt() ?? 100,
         );
         return searchResultToJson(res);
+      case 'highlight':
+        final res = await bridge.filesTextHighlight(
+          params['id'] as String,
+          params['editId'] as String,
+          (params['pageIndex'] as num?)?.toInt() ?? 0,
+          (params['rangeStart'] as num?)?.toInt() ?? 0,
+          (params['rangeEnd'] as num?)?.toInt() ?? 0x7fffffff,
+        );
+        return textHighlightToJson(res);
       case 'reload':
         final res = await bridge.filesTextReload(
           params['id'] as String,

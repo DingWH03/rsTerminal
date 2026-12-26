@@ -159,6 +159,32 @@ Map<String, dynamic> searchResultToJson(TextSearchResultData r) => {
   'error': r.error,
 };
 
+Map<String, dynamic> textHighlightToJson(TextHighlightData h) => {
+  'pageIndex': h.pageIndex,
+  'revision': h.revision.toString(),
+  'spans': [
+    for (final s in h.spans) {'start': s.start, 'end': s.end, 'kind': s.kind},
+  ],
+  'complete': h.complete,
+  'error': h.error,
+};
+
+TextHighlightData textHighlightFromJson(Map<dynamic, dynamic> m) =>
+    TextHighlightData(
+      pageIndex: (m['pageIndex'] as num?)?.toInt() ?? 0,
+      revision: BigInt.parse(m['revision'] as String? ?? '0'),
+      spans: [
+        for (final raw in (m['spans'] as List? ?? const []))
+          TextHighlightSpanData(
+            start: ((raw as Map)['start'] as num?)?.toInt() ?? 0,
+            end: (raw['end'] as num?)?.toInt() ?? 0,
+            kind: raw['kind'] as String? ?? '',
+          ),
+      ],
+      complete: m['complete'] as bool? ?? false,
+      error: m['error'] as String?,
+    );
+
 TextSearchResultData searchResultFromJson(Map<dynamic, dynamic> m) =>
     TextSearchResultData(
       matches: [

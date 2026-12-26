@@ -8,10 +8,15 @@ import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/features/files/editor_state.dart';
+import 'package:rsterm/src/features/files/syntax/highlighting_text_controller.dart';
+import 'package:rsterm/src/features/files/syntax/syntax_highlighter.dart';
 import 'package:rsterm/src/features/files/text_editor_dialog.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
 class _EditorBridge extends Bridge {
+  _EditorBridge(this._source);
+
+  final String _source;
   String? updatedPage;
   FileSaveResultData? saved;
   final List<PrefsData> savedPrefs = [];
@@ -48,6 +53,39 @@ class _EditorBridge extends Bridge {
       modified: 'now',
     );
     return saved!;
+  }
+
+  @override
+  Future<TextHighlightData> filesTextHighlight(
+    String id,
+    String editId,
+    int pageIndex,
+    int rangeStart,
+    int rangeEnd,
+  ) async {
+    final source = updatedPage ?? _source;
+    final spans = <TextHighlightSpanData>[];
+    if (rangeStart < source.length) {
+      final end = rangeEnd.clamp(rangeStart, source.length);
+      for (final match in RegExp(r'\bline\b').allMatches(source)) {
+        if (match.end <= rangeStart) continue;
+        if (match.start >= end) break;
+        spans.add(
+          TextHighlightSpanData(
+            start: match.start,
+            end: match.end,
+            kind: 'keyword',
+          ),
+        );
+        if (spans.length >= 64) break;
+      }
+    }
+    return TextHighlightData(
+      pageIndex: pageIndex,
+      revision: BigInt.one,
+      spans: spans,
+      complete: true,
+    );
   }
 
   @override
@@ -112,7 +150,7 @@ void main() {
       expect(content.length, greaterThan(64 * 1024));
 
       final l10n = await L10n.load('en');
-      final bridge = _EditorBridge();
+      final bridge = _EditorBridge(content);
       final controller = AppController(
         bridge: bridge,
         bootstrap: _bootstrap(),
@@ -181,6 +219,24 @@ void main() {
       expect(textController.text.startsWith('line 0 '), isTrue);
       expect(textController.text.contains('line 4999'), isFalse);
       expect(handle.cursor.value.lineCount, 5000);
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      final highlightController =
+          textController as HighlightingTextEditingController;
+      final rendered = highlightController.buildTextSpan(
+        context: tester.element(editorFinder),
+        style: const TextStyle(),
+        withComposing: false,
+      );
+      final spans = rendered.children!.cast<TextSpan>().toList();
+      expect(
+        spans.any(
+          (span) =>
+              span.text == 'line' &&
+              span.style?.color == SyntaxPalette.of(Brightness.light).keyword,
+        ),
+        isTrue,
+      );
 
       // Insert into the visible window and verify the backing page updates.
       textController.value = TextEditingValue(
@@ -252,6 +308,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(textController.text.length, lessThanOrEqualTo('replaced'.length));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     },
   );
 }

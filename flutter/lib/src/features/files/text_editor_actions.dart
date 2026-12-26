@@ -13,6 +13,26 @@ extension _TextEditorActions on _TextEditorDocumentState {
     final text = _controller.text;
     final textChanged = !identical(text, _metricsSource);
     if (textChanged) {
+      final oldText = _metricsSource;
+      var prefix = 0;
+      while (prefix < oldText.length &&
+          prefix < text.length &&
+          oldText.codeUnitAt(prefix) == text.codeUnitAt(prefix)) {
+        prefix++;
+      }
+      var suffix = 0;
+      while (suffix < oldText.length - prefix &&
+          suffix < text.length - prefix &&
+          oldText.codeUnitAt(oldText.length - 1 - suffix) ==
+              text.codeUnitAt(text.length - 1 - suffix)) {
+        suffix++;
+      }
+      _applyLocalEditToHighlightSpans(
+        prefix,
+        oldText.length - suffix,
+        text.length - prefix - suffix,
+      );
+      _scheduleHighlightPageSync();
       final changed = text != _syncedPageText;
       if (changed) {
         if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
@@ -381,6 +401,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
         return false;
       }
       _syncedPageText = text;
+      _highlightSyncTimer?.cancel();
+      _highlightSyncTimer = null;
+      _scheduleHighlightRequest(delay: Duration.zero);
       return true;
     } catch (e) {
       if (mounted) setState(() => _error = '$e');

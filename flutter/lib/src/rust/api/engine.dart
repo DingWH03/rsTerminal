@@ -301,6 +301,19 @@ abstract class Engine implements RustOpaqueInterface {
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId});
 
+  /// Query cached syntax tokens for a visible slice of one page.
+  ///
+  /// The first call starts a background worker that tokenizes the full page
+  /// incrementally. Subsequent calls return cached spans immediately and
+  /// report whether background processing has finished.
+  Future<TextHighlightData> filesTextHighlight({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required int rangeStart,
+    required int rangeEnd,
+  });
+
   /// Fetch one page of an open text edit session.
   Future<TextPageData> filesTextPage({
     required String id,

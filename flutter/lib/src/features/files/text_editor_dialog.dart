@@ -13,6 +13,7 @@ import '../../shared/widgets.dart' show formatBytes;
 import 'editor_search_utils.dart';
 import 'editor_state.dart';
 import 'syntax/highlighting_text_controller.dart';
+import 'syntax/syntax_highlighter.dart';
 
 part 'text_editor_search.dart';
 part 'text_editor_search_sidebar.dart';
@@ -20,6 +21,7 @@ part 'text_editor_actions.dart';
 part 'text_editor_layout.dart';
 part 'text_editor_line_numbers.dart';
 part 'text_editor_virtual.dart';
+part 'text_editor_highlight.dart';
 
 class TextEditorDocument extends StatefulWidget {
   const TextEditorDocument({
@@ -103,6 +105,18 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   String? _cursorTextRef;
   String? _appliedHighlightKey;
   String? _highlightTextRef;
+  List<TextHighlightSpanData> _highlightSpans = const [];
+  BigInt? _highlightRevision;
+  bool _highlightComplete = false;
+  bool _highlightRequestInFlight = false;
+  bool _highlightRequestQueued = false;
+  bool _highlightSyncInFlight = false;
+  bool _highlightSyncQueued = false;
+  bool _highlightInitialized = false;
+  int _highlightEpoch = 0;
+  Timer? _highlightRequestTimer;
+  Timer? _highlightPollTimer;
+  Timer? _highlightSyncTimer;
 
   ValueNotifier<bool> get _dirtyNotifier => widget.handle.dirty;
   FileOpenData get _data => widget.handle.data;
@@ -164,6 +178,10 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       AppScope.of(context).prefs.editorWordWrap,
       notify: false,
     );
+    if (!_highlightInitialized) {
+      _highlightInitialized = true;
+      _scheduleHighlightRequest(delay: Duration.zero);
+    }
   }
 
   @override
@@ -177,6 +195,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _searchFocus.dispose();
     _pageFocus.dispose();
     _searchPageFocus.dispose();
+    _highlightRequestTimer?.cancel();
+    _highlightPollTimer?.cancel();
+    _highlightSyncTimer?.cancel();
     _verticalScroll.removeListener(_onEditorScroll);
     _virtualVerticalScroll.removeListener(_onEditorScroll);
     _verticalScroll.dispose();

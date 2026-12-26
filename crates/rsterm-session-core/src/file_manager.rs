@@ -109,9 +109,51 @@ pub struct TextSearchCache {
 /// Mutable working state for an open text-file editor session.
 pub struct TextEditInner {
     pub pages: Vec<String>,
+    pub page_revisions: Vec<u64>,
+    pub highlights: Vec<rsterm_highlight::HighlightHandle>,
     pub size: u64,
     pub modified: String,
     pub search_cache: Option<TextSearchCache>,
+}
+
+impl TextEditInner {
+    pub fn new(pages: Vec<String>, size: u64, modified: String) -> Self {
+        let page_revisions = vec![1; pages.len()];
+        let highlights = pages
+            .iter()
+            .map(|_| rsterm_highlight::HighlightHandle::new(1))
+            .collect();
+        Self {
+            pages,
+            page_revisions,
+            highlights,
+            size,
+            modified,
+            search_cache: None,
+        }
+    }
+
+    /// Start background syntax tokenization for one page.
+    pub fn start_page_highlight(&mut self, page_index: usize, file_name: &str) {
+        let revision = self.page_revisions.get(page_index).copied();
+        let (Some(revision), Some(page)) = (revision, self.pages.get(page_index)) else {
+            return;
+        };
+        if let Some(handle) = self.highlights.get_mut(page_index) {
+            handle.start(page, file_name, revision);
+        }
+    }
+
+    /// Replace all pages after reload, resetting cached highlights.
+    pub fn replace_pages(&mut self, pages: Vec<String>) {
+        self.page_revisions = vec![1; pages.len()];
+        self.highlights = pages
+            .iter()
+            .map(|_| rsterm_highlight::HighlightHandle::new(1))
+            .collect();
+        self.pages = pages;
+        self.search_cache = None;
+    }
 }
 
 /// Rust-owned text editing session. Pages are loaded on demand by Flutter so

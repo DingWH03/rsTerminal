@@ -132,6 +132,8 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       });
     }
     _metricsSource = full;
+    _applySyntaxTokensToController();
+    _scheduleHighlightRequest();
     if (notify && mounted) setState(() {});
   }
 
@@ -170,6 +172,8 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       _updateSyntaxWindow(scrollOffset: 0);
     }
     _suppressTextSync = previousSuppress;
+    _resetHighlightState();
+    _scheduleHighlightRequest(delay: Duration.zero);
   }
 
   void _setVirtualWindow(
@@ -224,6 +228,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       selection: mapSelection(selection),
     );
     _controller.setSyntaxWindow(0, newText.length);
+    _applySyntaxTokensToController();
     _suppressTextSync = previousSuppress;
     // Undo values from a previous window would be applied at this window's
     // offsets, corrupting the backing page text. Reset on every window swap.
@@ -262,6 +267,12 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       math.min(_lineCount, newStart + windowLines),
       globalSelection: TextSelection.collapsed(offset: target),
     );
+    _applyLocalEditToHighlightSpans(
+      clampedStart,
+      clampedEnd,
+      replacement.length,
+    );
+    _scheduleHighlightPageSync();
     _updateDirty();
     _updateCursorInfo(next);
     if (_searchActive) _scheduleSearchHighlightSync();
@@ -320,6 +331,8 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         _windowStartLine + '\n'.allMatches(newWindowText).length + 1;
     _measureText(nextFull);
     _metricsSource = nextFull;
+    _applyLocalEditToHighlightSpans(globalStart, globalEnd, inserted.length);
+    _scheduleHighlightPageSync();
     _updateDirty();
     _updateCursorInfo(nextFull);
     _controller.setSyntaxWindow(0, newWindowText.length);
@@ -387,6 +400,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         math.min(_lineCount, newStart + targetLines),
         globalSelection: globalSelection,
       );
+      _scheduleHighlightRequest();
       if (_searchActive) _scheduleSearchHighlightSync();
       if (mounted) setState(() {});
     }
@@ -413,6 +427,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         ? _effectiveSelection
         : null;
     _setVirtualWindow(newStart, newEnd, globalSelection: globalSelection);
+    _scheduleHighlightRequest();
     if (_searchActive) _scheduleSearchHighlightSync();
     if (mounted) setState(() {});
   }
@@ -429,6 +444,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       newEnd,
       globalSelection: TextSelection(baseOffset: start, extentOffset: end),
     );
+    _scheduleHighlightRequest();
     if (_virtualVerticalScroll.hasClients) {
       final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
       final viewport = _layoutViewportHeight > 0

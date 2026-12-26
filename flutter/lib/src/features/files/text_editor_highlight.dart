@@ -1,0 +1,248 @@
+part of 'text_editor_dialog.dart';
+
+/// Backend syntax-highlight synchronization and display application.
+///
+/// Rust tokenizes each page on a worker thread; Flutter only keeps an
+/// accumulated span cache for the current page and asks for visible ranges.
+extension _TextEditorHighlight on _TextEditorDocumentState {
+  void _scheduleHighlightRequest({
+    Duration delay = const Duration(milliseconds: 30),
+  }) {
+    if (!mounted) return;
+    _highlightRequestTimer?.cancel();
+    _highlightRequestTimer = Timer(delay, () {
+      _highlightRequestTimer = null;
+      if (mounted) unawaited(_requestHighlight());
+    });
+  }
+
+  void _scheduleHighlightPoll() {
+    if (!mounted || _highlightPollTimer != null) return;
+    _highlightPollTimer = Timer(const Duration(milliseconds: 120), () {
+      _highlightPollTimer = null;
+      if (mounted && !_highlightComplete) unawaited(_requestHighlight());
+    });
+  }
+
+  void _resetHighlightState() {
+    _highlightEpoch++;
+    _highlightRequestTimer?.cancel();
+    _highlightRequestTimer = null;
+    _highlightPollTimer?.cancel();
+    _highlightPollTimer = null;
+    _highlightSyncTimer?.cancel();
+    _highlightSyncTimer = null;
+    _highlightRequestQueued = false;
+    _highlightSyncQueued = false;
+    _highlightSpans = const [];
+    _highlightRevision = null;
+    _highlightComplete = false;
+    _applySyntaxTokensToController();
+  }
+
+  void _scheduleHighlightPageSync() {
+    if (!mounted) return;
+    _highlightSyncTimer?.cancel();
+    _highlightSyncTimer = Timer(const Duration(milliseconds: 220), () {
+      _highlightSyncTimer = null;
+      if (mounted) unawaited(_syncPageForHighlight());
+    });
+  }
+
+  Future<void> _syncPageForHighlight() async {
+    if (!mounted || _loadingPage) return;
+    if (_highlightSyncInFlight) {
+      _highlightSyncQueued = true;
+      return;
+    }
+    final pageIndex = _pageIndex;
+    final epoch = _highlightEpoch;
+    final text = _fullText;
+    _highlightSyncInFlight = true;
+    try {
+      final res = await AppScope.of(context).bridge
+          .filesTextUpdatePage(widget.sessionId, _data.editId, pageIndex, text);
+      if (!mounted ||
+          epoch != _highlightEpoch ||
+          pageIndex != _pageIndex ||
+          !res.ok) {
+        return;
+      }
+      _scheduleHighlightRequest(delay: Duration.zero);
+    } catch (_) {
+      // Highlighting is best-effort; keep the current display without retrying.
+    } finally {
+      _highlightSyncInFlight = false;
+      if (_highlightSyncQueued && mounted) {
+        _highlightSyncQueued = false;
+        _scheduleHighlightPageSync();
+      }
+    }
+  }
+
+  Future<void> _requestHighlight() async {
+    if (!mounted || _loadingPage) return;
+    if (_highlightRequestInFlight) {
+      _highlightRequestQueued = true;
+      return;
+    }
+    final fullText = _fullText;
+    if (fullText.isEmpty) {
+      if (_highlightSpans.isNotEmpty) {
+        _highlightSpans = const [];
+        _applySyntaxTokensToController();
+      }
+      _highlightComplete = true;
+      return;
+    }
+    final pageIndex = _pageIndex;
+    final epoch = _highlightEpoch;
+    final int start;
+    final int end;
+    if (_virtualMode) {
+      start = _windowStartOffset;
+      end = start + _controller.text.length;
+    } else {
+      start = 0;
+      end = fullText.length;
+    }
+    if (end <= start) return;
+    _highlightRequestInFlight = true;
+    try {
+      final res = await AppScope.of(context).bridge.filesTextHighlight(
+        widget.sessionId,
+        _data.editId,
+        pageIndex,
+        start,
+        end,
+      );
+      if (!mounted ||
+          epoch != _highlightEpoch ||
+          pageIndex != _pageIndex ||
+          res.error != null) {
+        return;
+      }
+      if (_highlightRevision != null && res.revision < _highlightRevision!) {
+        return;
+      }
+      _highlightRevision = res.revision;
+      _highlightComplete = res.complete;
+      _replaceHighlightRange(start, end, res.spans);
+      _applySyntaxTokensToController();
+      if (!res.complete) _scheduleHighlightPoll();
+    } catch (_) {
+      // Ignore transient transport failures; the next scroll/edit retriggers.
+    } finally {
+      _highlightRequestInFlight = false;
+      if (_highlightRequestQueued && mounted) {
+        _highlightRequestQueued = false;
+        _scheduleHighlightRequest(delay: Duration.zero);
+      }
+    }
+  }
+
+  void _replaceHighlightRange(
+    int start,
+    int end,
+    List<TextHighlightSpanData> incoming,
+  ) {
+    final kept = <TextHighlightSpanData>[];
+    for (final span in _highlightSpans) {
+      if (span.end <= start || span.start >= end) kept.add(span);
+    }
+    final merged = <TextHighlightSpanData>[];
+    var i = 0;
+    var j = 0;
+    while (i < kept.length || j < incoming.length) {
+      if (j >= incoming.length) {
+        merged.add(kept[i++]);
+      } else if (i >= kept.length) {
+        merged.add(incoming[j++]);
+      } else {
+        final a = kept[i];
+        final b = incoming[j];
+        final cmpStart = a.start.compareTo(b.start);
+        final cmp = cmpStart != 0 ? cmpStart : a.end.compareTo(b.end);
+        if (cmp < 0) {
+          merged.add(a);
+          i++;
+        } else if (cmp > 0) {
+          merged.add(b);
+          j++;
+        } else {
+          // Same range: the freshly returned backend span is authoritative.
+          merged.add(b);
+          i++;
+          j++;
+        }
+      }
+    }
+    if (!_sameHighlightSpans(_highlightSpans, merged)) {
+      _highlightSpans = merged;
+    }
+  }
+
+  bool _sameHighlightSpans(
+    List<TextHighlightSpanData> a,
+    List<TextHighlightSpanData> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].start != b[i].start ||
+          a[i].end != b[i].end ||
+          a[i].kind != b[i].kind) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Shift cached spans after a local edit, dropping only the edited range;
+  /// untouched highlighted regions stay visible until the backend updates.
+  void _applyLocalEditToHighlightSpans(
+    int editStart,
+    int oldEditEnd,
+    int insertedLength,
+  ) {
+    if (_highlightSpans.isEmpty) return;
+    final delta = insertedLength - (oldEditEnd - editStart);
+    final next = <TextHighlightSpanData>[];
+    for (final span in _highlightSpans) {
+      if (span.end <= editStart) {
+        next.add(span);
+      } else if (span.start >= oldEditEnd) {
+        final start = span.start + delta;
+        final end = span.end + delta;
+        if (start >= 0 && end > start) {
+          next.add(
+            TextHighlightSpanData(start: start, end: end, kind: span.kind),
+          );
+        }
+      }
+      // Spans overlapping the edited range are dropped until the backend
+      // returns fresh tokens for that range.
+    }
+    _highlightSpans = next;
+    _applySyntaxTokensToController();
+  }
+
+  void _applySyntaxTokensToController() {
+    final text = _controller.text;
+    final windowStart = _virtualMode ? _windowStartOffset : 0;
+    final windowEnd = windowStart + text.length;
+    final tokens = <SyntaxToken>[];
+    for (final span in _highlightSpans) {
+      if (span.end <= windowStart) continue;
+      if (span.start >= windowEnd) break;
+      final kind = syntaxTokenKindFromName(span.kind);
+      if (kind == null) continue;
+      final start = math.max(span.start, windowStart) - windowStart;
+      final end = math.min(span.end, windowEnd) - windowStart;
+      if (end > start) tokens.add(SyntaxToken(start, end, kind));
+    }
+    final previousSuppress = _suppressTextSync;
+    _suppressTextSync = true;
+    _controller.setSyntaxTokens(tokens);
+    _suppressTextSync = previousSuppress;
+  }
+}

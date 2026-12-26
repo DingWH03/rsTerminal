@@ -2249,6 +2249,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsterm-highlight"
+version = "1.2.7"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "rsterm-logging"
 version = "1.2.7"
 dependencies = [
@@ -2298,6 +2305,7 @@ dependencies = [
  "rsterm-connection",
  "rsterm-data",
  "rsterm-fs",
+ "rsterm-highlight",
  "rsterm-platform",
  "rsterm-remote",
  "rsterm-terminal",

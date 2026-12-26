@@ -470,6 +470,13 @@ pub(crate) fn dispatch_rpc(
             p_str(params, "expectedModified")?,
             p_bool(params, "force", false),
         )),
+        "filesTextHighlight" => to_value(engine.files_text_highlight(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u32(params, "pageIndex")?,
+            p_u32(params, "rangeStart")?,
+            p_u32(params, "rangeEnd")?,
+        )),
         "filesTextClose" => {
             to_value(engine.files_text_close(p_str(params, "id")?, p_str(params, "editId")?))
         }

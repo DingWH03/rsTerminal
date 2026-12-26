@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'builtin_syntax_highlighter.dart';
 import 'syntax_highlighter.dart';
 
 class _StyledSlice {
@@ -27,6 +26,32 @@ class HighlightingTextEditingController extends TextEditingController {
 
   int? _syntaxWindowStart;
   int? _syntaxWindowEnd;
+  List<SyntaxToken> _syntaxTokens = const [];
+
+  /// Replaces the syntax tokens rendered by this controller. Tokens use
+  /// UTF-16 offsets relative to the controller's current text.
+  void setSyntaxTokens(List<SyntaxToken> tokens) {
+    if (_sameTokens(_syntaxTokens, tokens)) return;
+    _syntaxTokens = tokens;
+    _cacheText = null;
+    _cacheSpans = null;
+    _cacheSearchText = null;
+    _cacheSearchSpans = null;
+    _cacheSearchVersion = -1;
+    notifyListeners();
+  }
+
+  bool _sameTokens(List<SyntaxToken> a, List<SyntaxToken> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].start != b[i].start ||
+          a[i].end != b[i].end ||
+          a[i].kind != b[i].kind) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   List<(int, int)> get searchRanges => _searchRanges;
   (int, int)? get currentSearchRange => _currentSearchRange;
@@ -132,7 +157,6 @@ class HighlightingTextEditingController extends TextEditingController {
     if (text.length > maxHighlightChars) {
       return TextSpan(text: text, style: base);
     }
-    registerBuiltinSyntaxHighlighters();
     final dark = Theme.of(context).brightness == Brightness.dark;
     final syntaxSpans = _syntaxSpans(text, base, dark);
     final normalColor = _searchHighlightColor;
@@ -163,34 +187,36 @@ class HighlightingTextEditingController extends TextEditingController {
         _cacheSpans != null) {
       return _cacheSpans!;
     }
-    final highlighter = SyntaxHighlighterRegistry.instance.forFile(fileName);
     final palette = SyntaxPalette.of(dark ? Brightness.dark : Brightness.light);
-    final windowStart = _syntaxWindowStart;
-    final windowEnd = _syntaxWindowEnd;
-    var spans = <InlineSpan>[TextSpan(text: text, style: base)];
-    if (highlighter != null &&
-        windowStart != null &&
-        windowEnd != null &&
-        windowEnd > windowStart) {
-      final start = windowStart.clamp(0, text.length);
-      final end = windowEnd.clamp(start, text.length);
-      if (end > start) {
-        final visibleSpans = highlighter.highlight(
-          text.substring(start, end),
-          baseStyle: base,
-          palette: palette,
-        );
-        if (visibleSpans.length <= maxSyntaxSpans) {
-          spans = <InlineSpan>[
-            if (start > 0)
-              TextSpan(text: text.substring(0, start), style: base),
-            ...visibleSpans,
-            if (end < text.length)
-              TextSpan(text: text.substring(end), style: base),
-          ];
-        }
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    var rendered = 0;
+    for (final token in _syntaxTokens) {
+      if (token.start < cursor || token.start >= text.length) continue;
+      final start = token.start.clamp(0, text.length);
+      final end = token.end.clamp(start, text.length);
+      if (end <= start) continue;
+      if (start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, start), style: base));
       }
+      spans.add(
+        TextSpan(
+          text: text.substring(start, end),
+          style: base.copyWith(
+            color: palette.colorFor(token.kind),
+            fontWeight: palette.weightFor(token.kind) ?? base.fontWeight,
+            fontStyle: palette.styleFor(token.kind) ?? base.fontStyle,
+          ),
+        ),
+      );
+      cursor = end;
+      rendered++;
+      if (rendered >= maxSyntaxSpans) break;
     }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor), style: base));
+    }
+    if (spans.isEmpty) spans.add(TextSpan(text: text, style: base));
     _cacheText = text;
     _cacheDark = dark;
     _cacheBase = base;

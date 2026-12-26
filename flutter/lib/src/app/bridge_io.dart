@@ -717,6 +717,33 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<TextHighlightData> filesTextHighlight(
+    String id,
+    String editId,
+    int pageIndex,
+    int rangeStart,
+    int rangeEnd,
+  ) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.highlight(
+        id,
+        editId,
+        pageIndex: pageIndex,
+        rangeStart: rangeStart,
+        rangeEnd: rangeEnd,
+      );
+    }
+    return engine.filesTextHighlight(
+      id: id,
+      editId: editId,
+      pageIndex: pageIndex,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+    );
+  }
+
+  @override
   Future<OpResult> filesTextClose(String id, String editId) async {
     final remote = _remote;
     if (remote != null) {
