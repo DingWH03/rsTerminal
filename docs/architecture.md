@@ -17,6 +17,7 @@
 │  flutter/rust  Engine API / DTO / FRB                         │
 │  rsterm-session-core  会话、文件面板、传输、页式编辑状态     │
 │  rsterm-terminal      终端解析/屏幕/OSC 协议                 │
+│  rsterm-highlight     可扩展后台语法高亮引擎                 │
 │  rsterm-connection    PTY/SSH/SFTP 复用/串口/BLE、认证        │
 │  rsterm-remote        远端状态 agent、协议、指标              │
 │  rsterm-fs            本地文件系统、SFTP 客户端与进度         │
@@ -53,6 +54,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 ### 2.2 终端与连接传输
 
+- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，`HighlightHandle` 为每个打开页面启动后台工作线程，按批发布 UTF-16 token 到只增缓存；界面只查询可见范围缓存并负责着色，不执行分词。
 - `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入在 Flutter 侧先向用户确认。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY。
@@ -60,7 +62,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
   - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。
-- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘；Windows 等桌面平台在终端中央浮层显示未提交预输入，并把 IME 组合/光标矩形更新到终端中央以居中候选窗。滚轮在鼠标上报模式下按指针所在单元格发送 SGR 滚轮事件，备用屏幕方向与常规滚动统一由 `terminal_surface_gestures.dart` 处理。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；终端硬件按键、虚拟键盘输入与 IME 输入由 `terminal_input.dart` 的 `TerminalInputController` 统一路由（平台差异、AltGr/修饰键判断、隐藏输入缓冲同步与重置），按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的特殊键与文本同样经过该路由并应用粘滞修饰键。屏幕模型按显示列处理 BS/CUB/CUF，宽字符删除与行擦除会同步清理其两列，避免 CJK 宽字符光标错位。zsh 行编辑兼容逻辑（延迟 CR、连续 CRLF 合并等）仅用于 POSIX 风格 shell；本地 Windows 的 cmd/PowerShell 关闭这些启发式，按标准 VT CR/LF 语义解析 ConPTY 输出以保证 Tab 补全重绘位置正确。
+- Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘；Windows 等桌面平台显示未提交预输入浮层：可定位终端光标时跟随光标单元格，否则回退到终端中央；IME 组合/光标矩形同步到相同锚点以居中或跟随候选窗。滚轮在鼠标上报模式下按指针所在单元格发送 SGR 滚轮事件，备用屏幕方向与常规滚动统一由 `terminal_surface_gestures.dart` 处理。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；终端硬件按键、虚拟键盘输入与 IME 输入由 `terminal_input.dart` 的 `TerminalInputController` 统一路由（平台差异、AltGr/修饰键判断、隐藏输入缓冲同步与重置），按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的特殊键与文本同样经过该路由并应用粘滞修饰键。屏幕模型按显示列处理 BS/CUB/CUF，宽字符删除与行擦除会同步清理其两列，避免 CJK 宽字符光标错位。zsh 行编辑兼容逻辑（延迟 CR、连续 CRLF 合并等）仅用于 POSIX 风格 shell；本地 Windows 的 cmd/PowerShell 关闭这些启发式，按标准 VT CR/LF 语义解析 ConPTY 输出以保证 Tab 补全重绘位置正确。
 
 ### 2.3 文件管理器与文本编辑器
 
@@ -71,7 +73,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
 - 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、页更新、保存与冲突检测由 Engine 提供，保存时拼接所有页。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。
-- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；编辑差异回写完整页，全选/复制/剪切等逻辑选区、语法高亮、搜索高亮、IME 与保存仍覆盖完整页。行号栏、滚动条与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
+- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；编辑差异回写完整页，全选/复制/剪切等逻辑选区、IME 与保存仍覆盖完整页。语法高亮由 Rust `rsterm-highlight` crate 在后台工作线程异步完成，前端通过 `filesTextHighlight` 按可见字符范围增量获取 token span，并累计缓存已高亮范围：滚动/窗口切换不会清空既有缓存，页面修订变化或局部编辑只替换受影响范围，避免阻塞 GUI。文本编辑/保存等耗时与业务状态仍在 Rust Engine 页式工作副本中处理。行号栏、滚动条与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
 - 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
 ### 2.4 持久化与日志
@@ -92,7 +94,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
   - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart` / `editor_title_bar.dart`：独立编辑器进程与 Web `/editor` 页面。
 - `lib/src/features/`：
   - `terminal/`：终端表面绘制、输入法、手势、虚拟键盘、状态栏、字体加载、搜索栏、OSC 8 链接确认与多行粘贴确认。
-  - `files/`：双栏文件管理、拖放、系统剪贴板、传输面板、页式文本编辑器、语法高亮与搜索。
+  - `files/`：双栏文件管理、拖放、系统剪贴板、传输面板、页式文本编辑器（仅渲染 Rust 返回的语法 token）与搜索。
   - `connections/`、`commands/`、`home/`、`monitor/`、`settings/`：连接编辑与 `~/.ssh/config` 导入、命令、主页、监控与设置（含主题/字体文件导入）。
 - `lib/src/rust/`：FRB 生成绑定（由 `flutter_rust_bridge_codegen generate` 生成，不手改）。
 
