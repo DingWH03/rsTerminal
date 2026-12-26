@@ -84,6 +84,16 @@ class _MonitorViewState extends State<MonitorView> {
     } catch (_) {}
   }
 
+  List<MetricsPoint> _lastMinuteHistory(List<MetricsPoint> history) {
+    if (history.isEmpty) return const [];
+    final latest = history.last.tsMs;
+    final cutoff = latest - BigInt.from(60000);
+    return [
+      for (final point in history)
+        if (point.tsMs >= cutoff) point,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -116,7 +126,8 @@ class _MonitorViewState extends State<MonitorView> {
       );
     }
     final status = _data.status;
-    final history = _data.history;
+    final history = _lastMinuteHistory(_data.history);
+    final latest = history.isEmpty ? null : history.last;
     final List<DiskStatusData> disks;
     if (status == null) {
       disks = const [];
@@ -133,6 +144,8 @@ class _MonitorViewState extends State<MonitorView> {
     } else {
       disks = const [];
     }
+    final scheme = Theme.of(context).colorScheme;
+    final colors = AppColors.of(context);
     return ScrollConfiguration(
       behavior: const AppDragScrollBehavior(),
       child: Scrollbar(
@@ -142,108 +155,59 @@ class _MonitorViewState extends State<MonitorView> {
           padding: const EdgeInsets.all(4),
           children: [
             SectionCard(
-              padding: const EdgeInsets.all(8),
-              title: l10n.t('sidebar_tab_monitor'),
-              subtitle: status?.hostname ?? session.label,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (status != null) ...[
-                    _MetricRow(
-                      label: l10n.t('sidebar_monitor_cpu'),
-                      valueColor: AppColors.of(context).info,
-                      value: status.cpuUsagePercent != null
-                          ? '${status.cpuUsagePercent!.toStringAsFixed(1)}%'
-                          : status.cpuLoad1.toStringAsFixed(2),
-                      detail:
-                          'load ${status.cpuLoad1.toStringAsFixed(2)} / '
-                          '${status.cpuLoad5.toStringAsFixed(2)} / '
-                          '${status.cpuLoad15.toStringAsFixed(2)}',
-                      ratio: status.cpuUsagePercent != null
-                          ? status.cpuUsagePercent! / 100
-                          : status.cpuLoad1 / 8,
-                    ),
-                    const SizedBox(height: 6),
-                    _MetricRow(
-                      label: l10n.t('sidebar_monitor_mem'),
-                      valueColor: AppColors.of(context).success,
-                      value:
-                          '${formatBytes(status.memUsed)} / ${formatBytes(status.memTotal)}',
-                      detail: status.memTotal == BigInt.zero
-                          ? ''
-                          : formatPercent(
-                              status.memUsed.toDouble() /
-                                  status.memTotal.toDouble(),
-                            ),
-                      ratio: status.memTotal == BigInt.zero
-                          ? 0
-                          : status.memUsed.toDouble() /
-                                status.memTotal.toDouble(),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            l10n.t('sidebar_monitor_uptime', {
-                              'time': formatUptime(status.uptimeSecs?.toInt()),
-                            }),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 4),
-            SectionCard(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
               title: l10n.t('sidebar_monitor_cpu'),
+              trailing: _CurrentValue(
+                value: latest?.load1.toStringAsFixed(2) ?? '—',
+                color: colors.info,
+              ),
               child: SizedBox(
-                height: 56,
+                height: 64,
                 child: _Sparkline(
-                  values: history.map((p) => p.load1).toList(),
-                  color: AppColors.of(context).info,
+                  values: history.map((p) => p.load1).toList(growable: false),
+                  color: colors.info,
                 ),
               ),
             ),
             const SizedBox(height: 4),
             SectionCard(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
               title: l10n.t('sidebar_monitor_mem'),
+              trailing: _CurrentValue(
+                value: latest == null
+                    ? '—'
+                    : formatPercent(latest.memUsedRatio),
+                color: colors.success,
+              ),
               child: SizedBox(
-                height: 56,
+                height: 64,
                 child: _Sparkline(
-                  values: history.map((p) => p.memUsedRatio).toList(),
-                  color: AppColors.of(context).success,
+                  values: history
+                      .map((p) => p.memUsedRatio)
+                      .toList(growable: false),
+                  color: colors.success,
                   maxValue: 1,
                 ),
               ),
             ),
             const SizedBox(height: 4),
             SectionCard(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
               title: l10n.t('sidebar_monitor_disk'),
+              subtitle: disks.isEmpty ? null : '${disks.length}',
               child: disks.isEmpty
                   ? Text(
                       l10n.t('sidebar_monitor_waiting'),
                       style: TextStyle(
                         fontSize: 11,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: scheme.onSurfaceVariant,
                       ),
                     )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (var i = 0; i < disks.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 10),
+                          if (i > 0) const SizedBox(height: 6),
                           _DiskUsageRow(disk: disks[i]),
                         ],
                       ],
@@ -251,6 +215,27 @@ class _MonitorViewState extends State<MonitorView> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CurrentValue extends StatelessWidget {
+  const _CurrentValue({required this.value, required this.color});
+
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      value,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: color,
+        fontFamily: 'RsTerminalMono',
+        fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
   }
@@ -275,148 +260,89 @@ class _DiskUsageRow extends StatelessWidget {
         : ratio >= .75
         ? AppColors.of(context).warning
         : scheme.primary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Tooltip(
-                message: disk.mount,
-                waitDuration: const Duration(milliseconds: 500),
-                child: Text(
-                  disk.mount,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'RsTerminalMono',
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.storage_rounded, size: 14, color: color),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Tooltip(
+                  message: disk.mount,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: Text(
+                    disk.mount,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'RsTerminalMono',
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              formatPercent(ratio),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: color,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: ratio.clamp(0, 1),
-            minHeight: 4,
-            backgroundColor: color.withValues(alpha: .12),
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-          ),
-        ),
-        const SizedBox(height: 3),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${formatBytes(used)} / ${formatBytes(total)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              const SizedBox(width: 6),
+              Text(
+                formatPercent(ratio),
                 style: TextStyle(
-                  fontSize: 10.5,
-                  color: scheme.onSurfaceVariant,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: ratio.clamp(0, 1),
+              minHeight: 4,
+              backgroundColor: color.withValues(alpha: .12),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
-            const SizedBox(width: 6),
-            Text(
-              l10n.t('sidebar_monitor_disk_free', {
-                'size': formatBytes(disk.avail),
-              }),
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: ratio >= .9 ? scheme.error : scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${formatBytes(used)} / ${formatBytes(total)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _MetricRow extends StatelessWidget {
-  const _MetricRow({
-    required this.label,
-    required this.value,
-    required this.ratio,
-    this.detail = '',
-    this.valueColor,
-  });
-
-  final String label;
-  final String value;
-  final double ratio;
-  final String detail;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = valueColor ?? scheme.primary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
+              const SizedBox(width: 6),
+              Text(
+                l10n.t('sidebar_monitor_disk_free', {
+                  'size': formatBytes(disk.avail),
+                }),
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: ratio >= .9 ? scheme.error : scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: valueColor ?? scheme.onSurface,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            value: ratio.clamp(0, 1),
-            minHeight: 5,
-            backgroundColor: color.withValues(alpha: .12),
-            valueColor: AlwaysStoppedAnimation<Color>(color),
+            ],
           ),
-        ),
-        if (detail.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(
-              detail,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -457,8 +383,9 @@ class _SparkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
     final grid = Paint()
-      ..color = gridColor.withValues(alpha: .5)
+      ..color = gridColor.withValues(alpha: .42)
       ..strokeWidth = 1;
     for (var i = 0; i <= 3; i++) {
       final y = size.height * i / 3;
@@ -471,38 +398,58 @@ class _SparkPainter extends CustomPainter {
       ..color = color
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     final path = Path();
+    Offset? last;
     for (var i = 0; i < values.length; i++) {
       final x = values.length == 1
           ? size.width
           : size.width * i / (values.length - 1);
       final y = size.height - (values[i].clamp(0, max) / max) * size.height;
+      final point = Offset(x, y);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
         path.lineTo(x, y);
       }
+      last = point;
     }
-    canvas.drawPath(path, line);
-    final fill = Path.from(path)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(
-      fill,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [color.withValues(alpha: .22), color.withValues(alpha: 0)],
-        ).createShader(Offset.zero & size),
-    );
+    if (values.length > 1) {
+      final fill = Path.from(path)
+        ..lineTo(size.width, size.height)
+        ..lineTo(0, size.height)
+        ..close();
+      canvas.drawPath(
+        fill,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: .22), color.withValues(alpha: 0)],
+          ).createShader(Offset.zero & size),
+      );
+      canvas.drawPath(path, line);
+    }
+    if (last != null) {
+      canvas.drawCircle(last, 3, Paint()..color = color);
+      canvas.drawCircle(
+        last,
+        5,
+        Paint()
+          ..color = color.withValues(alpha: .25)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
   }
 
   @override
   bool shouldRepaint(covariant _SparkPainter old) =>
-      old.values != values || old.color != color;
+      old.values != values ||
+      old.color != color ||
+      old.gridColor != gridColor ||
+      old.maxValue != maxValue;
 }
 
 bool _sameMonitorData(MonitorData a, MonitorData b) {

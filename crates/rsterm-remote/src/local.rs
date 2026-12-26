@@ -346,57 +346,140 @@ fn read_mem() -> Option<MemInfo> {
 }
 
 #[cfg(unix)]
-fn is_meaningful_mount(mount: &str, fs: &str, opts: &str) -> bool {
-    if mount.is_empty() || mount.contains(' ') || mount.contains('\\') {
+const MAX_REPORTED_DISKS: usize = 12;
+
+#[cfg(unix)]
+fn is_virtual_filesystem(fs: &str) -> bool {
+    matches!(
+        fs,
+        "proc"
+            | "sysfs"
+            | "tmpfs"
+            | "devtmpfs"
+            | "devpts"
+            | "debugfs"
+            | "tracefs"
+            | "securityfs"
+            | "pstore"
+            | "bpf"
+            | "mqueue"
+            | "fusectl"
+            | "configfs"
+            | "autofs"
+            | "hugetlbfs"
+            | "selinuxfs"
+            | "functionfs"
+            | "nsfs"
+            | "overlay"
+            | "squashfs"
+            | "ramfs"
+            | "devfs"
+            | "binfmt_misc"
+            | "efivarfs"
+            | "rpc_pipefs"
+            | "nfsd"
+            | "iso9660"
+            | "udf"
+            | "fuse.portal"
+    ) || fs.starts_with("cgroup")
+        || fs.starts_with("fuse.gvfsd")
+}
+
+/// Decide whether a `/proc/mounts` entry represents a disk/filesystem worth
+/// showing. LVM (`/dev/mapper/...`, `/dev/dm-*`), LUKS and regular block
+/// partitions are all included regardless of their mount point.
+#[cfg(unix)]
+fn is_disk_mount(spec: &str, mount: &str, fs: &str) -> bool {
+    if mount.is_empty() || mount.contains('\n') {
         return false;
     }
-    if opts.split(',').any(|o| o == "ro") {
+    if mount == "/" {
+        return true;
+    }
+    if is_virtual_filesystem(fs) {
         return false;
     }
-    let selected = mount == "/"
-        || mount == "/home"
-        || mount == "/data"
-        || mount == "/storage"
-        || mount == "/sdcard"
-        || mount.starts_with("/mnt/")
-        || mount.starts_with("/media/")
-        || mount.starts_with("/run/media/")
-        || mount.starts_with("/storage/")
-        || mount.starts_with("/Volumes/");
-    if !selected {
-        return false;
+    if spec.starts_with("/dev/") {
+        return true;
     }
-    if mount != "/"
-        && matches!(
-            fs,
-            "proc"
-                | "sysfs"
-                | "tmpfs"
-                | "devtmpfs"
-                | "devpts"
-                | "cgroup"
-                | "cgroup2"
-                | "debugfs"
-                | "tracefs"
-                | "securityfs"
-                | "pstore"
-                | "bpf"
-                | "mqueue"
-                | "fusectl"
-                | "configfs"
-                | "autofs"
-                | "hugetlbfs"
-                | "selinuxfs"
-                | "functionfs"
-                | "nsfs"
-                | "overlay"
-                | "squashfs"
-                | "ramfs"
-        )
-    {
-        return false;
+    matches!(
+        fs,
+        "ext2"
+            | "ext3"
+            | "ext4"
+            | "xfs"
+            | "btrfs"
+            | "f2fs"
+            | "vfat"
+            | "exfat"
+            | "ntfs"
+            | "ntfs3"
+            | "jfs"
+            | "reiserfs"
+            | "zfs"
+            | "ufs"
+            | "hfs"
+            | "hfsplus"
+            | "apfs"
+            | "vxfs"
+            | "ocfs2"
+            | "gfs2"
+            | "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb3"
+    )
+}
+
+#[cfg(unix)]
+fn decode_mount_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            let octal = &raw[i + 1..i + 4];
+            if let Ok(value) = u8::from_str_radix(octal, 8)
+                && value > 0
+            {
+                out.push(value as char);
+                i += 4;
+                continue;
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    true
+    out
+}
+
+#[cfg(unix)]
+fn linux_disk_mounts(raw: &str) -> Vec<String> {
+    let mut mounts: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(spec) = parts.next() else {
+            continue;
+        };
+        let Some(mount_raw) = parts.next() else {
+            continue;
+        };
+        let Some(fs) = parts.next() else {
+            continue;
+        };
+        let mount = decode_mount_path(mount_raw);
+        if is_disk_mount(spec, &mount, fs) && !mounts.iter().any(|m| m == &mount) {
+            mounts.push(mount);
+        }
+    }
+    if let Some(pos) = mounts.iter().position(|m| m == "/") {
+        let root = mounts.remove(pos);
+        mounts.insert(0, root);
+    } else {
+        mounts.insert(0, "/".into());
+    }
+    mounts
 }
 
 #[cfg(unix)]
@@ -409,22 +492,7 @@ fn read_disk() -> Vec<DiskInfo> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         if let Ok(raw) = std::fs::read_to_string("/proc/mounts") {
-            for line in raw.lines() {
-                let mut parts = line.split_whitespace();
-                let Some(_spec) = parts.next() else {
-                    continue;
-                };
-                let Some(mount) = parts.next() else {
-                    continue;
-                };
-                let Some(fs) = parts.next() else {
-                    continue;
-                };
-                let opts = parts.next().unwrap_or("");
-                if is_meaningful_mount(mount, fs, opts) && !mounts.iter().any(|m| m == mount) {
-                    mounts.push(mount.to_string());
-                }
-            }
+            mounts = linux_disk_mounts(&raw);
         }
     }
     #[cfg(target_os = "macos")]
@@ -453,7 +521,7 @@ fn read_disk() -> Vec<DiskInfo> {
     let mut out = Vec::new();
     let mut seen_devs = std::collections::HashSet::new();
     for mount in mounts {
-        if out.len() >= 5 {
+        if out.len() >= MAX_REPORTED_DISKS {
             break;
         }
         let Ok(c_path) = CString::new(mount.as_str()) else {
@@ -560,5 +628,29 @@ mod tests {
             assert!(!status.disk.is_empty());
         }
         let _ = (status.ts_ms, status.uptime_secs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_mounts_include_lvm_and_skip_virtual_filesystems() {
+        let raw = "rootfs / rootfs rw 0 0
+/dev/mapper/vg-root / ext4 rw,relatime 0 0
+/dev/mapper/vg-data /srv/data xfs rw,relatime 0 0
+/dev/mapper/vg-home /home\\040dir ext4 rw,relatime 0 0
+/dev/sda1 /boot/efi vfat ro,relatime 0 0
+proc /proc proc rw 0 0
+sysfs /sys sysfs rw 0 0
+tmpfs /run tmpfs rw 0 0
+/dev/loop0 /snap/core squashfs ro 0 0
+";
+        let mounts = linux_disk_mounts(raw);
+        assert_eq!(mounts.first().map(String::as_str), Some("/"));
+        assert!(mounts.iter().any(|m| m == "/srv/data"));
+        assert!(mounts.iter().any(|m| m == "/home dir"));
+        assert!(mounts.iter().any(|m| m == "/boot/efi"));
+        assert!(!mounts.iter().any(|m| m == "/proc"));
+        assert!(!mounts.iter().any(|m| m == "/sys"));
+        assert!(!mounts.iter().any(|m| m == "/run"));
+        assert!(!mounts.iter().any(|m| m == "/snap/core"));
     }
 }

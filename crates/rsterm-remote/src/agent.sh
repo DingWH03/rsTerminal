@@ -133,16 +133,19 @@ read_disks() {
     if [ -r /proc/mounts ]; then
         while read -r DEV MNT FS OPTS _; do
             [ -n "$MNT" ] || continue
-            case $MNT in
-                /|/home|/home/*|/data|/data/*|/mnt|/mnt/*|/media|/media/*|/run/media|/run/media/*|/storage|/storage/*|/sdcard|/sdcard/*) ;;
-                *) continue ;;
-            esac
-            case ",$OPTS," in
-                *,ro,*) continue ;;
-            esac
             if [ "$MNT" != "/" ]; then
                 case $FS in
-                    proc|sysfs|tmpfs|devtmpfs|devpts|cgroup|cgroup2|debugfs|tracefs|securityfs|pstore|bpf|mqueue|fusectl|configfs|autofs|hugetlbfs|selinuxfs|functionfs|nsfs|overlay|squashfs|ramfs) continue ;;
+                    proc|sysfs|tmpfs|devtmpfs|devpts|debugfs|tracefs|securityfs|pstore|bpf|mqueue|fusectl|configfs|autofs|hugetlbfs|selinuxfs|functionfs|nsfs|overlay|squashfs|ramfs|devfs|binfmt_misc|efivarfs|rpc_pipefs|nfsd|iso9660|udf|cgroup|cgroup2) continue ;;
+                    cgroup*|fuse.gvfsd*|fuse.portal*) continue ;;
+                esac
+                case $DEV in
+                    /dev/*) ;;
+                    *)
+                        case $FS in
+                            ext2|ext3|ext4|xfs|btrfs|f2fs|vfat|exfat|ntfs|ntfs3|jfs|reiserfs|zfs|ufs|hfs|hfsplus|apfs|vxfs|ocfs2|gfs2|nfs|nfs4|cifs|smb3) ;;
+                            *) continue ;;
+                        esac
+                        ;;
                 esac
             fi
             case " $SEEN_MNT " in
@@ -163,7 +166,7 @@ read_disks() {
                 TOKENS="${TOKENS} d=${MK},${TK},${AK}"
             fi
             EMITTED=$((EMITTED + 1))
-            [ "$EMITTED" -lt 5 ] || break
+            [ "$EMITTED" -lt 12 ] || break
         done < /proc/mounts
     fi
     if [ -n "$TOKENS" ]; then
