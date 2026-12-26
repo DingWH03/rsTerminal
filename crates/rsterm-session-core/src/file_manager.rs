@@ -567,6 +567,8 @@ impl RecursiveSearchState {
 
 pub struct FileManagerSession {
     pub id: String,
+    /// Stable display name for the session header/sidebar/task switcher.
+    pub name: String,
     pub title: String,
     /// Bumped whenever the UI-visible frame data may have changed.
     pub revision: u64,
@@ -595,25 +597,19 @@ pub struct FileManagerSession {
 }
 
 impl FileManagerSession {
-    /// Sidebar label: left pane path only (remote for SFTP, left local for dual-local).
+    /// Stable session name shown in headers, sidebar rows and task cards.
+    /// The current working path is projected separately as `SessionInfo.cwd`.
     pub fn tab_label(&self) -> String {
-        match self.mode {
-            FileManagerMode::SshSftp => {
-                let host = self
-                    .title
-                    .strip_prefix("Remote: ")
-                    .unwrap_or(self.title.as_str());
-                self.remote
-                    .as_ref()
-                    .map(|r| format!("{host}:{}", r.cwd))
-                    .unwrap_or_else(|| self.title.clone())
-            }
-            FileManagerMode::LocalDual => self
-                .left_local
-                .as_ref()
-                .map(|p| p.cwd.display().to_string())
-                .unwrap_or_else(|| "File Manager".to_string()),
-        }
+        let name = self.name.trim();
+        let fallback = self.title.trim();
+        let label = if !name.is_empty() {
+            name
+        } else if !fallback.is_empty() {
+            fallback
+        } else {
+            "File Manager"
+        };
+        rsterm_platform::get().truncate_label(label, 32)
     }
 
     pub fn open_ssh(
@@ -627,6 +623,7 @@ impl FileManagerSession {
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            name: title.clone(),
             title,
             saved_conn_id: Some(saved_conn_id),
             mode: FileManagerMode::SshSftp,
@@ -680,6 +677,7 @@ impl FileManagerSession {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            name: "File Manager".to_string(),
             title: "File Manager".to_string(),
             saved_conn_id: None,
             mode: FileManagerMode::LocalDual,
@@ -701,5 +699,22 @@ impl FileManagerSession {
             external_opens: Vec::new(),
             text_edits: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileManagerSession;
+
+    #[test]
+    fn tab_label_stays_session_name_when_path_changes() {
+        rsterm_platform::init_platform();
+        let mut fm = FileManagerSession::open_local();
+        let before = fm.tab_label();
+        if let Some(left) = fm.left_local.as_mut() {
+            left.cwd = std::path::PathBuf::from("/tmp/another/working/path");
+        }
+        assert_eq!(fm.tab_label(), before);
+        assert!(!fm.tab_label().contains('/'));
     }
 }
