@@ -187,7 +187,24 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     connection.setEditingState(TextEditingValue.empty);
     _imeConnection = connection;
     _input.resetImeState();
+    _syncComposingPreview();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_imeConnection, connection)) {
+        _updateImeWindowRect();
+      }
+    });
     return connection;
+  }
+
+  void _updateImeWindowRect() {
+    final connection = _imeConnection;
+    if (connection == null || !connection.attached) return;
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final center = box.localToGlobal(box.size.center(Offset.zero));
+    final rect = Rect.fromCenter(center: center, width: 64, height: 24);
+    connection.setComposingRect(rect);
+    connection.setCaretRect(rect);
   }
 
   TerminalFrame? _fetch() {
@@ -270,6 +287,9 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     _sizeLabel = '$cols×$rows';
     _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
     _scheduleLabelClear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateImeWindowRect();
+    });
     _poll(force: true);
   }
 }

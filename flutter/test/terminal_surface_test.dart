@@ -256,6 +256,25 @@ void main() {
     await tester.pump();
     expect(bridge.sentBytes.last, [0x1b, 0x5b, ...'1;5A'.codeUnits]);
 
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'zhong',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('zhong'), findsOneWidget);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '中',
+        selection: TextSelection.collapsed(offset: 1),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('zhong'), findsNothing);
+    expect(bridge.sentText.last, '中');
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

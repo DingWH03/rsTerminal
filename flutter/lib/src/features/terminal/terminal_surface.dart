@@ -182,6 +182,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   String _fontFamily = TerminalFonts.fallback;
   String _fontPath = '';
   TextInputConnection? _imeConnection;
+  final ValueNotifier<String> _composingPreview = ValueNotifier<String>('');
   OverlayEntry? _selectionToolbarEntry;
   bool _touchGesture = false;
   bool _touchScrolling = false;
@@ -326,6 +327,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final ime = _imeConnection;
     _imeConnection = null;
     ime?.close();
+    _composingPreview.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -340,6 +342,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     if (!_supportsIme || !mounted) return;
     if (!_focus.hasFocus) _focus.requestFocus();
     _ensureImeConnection()?.show();
+    _updateImeWindowRect();
   }
 
   void _hideIme() {
@@ -347,13 +350,22 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     _imeConnection = null;
     connection?.close();
     _input.resetImeState();
+    _syncComposingPreview();
   }
 
   void _resetImeState() {
     _input.resetImeState();
+    _syncComposingPreview();
     final connection = _imeConnection;
     if (connection != null && connection.attached) {
       connection.setEditingState(TextEditingValue.empty);
+    }
+  }
+
+  void _syncComposingPreview() {
+    final next = _input.composingText;
+    if (_composingPreview.value != next) {
+      _composingPreview.value = next;
     }
   }
 
@@ -377,6 +389,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
               shift: mods.shift,
             ),
     );
+    _syncComposingPreview();
+    if (_composingPreview.value.isNotEmpty) _updateImeWindowRect();
     if (change.deletedRunes > 0) {
       _controller.bridge.sendBytes(
         widget.sessionId,
@@ -406,6 +420,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   void connectionClosed() {
     _imeConnection = null;
     _input.resetImeState();
+    _syncComposingPreview();
   }
 
   @override
@@ -593,6 +608,65 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                         ),
                       if (_showHandles && selection != null)
                         ..._buildHandles(f, metrics, selection),
+                      ValueListenableBuilder<String>(
+                        valueListenable: _composingPreview,
+                        builder: (context, text, _) {
+                          if (text.isEmpty || !_hardwareIme) {
+                            return const SizedBox.shrink();
+                          }
+                          final scheme = Theme.of(context).colorScheme;
+                          return Positioned.fill(
+                            child: IgnorePointer(
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 420,
+                                  ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHigh
+                                          .withValues(alpha: .96),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: scheme.primary.withValues(
+                                          alpha: .45,
+                                        ),
+                                      ),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                          color: Colors.black26,
+                                          blurRadius: 12,
+                                          offset: Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                      child: Text(
+                                        text,
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: 'RsTerminalMono',
+                                          fontFamilyFallback:
+                                              appFontFamilyFallback,
+                                          fontSize: 14,
+                                          height: 1.3,
+                                          color: scheme.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       if (_sizeLabelUntil != null &&
                           DateTime.now().isBefore(_sizeLabelUntil!))
                         Positioned(
