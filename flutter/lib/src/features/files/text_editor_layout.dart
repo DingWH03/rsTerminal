@@ -46,14 +46,15 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           0.0,
           constraints.maxWidth - gutterWidth,
         );
+        final effectiveWrap = wrap && !_virtualMode;
         late final double editorWidth;
         var visualLines = lineCount;
         List<double>? lineTops;
-        if (wrap) {
+        if (effectiveWrap) {
           editorWidth = math.max(1.0, availableWidth);
           final textWidth = math.max(1.0, editorWidth - horizontalPadding);
           final metrics = _computeWrapMetrics(
-            _controller.text,
+            _virtualMode ? _fullText : _controller.text,
             textWidth,
             fontSize,
             textStyle,
@@ -67,19 +68,131 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         }
         _layoutLineHeight = lineHeight;
         _layoutViewportHeight = viewportHeight;
-        _layoutWrapEnabled = wrap;
+        _layoutWrapEnabled = effectiveWrap;
         _layoutWrapTops = lineTops;
-        final virtualHighlight =
-            !wrap &&
-            _controller.text.length >
-                _TextEditorDocumentState._virtualHighlightThreshold;
-        _virtualHighlight = virtualHighlight;
-        _controller.externalHighlight = virtualHighlight;
-        if (!virtualHighlight) _scheduleSyntaxWindowUpdate();
+        _controller.externalHighlight = false;
+        if (!_virtualMode) _scheduleSyntaxWindowUpdate();
         final hasHorizontalOverflow =
-            !wrap && desiredWidth > availableWidth + 0.5;
+            !effectiveWrap && desiredWidth > availableWidth + 0.5;
         final contentHeight = visualLines * lineHeight + verticalPadding * 2;
         final hasVerticalOverflow = contentHeight > viewportHeight + 0.5;
+        final textFieldDecoration = const InputDecoration(
+          isDense: true,
+          filled: false,
+          fillColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          contentPadding: EdgeInsets.zero,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          counterText: '',
+        );
+        final hiddenScrollbarTheme = const ScrollbarThemeData(
+          thumbVisibility: WidgetStatePropertyAll(false),
+          thickness: WidgetStatePropertyAll(0),
+          trackVisibility: WidgetStatePropertyAll(false),
+          interactive: false,
+        );
+
+        if (_virtualMode) {
+          final windowStart = _windowStartLine.clamp(
+            0,
+            math.max(0, lineCount - 1),
+          );
+          final windowEnd = _windowEndLine.clamp(
+            windowStart + 1,
+            math.max(windowStart + 1, lineCount),
+          );
+          final windowLines = math.max(1, windowEnd - windowStart);
+          final windowTop = verticalPadding + windowStart * lineHeight;
+          final windowHeight = windowLines * lineHeight;
+          final virtualField = TextField(
+            controller: _controller,
+            undoController: _undoHistory,
+            focusNode: _editorFocus,
+            scrollPhysics: const NeverScrollableScrollPhysics(),
+            autofocus: true,
+            expands: true,
+            maxLines: null,
+            minLines: null,
+            textAlignVertical: TextAlignVertical.top,
+            keyboardType: TextInputType.multiline,
+            autocorrect: false,
+            enableSuggestions: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
+            cursorColor: scheme.primary,
+            cursorWidth: 1.5,
+            style: textStyle,
+            strutStyle: strutStyle,
+            decoration: textFieldDecoration,
+          );
+          final virtualViewport = SizedBox(
+            width: editorWidth,
+            height: viewportHeight,
+            child: SingleChildScrollView(
+              controller: _virtualVerticalScroll,
+              child: SizedBox(
+                width: editorWidth,
+                height: math.max(contentHeight, viewportHeight),
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: windowTop,
+                      height: windowHeight,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 0, 16, 0),
+                        child: ScrollbarTheme(
+                          data: hiddenScrollbarTheme,
+                          child: virtualField,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          return ClipRect(
+            child: Scrollbar(
+              controller: _virtualVerticalScroll,
+              thumbVisibility: hasVerticalOverflow,
+              interactive: true,
+              notificationPredicate: (notification) =>
+                  notification.metrics.axis == Axis.vertical,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _LineNumberGutter(
+                    lineCount: lineCount,
+                    lineHeight: lineHeight,
+                    topPadding: verticalPadding,
+                    viewportHeight: viewportHeight,
+                    width: gutterWidth,
+                    height: viewportHeight,
+                    scrollController: _virtualVerticalScroll,
+                    scheme: scheme,
+                  ),
+                  Expanded(
+                    child: Scrollbar(
+                      controller: _virtualHorizontalScroll,
+                      thumbVisibility: hasHorizontalOverflow,
+                      child: SingleChildScrollView(
+                        controller: _virtualHorizontalScroll,
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.zero,
+                        child: virtualViewport,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         final textField = TextField(
           controller: _controller,
           undoController: _undoHistory,
@@ -97,51 +210,10 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           smartQuotesType: SmartQuotesType.disabled,
           cursorColor: scheme.primary,
           cursorWidth: 1.5,
-          style: virtualHighlight
-              ? textStyle.copyWith(color: Colors.transparent)
-              : textStyle,
+          style: textStyle,
           strutStyle: strutStyle,
-          decoration: const InputDecoration(
-            isDense: true,
-            filled: false,
-            fillColor: Colors.transparent,
-            hoverColor: Colors.transparent,
-            contentPadding: EdgeInsets.zero,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            disabledBorder: InputBorder.none,
-            counterText: '',
-          ),
+          decoration: textFieldDecoration,
         );
-        final editorField = virtualHighlight
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  IgnorePointer(
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        painter: EditorSyntaxOverlayPainter(
-                          controller: _controller,
-                          fileName: _data.name,
-                          textStyle: textStyle,
-                          strutStyle: strutStyle,
-                          lineHeight: lineHeight,
-                          lineStarts: _lineStarts,
-                          scrollController: _verticalScroll,
-                          palette: SyntaxPalette.of(
-                            Theme.of(context).brightness == Brightness.dark
-                                ? Brightness.dark
-                                : Brightness.light,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  textField,
-                ],
-              )
-            : textField;
         final editor = SizedBox(
           width: editorWidth,
           height: viewportHeight,
@@ -156,29 +228,22 @@ extension _TextEditorLayout on _TextEditorDocumentState {
             // multiline fields; when lines do not wrap that bar sits at the far
             // right edge of the wide content instead of the viewport. Hide it
             // and show the outer viewport scrollbar below instead.
-            child: ScrollbarTheme(
-              data: const ScrollbarThemeData(
-                thumbVisibility: WidgetStatePropertyAll(false),
-                thickness: WidgetStatePropertyAll(0),
-                trackVisibility: WidgetStatePropertyAll(false),
-                interactive: false,
-              ),
-              child: editorField,
-            ),
+            child: ScrollbarTheme(data: hiddenScrollbarTheme, child: textField),
           ),
         );
-        Widget scrolledEditor = wrap
-            ? editor
-            : Scrollbar(
-                controller: _horizontalScroll,
-                thumbVisibility: hasHorizontalOverflow,
-                child: SingleChildScrollView(
-                  controller: _horizontalScroll,
-                  scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.zero,
-                  child: editor,
-                ),
-              );
+        final scrolledEditor = Scrollbar(
+          controller: _horizontalScroll,
+          thumbVisibility: hasHorizontalOverflow,
+          child: SingleChildScrollView(
+            controller: _horizontalScroll,
+            scrollDirection: Axis.horizontal,
+            physics: effectiveWrap
+                ? const NeverScrollableScrollPhysics()
+                : null,
+            padding: EdgeInsets.zero,
+            child: editor,
+          ),
+        );
         return ClipRect(
           child: Scrollbar(
             controller: _verticalScroll,

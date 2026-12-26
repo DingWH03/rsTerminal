@@ -1,0 +1,257 @@
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/bridge.dart';
+import 'package:rsterm/src/app/l10n.dart';
+import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/features/files/editor_state.dart';
+import 'package:rsterm/src/features/files/text_editor_dialog.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+class _EditorBridge extends Bridge {
+  String? updatedPage;
+  FileSaveResultData? saved;
+  final List<PrefsData> savedPrefs = [];
+
+  @override
+  Future<OpResult> savePrefs(PrefsData prefs) async {
+    savedPrefs.add(prefs);
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<OpResult> filesTextUpdatePage(
+    String id,
+    String editId,
+    int pageIndex,
+    String content,
+  ) async {
+    updatedPage = content;
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<FileSaveResultData> filesTextSave(
+    String id,
+    String editId, {
+    required BigInt expectedSize,
+    required String expectedModified,
+    bool force = false,
+  }) async {
+    saved = FileSaveResultData(
+      ok: true,
+      conflict: false,
+      size: BigInt.from(updatedPage?.length ?? 0),
+      modified: 'now',
+    );
+    return saved!;
+  }
+
+  @override
+  Future<OpResult> filesTextClose(String id, String editId) async {
+    return const OpResult(ok: true);
+  }
+}
+
+BootstrapData _bootstrap() {
+  final profile = newProfile().copyWith(isDefault: true);
+  return BootstrapData(
+    appVersion: 'test',
+    configDir: '/tmp',
+    homeDir: '/tmp',
+    defaultShell: '/bin/sh',
+    capabilities: const AppCapabilities(
+      localTerminal: true,
+      ssh: true,
+      serial: false,
+      ble: false,
+      platform: 'linux',
+    ),
+    prefs: PrefsData(
+      language: 'en',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: false,
+      textOpenMode: 'internal',
+      editorFontSize: 12,
+      editorShowSearch: false,
+      editorWordWrap: false,
+      editorSearchWidth: 246,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: false,
+      terminalStatusBar: true,
+      fileDragMode: 'copy',
+      paneAccentColors: Uint32List(0),
+      functionPaneWidth: null,
+      configDir: '/tmp',
+      shortcuts: [],
+    ),
+    profiles: [profile],
+    connections: const [],
+    commands: const [],
+    users: const [],
+    sshKeys: const [],
+    dbEncrypted: false,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'large file uses a virtual window for edit, scroll, select-all and save',
+    (tester) async {
+      final content = List.generate(
+        5000,
+        (i) => 'line $i ${'x' * 24}',
+      ).join('\n');
+      expect(content.length, greaterThan(64 * 1024));
+
+      final l10n = await L10n.load('en');
+      final bridge = _EditorBridge();
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+
+      final handle = EditorDocumentHandle(
+        FileOpenData(
+          kind: 'text',
+          sessionId: 's1',
+          pane: 'terminal',
+          name: 'large.txt',
+          localPath: '/tmp/large.txt',
+          content: content,
+          size: BigInt.from(content.length),
+          modified: 'm1',
+          remote: false,
+          openId: '',
+          editId: 'edit1',
+          pageCount: 1,
+          pageSize: 512 * 1024,
+        ),
+      );
+      addTearDown(handle.disposeNotifiers);
+
+      String? clipboardText;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboardText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: TextEditorDocument(
+                sessionId: 's1',
+                handle: handle,
+                onClosed: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final editorFinder = find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.maxLines == null,
+      );
+      expect(editorFinder, findsOneWidget);
+      final editorField = tester.widget<TextField>(editorFinder);
+      final textController = editorField.controller!;
+
+      expect(textController.text.length, lessThan(content.length));
+      expect(textController.text.startsWith('line 0 '), isTrue);
+      expect(textController.text.contains('line 4999'), isFalse);
+      expect(handle.cursor.value.lineCount, 5000);
+
+      // Insert into the visible window and verify the backing page updates.
+      textController.value = TextEditingValue(
+        text: 'X${textController.text}',
+        selection: const TextSelection.collapsed(offset: 1),
+      );
+      await tester.pump();
+      expect(handle.dirty.value, isTrue);
+      expect(handle.cursor.value.line, 1);
+      expect(handle.cursor.value.column, 2);
+
+      // Saving flushes the complete page through the bridge.
+      expect(await handle.save!(), isTrue);
+      expect(bridge.updatedPage, startsWith('Xline 0 '));
+      expect(bridge.updatedPage, endsWith('line 4999 ${'x' * 24}'));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // Scroll to the end: only a different small window is materialized.
+      final verticalFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.vertical,
+      );
+      final vertical = tester.widget<SingleChildScrollView>(verticalFinder);
+      vertical.controller!.jumpTo(
+        vertical.controller!.position.maxScrollExtent,
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final scrolledText = textController.text;
+      expect(scrolledText.length, lessThan(content.length));
+      expect(scrolledText.contains('line 4999'), isTrue);
+      expect(scrolledText.startsWith('Xline 0 '), isFalse);
+
+      textController.selection = TextSelection.collapsed(
+        offset: textController.text.length,
+      );
+      await tester.pump();
+      expect(handle.cursor.value.line, 5000);
+
+      // Select-all copy uses the logical full-page selection.
+      handle.selectAll!();
+      await tester.pump();
+      handle.copy!();
+      await tester.pump();
+      expect(clipboardText, bridge.updatedPage);
+      expect(handle.cursor.value.line, 5000);
+
+      // Types made while everything is selected replace the whole virtual page.
+      textController.value = const TextEditingValue(
+        text: 'replaced',
+        selection: TextSelection.collapsed(offset: 8),
+      );
+      await tester.pump();
+      expect(handle.cursor.value.lineCount, 1);
+      expect(handle.cursor.value.line, 1);
+      expect(handle.cursor.value.column, 9);
+
+      // Turning word wrap on exits virtual mode and exposes the full page.
+      await controller.setEditorWordWrap(true);
+      await tester.pump();
+      expect(textController.text, 'replaced');
+      expect(bridge.savedPrefs.last.editorWordWrap, isTrue);
+
+      // Turning word wrap off re-enters virtual mode.
+      await controller.setEditorWordWrap(false);
+      await tester.pump();
+      await tester.pump();
+      expect(textController.text.length, lessThanOrEqualTo('replaced'.length));
+    },
+  );
+}

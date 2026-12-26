@@ -12,15 +12,14 @@ import '../../rust/api/types.dart';
 import '../../shared/widgets.dart' show formatBytes;
 import 'editor_search_utils.dart';
 import 'editor_state.dart';
-import 'editor_syntax_painter.dart';
 import 'syntax/highlighting_text_controller.dart';
-import 'syntax/syntax_highlighter.dart';
 
 part 'text_editor_search.dart';
 part 'text_editor_search_sidebar.dart';
 part 'text_editor_actions.dart';
 part 'text_editor_layout.dart';
 part 'text_editor_line_numbers.dart';
+part 'text_editor_virtual.dart';
 
 class TextEditorDocument extends StatefulWidget {
   const TextEditorDocument({
@@ -46,6 +45,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   late final FocusNode _pageFocus;
   late final ScrollController _verticalScroll;
   late final ScrollController _horizontalScroll;
+  late final ScrollController _virtualVerticalScroll;
+  late final ScrollController _virtualHorizontalScroll;
   late final UndoHistoryController _undoHistory;
   late final TextEditingController _pageInputController;
   late final TextEditingController _searchPageController;
@@ -88,7 +89,15 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _layoutWrapEnabled = false;
   List<double>? _layoutWrapTops;
   bool _syntaxSyncScheduled = false;
-  bool _virtualHighlight = false;
+  bool _virtualMode = false;
+  bool _virtualModeInitialized = false;
+  bool _suppressTextSync = false;
+  TextSelection? _virtualSelectionOverride;
+  String _virtualText = '';
+  String _windowText = '';
+  int _windowStartLine = 0;
+  int _windowEndLine = 0;
+  int _windowStartOffset = 0;
   bool _highlightSyncScheduled = false;
   int _lastCursorExtent = -1;
   String? _cursorTextRef;
@@ -116,10 +125,14 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _pageFocus = FocusNode(debugLabel: 'text-editor-page');
     _verticalScroll = ScrollController();
     _horizontalScroll = ScrollController();
+    _virtualVerticalScroll = ScrollController();
+    _virtualHorizontalScroll = ScrollController();
     _undoHistory = UndoHistoryController();
     _verticalScroll.addListener(_onEditorScroll);
+    _virtualVerticalScroll.addListener(_onEditorScroll);
     _pageFocus.addListener(_onPageFocusChanged);
     _syncedPageText = _data.content;
+    _virtualText = _data.content;
     _size = _data.size;
     _modified = _data.modified;
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
@@ -145,6 +158,15 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncVirtualModeForWrap(
+      AppScope.of(context).prefs.editorWordWrap,
+      notify: false,
+    );
+  }
+
+  @override
   void dispose() {
     _controller.removeListener(_onTextChanged);
     _controller.dispose();
@@ -156,8 +178,11 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _pageFocus.dispose();
     _searchPageFocus.dispose();
     _verticalScroll.removeListener(_onEditorScroll);
+    _virtualVerticalScroll.removeListener(_onEditorScroll);
     _verticalScroll.dispose();
     _horizontalScroll.dispose();
+    _virtualVerticalScroll.dispose();
+    _virtualHorizontalScroll.dispose();
     _undoHistory.dispose();
     widget.handle.requestClose = null;
     widget.handle.reloadFromDisk = null;
