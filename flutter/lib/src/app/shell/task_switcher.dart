@@ -119,6 +119,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   late final CurvedAnimation _curve;
   final GlobalKey _rootKey = GlobalKey();
   final GlobalKey _workspaceBoundaryKey = GlobalKey();
+  final ScrollController _gridScroll = ScrollController();
   final Map<String, GlobalKey> _cardKeys = {};
   final Map<String, GlobalKey> _previewKeys = {};
   final Map<String, ui.Image> _previewSnapshots = {};
@@ -179,6 +180,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       image.dispose();
     }
     _previewSnapshots.clear();
+    _gridScroll.dispose();
     _curve.dispose();
     _anim.dispose();
     super.dispose();
@@ -202,6 +204,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     // card morphs from an exact snapshot (especially important for the file
     // manager, whose real toolbar/layout differs from the static fallback).
     await WidgetsBinding.instance.endOfFrame;
+    await _revealSession(widget.controller.activeSessionId, animate: false);
     await _captureActiveSnapshot();
     if (!mounted || !_active || _phase != _SwitcherPhase.entering) return;
     final activeId = widget.controller.activeSessionId;
@@ -210,6 +213,22 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       setState(() => _animCardRect = previewRect);
     }
     _anim.forward();
+  }
+
+  Future<void> _revealSession(String? id, {bool animate = true}) async {
+    if (!mounted || id == null) return;
+    final sessionContext = _cardKeys[id]?.currentContext;
+    if (sessionContext == null) return;
+    try {
+      await Scrollable.ensureVisible(
+        sessionContext,
+        alignment: 0.5,
+        duration: animate ? const Duration(milliseconds: 160) : Duration.zero,
+        curve: Curves.easeOutCubic,
+      );
+    } catch (_) {
+      // The grid may have been rebuilt/dismissed during the scroll.
+    }
   }
 
   Future<void> _captureActiveSnapshot() async {
@@ -468,6 +487,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     return Padding(
       padding: EdgeInsets.all(layout.padding),
       child: SingleChildScrollView(
+        controller: _gridScroll,
         child: ConstrainedBox(
           constraints: BoxConstraints(
             minHeight: (layout.height - layout.padding * 2).clamp(
