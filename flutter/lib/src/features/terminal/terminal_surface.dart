@@ -472,7 +472,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
           child: Listener(
             onPointerSignal: (event) {
               if (event is PointerScrollEvent) {
-                _onWheel(event, f);
+                _onWheel(event, f, metrics);
               }
             },
             child: Focus(
