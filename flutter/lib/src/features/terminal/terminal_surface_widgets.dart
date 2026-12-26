@@ -89,6 +89,65 @@ class _Scrollbar extends StatelessWidget {
   }
 }
 
+class _ImePreviewLayout extends SingleChildLayoutDelegate {
+  const _ImePreviewLayout({required this.anchor, required this.cellHeight});
+
+  /// Cursor cell top-left in terminal-local coordinates, or null to center.
+  final Offset? anchor;
+  final double cellHeight;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    const margin = 8.0;
+    final cursor = anchor;
+    if (cursor == null || childSize.isEmpty) {
+      return Offset(
+        (size.width - childSize.width) / 2,
+        (size.height - childSize.height) / 2,
+      );
+    }
+    final maxX = math.max(margin, size.width - childSize.width - margin);
+    var x = cursor.dx;
+    if (x + childSize.width > size.width - margin) {
+      x = size.width - childSize.width - margin;
+    }
+    x = x.clamp(margin, maxX).toDouble();
+    const gap = 4.0;
+    final cursorMidY = cursor.dy + cellHeight / 2;
+    final preferBelow = cursorMidY <= size.height / 2;
+    final belowY = cursor.dy + cellHeight + gap;
+    final fitsBelow = belowY + childSize.height <= size.height - margin;
+    final fitsAbove = cursor.dy - childSize.height >= margin;
+    var placeBelow = preferBelow;
+    if (placeBelow && !fitsBelow && fitsAbove) placeBelow = false;
+    if (!placeBelow && !fitsAbove && fitsBelow) placeBelow = true;
+    double y;
+    if (placeBelow) {
+      // Upper half: preview sits just below the cursor; the IME candidate is
+      // anchored beyond the preview's bottom edge.
+      y = belowY;
+    } else {
+      // Lower half: leave a small candidate band between the cursor and the
+      // preview so the candidate window sits above the cursor while the
+      // preview remains directly above it.
+      final reserve = math.min(72.0, math.max(40.0, cellHeight * 3));
+      final available = math.max(0.0, cursor.dy - margin - childSize.height);
+      y = cursor.dy - math.min(reserve, available) - childSize.height;
+    }
+    final maxY = math.max(margin, size.height - childSize.height - margin);
+    y = y.clamp(margin, maxY).toDouble();
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(covariant _ImePreviewLayout oldDelegate) =>
+      oldDelegate.anchor != anchor || oldDelegate.cellHeight != cellHeight;
+}
+
 class _CellMetrics {
   const _CellMetrics(this.width, this.height, this.fontSize, this.fontFamily);
   final double width;

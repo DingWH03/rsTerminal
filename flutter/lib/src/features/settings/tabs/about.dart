@@ -41,6 +41,10 @@ class _AboutSettings extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(l10n.t('about_placeholder')),
+              if (controller.appVersion.trim().isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _UpdateCheckButton(controller: controller),
+              ],
             ],
           ),
         ),
@@ -85,4 +89,102 @@ class _AboutSettings extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _UpdateCheckButton extends StatefulWidget {
+  const _UpdateCheckButton({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_UpdateCheckButton> createState() => _UpdateCheckButtonState();
+}
+
+class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    UpdateInfo? info;
+    var failed = false;
+    try {
+      info = await widget.controller.checkForUpdates(throwOnError: true);
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted) return;
+    setState(() => _checking = false);
+    final l10n = widget.controller.l10n;
+    if (failed) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_failed'))));
+      return;
+    }
+    if (info == null) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_latest'))));
+      return;
+    }
+    final openRelease = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.t('update_available_title')),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.t('update_available_message', {'version': info!.version}),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                info.releaseUrl,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.t('update_later')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.t('update_view')),
+          ),
+        ],
+      ),
+    );
+    if (openRelease == true && mounted) {
+      await widget.controller.bridge.openExternalUrl(info.releaseUrl);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.controller.l10n;
+    return Row(
+      children: [
+        OutlinedButton.icon(
+          onPressed: _checking ? null : _check,
+          icon: _checking
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.system_update_alt, size: 16),
+          label: Text(
+            l10n.t(_checking ? 'about_update_checking' : 'about_check_update'),
+          ),
+        ),
+      ],
+    );
+  }
 }

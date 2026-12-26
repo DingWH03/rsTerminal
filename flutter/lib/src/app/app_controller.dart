@@ -11,11 +11,15 @@ import 'bridge.dart';
 import 'editor_ipc.dart';
 import 'l10n.dart';
 import 'platform_services.dart';
+import 'update_checker.dart';
+
+export 'update_checker.dart';
 
 part 'app_controller_sessions.dart';
 part 'app_controller_prefs.dart';
 part 'app_controller_editor.dart';
 part 'app_controller_catalog.dart';
+part 'app_controller_updates.dart';
 
 /// UI state and action facade backed by the Rust engine (or web JSON-RPC bridge).
 ///

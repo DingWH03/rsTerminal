@@ -122,13 +122,15 @@ impl Engine {
                     remote,
                     path: path.clone(),
                     client,
-                    inner: Arc::new(Mutex::new(TextEditInner {
+                    inner: Arc::new(Mutex::new(TextEditInner::new(
                         pages,
                         size,
-                        modified: modified.clone(),
-                        search_cache: None,
-                    })),
+                        modified.clone(),
+                    ))),
                 };
+                if let Ok(mut inner) = edit.inner.lock() {
+                    inner.start_page_highlight(0, &edit.name);
+                }
                 let inserted = if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
                     fm.text_edits.push(edit);
                     true
@@ -347,10 +349,10 @@ impl Engine {
         let page_count = pages.len() as u32;
         {
             let mut inner = handle.inner.lock().unwrap();
-            inner.pages = pages;
+            inner.replace_pages(pages);
             inner.size = size;
             inner.modified = modified.clone();
-            inner.search_cache = None;
+            inner.start_page_highlight(0, &handle.name);
         }
         let st = self.state.lock().unwrap();
         if let Some(monitor) = st.edit_monitors.get(&edit_id) {

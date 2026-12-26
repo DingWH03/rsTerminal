@@ -4,6 +4,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show PlatformInt64, PlatformInt64Util;
 
 import '../rust/api/types.dart';
+import 'l10n.dart';
+
+extension SessionInfoX on SessionInfo {
+  /// Files sessions opened without a saved connection are the built-in local
+  /// file manager; their first-line name follows the active UI language.
+  String displayLabel(L10n l10n) {
+    if (kind == 'files' && savedConnectionId == null) {
+      return l10n.t('home_file_manager');
+    }
+    return label;
+  }
+}
 
 extension ConnectionDataX on ConnectionData {
   ConnectionData copyWith({

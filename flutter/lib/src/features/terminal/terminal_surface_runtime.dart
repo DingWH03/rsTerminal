@@ -187,7 +187,104 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     connection.setEditingState(TextEditingValue.empty);
     _imeConnection = connection;
     _input.resetImeState();
+    _syncComposingPreview();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_imeConnection, connection)) {
+        _updateImeWindowRect();
+      }
+    });
     return connection;
+  }
+
+  Offset? _imeCursorOffset(TerminalFrame frame, _CellMetrics metrics) {
+    final row = frame.cursorRow;
+    final col = frame.cursorCol;
+    if (row < 0 || col < 0 || row >= frame.rows || col >= frame.cols) {
+      return null;
+    }
+    return Offset(col * metrics.width, row * metrics.height);
+  }
+
+  Rect? _imeCursorLocalRect(RenderBox box) {
+    final frame = _frame;
+    final profile = _profile();
+    if (frame == null || profile == null) return null;
+    final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final local = _imeCursorOffset(frame, metrics);
+    if (local == null ||
+        local.dx >= box.size.width ||
+        local.dy >= box.size.height) {
+      return null;
+    }
+    return Rect.fromLTWH(local.dx, local.dy, metrics.width, metrics.height);
+  }
+
+  Rect? _imePreviewLocalRect(RenderBox surfaceBox) {
+    if (_composingPreview.value.isEmpty) return null;
+    final previewBox =
+        _imePreviewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (previewBox == null || !previewBox.hasSize || previewBox.size.isEmpty) {
+      return null;
+    }
+    final topLeft = surfaceBox.globalToLocal(
+      previewBox.localToGlobal(Offset.zero),
+    );
+    return topLeft & previewBox.size;
+  }
+
+  Rect _imeWindowAnchorRect(RenderBox box) {
+    final preview = _imePreviewLocalRect(box);
+    final cursor = _imeCursorLocalRect(box);
+    if (_input.platform.isLinux && preview != null) {
+      // GTK opens the candidate below the reported cursor point. Anchor it at
+      // the preview's bottom edge in both layouts so the candidate always sits
+      // between the preview and the terminal cursor instead of below the
+      // cursor (bottom layout) or over the preview (top layout).
+      return Rect.fromLTWH(preview.left, preview.bottom, 0, 0);
+    }
+    if (preview != null &&
+        cursor != null &&
+        preview.top >= cursor.bottom - 0.5) {
+      // Top-of-terminal layout: cursor -> preview -> IME candidate. Anchor
+      // the candidate beyond the preview's outer edge.
+      return preview;
+    }
+    if (cursor != null) return cursor;
+    if (preview != null) return preview;
+    return Rect.fromCenter(
+      center: box.size.center(Offset.zero),
+      width: 64,
+      height: 24,
+    );
+  }
+
+  void _updateImeWindowRect({bool force = false}) {
+    final connection = _imeConnection;
+    if (connection == null || !connection.attached) return;
+    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    // Embedders map the composing/caret rect from client-local coordinates to
+    // view coordinates with this matrix. Without it, Linux/Windows treat the
+    // matrix as zero and pin the system IME window to the top-left corner.
+    connection.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
+    final rect = _imeWindowAnchorRect(box);
+    if (force) {
+      // TextInputConnection caches the last rect. Linux ignores cursor rect
+      // updates until preedit-start, so the pre-composition rect never reached
+      // the input method. Send a temporary different rect to bypass the cache
+      // and force the real rect to be delivered while composing.
+      const reset = Rect.fromLTWH(0, 0, 0, 0);
+      connection.setComposingRect(reset);
+      if (_input.platform.isMacOS) connection.setCaretRect(reset);
+    }
+    connection.setComposingRect(rect);
+    if (_input.platform.isMacOS) connection.setCaretRect(rect);
+  }
+
+  void _scheduleImeWindowRectUpdate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateImeWindowRect();
+    });
   }
 
   TerminalFrame? _fetch() {
@@ -242,6 +339,8 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       if (_selectionToolbarEntry != null) {
         _selectionToolbarEntry!.markNeedsBuild();
       }
+      _updateImeWindowRect();
+      _scheduleImeWindowRectUpdate();
     }
   }
 
@@ -270,6 +369,9 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     _sizeLabel = '$cols×$rows';
     _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
     _scheduleLabelClear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateImeWindowRect();
+    });
     _poll(force: true);
   }
 }

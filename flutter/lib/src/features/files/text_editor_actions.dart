@@ -4,10 +4,85 @@ part of 'text_editor_dialog.dart';
 
 /// Editing, paging, saving, reloading and close lifecycle actions.
 extension _TextEditorActions on _TextEditorDocumentState {
+  void _recalculatePageLineOffsets() {
+    if (_pageNewlines.isEmpty || _pageNewlines.length != _pageCount) {
+      _pageStartLine = 0;
+      _totalLines = math.max(1, _lineCount);
+      return;
+    }
+    var start = 0;
+    for (var i = 0; i < _pageIndex && i < _pageNewlines.length; i++) {
+      start += _pageNewlines[i];
+    }
+    _pageStartLine = start;
+    var totalNewlines = 0;
+    for (final n in _pageNewlines) {
+      totalNewlines += n;
+    }
+    _totalLines = math.max(1, totalNewlines + 1);
+  }
+
+  Future<void> _refreshPageLayout() async {
+    if (!mounted) return;
+    try {
+      final newlines = await AppScope.of(context).bridge
+          .filesTextLayout(widget.sessionId, _data.editId);
+      if (!mounted || newlines.length != _pageCount) return;
+      final next = List<int>.of(newlines);
+      if (_pageIndex >= 0 && _pageIndex < next.length) {
+        next[_pageIndex] = math.max(0, _lineCount - 1);
+      }
+      _pageLayoutLoaded = true;
+      _pageNewlines = next;
+      _recalculatePageLineOffsets();
+      _updateCursorInfo(_fullText);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Fallback: keep page-local line metadata when layout is unavailable.
+    }
+  }
+
+  void _syncCurrentPageNewlines() {
+    if (_pageIndex < 0 || _pageNewlines.isEmpty) return;
+    final newlines = math.max(0, _lineCount - 1);
+    if (_pageIndex < _pageNewlines.length &&
+        _pageNewlines[_pageIndex] != newlines) {
+      final next = List<int>.of(_pageNewlines);
+      next[_pageIndex] = newlines;
+      _pageNewlines = next;
+      _recalculatePageLineOffsets();
+    }
+  }
+
   void _onTextChanged() {
+    if (_suppressTextSync) return;
+    if (_virtualMode) {
+      _onVirtualTextChanged();
+      return;
+    }
     final text = _controller.text;
     final textChanged = !identical(text, _metricsSource);
     if (textChanged) {
+      final oldText = _metricsSource;
+      var prefix = 0;
+      while (prefix < oldText.length &&
+          prefix < text.length &&
+          oldText.codeUnitAt(prefix) == text.codeUnitAt(prefix)) {
+        prefix++;
+      }
+      var suffix = 0;
+      while (suffix < oldText.length - prefix &&
+          suffix < text.length - prefix &&
+          oldText.codeUnitAt(oldText.length - 1 - suffix) ==
+              text.codeUnitAt(text.length - 1 - suffix)) {
+        suffix++;
+      }
+      _applyLocalEditToHighlightSpans(
+        prefix,
+        oldText.length - suffix,
+        text.length - prefix - suffix,
+      );
+      _scheduleHighlightPageSync();
       final changed = text != _syncedPageText;
       if (changed) {
         if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
@@ -25,6 +100,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _maxLineColumns = metrics.columns;
         metricsChanged = true;
       }
+      _syncCurrentPageNewlines();
     }
     // Re-evaluate line/column only when text or selection actually changed;
     // syntax-window notifications reuse the same text and selection.
@@ -32,9 +108,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
     if (mounted && _searchActive && textChanged) {
       _scheduleSearchHighlightSync();
     }
-    if (mounted &&
-        (metricsChanged ||
-            (textChanged && (_wrapEnabled || _virtualHighlight)))) {
+    if (mounted && (metricsChanged || (textChanged && _wrapEnabled))) {
       setState(() {});
     }
     if (textChanged) _scheduleSyntaxWindowUpdate();
@@ -73,6 +147,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _onEditorScroll() {
+    if (_virtualMode) {
+      _syncVirtualWindowForScroll();
+      return;
+    }
     _scheduleSyntaxWindowUpdate();
   }
 
@@ -86,11 +164,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _updateSyntaxWindow({double? scrollOffset}) {
-    if (_virtualHighlight &&
-        _controller.text.length >
-            _TextEditorDocumentState._virtualHighlightThreshold) {
-      return;
-    }
+    if (_virtualMode) return;
     final text = _controller.text;
     if (text.isEmpty) return;
     final starts = _lineStarts;
@@ -172,10 +246,22 @@ extension _TextEditorActions on _TextEditorDocumentState {
       var rows = 1;
       if (line.isNotEmpty) {
         // Cheap conservative estimate first: only long or wide-glyph lines
-        // need a real TextPainter layout pass.
-        final wide = line.codeUnits.any((unit) => unit > 0x7f);
-        final estimated = line.length * approxCharWidth * (wide ? 2.0 : 1.0);
-        if (estimated > maxWidth) {
+        // need a real TextPainter layout pass. Counting tabs and wide glyphs
+        // keeps the estimate on the safe side of the actual paragraph width.
+        var columns = 0;
+        var wide = false;
+        for (final unit in line.codeUnits) {
+          if (unit == 9) {
+            columns += 8 - (columns % 8);
+          } else if (unit > 0x7f) {
+            columns += 2;
+            wide = true;
+          } else {
+            columns++;
+          }
+        }
+        final estimated = columns * approxCharWidth;
+        if (estimated > maxWidth || (wide && estimated > maxWidth * 0.85)) {
           final painter = TextPainter(
             text: TextSpan(text: line, style: style),
             strutStyle: strut,
@@ -198,38 +284,44 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _updateCursorInfo(String text) {
-    final selection = _controller.selection;
+    final fullText = _virtualMode ? _virtualText : text;
+    final selection = _effectiveSelection;
     final offset = selection.isValid
-        ? selection.extentOffset.clamp(0, text.length)
+        ? selection.extentOffset.clamp(0, fullText.length)
         : 0;
-    final current = widget.handle.cursor.value;
-    if (offset == _lastCursorExtent &&
-        identical(text, _cursorTextRef) &&
-        current.lineCount == _lineCount) {
-      return;
-    }
-    _lastCursorExtent = offset;
-    _cursorTextRef = text;
-    var line = 1;
+    final lineIndex = _lineIndexForOffset(offset);
+    final localLine = lineIndex + 1;
+    final line = _pageStartLine + localLine;
+    final lineCount = _totalLines;
+    final lineStart = _lineStarts.isNotEmpty
+        ? _lineStarts[lineIndex.clamp(0, _lineStarts.length - 1)]
+        : 0;
     var column = 1;
-    for (var i = 0; i < offset; i++) {
-      final code = text.codeUnitAt(i);
-      if (code == 10) {
-        line++;
-        column = 1;
-      } else if (code == 9) {
+    for (var i = lineStart; i < offset; i++) {
+      final code = fullText.codeUnitAt(i);
+      if (code == 9) {
         column += 4 - ((column - 1) % 4);
       } else if (code != 13) {
         column++;
       }
     }
+    final current = widget.handle.cursor.value;
+    if (current.line == line &&
+        current.column == column &&
+        current.lineCount == lineCount &&
+        offset == _lastCursorExtent &&
+        identical(fullText, _cursorTextRef)) {
+      return;
+    }
+    _lastCursorExtent = offset;
+    _cursorTextRef = fullText;
     if (current.line != line ||
         current.column != column ||
-        current.lineCount != _lineCount) {
+        current.lineCount != lineCount) {
       widget.handle.cursor.value = EditorCursorInfo(
         line: line,
         column: column,
-        lineCount: _lineCount,
+        lineCount: lineCount,
       );
     }
   }
@@ -249,8 +341,14 @@ extension _TextEditorActions on _TextEditorDocumentState {
   void _resetScroll() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_verticalScroll.hasClients) _verticalScroll.jumpTo(0);
-      if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(0);
+      for (final controller in [
+        _verticalScroll,
+        _horizontalScroll,
+        _virtualVerticalScroll,
+        _virtualHorizontalScroll,
+      ]) {
+        if (controller.hasClients) controller.jumpTo(0);
+      }
     });
   }
 
@@ -287,12 +385,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _copy() {
-    final selection = _controller.selection;
+    final selection = _effectiveSelection;
     if (!selection.isValid || selection.isCollapsed) return;
     unawaited(
-      Clipboard.setData(
-        ClipboardData(text: selection.textInside(_controller.text)),
-      ),
+      Clipboard.setData(ClipboardData(text: selection.textInside(_fullText))),
     );
   }
 
@@ -304,6 +400,17 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _replaceSelection(String replacement) {
+    if (_virtualMode && _virtualSelectionOverride != null) {
+      final selection = _effectiveSelection;
+      _replaceVirtualGlobalRange(
+        selection.start,
+        selection.end,
+        replacement,
+        cursor: selection.start + replacement.length,
+      );
+      _editorFocus.requestFocus();
+      return;
+    }
     final value = _controller.value;
     final selection = value.selection.isValid
         ? value.selection
@@ -320,6 +427,23 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _selectAll() {
+    if (_virtualMode) {
+      final full = _virtualText;
+      _virtualSelectionOverride = TextSelection(
+        baseOffset: 0,
+        extentOffset: full.length,
+      );
+      final previousSuppress = _suppressTextSync;
+      _suppressTextSync = true;
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+      _suppressTextSync = previousSuppress;
+      _updateCursorInfo(full);
+      _editorFocus.requestFocus();
+      return;
+    }
     _controller.selection = TextSelection(
       baseOffset: 0,
       extentOffset: _controller.text.length,
@@ -330,7 +454,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
   String get _baseName => _data.name.split(RegExp(r'[/\\]')).last;
 
   Future<bool> _flushCurrentPage() async {
-    final text = _controller.text;
+    final text = _fullText;
     if (text == _syncedPageText) return true;
     try {
       final res = await AppScope.of(context).bridge.filesTextUpdatePage(
@@ -344,6 +468,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
         return false;
       }
       _syncedPageText = text;
+      _highlightSyncTimer?.cancel();
+      _highlightSyncTimer = null;
+      _scheduleHighlightRequest(delay: Duration.zero);
       return true;
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -381,14 +508,13 @@ extension _TextEditorActions on _TextEditorDocumentState {
       setState(() {
         _pageIndex = target;
         _pageCount = page.pageCount;
+        _recalculatePageLineOffsets();
         _syncedPageText = page.content;
-        _controller.value = TextEditingValue(
-          text: page.content,
-          selection: const TextSelection.collapsed(offset: 0),
-        );
+        _loadPageText(page.content);
         _loadingPage = false;
         _error = null;
       });
+      if (!_pageLayoutLoaded) unawaited(_refreshPageLayout());
       _updateSyntaxWindow(scrollOffset: 0);
       // Highlight the freshly loaded page before the next frame so the
       // editor does not have to lay out the page twice while searching.
@@ -526,7 +652,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _modified = res.modified;
         _error = null;
       });
-      _dirtyNotifier.value = _controller.text != _syncedPageText;
+      _dirtyNotifier.value = _fullText != _syncedPageText;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.t(remote ? 'saved_to_remote' : 'saved'))),
       );
@@ -561,10 +687,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _size = data.size;
         _modified = data.modified;
         _syncedPageText = data.content;
-        _controller.value = TextEditingValue(
-          text: data.content,
-          selection: const TextSelection.collapsed(offset: 0),
-        );
+        _loadPageText(data.content);
         _dirtyNotifier.value = false;
         _loadingPage = false;
         _matches = const [];
@@ -578,6 +701,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       _undoHistory.value = UndoHistoryValue.empty;
       _syncPageInput();
       _resetScroll();
+      unawaited(_refreshPageLayout());
       return true;
     } catch (e) {
       if (mounted) {

@@ -120,82 +120,20 @@ class SyntaxPalette {
       kind == SyntaxTokenKind.comment ? FontStyle.italic : null;
 }
 
-/// A syntax provider. Built-in providers are synchronous; future plugin/LSP
-/// providers can populate a cache asynchronously and expose cached token spans
-/// through the same interface without changing the editor widget.
-abstract class SyntaxHighlighter {
-  const SyntaxHighlighter();
-
-  String get id;
-
-  bool supports(String fileName);
-
-  List<SyntaxToken> tokenize(String text);
-
-  List<InlineSpan> highlight(
-    String text, {
-    required TextStyle baseStyle,
-    required SyntaxPalette palette,
-  }) {
-    final tokens = tokenize(text);
-    if (tokens.isEmpty) return [TextSpan(text: text, style: baseStyle)];
-    final out = <InlineSpan>[];
-    var cursor = 0;
-    for (final token in tokens) {
-      if (token.start < cursor || token.start >= text.length) continue;
-      final start = token.start.clamp(0, text.length);
-      final end = token.end.clamp(start, text.length);
-      if (start > cursor) {
-        out.add(
-          TextSpan(text: text.substring(cursor, start), style: baseStyle),
-        );
-      }
-      if (end > start) {
-        out.add(
-          TextSpan(
-            text: text.substring(start, end),
-            style: baseStyle.copyWith(
-              color: palette.colorFor(token.kind),
-              fontWeight: palette.weightFor(token.kind) ?? baseStyle.fontWeight,
-              fontStyle: palette.styleFor(token.kind) ?? baseStyle.fontStyle,
-            ),
-          ),
-        );
-      }
-      cursor = end;
-    }
-    if (cursor < text.length) {
-      out.add(TextSpan(text: text.substring(cursor), style: baseStyle));
-    }
-    return out;
-  }
-}
-
-/// Global registry for language highlighters. Plugins can register a provider
-/// for custom extensions; an LSP integration can register a provider that
-/// serves cached semantic tokens keyed by document/source text.
-class SyntaxHighlighterRegistry {
-  SyntaxHighlighterRegistry._();
-
-  static final SyntaxHighlighterRegistry instance =
-      SyntaxHighlighterRegistry._();
-
-  final List<SyntaxHighlighter> _providers = [];
-  SyntaxHighlighter? _fallback;
-
-  void register(SyntaxHighlighter provider, {bool fallback = false}) {
-    _providers.removeWhere((p) => p.id == provider.id);
-    if (fallback) {
-      _fallback = provider;
-    } else {
-      _providers.add(provider);
-    }
-  }
-
-  SyntaxHighlighter? forFile(String fileName) {
-    for (final provider in _providers) {
-      if (provider.supports(fileName)) return provider;
-    }
-    return _fallback;
-  }
-}
+/// Maps a backend token kind name to its display category.
+SyntaxTokenKind? syntaxTokenKindFromName(String name) => switch (name) {
+  'keyword' => SyntaxTokenKind.keyword,
+  'typeName' => SyntaxTokenKind.typeName,
+  'string' => SyntaxTokenKind.string,
+  'comment' => SyntaxTokenKind.comment,
+  'number' => SyntaxTokenKind.number,
+  'operator' => SyntaxTokenKind.operator,
+  'bracket' => SyntaxTokenKind.bracket,
+  'key' => SyntaxTokenKind.key,
+  'logError' => SyntaxTokenKind.logError,
+  'logWarning' => SyntaxTokenKind.logWarning,
+  'logInfo' => SyntaxTokenKind.logInfo,
+  'logSuccess' => SyntaxTokenKind.logSuccess,
+  'logDebug' => SyntaxTokenKind.logDebug,
+  _ => null,
+};

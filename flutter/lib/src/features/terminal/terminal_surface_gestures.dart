@@ -76,16 +76,37 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     return CellPos(f.viewportStart + row, col);
   }
 
-  void _scrollTerminal(TerminalFrame f, int direction, {int steps = 1}) {
+  void _scrollTerminal(
+    TerminalFrame f,
+    int direction, {
+    int steps = 1,
+    int? col,
+    int? row,
+  }) {
     if (steps <= 0 || direction == 0) return;
     if (f.mouseReporting) {
+      final button = direction > 0 ? 64 : 65; // wheel up / wheel down
+      final c = (col ?? 0).clamp(0, math.max(0, f.cols - 1)).toInt();
+      final r = (row ?? 0).clamp(0, math.max(0, f.rows - 1)).toInt();
       for (var i = 0; i < steps; i++) {
-        _controller.bridge.sendWheel(widget.sessionId, direction);
+        // Send real cell coordinates: TUIs such as opencode use the pointer
+        // position to decide which pane receives the wheel event.
+        _controller.bridge.sendMouse(
+          widget.sessionId,
+          button,
+          c,
+          r,
+          false,
+          false,
+        );
       }
     } else if (f.alternateScreen) {
+      // Positive direction = wheel up. Alternate-screen TUIs read cursor
+      // up/down keys; sending them in reverse made Vim move the cursor the
+      // wrong way.
       final seq = direction > 0
-          ? [0x1b, 0x5b, 0x42] // down
-          : [0x1b, 0x5b, 0x41]; // up
+          ? [0x1b, 0x5b, 0x41] // up
+          : [0x1b, 0x5b, 0x42]; // down
       final bytes = Uint8List.fromList(seq);
       for (var i = 0; i < steps; i++) {
         _controller.bridge.sendBytes(widget.sessionId, bytes);
@@ -101,10 +122,20 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     _poll(force: true);
   }
 
-  void _onWheel(PointerScrollEvent event, TerminalFrame f) {
+  void _onWheel(
+    PointerScrollEvent event,
+    TerminalFrame f,
+    _CellMetrics metrics,
+  ) {
     final delta = event.scrollDelta.dy;
     if (delta == 0) return;
-    _scrollTerminal(f, delta > 0 ? -1 : 1, steps: 3);
+    final col = metrics.width > 0
+        ? (event.localPosition.dx / metrics.width).floor()
+        : 0;
+    final row = metrics.height > 0
+        ? (event.localPosition.dy / metrics.height).floor()
+        : 0;
+    _scrollTerminal(f, delta > 0 ? -1 : 1, steps: 3, col: col, row: row);
   }
 
   void _handleTouchScroll(double dy, TerminalFrame f, _CellMetrics metrics) {
@@ -135,6 +166,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _zoomLabelUntil = DateTime.now().add(const Duration(milliseconds: 900));
     });
     _scheduleLabelClear();
+    _scheduleImeWindowRectUpdate();
   }
 
   /// Workspace-scoped shortcuts. The central registry consumes mapped chords;

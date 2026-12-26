@@ -234,6 +234,19 @@ void main() {
     expect(next.deletedRunes, 0);
   });
 
+  test('IME preedit text is exposed separately from committed text', () {
+    final input = TerminalInputController(platform: _windows);
+    final composing = input.handleEditingValue(
+      _value('zhong', composing: const TextRange(start: 0, end: 5)),
+    );
+    expect(composing.isEmpty, isTrue);
+    expect(input.composingText, 'zhong');
+
+    final committed = input.handleEditingValue(_value('中'));
+    expect(input.composingText, isEmpty);
+    expect(committed.text, '中');
+  });
+
   test('control keys clear buffered IME text before the next commit', () {
     final input = TerminalInputController(platform: _windows);
     input.handleEditingValue(_value('中'));

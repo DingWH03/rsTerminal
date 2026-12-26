@@ -34,9 +34,15 @@ impl Engine {
             Some(config) if config.conn_type == ConnectionType::Ssh => {
                 let host = config.ssh_host.clone().unwrap_or_default();
                 let port = config.ssh_port.unwrap_or(22);
+                let saved_name = config.name.trim().to_string();
                 let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
                 match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
-                    Ok(fm) => fm,
+                    Ok(mut fm) => {
+                        if !saved_name.is_empty() {
+                            fm.name = saved_name;
+                        }
+                        fm
+                    }
                     Err(e) => return err_result(e),
                 }
             }

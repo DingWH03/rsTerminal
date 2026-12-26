@@ -85,6 +85,23 @@ void main() {
     expect(encodeRuntimeDelta(delta)['hostKeyPrompts'], hasLength(1));
   });
 
+  test('text highlight DTOs round-trip offsets, kind and revision', () {
+    final highlight = TextHighlightData(
+      pageIndex: 2,
+      revision: BigInt.from(7),
+      spans: const [TextHighlightSpanData(start: 1, end: 4, kind: 'keyword')],
+      complete: false,
+      error: null,
+    );
+    final decoded = decodeTextHighlightData(encodeTextHighlightData(highlight));
+    expect(decoded.pageIndex, 2);
+    expect(decoded.revision, BigInt.from(7));
+    expect(decoded.complete, isFalse);
+    expect(decoded.spans.single.start, 1);
+    expect(decoded.spans.single.end, 4);
+    expect(decoded.spans.single.kind, 'keyword');
+  });
+
   test('file open and text page DTOs preserve 64-bit sizes', () {
     final open = FileOpenData(
       kind: 'text',
@@ -174,8 +191,7 @@ void main() {
         reason: '$name is missing decode$name',
       );
       final encodeMatch = RegExp(
-        'Map<String, dynamic> encode$name\\($name value\\) => \\{([\\s\\S]*?)^\\};',
-        multiLine: true,
+        'Map<String, dynamic> encode$name\\($name value\\) =>\\s*\\{([\\s\\S]*?)\\};',
       ).firstMatch(codec);
       expect(encodeMatch, isNotNull, reason: '$name is missing encode$name');
       final fields = RegExp(
@@ -189,6 +205,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 48);
+    expect(checked, 50);
   });
 }

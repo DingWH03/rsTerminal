@@ -222,6 +222,28 @@ pub(super) fn open_terminal(
     }
 }
 
+fn local_shell_uses_zsh_quirks(config: &SavedConnection) -> bool {
+    if config.conn_type != ConnectionType::Local {
+        return true;
+    }
+    if cfg!(windows) {
+        return false;
+    }
+    let shell = config
+        .shell
+        .clone()
+        .unwrap_or_else(|| rsterm_platform::get().default_shell());
+    let base = Path::new(&shell)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(&shell)
+        .to_ascii_lowercase();
+    !matches!(
+        base.as_str(),
+        "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe"
+    )
+}
+
 pub(super) fn build_active_session(
     opened: OpenedTerminal,
     config: &SavedConnection,
@@ -230,6 +252,7 @@ pub(super) fn build_active_session(
     let rows = rsterm_terminal::DEFAULT_GRID_ROWS;
     let cols = rsterm_terminal::DEFAULT_GRID_COLS;
     let mut terminal = Terminal::new(rows, cols);
+    terminal.set_zsh_quirks(local_shell_uses_zsh_quirks(config));
     terminal.set_scrollback_limit(profile.scrollback_lines);
     let user_at_host = match config.conn_type {
         ConnectionType::Local => rsterm_platform::get().local_user_at_host(),

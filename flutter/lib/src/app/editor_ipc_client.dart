@@ -310,6 +310,30 @@ class RemoteEditorClient {
     return searchResultFromJson(Map<dynamic, dynamic>.from(result as Map));
   }
 
+  Future<List<int>> layout(String id, String editId) async {
+    final result = await _request('layout', {'id': id, 'editId': editId});
+    return ((result as List?) ?? const [])
+        .map((e) => (e as num).toInt())
+        .toList(growable: false);
+  }
+
+  Future<TextHighlightData> highlight(
+    String id,
+    String editId, {
+    required int pageIndex,
+    required int rangeStart,
+    required int rangeEnd,
+  }) async {
+    final result = await _request('highlight', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'rangeStart': rangeStart,
+      'rangeEnd': rangeEnd,
+    });
+    return textHighlightFromJson(Map<dynamic, dynamic>.from(result as Map));
+  }
+
   Future<FileOpenData> reload(String id, String editId) async {
     final result = await _request('reload', {'id': id, 'editId': editId});
     return fileOpenFromJson(Map<dynamic, dynamic>.from(result as Map));
