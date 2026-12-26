@@ -205,12 +205,10 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     return Offset(col * metrics.width, row * metrics.height);
   }
 
-  Rect? _imeCursorGlobalRect() {
+  Rect? _imeCursorLocalRect(RenderBox box) {
     final frame = _frame;
     final profile = _profile();
     if (frame == null || profile == null) return null;
-    final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return null;
     final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
     final local = _imeCursorOffset(frame, metrics);
     if (local == null ||
@@ -218,23 +216,35 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
         local.dy >= box.size.height) {
       return null;
     }
-    final topLeft = box.localToGlobal(local);
-    return Rect.fromLTWH(topLeft.dx, topLeft.dy, metrics.width, metrics.height);
+    return Rect.fromLTWH(local.dx, local.dy, metrics.width, metrics.height);
   }
 
-  void _updateImeWindowRect() {
+  void _updateImeWindowRect({bool force = false}) {
     final connection = _imeConnection;
     if (connection == null || !connection.attached) return;
     final box = _surfaceKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final cursorRect = _imeCursorGlobalRect();
+    // Embedders map the composing/caret rect from client-local coordinates to
+    // view coordinates with this matrix. Without it, Linux/Windows treat the
+    // matrix as zero and pin the system IME window to the top-left corner.
+    connection.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
+    final cursorRect = _imeCursorLocalRect(box);
     final rect =
         cursorRect ??
         Rect.fromCenter(
-          center: box.localToGlobal(box.size.center(Offset.zero)),
+          center: box.size.center(Offset.zero),
           width: 64,
           height: 24,
         );
+    if (force) {
+      // TextInputConnection caches the last rect. Linux ignores cursor rect
+      // updates until preedit-start, so the pre-composition rect never reached
+      // the input method. Send a temporary different rect to bypass the cache
+      // and force the real rect to be delivered while composing.
+      const reset = Rect.fromLTWH(0, 0, 0, 0);
+      connection.setComposingRect(reset);
+      connection.setCaretRect(reset);
+    }
     connection.setComposingRect(rect);
     connection.setCaretRect(rect);
   }

@@ -256,6 +256,9 @@ void main() {
     await tester.pump();
     expect(bridge.sentBytes.last, [0x1b, 0x5b, ...'1;5A'.codeUnits]);
 
+    final markedBefore = tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setMarkedTextRect')
+        .length;
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
         text: 'zhong',
@@ -265,6 +268,18 @@ void main() {
     );
     await tester.pump();
     expect(find.text('zhong'), findsOneWidget);
+    final transformCall = tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setEditableSizeAndTransform')
+        .last;
+    final transform = (transformCall.arguments as Map)['transform'] as List;
+    expect(transform[0], isNot(0));
+    final markedCalls = tester.testTextInput.log
+        .where((call) => call.method == 'TextInput.setMarkedTextRect')
+        .toList();
+    expect(markedCalls.length, greaterThanOrEqualTo(markedBefore + 2));
+    final markedArgs = markedCalls.last.arguments as Map;
+    expect(markedArgs['x'] as num, greaterThan(0));
+    expect(markedArgs['y'] as num, greaterThanOrEqualTo(0));
     // The preedit overlay tracks the terminal cursor instead of the center.
     final surfaceRect = tester.getRect(find.byType(TerminalSurface));
     final previewRect = tester.getRect(find.text('zhong'));

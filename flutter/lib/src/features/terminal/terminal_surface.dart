@@ -389,8 +389,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
               shift: mods.shift,
             ),
     );
+    final wasComposing = _composingPreview.value.isNotEmpty;
     _syncComposingPreview();
-    if (_composingPreview.value.isNotEmpty) _updateImeWindowRect();
+    final composing = _composingPreview.value.isNotEmpty;
+    if (composing || wasComposing) {
+      _updateImeWindowRect(force: composing && !wasComposing);
+    }
     if (change.deletedRunes > 0) {
       _controller.bridge.sendBytes(
         widget.sessionId,
