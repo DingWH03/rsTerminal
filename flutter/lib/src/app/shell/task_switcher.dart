@@ -312,10 +312,14 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 
   bool _handleKey(KeyEvent event) {
     if (!_active) return false;
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape &&
-        _phase == _SwitcherPhase.open) {
-      dismiss();
+    if (event is KeyDownEvent && _phase == _SwitcherPhase.open) {
+      if (event.logicalKey == LogicalKeyboardKey.escape ||
+          AppShortcutRegistry.instance.matchesAction(
+            'app.toggleTaskSwitcher',
+            event,
+          )) {
+        dismiss();
+      }
     }
     // The switcher is modal: never let keys typed while it is open leak
     // through to the terminal or trigger workspace shortcuts behind it.

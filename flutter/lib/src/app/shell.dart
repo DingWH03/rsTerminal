@@ -205,6 +205,7 @@ class _RootShellState extends State<RootShell> {
         final controller = _controller;
         if (controller != null) unawaited(controller.openLocalTerminal());
       },
+      'app.toggleTaskSwitcher': _toggleTaskSwitcher,
       'app.nextSession': () => _switchSession(1),
       'app.prevSession': () => _switchSession(-1),
       'app.toggleSidebar': _toggleSidebarShortcut,
@@ -321,7 +322,8 @@ class _RootShellState extends State<RootShell> {
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
 
-  void _handleTitleTap() {
+  void _toggleTaskSwitcher() {
+    if (!mounted) return;
     if (_taskSwitcherOpen) {
       _switcherKey.currentState?.dismiss();
       return;
@@ -330,6 +332,8 @@ class _RootShellState extends State<RootShell> {
     if (controller == null || controller.sessions.isEmpty) return;
     setState(() => _taskSwitcherOpen = true);
   }
+
+  void _handleTitleTap() => _toggleTaskSwitcher();
 
   @override
   Widget build(BuildContext context) {
