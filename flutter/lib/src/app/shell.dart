@@ -32,6 +32,7 @@ import 'editor_chrome.dart';
 import 'platform_info.dart';
 import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
+import 'models.dart';
 import '../rust/api/types.dart';
 import 'theme.dart';
 import 'window_chrome.dart';
