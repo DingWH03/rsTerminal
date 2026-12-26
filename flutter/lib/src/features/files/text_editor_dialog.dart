@@ -70,6 +70,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _searchActive = false;
   static const int _searchPageSize = 100;
   static const int _virtualHighlightThreshold = 64 * 1024;
+  static const double _editorVerticalPadding = 8.0;
   List<TextSearchMatchData> _matches = const [];
   int _matchIndex = -1;
   int _searchTotal = 0;
@@ -78,6 +79,11 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   String? _error;
   String _metricsSource = '';
   int _lineCount = 1;
+  List<int> _pageNewlines = const [];
+  int _pageStartLine = 0;
+  int _totalLines = 1;
+  bool _pageLayoutLoaded = false;
+  int _layoutVisualLines = 1;
   int _maxLineColumns = 0;
   List<int> _lineStarts = const [0];
   bool _wrapEnabled = false;
@@ -153,6 +159,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _syncPageInput();
     _syncSearchPageInput();
     _measureText(_data.content);
+    _pageNewlines = [math.max(0, _lineCount - 1)];
+    _totalLines = _lineCount;
     _updateSyntaxWindow(scrollOffset: 0);
     _controller.addListener(_onTextChanged);
     _updateCursorInfo(_data.content);
@@ -181,6 +189,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     if (!_highlightInitialized) {
       _highlightInitialized = true;
       _scheduleHighlightRequest(delay: Duration.zero);
+      unawaited(_refreshPageLayout());
     }
   }
 

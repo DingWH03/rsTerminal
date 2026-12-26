@@ -314,6 +314,12 @@ abstract class Engine implements RustOpaqueInterface {
     required int rangeEnd,
   });
 
+  /// Return per-page newline counts for global line numbering across pages.
+  Future<Uint32List> filesTextLayout({
+    required String id,
+    required String editId,
+  });
+
   /// Fetch one page of an open text edit session.
   Future<TextPageData> filesTextPage({
     required String id,

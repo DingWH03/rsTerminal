@@ -14,12 +14,40 @@ import 'package:rsterm/src/features/files/text_editor_dialog.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
 class _EditorBridge extends Bridge {
-  _EditorBridge(this._source);
+  _EditorBridge(
+    this._source, {
+    this.pageContents = const [],
+    this.pageNewlines = const [],
+  });
 
   final String _source;
+  final List<String> pageContents;
+  final List<int> pageNewlines;
   String? updatedPage;
   FileSaveResultData? saved;
   final List<PrefsData> savedPrefs = [];
+
+  @override
+  Future<List<int>> filesTextLayout(String id, String editId) async =>
+      pageNewlines;
+
+  @override
+  Future<TextPageData> filesTextPage(
+    String id,
+    String editId,
+    int pageIndex,
+  ) async {
+    final content = pageIndex < pageContents.length
+        ? pageContents[pageIndex]
+        : _source;
+    return TextPageData(
+      index: pageIndex,
+      pageCount: pageContents.isEmpty ? 1 : pageContents.length,
+      content: content,
+      size: BigInt.from(content.length),
+      modified: 'm1',
+    );
+  }
 
   @override
   Future<OpResult> savePrefs(PrefsData prefs) async {
@@ -94,7 +122,7 @@ class _EditorBridge extends Bridge {
   }
 }
 
-BootstrapData _bootstrap() {
+BootstrapData _bootstrap({bool editorWordWrap = false}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: 'test',
@@ -116,7 +144,7 @@ BootstrapData _bootstrap() {
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,
-      editorWordWrap: false,
+      editorWordWrap: editorWordWrap,
       editorSearchWidth: 246,
       fileViewMode: 'details',
       filePaneLayout: 'dual',
@@ -140,6 +168,38 @@ BootstrapData _bootstrap() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('page boundary trailing newline does not duplicate line number', () {
+    expect(
+      editorNumberedLineCount(
+        lineCount: 6741,
+        hasNextPage: true,
+        endsWithNewline: true,
+      ),
+      6740,
+    );
+    expect(
+      editorNumberedLineCount(
+        lineCount: 6741,
+        hasNextPage: false,
+        endsWithNewline: true,
+      ),
+      6741,
+    );
+    expect(
+      editorNumberedLineCount(
+        lineCount: 6740,
+        hasNextPage: true,
+        endsWithNewline: false,
+      ),
+      6740,
+    );
+  });
+
+  late L10n l10n;
+  setUpAll(() async {
+    l10n = await L10n.load('en');
+  });
+
   testWidgets(
     'large file uses a virtual window for edit, scroll, select-all and save',
     (tester) async {
@@ -149,7 +209,6 @@ void main() {
       ).join('\n');
       expect(content.length, greaterThan(64 * 1024));
 
-      final l10n = await L10n.load('en');
       final bridge = _EditorBridge(content);
       final controller = AppController(
         bridge: bridge,
@@ -308,6 +367,141 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(textController.text.length, lessThanOrEqualTo('replaced'.length));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'wrapped large page stays virtualized and uses global line numbers across pages',
+    (tester) async {
+      final page0Lines = List.generate(
+        3000,
+        (i) => 'line $i ${'x' * 24}',
+      ).join('\n');
+      final page0 = '$page0Lines\n';
+      final page1 = List.generate(
+        100,
+        (i) => 'page two line $i ${'y' * 24}',
+      ).join('\n');
+      expect(page0.length, greaterThan(64 * 1024));
+
+      final bridge = _EditorBridge(
+        page0,
+        pageContents: [page0, page1],
+        pageNewlines: [3000, 99],
+      );
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(editorWordWrap: true),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+
+      final handle = EditorDocumentHandle(
+        FileOpenData(
+          kind: 'text',
+          sessionId: 's1',
+          pane: 'terminal',
+          name: 'large.log',
+          localPath: '/tmp/large.log',
+          content: page0,
+          size: BigInt.from(page0.length + page1.length),
+          modified: 'm1',
+          remote: false,
+          openId: '',
+          editId: 'edit1',
+          pageCount: 2,
+          pageSize: 512 * 1024,
+        ),
+      );
+      addTearDown(handle.disposeNotifiers);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: TextEditorDocument(
+                sessionId: 's1',
+                handle: handle,
+                onClosed: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      final editorFinder = find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.maxLines == null,
+      );
+      expect(editorFinder, findsOneWidget);
+      final editorField = tester.widget<TextField>(editorFinder);
+      final textController = editorField.controller!;
+      final verticalScrollbarFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is RawScrollbar &&
+            widget.interactive == true &&
+            widget.thumbVisibility == true,
+      );
+      expect(verticalScrollbarFinder, findsOneWidget);
+      final verticalScrollbar = tester.widget<RawScrollbar>(
+        verticalScrollbarFinder,
+      );
+      expect(textController.text.length, lessThan(page0.length));
+      expect(textController.text.contains('line 2999'), isFalse);
+      expect(handle.cursor.value.lineCount, 3100);
+      expect(handle.cursor.value.line, 1);
+
+      final verticalFinder = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.vertical,
+      );
+      final vertical = tester.widget<SingleChildScrollView>(verticalFinder);
+      final metrics = vertical.controller!.position;
+      final notificationContext = tester.element(editorFinder);
+      expect(
+        verticalScrollbar.notificationPredicate(
+          ScrollUpdateNotification(
+            metrics: metrics,
+            context: notificationContext,
+            depth: 1,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        verticalScrollbar.notificationPredicate(
+          ScrollUpdateNotification(
+            metrics: metrics,
+            context: notificationContext,
+            depth: 2,
+          ),
+        ),
+        isFalse,
+      );
+      vertical.controller!.jumpTo(
+        vertical.controller!.position.maxScrollExtent,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(textController.text.contains('line 2999'), isTrue);
+
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      await tester.pump();
+      expect(textController.text.contains('page two line 0'), isTrue);
+      textController.selection = TextSelection.collapsed(
+        offset: textController.text.length,
+      );
+      await tester.pump();
+      expect(handle.cursor.value.lineCount, 3100);
+      expect(handle.cursor.value.line, 3100);
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },

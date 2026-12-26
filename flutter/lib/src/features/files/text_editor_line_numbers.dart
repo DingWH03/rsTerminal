@@ -2,6 +2,23 @@ part of 'text_editor_dialog.dart';
 
 // Line number gutter and painter for paginated text documents.
 
+/// Number of rows on the current page that should receive a line number.
+///
+/// A non-final page that ends with `\n` has a trailing empty row produced by
+/// the newline at the page boundary. That row is really the start of the next
+/// page's first line, so numbering it again would duplicate the boundary line.
+int editorNumberedLineCount({
+  required int lineCount,
+  required bool hasNextPage,
+  required bool endsWithNewline,
+}) {
+  if (lineCount <= 0) return 0;
+  if (hasNextPage && endsWithNewline && lineCount > 1) {
+    return lineCount - 1;
+  }
+  return lineCount;
+}
+
 class _LineNumberGutter extends StatelessWidget {
   const _LineNumberGutter({
     required this.lineCount,
@@ -13,6 +30,8 @@ class _LineNumberGutter extends StatelessWidget {
     required this.scrollController,
     required this.scheme,
     this.lineTops,
+    this.startLine = 0,
+    this.numberedLineCount,
   });
 
   final int lineCount;
@@ -24,6 +43,8 @@ class _LineNumberGutter extends StatelessWidget {
   final ScrollController scrollController;
   final ColorScheme scheme;
   final List<double>? lineTops;
+  final int startLine;
+  final int? numberedLineCount;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +64,8 @@ class _LineNumberGutter extends StatelessWidget {
           scrollController: scrollController,
           color: scheme.onSurfaceVariant.withValues(alpha: .72),
           lineTops: lineTops,
+          startLine: startLine,
+          numberedLineCount: numberedLineCount,
         ),
       ),
     );
@@ -58,6 +81,8 @@ class _LineNumberPainter extends CustomPainter {
     required this.scrollController,
     required this.color,
     this.lineTops,
+    this.startLine = 0,
+    this.numberedLineCount,
   }) : super(repaint: scrollController);
 
   final int lineCount;
@@ -67,29 +92,36 @@ class _LineNumberPainter extends CustomPainter {
   final ScrollController scrollController;
   final Color color;
   final List<double>? lineTops;
+  final int startLine;
+  final int? numberedLineCount;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final drawCount = (numberedLineCount ?? lineCount).clamp(0, lineCount);
+    if (drawCount <= 0) return;
     final scrollOffset = scrollController.hasClients
         ? scrollController.offset
         : 0.0;
-    final tops = lineTops;
+    final rawTops = lineTops;
+    final tops = rawTops != null && rawTops.length == lineCount
+        ? rawTops
+        : null;
     var firstLine = 0;
-    var lastLine = lineCount - 1;
+    var lastLine = drawCount - 1;
     if (tops == null) {
       firstLine = ((scrollOffset - topPadding) / lineHeight).floor().clamp(
         0,
-        lineCount - 1,
+        drawCount - 1,
       );
       lastLine = ((scrollOffset + viewportHeight - topPadding) / lineHeight)
           .ceil()
-          .clamp(firstLine, lineCount - 1);
-    } else if (tops.isNotEmpty) {
+          .clamp(firstLine, drawCount - 1);
+    } else {
       final viewTop = scrollOffset - topPadding - lineHeight;
       final viewBottom =
           scrollOffset + viewportHeight - topPadding + lineHeight;
       var lo = 0;
-      var hi = tops.length;
+      var hi = drawCount;
       while (lo < hi) {
         final mid = (lo + hi) >> 1;
         if (tops[mid] + lineHeight < viewTop) {
@@ -98,9 +130,9 @@ class _LineNumberPainter extends CustomPainter {
           hi = mid;
         }
       }
-      firstLine = lo.clamp(0, tops.length - 1);
+      firstLine = lo.clamp(0, drawCount - 1);
       lo = firstLine;
-      hi = tops.length;
+      hi = drawCount;
       while (lo < hi) {
         final mid = (lo + hi) >> 1;
         if (tops[mid] <= viewBottom) {
@@ -109,7 +141,7 @@ class _LineNumberPainter extends CustomPainter {
           hi = mid;
         }
       }
-      lastLine = (lo - 1).clamp(firstLine, tops.length - 1);
+      lastLine = (lo - 1).clamp(firstLine, drawCount - 1);
     }
     final style = TextStyle(
       fontFamily: 'RsTerminalMono',
@@ -119,7 +151,7 @@ class _LineNumberPainter extends CustomPainter {
     );
     for (var i = firstLine; i <= lastLine; i++) {
       final painter = TextPainter(
-        text: TextSpan(text: '${i + 1}', style: style),
+        text: TextSpan(text: '${startLine + i + 1}', style: style),
         textDirection: TextDirection.ltr,
       )..layout();
       final lineTop = tops == null ? i * lineHeight : tops[i];
@@ -140,5 +172,7 @@ class _LineNumberPainter extends CustomPainter {
       oldDelegate.viewportHeight != viewportHeight ||
       oldDelegate.color != color ||
       oldDelegate.scrollController != scrollController ||
-      oldDelegate.lineTops != lineTops;
+      oldDelegate.lineTops != lineTops ||
+      oldDelegate.startLine != startLine ||
+      oldDelegate.numberedLineCount != numberedLineCount;
 }

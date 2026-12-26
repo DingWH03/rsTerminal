@@ -109,6 +109,8 @@ pub struct TextSearchCache {
 /// Mutable working state for an open text-file editor session.
 pub struct TextEditInner {
     pub pages: Vec<String>,
+    /// Newline count per page, used for global line numbering across pages.
+    pub page_newlines: Vec<u32>,
     pub page_revisions: Vec<u64>,
     pub highlights: Vec<rsterm_highlight::HighlightHandle>,
     pub size: u64,
@@ -116,8 +118,13 @@ pub struct TextEditInner {
     pub search_cache: Option<TextSearchCache>,
 }
 
+fn count_newlines(text: &str) -> u32 {
+    text.bytes().filter(|b| *b == b'\n').count() as u32
+}
+
 impl TextEditInner {
     pub fn new(pages: Vec<String>, size: u64, modified: String) -> Self {
+        let page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
         let page_revisions = vec![1; pages.len()];
         let highlights = pages
             .iter()
@@ -125,6 +132,7 @@ impl TextEditInner {
             .collect();
         Self {
             pages,
+            page_newlines,
             page_revisions,
             highlights,
             size,
@@ -144,8 +152,51 @@ impl TextEditInner {
         }
     }
 
+    /// Keep only the highlight cache for the active page so a large file
+    /// does not accumulate token caches for every visited page.
+    pub fn release_other_highlights(&mut self, keep_page: usize) {
+        for (index, handle) in self.highlights.iter_mut().enumerate() {
+            if index == keep_page {
+                continue;
+            }
+            if let Some(revision) = self.page_revisions.get(index).copied() {
+                handle.reset(revision);
+            }
+        }
+    }
+
+    /// Update one page and its cached newline metadata.
+    pub fn set_page(&mut self, page_index: usize, content: String) -> bool {
+        let Some(page) = self.pages.get_mut(page_index) else {
+            return false;
+        };
+        if *page == content {
+            return false;
+        }
+        if let Some(newlines) = self.page_newlines.get_mut(page_index) {
+            *newlines = count_newlines(&content);
+        }
+        *page = content;
+        self.search_cache = None;
+        let revision = self
+            .page_revisions
+            .get(page_index)
+            .copied()
+            .unwrap_or(1)
+            .wrapping_add(1)
+            .max(1);
+        if let Some(slot) = self.page_revisions.get_mut(page_index) {
+            *slot = revision;
+        }
+        if let Some(highlight) = self.highlights.get_mut(page_index) {
+            highlight.reset(revision);
+        }
+        true
+    }
+
     /// Replace all pages after reload, resetting cached highlights.
     pub fn replace_pages(&mut self, pages: Vec<String>) {
+        self.page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
         self.page_revisions = vec![1; pages.len()];
         self.highlights = pages
             .iter()
@@ -704,7 +755,22 @@ impl FileManagerSession {
 
 #[cfg(test)]
 mod tests {
-    use super::FileManagerSession;
+    use super::{FileManagerSession, TextEditInner};
+
+    #[test]
+    fn page_newlines_track_edits_for_global_line_numbers() {
+        let mut inner = TextEditInner::new(
+            vec!["line 1\nline 2\n".to_string(), "line 3\n".to_string()],
+            17,
+            "m".to_string(),
+        );
+        assert_eq!(inner.page_newlines, vec![2, 1]);
+        assert!(inner.set_page(1, "line 3\nline 4\nline 5\n".to_string()));
+        assert_eq!(inner.page_newlines, vec![2, 3]);
+        assert!(!inner.set_page(1, "line 3\nline 4\nline 5\n".to_string()));
+        inner.release_other_highlights(1);
+        assert_eq!(inner.highlights.len(), 2);
+    }
 
     #[test]
     fn tab_label_stays_session_name_when_path_changes() {

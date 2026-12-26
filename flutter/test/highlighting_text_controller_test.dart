@@ -43,4 +43,43 @@ void main() {
     final mainSpan = children.firstWhere((child) => child.text == 'main');
     expect(mainSpan.style?.color, palette.typeName);
   });
+
+  testWidgets('controller renders more than 8000 backend tokens', (
+    tester,
+  ) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            ctx = context;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    const count = 9000;
+    final controller = HighlightingTextEditingController(
+      text: List.filled(count, 'fn ').join(),
+      fileName: 'large.log',
+    );
+    addTearDown(controller.dispose);
+    controller.setSyntaxTokens(
+      List.generate(
+        count,
+        (i) => SyntaxToken(i * 3, i * 3 + 2, SyntaxTokenKind.keyword),
+      ),
+    );
+    final span = controller.buildTextSpan(
+      context: ctx,
+      style: const TextStyle(color: Colors.black),
+      withComposing: false,
+    );
+    final keywordColor = SyntaxPalette.of(Brightness.light).keyword;
+    final keywordSpans = span.children!
+        .cast<TextSpan>()
+        .where((child) => child.style?.color == keywordColor)
+        .length;
+    expect(keywordSpans, count);
+  });
 }

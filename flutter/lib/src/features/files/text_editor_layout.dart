@@ -33,12 +33,18 @@ extension _TextEditorLayout on _TextEditorDocumentState {
             ? constraints.maxHeight
             : 600.0;
         final lineCount = math.max(1, _lineCount);
+        final numberedLineCount = editorNumberedLineCount(
+          lineCount: lineCount,
+          hasNextPage: _pageIndex + 1 < _pageCount,
+          endsWithNewline: _fullText.endsWith('\n'),
+        );
+        final maxLineNumber = math.max(lineCount, _totalLines);
         final gutterWidth =
-            ((lineCount.toString().length * fontSize * 0.62) + 18).clamp(
+            ((maxLineNumber.toString().length * fontSize * 0.62) + 18).clamp(
               38.0,
               78.0,
             );
-        const verticalPadding = 8.0;
+        const verticalPadding = _TextEditorDocumentState._editorVerticalPadding;
         const horizontalPadding = 10.0 + 16.0;
         final charWidth = fontSize * 0.605;
         final desiredWidth = _maxLineColumns * charWidth + 56;
@@ -46,7 +52,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           0.0,
           constraints.maxWidth - gutterWidth,
         );
-        final effectiveWrap = wrap && !_virtualMode;
+        final effectiveWrap = wrap;
         late final double editorWidth;
         var visualLines = lineCount;
         List<double>? lineTops;
@@ -54,7 +60,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           editorWidth = math.max(1.0, availableWidth);
           final textWidth = math.max(1.0, editorWidth - horizontalPadding);
           final metrics = _computeWrapMetrics(
-            _virtualMode ? _fullText : _controller.text,
+            _fullText,
             textWidth,
             fontSize,
             textStyle,
@@ -70,6 +76,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         _layoutViewportHeight = viewportHeight;
         _layoutWrapEnabled = effectiveWrap;
         _layoutWrapTops = lineTops;
+        _layoutVisualLines = visualLines;
         _controller.externalHighlight = false;
         if (!_virtualMode) _scheduleSyntaxWindowUpdate();
         final hasHorizontalOverflow =
@@ -96,17 +103,29 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         );
 
         if (_virtualMode) {
-          final windowStart = _windowStartLine.clamp(
-            0,
-            math.max(0, lineCount - 1),
-          );
-          final windowEnd = _windowEndLine.clamp(
-            windowStart + 1,
-            math.max(windowStart + 1, lineCount),
-          );
+          final windowStart = _windowStartLine
+              .clamp(0, math.max(0, lineCount - 1))
+              .toInt();
+          final windowEnd = _windowEndLine
+              .clamp(windowStart + 1, math.max(windowStart + 1, lineCount))
+              .toInt();
           final windowLines = math.max(1, windowEnd - windowStart);
-          final windowTop = verticalPadding + windowStart * lineHeight;
-          final windowHeight = windowLines * lineHeight;
+          final double windowTop;
+          final double windowHeight;
+          if (wrap &&
+              lineTops != null &&
+              lineTops.length == lineCount &&
+              lineTops.isNotEmpty) {
+            final top = lineTops[windowStart.clamp(0, lineTops.length - 1)];
+            final endTop = windowEnd < lineTops.length
+                ? lineTops[windowEnd]
+                : visualLines * lineHeight;
+            windowTop = verticalPadding + top;
+            windowHeight = math.max(lineHeight, endTop - top);
+          } else {
+            windowTop = verticalPadding + windowStart * lineHeight;
+            windowHeight = windowLines * lineHeight;
+          }
           final virtualField = TextField(
             controller: _controller,
             undoController: _undoHistory,
@@ -161,8 +180,13 @@ extension _TextEditorLayout on _TextEditorDocumentState {
               controller: _virtualVerticalScroll,
               thumbVisibility: hasVerticalOverflow,
               interactive: true,
+              // The virtual TextField has its own nested vertical Scrollable.
+              // Only accept notifications from the outer vertical viewport
+              // (which bubbles through the horizontal viewport, depth 1) so its
+              // zero/short scroll extent cannot resize the scrollbar thumb.
               notificationPredicate: (notification) =>
-                  notification.metrics.axis == Axis.vertical,
+                  notification.metrics.axis == Axis.vertical &&
+                  notification.depth == 1,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -175,6 +199,9 @@ extension _TextEditorLayout on _TextEditorDocumentState {
                     height: viewportHeight,
                     scrollController: _virtualVerticalScroll,
                     scheme: scheme,
+                    lineTops: wrap ? lineTops : null,
+                    startLine: _pageStartLine,
+                    numberedLineCount: numberedLineCount,
                   ),
                   Expanded(
                     child: Scrollbar(
@@ -266,7 +293,9 @@ extension _TextEditorLayout on _TextEditorDocumentState {
                   height: viewportHeight,
                   scrollController: _verticalScroll,
                   scheme: scheme,
-                  lineTops: lineTops,
+                  lineTops: wrap ? lineTops : null,
+                  startLine: _pageStartLine,
+                  numberedLineCount: numberedLineCount,
                 ),
                 Expanded(child: scrolledEditor),
               ],

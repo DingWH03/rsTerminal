@@ -18,7 +18,7 @@ class HighlightingTextEditingController extends TextEditingController {
   final String fileName;
 
   static const int maxHighlightChars = 2 * 1024 * 1024;
-  static const int maxSyntaxSpans = 8000;
+  static const int maxSyntaxSpans = 250000;
 
   /// When true the TextField renders plain text and a viewport painter draws
   /// syntax/search colors for only the visible lines.

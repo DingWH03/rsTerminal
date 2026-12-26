@@ -744,6 +744,13 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<List<int>> filesTextLayout(String id, String editId) async {
+    final remote = _remote;
+    if (remote != null) return remote.layout(id, editId);
+    return engine.filesTextLayout(id: id, editId: editId);
+  }
+
+  @override
   Future<OpResult> filesTextClose(String id, String editId) async {
     final remote = _remote;
     if (remote != null) {

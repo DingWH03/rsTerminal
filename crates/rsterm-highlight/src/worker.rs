@@ -1,8 +1,9 @@
 //! Per-page background highlight worker and append-only span cache.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{SyntaxToken, TokenKind, global_registry};
@@ -39,7 +40,48 @@ pub struct HighlightHandle {
     started: bool,
     cache: Arc<Mutex<HighlightCache>>,
     cancel: Arc<AtomicBool>,
-    join: Option<JoinHandle<()>>,
+}
+
+struct HighlightJob {
+    text: String,
+    provider: Option<Arc<dyn crate::SyntaxProvider>>,
+    cache: Arc<Mutex<HighlightCache>>,
+    cancel: Arc<AtomicBool>,
+}
+
+fn worker_pool() -> &'static Sender<HighlightJob> {
+    static POOL: OnceLock<Sender<HighlightJob>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<HighlightJob>();
+        let rx = Arc::new(Mutex::new(rx));
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .max(1);
+        for index in 0..workers {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("rsterm-highlight-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let Ok(guard) = rx.lock() else {
+                                return;
+                            };
+                            match guard.recv() {
+                                Ok(job) => job,
+                                Err(_) => return,
+                            }
+                        };
+                        if job.cancel.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        highlight_worker(job.text, job.provider, job.cache, job.cancel);
+                    }
+                });
+        }
+        tx
+    })
 }
 
 impl Default for HighlightHandle {
@@ -55,7 +97,6 @@ impl HighlightHandle {
             started: false,
             cache: Arc::new(Mutex::new(HighlightCache::default())),
             cancel: Arc::new(AtomicBool::new(false)),
-            join: None,
         }
     }
 
@@ -74,7 +115,6 @@ impl HighlightHandle {
         self.started = false;
         self.cache = Arc::new(Mutex::new(HighlightCache::default()));
         self.cancel = Arc::new(AtomicBool::new(false));
-        self.join = None;
     }
 
     /// Start background tokenization if needed. Returns immediately.
@@ -90,16 +130,16 @@ impl HighlightHandle {
         let cancel = Arc::clone(&self.cancel);
         let text = text.to_owned();
         let provider = global_registry().for_file(file_name);
-        let spawn = std::thread::Builder::new()
-            .name("rsterm-highlight".into())
-            .spawn(move || highlight_worker(text, provider, cache, cancel));
-        match spawn {
-            Ok(join) => self.join = Some(join),
-            Err(_) => {
-                if let Ok(mut c) = self.cache.lock() {
-                    c.complete = true;
-                }
-            }
+        let job = HighlightJob {
+            text,
+            provider,
+            cache: Arc::clone(&cache),
+            cancel,
+        };
+        if worker_pool().send(job).is_err()
+            && let Ok(mut c) = cache.lock()
+        {
+            c.complete = true;
         }
     }
 
@@ -173,6 +213,9 @@ fn highlight_worker(
         }
         return;
     };
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     let mut buffer = Vec::with_capacity(PUBLISH_BATCH_SPANS);
     let mut total = 0usize;
     let mut stopped_by_cancel = false;

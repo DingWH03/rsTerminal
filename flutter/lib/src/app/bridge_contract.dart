@@ -305,6 +305,9 @@ abstract class BridgeContract {
     int rangeStart,
     int rangeEnd,
   );
+
+  /// Per-page newline counts used for global line numbering across pages.
+  Future<List<int>> filesTextLayout(String id, String editId);
   Future<OpResult> filesTextClose(String id, String editId);
   Future<FileSaveResultData> filesCommitExternal(
     String id,

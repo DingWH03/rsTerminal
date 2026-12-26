@@ -141,60 +141,67 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     }
   }
 
+  int _firstSpanEndingAfter(int offset) {
+    var lo = 0;
+    var hi = _highlightSpans.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_highlightSpans[mid].end <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  int _firstSpanStartingAtOrAfter(int offset, int from) {
+    var lo = from;
+    var hi = _highlightSpans.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_highlightSpans[mid].start < offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  bool _sameSpanRange(
+    List<TextHighlightSpanData> a,
+    int start,
+    List<TextHighlightSpanData> b,
+  ) {
+    for (var i = 0; i < b.length; i++) {
+      final left = a[start + i];
+      final right = b[i];
+      if (left.start != right.start ||
+          left.end != right.end ||
+          left.kind != right.kind) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void _replaceHighlightRange(
     int start,
     int end,
     List<TextHighlightSpanData> incoming,
   ) {
-    final kept = <TextHighlightSpanData>[];
-    for (final span in _highlightSpans) {
-      if (span.end <= start || span.start >= end) kept.add(span);
+    final first = _firstSpanEndingAfter(start);
+    final last = _firstSpanStartingAtOrAfter(end, first);
+    if (last - first == incoming.length &&
+        _sameSpanRange(_highlightSpans, first, incoming)) {
+      return;
     }
-    final merged = <TextHighlightSpanData>[];
-    var i = 0;
-    var j = 0;
-    while (i < kept.length || j < incoming.length) {
-      if (j >= incoming.length) {
-        merged.add(kept[i++]);
-      } else if (i >= kept.length) {
-        merged.add(incoming[j++]);
-      } else {
-        final a = kept[i];
-        final b = incoming[j];
-        final cmpStart = a.start.compareTo(b.start);
-        final cmp = cmpStart != 0 ? cmpStart : a.end.compareTo(b.end);
-        if (cmp < 0) {
-          merged.add(a);
-          i++;
-        } else if (cmp > 0) {
-          merged.add(b);
-          j++;
-        } else {
-          // Same range: the freshly returned backend span is authoritative.
-          merged.add(b);
-          i++;
-          j++;
-        }
-      }
-    }
-    if (!_sameHighlightSpans(_highlightSpans, merged)) {
-      _highlightSpans = merged;
-    }
-  }
-
-  bool _sameHighlightSpans(
-    List<TextHighlightSpanData> a,
-    List<TextHighlightSpanData> b,
-  ) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].start != b[i].start ||
-          a[i].end != b[i].end ||
-          a[i].kind != b[i].kind) {
-        return false;
-      }
-    }
-    return true;
+    final next = <TextHighlightSpanData>[];
+    next.addAll(_highlightSpans.take(first));
+    next.addAll(incoming);
+    next.addAll(_highlightSpans.skip(last));
+    _highlightSpans = next;
   }
 
   /// Shift cached spans after a local edit, dropping only the edited range;
@@ -231,8 +238,9 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     final windowStart = _virtualMode ? _windowStartOffset : 0;
     final windowEnd = windowStart + text.length;
     final tokens = <SyntaxToken>[];
-    for (final span in _highlightSpans) {
-      if (span.end <= windowStart) continue;
+    var index = _firstSpanEndingAfter(windowStart);
+    while (index < _highlightSpans.length) {
+      final span = _highlightSpans[index++];
       if (span.start >= windowEnd) break;
       final kind = syntaxTokenKindFromName(span.kind);
       if (kind == null) continue;

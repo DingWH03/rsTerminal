@@ -40,7 +40,6 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     if (!_virtualModeInitialized) _virtualModeInitialized = true;
     final full = _fullText;
     final desired =
-        !wrap &&
         full.length > _TextEditorDocumentState._virtualHighlightThreshold;
     if (desired == _virtualMode) return;
 
@@ -86,11 +85,8 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         if (!mounted || !_virtualMode || !_virtualVerticalScroll.hasClients) {
           return;
         }
-        final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
-        final target = (anchorLine * lineHeight).clamp(
-          0.0,
-          _virtualVerticalScroll.position.maxScrollExtent,
-        );
+        final target = _visualLineTop(anchorLine)
+            .clamp(0.0, _virtualVerticalScroll.position.maxScrollExtent);
         _virtualVerticalScroll.jumpTo(target);
       });
     } else {
@@ -121,11 +117,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       _updateSyntaxWindow(scrollOffset: 0);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _virtualMode || !_verticalScroll.hasClients) return;
-        final tops = _layoutWrapTops;
-        final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
-        final target = tops != null && anchorLine < tops.length
-            ? tops[anchorLine]
-            : anchorLine * lineHeight;
+        final target = _visualLineTop(anchorLine);
         _verticalScroll.jumpTo(
           target.clamp(0.0, _verticalScroll.position.maxScrollExtent),
         );
@@ -141,11 +133,11 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
   void _loadPageText(String content) {
     _virtualText = content;
     _measureText(content);
+    _syncCurrentPageNewlines();
     _virtualSelectionOverride = null;
     final previousSuppress = _suppressTextSync;
     _suppressTextSync = true;
     final desired =
-        !_wrapEnabled &&
         content.length > _TextEditorDocumentState._virtualHighlightThreshold;
     _virtualMode = desired;
     _controller.externalHighlight = false;
@@ -173,6 +165,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     }
     _suppressTextSync = previousSuppress;
     _resetHighlightState();
+    _updateCursorInfo(content);
     _scheduleHighlightRequest(delay: Duration.zero);
   }
 
@@ -250,6 +243,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     _virtualSelectionOverride = null;
     _measureText(next);
     _metricsSource = next;
+    _syncCurrentPageNewlines();
     final target = (cursor ?? clampedStart + replacement.length).clamp(
       0,
       next.length,
@@ -331,6 +325,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         _windowStartLine + '\n'.allMatches(newWindowText).length + 1;
     _measureText(nextFull);
     _metricsSource = nextFull;
+    _syncCurrentPageNewlines();
     _applyLocalEditToHighlightSpans(globalStart, globalEnd, inserted.length);
     _scheduleHighlightPageSync();
     _updateDirty();
@@ -350,21 +345,68 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     }
   }
 
+  double _visualLineTop(int line) {
+    final tops = _layoutWrapEnabled ? _layoutWrapTops : null;
+    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
+    if (tops != null && tops.isNotEmpty && tops.length == _lineStarts.length) {
+      if (line <= 0) return tops.first;
+      if (line < tops.length) return tops[line];
+      return _layoutVisualLines * lineHeight;
+    }
+    return line * lineHeight;
+  }
+
+  double _visualLineHeight(int line) {
+    final tops = _layoutWrapEnabled ? _layoutWrapTops : null;
+    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
+    if (tops != null &&
+        tops.isNotEmpty &&
+        tops.length == _lineStarts.length &&
+        line >= 0 &&
+        line < tops.length) {
+      final next = line + 1 < tops.length
+          ? tops[line + 1]
+          : _layoutVisualLines * lineHeight;
+      return math.max(lineHeight, next - tops[line]);
+    }
+    return lineHeight;
+  }
+
+  int _lineAtVisualOffset(double y) {
+    if (_lineCount <= 0) return 0;
+    final tops = _layoutWrapEnabled ? _layoutWrapTops : null;
+    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
+    if (tops == null || tops.isEmpty || tops.length != _lineStarts.length) {
+      return (y / lineHeight).floor().clamp(0, _lineCount - 1);
+    }
+    var lo = 0;
+    var hi = tops.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (tops[mid] <= y) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo - 1).clamp(0, tops.length - 1);
+  }
+
   void _scrollLineIntoView(int line) {
     if (!_virtualVerticalScroll.hasClients) return;
-    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
     final viewport = _layoutViewportHeight > 0 ? _layoutViewportHeight : 600.0;
-    final top = line * lineHeight;
-    final bottom = top + lineHeight;
+    final top =
+        _TextEditorDocumentState._editorVerticalPadding + _visualLineTop(line);
+    final bottom = top + _visualLineHeight(line);
     final offset = _virtualVerticalScroll.offset;
     if (top < offset) {
       _virtualVerticalScroll.jumpTo(
-        top.clamp(0, _virtualVerticalScroll.position.maxScrollExtent),
+        top.clamp(0.0, _virtualVerticalScroll.position.maxScrollExtent),
       );
     } else if (bottom > offset + viewport) {
       _virtualVerticalScroll.jumpTo(
         (bottom - viewport).clamp(
-          0,
+          0.0,
           _virtualVerticalScroll.position.maxScrollExtent,
         ),
       );
@@ -410,16 +452,20 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
   void _syncVirtualWindowForScroll() {
     if (!_virtualMode || _suppressTextSync) return;
     if (!_virtualVerticalScroll.hasClients) return;
-    final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
     final viewport = _layoutViewportHeight > 0 ? _layoutViewportHeight : 600.0;
     final offset = _virtualVerticalScroll.offset;
-    final first = (offset / lineHeight).floor().clamp(0, _lineCount - 1);
-    final last = ((offset + viewport) / lineHeight).ceil().clamp(
-      first,
-      _lineCount - 1,
+    final viewTop = math.max(
+      0.0,
+      offset - _TextEditorDocumentState._editorVerticalPadding,
     );
+    final viewBottom = math.max(
+      viewTop,
+      offset + viewport - _TextEditorDocumentState._editorVerticalPadding,
+    );
+    final first = _lineAtVisualOffset(viewTop).clamp(0, _lineCount - 1);
+    final last = _lineAtVisualOffset(viewBottom).clamp(first, _lineCount - 1);
     if (first >= _windowStartLine + 2 && last < _windowEndLine - 2) return;
-    const buffer = 24;
+    const buffer = 32;
     final newStart = math.max(0, first - buffer).clamp(0, _lineCount - 1);
     final newEnd = math.min(_lineCount, last + 1 + buffer);
     if (newStart == _windowStartLine && newEnd == _windowEndLine) return;
@@ -446,14 +492,14 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     );
     _scheduleHighlightRequest();
     if (_virtualVerticalScroll.hasClients) {
-      final lineHeight = _layoutLineHeight > 0 ? _layoutLineHeight : 14.0;
       final viewport = _layoutViewportHeight > 0
           ? _layoutViewportHeight
           : 600.0;
-      final target = (lineStart * lineHeight - viewport * 0.33).clamp(
-        0.0,
-        _virtualVerticalScroll.position.maxScrollExtent,
-      );
+      final target =
+          (_TextEditorDocumentState._editorVerticalPadding +
+                  _visualLineTop(lineStart) -
+                  viewport * 0.33)
+              .clamp(0.0, _virtualVerticalScroll.position.maxScrollExtent);
       _virtualVerticalScroll.jumpTo(target);
     }
     if (mounted) setState(() {});

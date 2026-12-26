@@ -24,6 +24,7 @@ impl Engine {
                 ..Default::default()
             };
         }
+        inner.release_other_highlights(index);
         inner.start_page_highlight(index, &handle.name);
         TextPageData {
             index: page_index,
@@ -48,29 +49,22 @@ impl Engine {
         };
         let mut inner = handle.inner.lock().unwrap();
         let index = page_index as usize;
-        let Some(page) = inner.pages.get_mut(index) else {
+        if index >= inner.pages.len() {
             return err_result("page out of range");
-        };
-        if *page == content {
+        }
+        if !inner.set_page(index, content) {
             return ok_result();
-        }
-        *page = content;
-        inner.search_cache = None;
-        let revision = inner
-            .page_revisions
-            .get(index)
-            .copied()
-            .unwrap_or(1)
-            .wrapping_add(1)
-            .max(1);
-        if let Some(slot) = inner.page_revisions.get_mut(index) {
-            *slot = revision;
-        }
-        if let Some(highlight) = inner.highlights.get_mut(index) {
-            highlight.reset(revision);
         }
         inner.start_page_highlight(index, &handle.name);
         ok_result()
+    }
+
+    /// Return per-page newline counts for global line numbering across pages.
+    pub fn files_text_layout(&self, id: String, edit_id: String) -> Vec<u32> {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return Vec::new();
+        };
+        handle.inner.lock().unwrap().page_newlines.clone()
     }
 
     /// Query cached syntax tokens for a visible slice of one page.

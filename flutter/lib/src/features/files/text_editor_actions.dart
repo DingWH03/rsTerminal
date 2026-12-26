@@ -4,6 +4,56 @@ part of 'text_editor_dialog.dart';
 
 /// Editing, paging, saving, reloading and close lifecycle actions.
 extension _TextEditorActions on _TextEditorDocumentState {
+  void _recalculatePageLineOffsets() {
+    if (_pageNewlines.isEmpty || _pageNewlines.length != _pageCount) {
+      _pageStartLine = 0;
+      _totalLines = math.max(1, _lineCount);
+      return;
+    }
+    var start = 0;
+    for (var i = 0; i < _pageIndex && i < _pageNewlines.length; i++) {
+      start += _pageNewlines[i];
+    }
+    _pageStartLine = start;
+    var totalNewlines = 0;
+    for (final n in _pageNewlines) {
+      totalNewlines += n;
+    }
+    _totalLines = math.max(1, totalNewlines + 1);
+  }
+
+  Future<void> _refreshPageLayout() async {
+    if (!mounted) return;
+    try {
+      final newlines = await AppScope.of(context).bridge
+          .filesTextLayout(widget.sessionId, _data.editId);
+      if (!mounted || newlines.length != _pageCount) return;
+      final next = List<int>.of(newlines);
+      if (_pageIndex >= 0 && _pageIndex < next.length) {
+        next[_pageIndex] = math.max(0, _lineCount - 1);
+      }
+      _pageLayoutLoaded = true;
+      _pageNewlines = next;
+      _recalculatePageLineOffsets();
+      _updateCursorInfo(_fullText);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Fallback: keep page-local line metadata when layout is unavailable.
+    }
+  }
+
+  void _syncCurrentPageNewlines() {
+    if (_pageIndex < 0 || _pageNewlines.isEmpty) return;
+    final newlines = math.max(0, _lineCount - 1);
+    if (_pageIndex < _pageNewlines.length &&
+        _pageNewlines[_pageIndex] != newlines) {
+      final next = List<int>.of(_pageNewlines);
+      next[_pageIndex] = newlines;
+      _pageNewlines = next;
+      _recalculatePageLineOffsets();
+    }
+  }
+
   void _onTextChanged() {
     if (_suppressTextSync) return;
     if (_virtualMode) {
@@ -50,6 +100,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _maxLineColumns = metrics.columns;
         metricsChanged = true;
       }
+      _syncCurrentPageNewlines();
     }
     // Re-evaluate line/column only when text or selection actually changed;
     // syntax-window notifications reuse the same text and selection.
@@ -195,10 +246,22 @@ extension _TextEditorActions on _TextEditorDocumentState {
       var rows = 1;
       if (line.isNotEmpty) {
         // Cheap conservative estimate first: only long or wide-glyph lines
-        // need a real TextPainter layout pass.
-        final wide = line.codeUnits.any((unit) => unit > 0x7f);
-        final estimated = line.length * approxCharWidth * (wide ? 2.0 : 1.0);
-        if (estimated > maxWidth) {
+        // need a real TextPainter layout pass. Counting tabs and wide glyphs
+        // keeps the estimate on the safe side of the actual paragraph width.
+        var columns = 0;
+        var wide = false;
+        for (final unit in line.codeUnits) {
+          if (unit == 9) {
+            columns += 8 - (columns % 8);
+          } else if (unit > 0x7f) {
+            columns += 2;
+            wide = true;
+          } else {
+            columns++;
+          }
+        }
+        final estimated = columns * approxCharWidth;
+        if (estimated > maxWidth || (wide && estimated > maxWidth * 0.85)) {
           final painter = TextPainter(
             text: TextSpan(text: line, style: style),
             strutStyle: strut,
@@ -226,15 +289,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
     final offset = selection.isValid
         ? selection.extentOffset.clamp(0, fullText.length)
         : 0;
-    final current = widget.handle.cursor.value;
-    if (offset == _lastCursorExtent &&
-        identical(fullText, _cursorTextRef) &&
-        current.lineCount == _lineCount) {
-      return;
-    }
-    _lastCursorExtent = offset;
-    _cursorTextRef = fullText;
     final lineIndex = _lineIndexForOffset(offset);
+    final localLine = lineIndex + 1;
+    final line = _pageStartLine + localLine;
+    final lineCount = _totalLines;
     final lineStart = _lineStarts.isNotEmpty
         ? _lineStarts[lineIndex.clamp(0, _lineStarts.length - 1)]
         : 0;
@@ -247,14 +305,23 @@ extension _TextEditorActions on _TextEditorDocumentState {
         column++;
       }
     }
-    final line = lineIndex + 1;
+    final current = widget.handle.cursor.value;
+    if (current.line == line &&
+        current.column == column &&
+        current.lineCount == lineCount &&
+        offset == _lastCursorExtent &&
+        identical(fullText, _cursorTextRef)) {
+      return;
+    }
+    _lastCursorExtent = offset;
+    _cursorTextRef = fullText;
     if (current.line != line ||
         current.column != column ||
-        current.lineCount != _lineCount) {
+        current.lineCount != lineCount) {
       widget.handle.cursor.value = EditorCursorInfo(
         line: line,
         column: column,
-        lineCount: _lineCount,
+        lineCount: lineCount,
       );
     }
   }
@@ -441,11 +508,13 @@ extension _TextEditorActions on _TextEditorDocumentState {
       setState(() {
         _pageIndex = target;
         _pageCount = page.pageCount;
+        _recalculatePageLineOffsets();
         _syncedPageText = page.content;
         _loadPageText(page.content);
         _loadingPage = false;
         _error = null;
       });
+      if (!_pageLayoutLoaded) unawaited(_refreshPageLayout());
       _updateSyntaxWindow(scrollOffset: 0);
       // Highlight the freshly loaded page before the next frame so the
       // editor does not have to lay out the page twice while searching.
@@ -632,6 +701,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       _undoHistory.value = UndoHistoryValue.empty;
       _syncPageInput();
       _resetScroll();
+      unawaited(_refreshPageLayout());
       return true;
     } catch (e) {
       if (mounted) {

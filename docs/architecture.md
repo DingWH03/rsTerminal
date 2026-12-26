@@ -54,7 +54,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 ### 2.2 终端与连接传输
 
-- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，`HighlightHandle` 为每个打开页面启动后台工作线程，按批发布 UTF-16 token 到只增缓存；界面只查询可见范围缓存并负责着色，不执行分词。
+- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
 - `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入在 Flutter 侧先向用户确认。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY。
@@ -73,10 +73,62 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
 - 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、页更新、保存与冲突检测由 Engine 提供，保存时拼接所有页。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。
-- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB、未开启自动换行）采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；编辑差异回写完整页，全选/复制/剪切等逻辑选区、IME 与保存仍覆盖完整页。语法高亮由 Rust `rsterm-highlight` crate 在后台工作线程异步完成，前端通过 `filesTextHighlight` 按可见字符范围增量获取 token span，并累计缓存已高亮范围：滚动/窗口切换不会清空既有缓存，页面修订变化或局部编辑只替换受影响范围，避免阻塞 GUI。文本编辑/保存等耗时与业务状态仍在 Rust Engine 页式工作副本中处理。行号栏、滚动条与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
+- Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB）无论是否开启自动换行都采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，换行模式按折行高度定位窗口与行号，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；编辑差异回写完整页，全选/复制/剪切等逻辑选区、IME 与保存仍覆盖完整页。语法高亮由 Rust `rsterm-highlight` crate 在共享后台线程池中异步完成，前端通过 `filesTextHighlight` 按可见字符范围增量获取 token span，并累计缓存已高亮范围：滚动/窗口切换不会清空既有缓存，页面修订变化或局部编辑只替换受影响范围，避免阻塞 GUI。Rust `filesTextLayout` 返回各页换行计数，页面内行号与总行数使用跨页全局编号，状态栏光标行号同步换算；文本编辑/保存等耗时与业务状态仍在 Rust Engine 页式工作副本中处理。行号栏、滚动条与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
 - 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
-### 2.4 持久化与日志
+### 2.4 大文本编辑器架构与流畅性设计
+
+文本编辑器针对“数百 MiB 日志/源码仍要像小文件一样流畅滚动”设计，核心原则是：**Rust 持有完整业务状态并承担重活，Flutter 只持有当前页面视图和很小的可视窗口；任何单帧工作都与文件总大小脱钩。**
+
+#### 分层与职责
+
+```text
+Flutter TextEditorDocument
+  ├─ 页面状态：当前页索引、全局行号、搜索侧栏、状态栏、滚动条
+  ├─ 虚拟窗口：只把当前滚动位置附近约 240 行挂载到 TextField
+  ├─ 行号/滚动：可见行二分定位、折行高度缓存、滚动条与窗口同步
+  └─ 高亮显示：按可见范围请求并缓存 Rust 返回的 token
+        │ flutter_rust_bridge / Web JSON-RPC / 独立编辑器 IPC
+        ▼
+Rust Engine + rsterm-session-core
+  ├─ TextEditState：完整文件按 512 KiB 分页的工作副本（上限 200 MiB）
+  ├─ filesTextPage / filesTextUpdatePage：按页读取与回写，保存时拼接
+  ├─ filesTextLayout：每页换行计数，供前端换算跨页全局行号
+  └─ filesTextHighlight：按页查询增量语法 token，按页修订号失效
+        │
+        ▼
+rsterm-highlight crate
+  ├─ SyntaxProvider / SyntaxRegistry：内置语言与可扩展提供者
+  ├─ 共享工作线程池：使用全部可用 CPU 线程并支持取消
+  └─ HighlightHandle：后台分词、按批发布 UTF-16 span、只增缓存
+```
+
+#### 数据流
+
+1. **打开文件**：Rust 异步读取并校验文本文件，按 `TEXT_PAGE_BYTES = 512 KiB` 切页（超长行 >16 KiB 先按安全边界切开避免不可断段落），页文本、页修订号、页换行计数留在 Rust `TextEditInner`；只把第一页内容和页数返回 Flutter。Flutter 不会收到整份 200 MiB 文本。
+2. **滚动**：Flutter 的 `SingleChildScrollView` 只根据整页总高度移动一个绝对定位的 `TextField` 窗口；滚动监听把滚动偏移映射到逻辑行号，只有可视区接近当前窗口边缘时才切换窗口文本，并前后保留约 32 行缓冲。普通滚动帧只更新滚动位置和行号绘制，不重新布局整页文本。
+3. **高亮**：Rust 后台线程对当前页分词，边分词边把 span 放入该页只增缓存；Flutter 用 `filesTextHighlight` 查询当前窗口字符范围，后端只返回与该范围相交的 span 和 `complete` 标记。未完成时前端定时轮询补齐，颜色逐步出现，主线程不等待分词。
+4. **编辑**：`TextField` 里的改动与完整页做前缀/后缀差分，只回写受影响的全局区间；局部高亮 span 只平移/删除受影响区间，其余已高亮内容保持不变。后台防抖后把完整页同步给 Rust，保存时由 Rust 拼接全部页并做冲突检测与原子写盘。
+5. **翻页/定位**：翻页、搜索命中、全选/复制/剪切等逻辑操作都基于完整页字符串；切换窗口会清空该窗口局部撤销历史，避免把旧窗口的 undo 偏移误用到新窗口。光标行号、状态栏总行数、行号栏都通过 Rust `filesTextLayout` 的每页换行计数换算为全局编号。
+
+#### 为什么流畅
+
+- **渲染量与文件大小无关**：无论文件是 512 KiB 还是 200 MiB，挂载到 Flutter 的始终只有约 240 行（几十 KiB）；行号栏也是 `CustomPainter`，每帧只绘制可见的少数行号。滚动条的可滚动高度使用整页总高度，拖动时不会因为窗口切换而改变滚动范围。
+- **慢速拖动滚动条精准**：虚拟化 `TextField` 内部仍有一个嵌套的垂直 `Scrollable`，它会发出自己的 `ScrollMetricsNotification`。外层滚动条只接受外层编辑视口（`depth == 1`）的垂直通知，避免内部窗口的零/短滚动范围把滚动条滑块误算成整条或跳变长度。
+- **嵌套滚动不干扰主滚动**：内层 `TextField` 使用 `NeverScrollableScrollPhysics` 且窗口外内容不挂载；外层 `SingleChildScrollView` 是唯一交互滚动容器。滚动通知过滤后，慢速拖动或窗口切换时滑块长度保持稳定。
+- **换行模式也虚拟化**：以 `>64 KiB` 为阈值，无论 `editorWordWrap` 是否开启都进入虚拟窗口；换行模式按行折行高度建立 `lineTops` 并用二分查找把滚动偏移映射到逻辑行。折行度量按完整页文本 + 宽度 + 字号缓存，滚动/重绘直接命中缓存；只有长行、宽字符或 Tab 行需要 `TextPainter` 精确测量，普通 ASCII 行用保守列宽估算避免逐行布局。窗口顶部、高度、行号位置和滚动内容高度使用同一套 `lineTops`，因此折行后行号不漂移。
+- **跨页全局行号且不重复**：Rust 维护每页 `\n` 计数，Flutter 计算 `pageStartLine` 与 `totalLines`；非末页以换行符结尾产生的末尾空行实际是下一页首行的起点，行号栏会跳过这个空行的编号，所以第一页末尾是 6740、第二页首行是 6741。
+- **语法高亮不阻塞 UI**：分词、正则扫描、UTF-16 偏移换算都在 Rust 线程完成；`HighlightHandle` 每 1024 个 span 或约 8 ms 批量发布一次并让出线程，任务带取消标记，编辑/翻页后的旧任务会被丢弃。Flutter 对已获取 span 的区间替换和可见 token 提取都使用二分查找，避免滚动时扫描整页数万个 span。
+- **内存受控，不盲目堆内存**：分页工作副本让 Rust 持有整份文件文本（200 MiB 文件约 200 MiB 常驻，加载切页峰值约 400 MiB）；高亮只启动并保留**当前页**缓存，`release_other_highlights` 在翻页时清掉其它页的 token 缓存，避免遍历 400 页后累积数百 MiB span。当前页高亮缓存上限 250000 span，和前端渲染上限一致，修复了 8000 span 截断导致长日志只着色前 426 行的问题。整体远低于单文件 1 GiB 的内存预算。
+- **交互不触发全量工作**：滚动不会重新分词整页，不会重建整页 `TextField`，不会清空已经显示的高亮，也不会因为等待 Rust 返回而卡顿；所有耗时路径（分页、搜索、保存、远端/独立编辑器投影）都在 Rust 或异步 API 中完成。
+- **细节兜底**：窗口切换时保留逻辑选区、IME、全选/复制/剪切语义；滚动时若当前光标行靠近窗口边缘会重新居中窗口；`lineTops` 长度与行数不一致时行号绘制安全回退，避免布局异常崩溃；200 MiB 级日志场景有超过 8000 token、自动换行、跨页全局行号与滚动条通知过滤的回归测试。
+
+#### 相关代码位置
+
+- Rust：`crates/rsterm-highlight/src/{lib.rs,worker.rs,builtins.rs}`、`crates/rsterm-session-core/src/file_manager.rs`（`TextEditInner`）、`flutter/rust/src/api/engine/file_text.rs`、`file_text_editor.rs`、`open_files.rs`。
+- Flutter：`flutter/lib/src/features/files/text_editor_dialog.dart`（文档状态与生命周期）、`text_editor_virtual.dart`（虚拟窗口与滚动同步）、`text_editor_layout.dart`（编辑器/行号/滚动条布局）、`text_editor_line_numbers.dart`（行号绘制与跨页边界编号）、`text_editor_highlight.dart`（高亮缓存与增量同步）、`text_editor_actions.dart`（页面/搜索/保存/光标与行号换算）、`syntax/highlighting_text_controller.dart`（token 渲染）。
+
+### 2.5 持久化与日志
 
 - `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）：随机数据密钥由用户口令经 Argon2id 派生的 KEK 包装，数据库以 AES-256-GCM 整体加密保存。自动解锁使用的权限受限 `db.key` 与数据库同目录，威胁模型依赖本机账户/文件权限隔离；如不需要自动解锁可后续提供关闭选项。未开启数据库加密时，连接/用户/SSH 密钥凭据仅保存在本地数据库（系统 keyring 后端仍待接入）。修改按当前实现整体序列化并原子写盘，`write_atomic` 在重命名前后执行文件与目录 `sync_all`；`Persist::batch` 在单个 savepoint 内合并多实体变更，只做一次序列化/加密/落盘并在失败时回滚，旧 SSH 密钥迁移已使用批量写入。
 - 凭据安全：`ConnectionData` / `UserData` 的密码字段只作为客户端显式输入，持久化到 UI 的 DTO 始终为 `None` 并仅携带 `has_*_password`；连接/用户/SSH 密钥/密钥记录等敏感类型的 `Debug` 输出已脱敏，内存中的 SSH 凭据、密钥材料和数据库数据密钥使用 `zeroize`/`Zeroizing` 清理。

@@ -470,6 +470,9 @@ pub(crate) fn dispatch_rpc(
             p_str(params, "expectedModified")?,
             p_bool(params, "force", false),
         )),
+        "filesTextLayout" => {
+            to_value(engine.files_text_layout(p_str(params, "id")?, p_str(params, "editId")?))
+        }
         "filesTextHighlight" => to_value(engine.files_text_highlight(
             p_str(params, "id")?,
             p_str(params, "editId")?,
