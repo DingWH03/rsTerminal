@@ -30,6 +30,12 @@ jobs:
       build_android: true
       build_deb: true
       upload_artifacts: true
+      android_release: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
   publish:
     name: Checksums, sign, GitHub Release
@@ -63,7 +69,13 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
-            echo "GPG_PRIVATE_KEY not configured; skipping signature"
+            echo "::warning::GPG_PRIVATE_KEY is not configured; publishing SHA256SUMS without a .asc signature."
+            {
+              echo "## Release signing"
+              echo ""
+              echo "- Checksums were **not** GPG-signed because \`GPG_PRIVATE_KEY\` is not configured."
+              echo "- Windows artifacts are currently unsigned; see docs/release-process.md."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import

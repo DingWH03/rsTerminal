@@ -40,6 +40,7 @@ install -m 0644 "$ROOT/packaging/common/rsTerminal-editor.desktop" \
   "$PAYLOAD/usr/share/applications/rsTerminal-editor.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \
   "$PAYLOAD/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
+"$ROOT/scripts/copy-notices.sh" "$PAYLOAD/usr/share/doc/rsterm"
 
 mkdir -p "$TOP/BUILD" "$TOP/RPMS" "$TOP/SOURCES" "$TOP/SPECS" "$TOP/SRPMS"
 tar -C "$PAYLOAD" -czf "$TOP/SOURCES/rsTerminal-$VERSION-payload.tar.gz" usr
@@ -81,6 +82,7 @@ tar -xzf %{SOURCE0} -C %{buildroot}
 /usr/share/applications/rsTerminal.desktop
 /usr/share/applications/rsTerminal-editor.desktop
 /usr/share/icons/hicolor/256x256/apps/rsTerminal.png
+/usr/share/doc/rsterm
 SPEC
 
 rpmbuild --define "_topdir $TOP" -bb "$TOP/SPECS/rsterm.spec" >/dev/null
