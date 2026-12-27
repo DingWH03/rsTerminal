@@ -2,11 +2,50 @@
 
 use rusqlite::Connection;
 
-const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 7;
+
+pub fn schema_version(conn: &Connection) -> rusqlite::Result<i32> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+pub fn needs_migration(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(schema_version(conn)? < SCHEMA_VERSION)
+}
+
+fn unsupported_schema(version: i32) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(format!(
+            "database schema version {version} is newer than supported {SCHEMA_VERSION}"
+        )),
+    )
+}
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "secure_delete", true)?;
+    let version = schema_version(conn)?;
+    if version > SCHEMA_VERSION {
+        return Err(unsupported_schema(version));
+    }
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = migrate_steps(conn);
+    match result {
+        Ok(()) => {
+            conn.execute_batch("COMMIT")?;
+            Ok(())
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
 
+fn migrate_steps(conn: &Connection) -> rusqlite::Result<()> {
     let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 1 {
         conn.execute_batch(
@@ -104,8 +143,6 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         migrate_v7(conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-
-    conn.pragma_update(None, "foreign_keys", true)?;
     Ok(())
 }
 
@@ -535,5 +572,16 @@ mod tests {
         assert!(column_exists(&conn, "connections", "env_vars").unwrap());
         assert!(column_exists(&conn, "connections", "auth_user_id").unwrap());
         assert!(column_exists(&conn, "auth_users", "ssh_key_id").unwrap());
+    }
+
+    #[test]
+    fn rejects_schema_version_newer_than_supported() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        let error = migrate(&conn).unwrap_err().to_string();
+        assert!(error.contains("newer than supported"), "{error}");
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION + 1);
     }
 }

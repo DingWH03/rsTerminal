@@ -8,6 +8,7 @@ use super::{
     UiStatePrefs, default_input_mode,
 };
 use crate::paths::config_dir;
+use crate::persist::db_security::write_atomic;
 use crate::persist::types::LegacyProfileJson;
 use rsterm_config::{Language, UiTheme};
 
@@ -40,6 +41,30 @@ pub struct LegacyAppSettings {
     pub pane_accent_colors: Vec<[u8; 3]>,
 }
 
+fn quarantine_corrupt_prefs(path: &std::path::Path) {
+    if !path.is_file() {
+        return;
+    }
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
+    let backup = parent.join(format!(
+        "prefs.json.corrupt-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    if let Err(error) = std::fs::copy(path, &backup) {
+        log::warn!(
+            "failed to back up corrupt preferences {} to {}: {error}",
+            path.display(),
+            backup.display()
+        );
+    } else {
+        log::warn!(
+            "backed up corrupt preferences {} to {}",
+            path.display(),
+            backup.display()
+        );
+    }
+}
+
 pub(crate) fn load_prefs() -> Prefs {
     if let Some(path) = prefs_path()
         && path.exists()
@@ -47,9 +72,15 @@ pub(crate) fn load_prefs() -> Prefs {
         match std::fs::read_to_string(&path) {
             Ok(data) => match serde_json::from_str(&data) {
                 Ok(prefs) => return prefs,
-                Err(error) => log::warn!("failed to parse {}: {error}", path.display()),
+                Err(error) => {
+                    log::warn!("failed to parse {}: {error}", path.display());
+                    quarantine_corrupt_prefs(&path);
+                }
             },
-            Err(error) => log::warn!("failed to read {}: {error}", path.display()),
+            Err(error) => {
+                log::warn!("failed to read {}: {error}", path.display());
+                quarantine_corrupt_prefs(&path);
+            }
         }
     }
 
@@ -86,23 +117,17 @@ pub(crate) fn load_prefs() -> Prefs {
     Prefs::default()
 }
 
+fn write_prefs_file(path: &std::path::Path, prefs: &Prefs) -> Result<(), String> {
+    let data = serde_json::to_vec_pretty(prefs).map_err(|e| e.to_string())?;
+    write_atomic(path, &data, false)
+}
+
 pub(crate) fn save_prefs(prefs: &Prefs) {
-    let path = match prefs_path() {
-        Some(p) => {
-            if let Some(parent) = p.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            p
-        }
-        None => return,
+    let Some(path) = prefs_path() else {
+        return;
     };
-    match serde_json::to_string_pretty(prefs) {
-        Ok(data) => {
-            if let Err(error) = std::fs::write(&path, data) {
-                log::warn!("failed to write {}: {error}", path.display());
-            }
-        }
-        Err(error) => log::warn!("failed to serialize preferences: {error}"),
+    if let Err(error) = write_prefs_file(&path, prefs) {
+        log::warn!("failed to write {}: {error}", path.display());
     }
 }
 
@@ -113,4 +138,59 @@ pub fn load_legacy_settings() -> Option<LegacyAppSettings> {
     }
     let data = std::fs::read_to_string(&path).ok()?;
     serde_json::from_str(&data).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefs_file_write_is_atomic_and_leaves_no_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-prefs-io-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        let mut prefs = Prefs::default();
+        prefs.general.check_updates = false;
+        write_prefs_file(&path, &prefs).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert!(first.contains("check_updates"));
+
+        prefs.general.check_updates = true;
+        write_prefs_file(&path, &prefs).unwrap();
+        let second = std::fs::read_to_string(&path).unwrap();
+        assert!(second.contains("check_updates"));
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "prefs.json")
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_prefs_are_quarantined_before_fallback() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-prefs-corrupt-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        quarantine_corrupt_prefs(&path);
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries
+                .iter()
+                .any(|name| name.starts_with("prefs.json.corrupt-"))
+        );
+        assert!(entries.iter().any(|name| name == "prefs.json"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

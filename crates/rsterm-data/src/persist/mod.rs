@@ -11,7 +11,7 @@ pub mod types;
 pub use error::PersistError;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -40,64 +40,160 @@ pub struct Persist {
     crypto: Mutex<DbCryptoState>,
     path: Option<PathBuf>,
     flush_count: AtomicU64,
+    startup_error: Mutex<Option<String>>,
+    _lock: Option<std::fs::File>,
+}
+
+fn acquire_process_lock(dir: &Path) -> Result<std::fs::File, String> {
+    let path = dir.join("app.db.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("Failed to open database lock {}: {e}", path.display()))?;
+    file.try_lock().map_err(|_| {
+        format!(
+            "Database is already in use by another process ({})",
+            path.display()
+        )
+    })?;
+    Ok(file)
 }
 
 impl Persist {
     pub fn open() -> Self {
-        let dir = config_dir();
+        Self::open_at(config_dir())
+    }
+
+    fn open_at(dir: Option<PathBuf>) -> Self {
         if let Some(dir) = &dir {
             let _ = std::fs::create_dir_all(dir);
         }
         let path = dir.as_ref().map(|d| d.join("app.db"));
-        let meta = dir
-            .as_ref()
-            .and_then(|d| db_security::load_meta(d).ok().flatten());
-        let enabled = meta.is_some();
-        let key = if enabled {
-            dir.as_ref()
-                .and_then(|d| db_security::load_auto_key(d).ok().flatten())
-                .map(Zeroizing::new)
-        } else {
-            None
-        };
+        let mut startup_error: Option<String> = None;
         let mut write_blocked = false;
-        let mut conn = Connection::open_in_memory().expect("in-memory sqlite");
-        if let Some(dir) = &dir
-            && let Some(bytes) = db_security::read_database_file(dir)
-        {
-            let plaintext = if db_security::is_encrypted_db(&bytes) {
-                match key.as_ref() {
-                    Some(key) => match db_security::decrypt_database(&bytes, key) {
-                        Ok(plain) => Some(plain),
-                        Err(e) => {
-                            info!("encrypted database could not be unlocked: {e}");
-                            write_blocked = true;
-                            None
-                        }
-                    },
-                    None => {
-                        info!("encrypted database is locked; waiting for password unlock");
-                        write_blocked = true;
-                        None
-                    }
+        let mut lock_file = None;
+        if let Some(dir) = &dir {
+            match acquire_process_lock(dir) {
+                Ok(file) => lock_file = Some(file),
+                Err(error) => {
+                    startup_error = Some(error);
+                    write_blocked = true;
                 }
-            } else {
-                Some(bytes)
-            };
-            if let Some(plaintext) = plaintext
-                && !plaintext.is_empty()
-                && let Err(e) = conn.deserialize_read_exact(
-                    MAIN_DB,
-                    &mut &plaintext[..],
-                    plaintext.len(),
-                    false,
-                )
-            {
-                info!("failed to load app.db into memory: {e}");
             }
         }
-        if !write_blocked && let Err(e) = schema::migrate(&conn) {
-            info!("persist schema migrate failed: {e}");
+        let (enabled, key) = if let Some(dir) = &dir {
+            match db_security::load_meta(dir) {
+                Ok(meta) => {
+                    let enabled = meta.is_some();
+                    let key = if enabled {
+                        match db_security::load_auto_key(dir) {
+                            Ok(key) => key.map(Zeroizing::new),
+                            Err(error) => {
+                                startup_error = Some(format!(
+                                    "Failed to load database auto-unlock key: {error}"
+                                ));
+                                write_blocked = true;
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    (enabled, key)
+                }
+                Err(error) => {
+                    startup_error = Some(format!("Failed to load database metadata: {error}"));
+                    write_blocked = true;
+                    (false, None)
+                }
+            }
+        } else {
+            (false, None)
+        };
+        let mut conn = Connection::open_in_memory().expect("in-memory sqlite");
+        if let Some(dir) = &dir {
+            match db_security::read_database_file(dir) {
+                Ok(Some(bytes)) => {
+                    let plaintext = if db_security::is_encrypted_db(&bytes) {
+                        match key.as_ref() {
+                            Some(key) => match db_security::decrypt_database(&bytes, key) {
+                                Ok(plain) => Some(plain),
+                                Err(e) => {
+                                    startup_error = Some(format!(
+                                        "Encrypted database could not be unlocked: {e}"
+                                    ));
+                                    write_blocked = true;
+                                    None
+                                }
+                            },
+                            None => {
+                                log::info!(
+                                    "encrypted database is locked; waiting for password unlock"
+                                );
+                                write_blocked = true;
+                                None
+                            }
+                        }
+                    } else {
+                        Some(bytes)
+                    };
+                    if let Some(plaintext) = plaintext
+                        && !plaintext.is_empty()
+                        && let Err(e) = conn.deserialize_read_exact(
+                            MAIN_DB,
+                            &mut &plaintext[..],
+                            plaintext.len(),
+                            false,
+                        )
+                    {
+                        startup_error = Some(format!("Failed to load database into memory: {e}"));
+                        write_blocked = true;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    startup_error = Some(error);
+                    write_blocked = true;
+                }
+            }
+        }
+        if !write_blocked {
+            match schema::needs_migration(&conn) {
+                Ok(true) => {
+                    if let Some(dir) = &dir {
+                        let db_path = db_security::database_path(dir);
+                        if db_path.is_file() {
+                            let backup =
+                                dir.join(format!("app.db.bak-{}", uuid::Uuid::new_v4().simple()));
+                            match std::fs::copy(&db_path, &backup) {
+                                Ok(_) => log::info!(
+                                    "backed up database before migration to {}",
+                                    backup.display()
+                                ),
+                                Err(error) => {
+                                    startup_error = Some(format!(
+                                        "Failed to back up database before migration: {error}"
+                                    ));
+                                    write_blocked = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    startup_error =
+                        Some(format!("Failed to read database schema version: {error}"));
+                    write_blocked = true;
+                }
+            }
+        }
+        if !write_blocked && let Err(error) = schema::migrate(&conn) {
+            startup_error = Some(format!("Database migration failed: {error}"));
+            write_blocked = true;
         }
         let persist = Self {
             db: Mutex::new(conn),
@@ -108,14 +204,21 @@ impl Persist {
             }),
             path: path.clone(),
             flush_count: AtomicU64::new(0),
+            startup_error: Mutex::new(startup_error),
+            _lock: lock_file,
         };
-        if !write_blocked {
-            if let Err(e) = persist.migrate_legacy_data() {
-                info!("legacy data migrate: {e}");
+        if !persist.lock_crypto().write_blocked {
+            if let Err(error) = persist.migrate_legacy_data() {
+                persist.block_with_error(format!("Legacy data migration failed: {error}"));
             }
-            if let Err(e) = persist.flush() {
-                info!("persist initial flush failed: {e}");
+            if !persist.lock_crypto().write_blocked
+                && let Err(error) = persist.flush()
+            {
+                persist.block_with_error(format!("Initial database flush failed: {error}"));
             }
+        }
+        if let Some(error) = persist.startup_error() {
+            log::error!("persist startup error: {error}");
         }
         info!(
             "Opened persist db at {} (encrypted={enabled})",
@@ -124,6 +227,19 @@ impl Persist {
                 .unwrap_or_else(|| "memory".to_string())
         );
         persist
+    }
+
+    fn block_with_error(&self, message: String) {
+        if let Ok(mut slot) = self.startup_error.lock()
+            && slot.is_none()
+        {
+            *slot = Some(message);
+        }
+        self.lock_crypto().write_blocked = true;
+    }
+
+    pub fn startup_error(&self) -> Option<String> {
+        self.startup_error.lock().ok().and_then(|slot| slot.clone())
     }
 
     fn lock_db(&self) -> MutexGuard<'_, Connection> {
@@ -142,9 +258,10 @@ impl Persist {
         let Some(path) = self.path.as_ref() else {
             return Ok(());
         };
+        let blocked_message = self.startup_error();
         let crypto = self.lock_crypto();
         if crypto.write_blocked {
-            return Err("Database is locked".to_string());
+            return Err(blocked_message.unwrap_or_else(|| "Database is locked".to_string()));
         }
         let data = conn.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
         let bytes = if crypto.enabled {
@@ -198,11 +315,12 @@ impl Persist {
                 }
             }
         };
+        if dirty && let Err(error) = self.save_locked(&mut db) {
+            let _ = db.execute_batch("ROLLBACK TO rsterm_batch; RELEASE rsterm_batch");
+            return Err(error);
+        }
         db.execute_batch("RELEASE rsterm_batch")
             .map_err(|e| e.to_string())?;
-        if dirty {
-            self.save_locked(&mut db)?;
-        }
         Ok(result)
     }
 
@@ -704,6 +822,8 @@ mod tests {
             }),
             path: None,
             flush_count: AtomicU64::new(0),
+            startup_error: Mutex::new(None),
+            _lock: None,
         }
     }
 
@@ -797,6 +917,8 @@ mod tests {
             }),
             path: Some(dir.join("app.db")),
             flush_count: AtomicU64::new(0),
+            startup_error: Mutex::new(None),
+            _lock: None,
         };
         let conn_item = SavedConnection::new_local("Plain first", Some("/bin/sh"));
         persist.upsert_connection(&conn_item).unwrap();
@@ -895,6 +1017,8 @@ mod tests {
             }),
             path: Some(dir.join("app.db")),
             flush_count: AtomicU64::new(0),
+            startup_error: Mutex::new(None),
+            _lock: None,
         };
         for i in 0..5 {
             let c = SavedConnection::new_local(&format!("single-{i}"), None);
@@ -943,5 +1067,136 @@ mod tests {
         }));
         assert!(persist.list_connections().is_empty());
         assert!(!persist.encryption_enabled());
+    }
+
+    #[test]
+    fn open_fails_closed_on_corrupt_database_and_preserves_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-db-corrupt-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("app.db");
+        let corrupt = b"not a sqlite database";
+        std::fs::write(&db_path, corrupt).unwrap();
+        let persist = Persist::open_at(Some(dir.clone()));
+        let error = persist.startup_error().unwrap_or_default();
+        assert!(
+            error.contains("Failed to load database")
+                || error.contains("Failed to read database schema version"),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read(&db_path).unwrap(), corrupt);
+        let item = SavedConnection::new_local("should fail", None);
+        assert!(persist.upsert_connection(&item).is_err());
+        drop(persist);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_rejects_newer_schema_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-db-newer-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        schema::migrate(&conn).unwrap();
+        conn.pragma_update(None, "user_version", schema::SCHEMA_VERSION + 1)
+            .unwrap();
+        let bytes = conn.serialize(MAIN_DB).unwrap().to_vec();
+        let db_path = dir.join("app.db");
+        std::fs::write(&db_path, &bytes).unwrap();
+        let persist = Persist::open_at(Some(dir.clone()));
+        let error = persist.startup_error().unwrap_or_default();
+        assert!(error.contains("newer than supported"), "{error}");
+        assert_eq!(std::fs::read(&db_path).unwrap(), bytes);
+        drop(persist);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn second_process_writer_is_blocked_by_database_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-db-lock-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let first = Persist::open_at(Some(dir.clone()));
+        assert!(
+            first.startup_error().is_none(),
+            "{:?}",
+            first.startup_error()
+        );
+        let second = Persist::open_at(Some(dir.clone()));
+        assert!(
+            second
+                .startup_error()
+                .unwrap_or_default()
+                .contains("already in use")
+        );
+        let item = SavedConnection::new_local("second writer", None);
+        let error = second.upsert_connection(&item).unwrap_err();
+        assert!(error.contains("already in use"), "{error}");
+        assert!(first.upsert_connection(&item).is_ok());
+        drop(second);
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_success_is_persisted_and_visible_after_reopen() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-db-batch-reopen-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let persist = Persist::open_at(Some(dir.clone()));
+        persist
+            .batch(|batch| {
+                for index in 0..3 {
+                    batch.upsert_connection(&SavedConnection::new_local(
+                        &format!("batch-{index}"),
+                        None,
+                    ))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(persist);
+        let reopened = Persist::open_at(Some(dir.clone()));
+        assert!(
+            reopened.startup_error().is_none(),
+            "{:?}",
+            reopened.startup_error()
+        );
+        let names: Vec<String> = reopened
+            .list_connections()
+            .into_iter()
+            .map(|connection| connection.name.clone())
+            .collect();
+        for index in 0..3 {
+            assert!(names.contains(&format!("batch-{index}")), "{names:?}");
+        }
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_credentials_do_not_remain_in_serialized_database() {
+        let persist = in_memory_persist();
+        let marker = b"UNIQUE_SECRET_MARKER_42";
+        let user = AuthUser::new("alice", "alice", Some("UNIQUE_SECRET_MARKER_42"), None);
+        persist.upsert_auth_user(&user).unwrap();
+        let before = {
+            let mut conn = persist.lock_db();
+            conn.serialize(MAIN_DB).unwrap().to_vec()
+        };
+        assert!(before.windows(marker.len()).any(|window| window == marker));
+        persist.delete_auth_user(&user.id).unwrap();
+        let after = {
+            let mut conn = persist.lock_db();
+            conn.serialize(MAIN_DB).unwrap().to_vec()
+        };
+        assert!(!after.windows(marker.len()).any(|window| window == marker));
     }
 }
