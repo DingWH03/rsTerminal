@@ -38,6 +38,7 @@ BootstrapData _bootstrap() {
       inputMode: 'pointer',
       monitorRemoteFiles: true,
       checkUpdates: true,
+      updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,
@@ -121,6 +122,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(l10n.t('settings_ssh_keys_title')), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(l10n.t('menu_about')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('about_links_title')), findsOneWidget);
+      expect(find.text(l10n.t('about_update_section')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.scrollUntilVisible(
+        find.text(l10n.t('about_runtime')),
+        160,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('about_runtime')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -165,6 +181,11 @@ void main() {
     await tester.tap(find.text(l10n.t('settings_tab_appearance')).first);
     await tester.pumpAndSettle();
     expect(find.text(l10n.t('settings_appearance_theme')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text(l10n.t('menu_about')).first);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('about_links_title')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

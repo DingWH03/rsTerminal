@@ -73,6 +73,12 @@ flutter:
   assets:
     - assets/locales/en.yml
     - assets/locales/zh-CN.yml
+    - assets/licenses/LICENSE
+    - assets/licenses/THIRD_PARTY_NOTICES.md
+    - assets/licenses/DejaVu-LICENSE.txt
+    - assets/licenses/NotoSansCJK-OFL.txt
+    - assets/licenses/LGPL-2.1-or-later.txt
+    - assets/licenses/btleplug-LICENSE.md
 
   fonts:
     - family: RsTerminalMono

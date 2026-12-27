@@ -143,6 +143,7 @@ BootstrapData _bootstrap({bool editorWordWrap = false}) {
       inputMode: 'pointer',
       monitorRemoteFiles: false,
       checkUpdates: true,
+      updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,

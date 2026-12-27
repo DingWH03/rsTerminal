@@ -72,24 +72,28 @@ class _PermissionsPageState extends State<PermissionsPage>
         icon: Icons.notifications_outlined,
         title: l10n.t('permissions_notification'),
         reason: l10n.t('permissions_notification_reason'),
+        impact: l10n.t('permissions_notification_impact'),
       ),
       _PermissionItem(
         type: 'background',
         icon: Icons.battery_saver_outlined,
         title: l10n.t('permissions_background'),
         reason: l10n.t('permissions_background_reason'),
+        impact: l10n.t('permissions_background_impact'),
       ),
       _PermissionItem(
         type: 'storage',
         icon: Icons.folder_open_outlined,
         title: l10n.t('permissions_storage'),
         reason: l10n.t('permissions_storage_reason'),
+        impact: l10n.t('permissions_storage_impact'),
       ),
       _PermissionItem(
         type: 'bluetooth',
         icon: Icons.bluetooth_outlined,
         title: l10n.t('permissions_bluetooth'),
         reason: l10n.t('permissions_bluetooth_reason'),
+        impact: l10n.t('permissions_bluetooth_impact'),
       ),
     ];
     return Scaffold(
@@ -144,13 +148,29 @@ class _PermissionsPageState extends State<PermissionsPage>
                           title: item.title,
                           subtitleWidget: Padding(
                             padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              item.reason,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.35,
-                                color: scheme.onSurfaceVariant,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.reason,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.35,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  item.impact,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.35,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: .82,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           trailing: _busyType == item.type
@@ -190,6 +210,12 @@ class _PermissionsPageState extends State<PermissionsPage>
                     ],
                   ),
                 ),
+                const SizedBox(height: 10),
+                AppMessageBanner(
+                  message: l10n.t('permissions_footer_note'),
+                  error: false,
+                  icon: Icons.privacy_tip_outlined,
+                ),
               ],
             ),
     );
@@ -202,10 +228,12 @@ class _PermissionItem {
     required this.icon,
     required this.title,
     required this.reason,
+    required this.impact,
   });
 
   final String type;
   final IconData icon;
   final String title;
   final String reason;
+  final String impact;
 }

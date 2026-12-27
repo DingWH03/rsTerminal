@@ -53,6 +53,7 @@ pub(super) fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         .into(),
         monitor_remote_files: p.general.monitor_remote_files,
         check_updates: p.general.check_updates,
+        update_check_prompted: p.general.update_check_prompted,
         text_open_mode: match p.general.text_open_mode {
             TextOpenMode::Internal => "internal",
             TextOpenMode::External => "external",
@@ -122,6 +123,7 @@ pub(super) fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData)
     };
     p.general.monitor_remote_files = d.monitor_remote_files;
     p.general.check_updates = d.check_updates;
+    p.general.update_check_prompted = d.update_check_prompted;
     p.general.text_open_mode = if d.text_open_mode == "external" {
         TextOpenMode::External
     } else {

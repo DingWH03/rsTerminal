@@ -24,9 +24,12 @@ pub struct GeneralPrefs {
     /// Monitor remote files open in the built-in text editor for external changes.
     #[serde(default = "default_true")]
     pub monitor_remote_files: bool,
-    /// Check GitHub for a newer stable release on startup.
-    #[serde(default = "default_true")]
+    /// Check GitHub for a newer stable release on startup (opt-in).
+    #[serde(default)]
     pub check_updates: bool,
+    /// Whether the user has answered the first-run update-check prompt.
+    #[serde(default)]
+    pub update_check_prompted: bool,
     /// Remembered file open target (internal editor or system default app).
     #[serde(default)]
     pub text_open_mode: TextOpenMode,
@@ -62,7 +65,8 @@ impl Default for GeneralPrefs {
             language: Language::default(),
             input_mode: default_input_mode(),
             monitor_remote_files: true,
-            check_updates: true,
+            check_updates: false,
+            update_check_prompted: false,
             text_open_mode: TextOpenMode::Internal,
             editor_font_size: default_editor_font_size(),
             editor_show_search: false,

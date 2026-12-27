@@ -12,6 +12,7 @@ import 'src/app/editor_app.dart';
 import 'src/app/editor_ipc.dart';
 import 'src/app/editor_launch.dart';
 import 'src/app/l10n.dart';
+import 'src/app/licenses.dart';
 import 'src/app/platform_services.dart';
 import 'src/app/window_chrome.dart';
 import 'src/rust/api/engine.dart';
@@ -42,6 +43,7 @@ String? _argAfter(List<String> args, String flag) {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerBundledLicenses();
   NativePlatform.instance.init();
   await RustLib.init();
   if (_isEditorMode(args)) {

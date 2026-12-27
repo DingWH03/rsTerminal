@@ -48,6 +48,7 @@ BootstrapData _bootstrap(List<ConnectionData> connections) {
       inputMode: 'pointer',
       monitorRemoteFiles: true,
       checkUpdates: true,
+      updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,
