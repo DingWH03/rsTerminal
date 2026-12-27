@@ -16,8 +16,10 @@ pub struct ResolvedSshAuth {
     pub password: Option<String>,
     pub private_key_pem: Option<String>,
     pub key_passphrase: Option<String>,
-    /// When true, also try `~/.ssh` default keys and env passwords (legacy connections).
+    /// When true, also try `~/.ssh` default keys.
     pub allow_default_keys: bool,
+    /// When true, also try `SSH_PASSWORD`/`RSTERMINAL_SSH_PASSWORD` env vars.
+    pub allow_env_passwords: bool,
 }
 
 impl std::fmt::Debug for ResolvedSshAuth {
@@ -28,6 +30,7 @@ impl std::fmt::Debug for ResolvedSshAuth {
             .field("has_private_key", &self.private_key_pem.is_some())
             .field("has_key_passphrase", &self.key_passphrase.is_some())
             .field("allow_default_keys", &self.allow_default_keys)
+            .field("allow_env_passwords", &self.allow_env_passwords)
             .finish()
     }
 }
@@ -56,6 +59,7 @@ impl ResolvedSshAuth {
             private_key_pem: None,
             key_passphrase: None,
             allow_default_keys: true,
+            allow_env_passwords: true,
         }
     }
 
@@ -225,7 +229,7 @@ pub async fn authenticate_handle<H: russh::client::Handler>(
     }
 
     let mut password = auth.password.clone().filter(|p| !p.is_empty());
-    if auth.allow_default_keys {
+    if auth.allow_env_passwords {
         password = password
             .or_else(|| std::env::var("SSH_PASSWORD").ok().filter(|p| !p.is_empty()))
             .or_else(|| {

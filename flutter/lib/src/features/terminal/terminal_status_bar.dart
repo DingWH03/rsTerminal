@@ -155,6 +155,11 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
           color: memColor,
         );
       }
+      addSegment(
+        l10n.t('statusbar_net'),
+        '↓${formatRate(status.netRxBps.toDouble())} ↑${formatRate(status.netTxBps.toDouble())}',
+        color: colors.accent,
+      );
       final disks = status.disks.isNotEmpty
           ? status.disks
           : status.diskTotal > BigInt.zero

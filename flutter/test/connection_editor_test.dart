@@ -55,6 +55,7 @@ BootstrapData _bootstrap(ConnectionData connection) {
       uiTheme: 'dark',
       inputMode: 'pointer',
       monitorRemoteFiles: true,
+      checkUpdates: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,

@@ -113,6 +113,7 @@ class _EditorBridge extends Bridge {
       revision: BigInt.one,
       spans: spans,
       complete: true,
+      truncated: false,
     );
   }
 
@@ -141,6 +142,7 @@ BootstrapData _bootstrap({bool editorWordWrap = false}) {
       uiTheme: 'dark',
       inputMode: 'pointer',
       monitorRemoteFiles: false,
+      checkUpdates: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
       editorShowSearch: false,

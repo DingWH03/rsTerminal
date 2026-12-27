@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use russh::client::{self, Handle};
+use russh::client::{self, ChannelOpenHandle, Handle, Msg};
 use russh::{Channel, ChannelMsg, Disconnect};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::timeout;
@@ -14,9 +14,9 @@ use crate::sftp_endpoint::{
 };
 use crate::sftp_mux;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, SshConnectParams,
-    emit_conn_data,
-    ssh_auth::{ResolvedSshAuth, SshAuthState, authenticate_handle},
+    ConnIn, ConnOut, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
+    PortForwardSpec, RepaintNotifier, SshConnectParams, emit_conn_data,
+    ssh_auth::{ResolvedSshAuth, SshAuthOutcome, SshAuthState, authenticate_handle},
 };
 use rsterm_remote::agent_script_lf;
 use rsterm_remote::protocol::{AgentToClient, push_bytes};
@@ -38,10 +38,49 @@ pub struct SshConnectOutcome {
     pub auth_state: SshAuthState,
 }
 
+type ReverseRoutes = Arc<Mutex<HashMap<(String, u32), (String, u16)>>>;
+
+/// Reap completed SFTP tasks so long-lived shared sessions do not retain one
+/// finished `JoinSet` entry per request. Shutdown still drains with `join_next`.
+fn reap_finished_sftp_tasks(tasks: &mut tokio::task::JoinSet<()>) {
+    while let Some(result) = tasks.try_join_next() {
+        if let Err(error) = result {
+            log::debug!("SFTP task ended with error: {error}");
+        }
+    }
+}
+
+fn normalize_reverse_host(host: &str) -> String {
+    let host = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if host.is_empty() || host == "localhost" {
+        "127.0.0.1".to_string()
+    } else {
+        host
+    }
+}
+
+fn lookup_reverse_route(
+    routes: &HashMap<(String, u32), (String, u16)>,
+    connected_address: &str,
+    connected_port: u32,
+) -> Option<(String, u16)> {
+    let address = normalize_reverse_host(connected_address);
+    if let Some(target) = routes.get(&(address, connected_port)) {
+        return Some(target.clone());
+    }
+    routes
+        .iter()
+        .find(|((host, port), _)| {
+            *port == connected_port && matches!(host.as_str(), "0.0.0.0" | "::")
+        })
+        .map(|(_, target)| target.clone())
+}
+
 struct SshClient {
     host: String,
     port: u16,
     rejection: Arc<Mutex<Option<String>>>,
+    reverse_routes: Option<ReverseRoutes>,
 }
 
 impl client::Handler for SshClient {
@@ -61,6 +100,41 @@ impl client::Handler for SshClient {
                 Ok(false)
             }
         }
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(routes) = self.reverse_routes.as_ref() else {
+            return Ok(());
+        };
+        let target = routes
+            .lock()
+            .ok()
+            .and_then(|routes| lookup_reverse_route(&routes, connected_address, connected_port));
+        let Some((target_host, target_port)) = target else {
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            match tokio::net::TcpStream::connect((target_host.as_str(), target_port)).await {
+                Ok(mut local) => {
+                    let mut remote = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
+                }
+                Err(error) => {
+                    log::warn!("remote forward to {target_host}:{target_port} failed: {error}");
+                }
+            }
+        });
+        Ok(())
     }
 }
 
@@ -90,6 +164,8 @@ pub fn connect_ssh_session(
     let port = params.port;
     let session_tag = params.session_tag.clone();
     let env_vars = params.env_vars.clone();
+    let jump_hosts = params.jump_hosts.clone();
+    let forwards = params.forwards.clone();
 
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
     let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
@@ -137,6 +213,8 @@ pub fn connect_ssh_session(
             sftp_rx,
             sftp_status_thread,
             auth_state_thread,
+            jump_hosts,
+            forwards,
         )) {
             let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
         }
@@ -156,6 +234,144 @@ pub fn connect_ssh_session(
     })
 }
 
+async fn connect_hop<R>(
+    stream: R,
+    host: &str,
+    port: u16,
+    auth: &ResolvedSshAuth,
+    ssh_config: Arc<client::Config>,
+    reverse_routes: Option<ReverseRoutes>,
+) -> Result<(Handle<SshClient>, SshAuthOutcome), String>
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let rejection = Arc::new(Mutex::new(None));
+    let ssh_client = SshClient {
+        host: host.to_string(),
+        port,
+        rejection: Arc::clone(&rejection),
+        reverse_routes,
+    };
+    let connect_result = timeout(
+        Duration::from_secs(20),
+        client::connect_stream(ssh_config, stream, ssh_client),
+    )
+    .await
+    .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"));
+    let mut handle = match connect_result {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(error)) => {
+            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
+            return Err(rejection.unwrap_or_else(|| error.to_string()));
+        }
+        Err(error) => return Err(error),
+    };
+    match timeout(
+        Duration::from_secs(30),
+        authenticate_handle(&mut handle, auth),
+    )
+    .await
+    {
+        Ok(Ok(outcome)) => Ok((handle, outcome)),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err("SSH authentication timed out (30s)".to_string()),
+    }
+}
+
+async fn start_port_forwards(
+    handle: Arc<Handle<SshClient>>,
+    forwards: &[PortForwardSpec],
+    reverse_routes: &ReverseRoutes,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut tasks = Vec::new();
+    for spec in forwards {
+        match spec.kind {
+            PortForwardKind::Local => {
+                if spec.target_host.trim().is_empty() || spec.target_port == 0 {
+                    log::warn!("skipping invalid local forward target");
+                    continue;
+                }
+                match crate::forward::start_local_forward(Arc::clone(&handle), spec).await {
+                    Ok(task) => {
+                        log::info!(
+                            "local forward {}:{} -> {}:{}",
+                            crate::forward::bind_host_or_default(&spec.bind_host),
+                            spec.bind_port,
+                            spec.target_host,
+                            spec.target_port
+                        );
+                        tasks.push(task);
+                    }
+                    Err(error) => log::warn!("{error}"),
+                }
+            }
+            PortForwardKind::Dynamic => {
+                match crate::forward::start_dynamic_forward(Arc::clone(&handle), spec).await {
+                    Ok(task) => {
+                        log::info!(
+                            "dynamic SOCKS5 forward {}:{}",
+                            crate::forward::bind_host_or_default(&spec.bind_host),
+                            spec.bind_port
+                        );
+                        tasks.push(task);
+                    }
+                    Err(error) => log::warn!("{error}"),
+                }
+            }
+            PortForwardKind::Remote => {
+                if spec.target_host.trim().is_empty() || spec.target_port == 0 {
+                    log::warn!("skipping invalid remote forward target");
+                    continue;
+                }
+                let bind_host = crate::forward::bind_host_or_default(&spec.bind_host);
+                match timeout(
+                    Duration::from_secs(10),
+                    handle.tcpip_forward(bind_host.to_string(), spec.bind_port as u32),
+                )
+                .await
+                {
+                    Ok(Ok(actual_port)) => {
+                        let actual_port = if actual_port > 0 {
+                            actual_port
+                        } else {
+                            spec.bind_port as u32
+                        };
+                        if actual_port == 0 {
+                            log::warn!(
+                                "remote forward requested dynamic port but server returned 0"
+                            );
+                            continue;
+                        }
+                        if let Ok(mut routes) = reverse_routes.lock() {
+                            routes.insert(
+                                (normalize_reverse_host(bind_host), actual_port),
+                                (spec.target_host.clone(), spec.target_port),
+                            );
+                        }
+                        log::info!(
+                            "remote forward {}:{} -> {}:{}",
+                            bind_host,
+                            actual_port,
+                            spec.target_host,
+                            spec.target_port
+                        );
+                    }
+                    Ok(Err(error)) => log::warn!(
+                        "remote forward {}:{} denied or failed: {error}",
+                        bind_host,
+                        spec.bind_port
+                    ),
+                    Err(_) => {
+                        log::warn!("remote forward {}:{} timed out", bind_host, spec.bind_port)
+                    }
+                }
+            }
+        }
+    }
+    tasks
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_ssh_session(
     host: &str,
     port: u16,
@@ -171,6 +387,8 @@ async fn run_ssh_session(
     sftp_rx: mpsc::Receiver<SftpRequest>,
     sftp_status: Arc<Mutex<SftpStatus>>,
     auth_state: SshAuthState,
+    jump_hosts: Vec<JumpHostSpec>,
+    forwards: Vec<PortForwardSpec>,
 ) -> Result<(), String> {
     // Bridge sync SFTP requests into the async runtime.
     let (sftp_async_tx, mut sftp_async_rx) = unbounded_channel::<SftpRequest>();
@@ -199,55 +417,138 @@ async fn run_ssh_session(
         ..Default::default()
     });
 
-    let rejection = Arc::new(Mutex::new(None));
-    let ssh_client = SshClient {
-        host: host.to_string(),
-        port,
-        rejection: Arc::clone(&rejection),
+    let reverse_routes: ReverseRoutes = Arc::new(Mutex::new(HashMap::new()));
+    type SshConnection = Result<
+        (
+            Handle<SshClient>,
+            SshAuthOutcome,
+            Vec<Arc<Handle<SshClient>>>,
+        ),
+        String,
+    >;
+    let connection: SshConnection = async {
+        let mut jump_handles: Vec<Arc<Handle<SshClient>>> = Vec::new();
+        let target = if jump_hosts.is_empty() {
+            let tcp = timeout(
+                Duration::from_secs(20),
+                tokio::net::TcpStream::connect((host, port)),
+            )
+            .await
+            .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"))?
+            .map_err(|e| e.to_string())?;
+            if ssh_config.nodelay {
+                let _ = tcp.set_nodelay(true);
+            }
+            connect_hop(
+                tcp,
+                host,
+                port,
+                &auth,
+                Arc::clone(&ssh_config),
+                Some(Arc::clone(&reverse_routes)),
+            )
+            .await?
+        } else {
+            let first = &jump_hosts[0];
+            let tcp = timeout(
+                Duration::from_secs(20),
+                tokio::net::TcpStream::connect((first.host.as_str(), first.port)),
+            )
+            .await
+            .map_err(|_| {
+                format!(
+                    "ProxyJump connection to {}:{} timed out (20s)",
+                    first.host, first.port
+                )
+            })?
+            .map_err(|e| e.to_string())?;
+            if ssh_config.nodelay {
+                let _ = tcp.set_nodelay(true);
+            }
+            let (jump_handle, _) = connect_hop(
+                tcp,
+                &first.host,
+                first.port,
+                &first.auth,
+                Arc::clone(&ssh_config),
+                None,
+            )
+            .await?;
+            jump_handles.push(Arc::new(jump_handle));
+            for jump in jump_hosts.iter().skip(1) {
+                let previous = jump_handles
+                    .last()
+                    .ok_or_else(|| "ProxyJump chain is empty".to_string())?;
+                let channel = timeout(
+                    Duration::from_secs(10),
+                    previous.channel_open_direct_tcpip(
+                        jump.host.as_str(),
+                        jump.port as u32,
+                        "127.0.0.1",
+                        0,
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    format!(
+                        "ProxyJump channel to {}:{} timed out (10s)",
+                        jump.host, jump.port
+                    )
+                })?
+                .map_err(|e| format!("ProxyJump to {}:{} failed: {e}", jump.host, jump.port))?;
+                let (jump_handle, _) = connect_hop(
+                    channel.into_stream(),
+                    &jump.host,
+                    jump.port,
+                    &jump.auth,
+                    Arc::clone(&ssh_config),
+                    None,
+                )
+                .await?;
+                jump_handles.push(Arc::new(jump_handle));
+            }
+            let previous = jump_handles
+                .last()
+                .ok_or_else(|| "ProxyJump chain is empty".to_string())?;
+            let channel = timeout(
+                Duration::from_secs(10),
+                previous.channel_open_direct_tcpip(host.to_string(), port as u32, "127.0.0.1", 0),
+            )
+            .await
+            .map_err(|_| format!("ProxyJump channel to {host}:{port} timed out (10s)"))?
+            .map_err(|e| format!("ProxyJump to {host}:{port} failed: {e}"))?;
+            connect_hop(
+                channel.into_stream(),
+                host,
+                port,
+                &auth,
+                Arc::clone(&ssh_config),
+                Some(Arc::clone(&reverse_routes)),
+            )
+            .await?
+        };
+        Ok((target.0, target.1, jump_handles))
+    }
+    .await;
+    let (handle, _outcome, jump_handles) = match connection {
+        Ok(connection) => {
+            auth_state.complete_ok(connection.1.clone());
+            connection
+        }
+        Err(error) => {
+            auth_state.fail(error.clone());
+            return Err(error);
+        }
     };
-    let connect_result = timeout(
-        Duration::from_secs(20),
-        client::connect(ssh_config, (host, port), ssh_client),
-    )
-    .await
-    .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"));
-    let mut handle = match connect_result {
-        Ok(Ok(handle)) => handle,
-        Ok(Err(error)) => {
-            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
-            return Err(rejection.unwrap_or_else(|| error.to_string()));
-        }
-        Err(error) => return Err(error),
-    };
-
-    let auth_result = match timeout(
-        Duration::from_secs(30),
-        authenticate_handle(&mut handle, &auth),
-    )
-    .await
-    {
-        Ok(Ok(outcome)) => {
-            auth_state.complete_ok(outcome);
-            Ok(())
-        }
-        Ok(Err(e)) => {
-            auth_state.fail(e.clone());
-            Err(e)
-        }
-        Err(_) => {
-            let message = "SSH authentication timed out (30s)".to_string();
-            auth_state.fail(message.clone());
-            Err(message)
-        }
-    };
-    auth_result?;
+    let handle = Arc::new(handle);
+    let forward_tasks = start_port_forwards(Arc::clone(&handle), &forwards, &reverse_routes).await;
 
     // Shared SFTP subsystem (sidebar listing + agent script upload).
     let sftp_session = match sftp_mux::open_sftp_on_handle(&handle).await {
         Ok(s) => {
             mark_connected(&sftp_status);
             repaint.request_repaint();
-            Some(s)
+            Some(Arc::new(s))
         }
         Err(e) => {
             log::warn!("shared SFTP open failed: {e}");
@@ -376,7 +677,7 @@ async fn run_ssh_session(
     // do not depend on SFTP flush visibility or the login shell parsing `VAR=val cmd`
     // (fish/csh break that form and exit with zero stdout).
     let (mut agent_ch, mut agent_buf, agent_remote) =
-        match start_status_agent(&handle, sftp_session.as_ref(), session_tag).await {
+        match start_status_agent(&handle, sftp_session.as_deref(), session_tag).await {
             Ok((ch, buf, path)) => {
                 log::info!(
                     "status agent exec ok deploy={}",
@@ -400,8 +701,10 @@ async fn run_ssh_session(
 
     let mut clean_close = false;
     let mut sftp_session = sftp_session;
+    let mut sftp_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     let mut agent_exit: Option<u32> = None;
     loop {
+        reap_finished_sftp_tasks(&mut sftp_tasks);
         tokio::select! {
             msg = channel.wait() => {
                 match msg {
@@ -490,11 +793,15 @@ async fn run_ssh_session(
             req = sftp_async_rx.recv() => {
                 match req {
                     Some(SftpRequest::Shutdown) | None => {
+                        while sftp_tasks.join_next().await.is_some() {}
                         sftp_session = None;
                     }
                     Some(req) => {
-                        if let Some(ref sftp) = sftp_session {
-                            sftp_mux::apply_sftp_request(sftp, req).await;
+                        if let Some(sftp) = sftp_session.as_ref() {
+                            let sftp = Arc::clone(sftp);
+                            sftp_tasks.spawn(async move {
+                                sftp_mux::apply_sftp_request(sftp.as_ref(), req).await;
+                            });
                         } else {
                             reply_sftp_gone(req);
                         }
@@ -504,6 +811,11 @@ async fn run_ssh_session(
         }
     }
 
+    for task in forward_tasks {
+        task.abort();
+    }
+    sftp_tasks.abort_all();
+    while sftp_tasks.join_next().await.is_some() {}
     if let Some(ch) = agent_ch.take() {
         let _ = ch.close().await;
     }
@@ -523,6 +835,11 @@ async fn run_ssh_session(
     let _ = handle
         .disconnect(Disconnect::ByApplication, "", "English")
         .await;
+    for jump in &jump_handles {
+        let _ = jump
+            .disconnect(Disconnect::ByApplication, "", "English")
+            .await;
+    }
     let end = if clean_close {
         ConnectionState::Closed
     } else {
@@ -659,7 +976,7 @@ async fn start_status_agent(
     // visibility /tmp noexec edge cases. `sh -s` leaves `$0` as `sh`, so the
     // script cannot re-exec itself under stdbuf; prefix stdbuf here instead
     // (with a plain sh fallback when coreutils stdbuf is unavailable).
-    let cmd = "/bin/sh -c 'export RSTERM_INTERVAL_MS=1000 RSTERM_DISK_MOUNT=/; if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL /bin/sh -s; else exec /bin/sh -s; fi'";
+    let cmd = "/bin/sh -c 'export RSTERM_INTERVAL_MS=1000; if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL /bin/sh -s; else exec /bin/sh -s; fi'";
     log::info!("status agent exec cmd={cmd}");
     ch.exec(true, cmd).await.map_err(|e| e.to_string())?;
     wait_channel_success(&mut ch, "agent exec").await?;
@@ -708,5 +1025,41 @@ async fn wait_channel_success(ch: &mut Channel<client::Msg>, what: &str) -> Resu
                 log::debug!("{what}: ignoring {other:?} while waiting for SUCCESS");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reverse_routes_keep_distinct_bind_addresses_on_same_port() {
+        let mut routes = HashMap::new();
+        routes.insert(("127.0.0.1".to_string(), 9000), ("local-a".to_string(), 80));
+        routes.insert(
+            ("192.168.1.5".to_string(), 9000),
+            ("local-b".to_string(), 81),
+        );
+        assert_eq!(
+            lookup_reverse_route(&routes, "127.0.0.1", 9000),
+            Some(("local-a".to_string(), 80))
+        );
+        assert_eq!(
+            lookup_reverse_route(&routes, "192.168.1.5", 9000),
+            Some(("local-b".to_string(), 81))
+        );
+        assert_eq!(lookup_reverse_route(&routes, "10.0.0.1", 9000), None);
+    }
+
+    #[tokio::test]
+    async fn sftp_task_reaper_drains_completed_tasks() {
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..64 {
+            tasks.spawn(async {});
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!tasks.is_empty());
+        reap_finished_sftp_tasks(&mut tasks);
+        assert!(tasks.is_empty());
     }
 }

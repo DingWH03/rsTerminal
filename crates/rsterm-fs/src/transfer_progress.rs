@@ -73,8 +73,9 @@ impl ByteProgress {
         }
     }
 
-    pub fn begin_file(&self, name: &str, total: u64) {
-        let index = if let Ok(mut s) = self.snapshot.lock() {
+    /// Allocate a per-file progress slot for concurrent transfers.
+    pub fn begin_file_token(&self, name: &str, total: u64) -> usize {
+        if let Ok(mut s) = self.snapshot.lock() {
             let index = s
                 .files
                 .iter()
@@ -103,24 +104,29 @@ impl ByteProgress {
                 .iter()
                 .filter(|f| f.state == "queued" || f.state == "running")
                 .count() as u32;
-            Some(index)
+            index
         } else {
-            None
-        };
-        if let Ok(mut current) = self.current_file.lock() {
-            *current = index;
+            0
         }
     }
 
-    pub fn finish_file(&self, state: &str) {
-        let index = self
-            .current_file
-            .lock()
-            .ok()
-            .and_then(|mut current| current.take());
-        let Some(index) = index else {
-            return;
-        };
+    pub fn add_file_bytes(&self, index: usize, n: u64, label: &str) {
+        let done = self.done_bytes.fetch_add(n, Ordering::Relaxed) + n;
+        let progress = (done as f64 / self.total_bytes as f64) as f32;
+        if let Ok(mut s) = self.snapshot.lock() {
+            s.progress = progress.clamp(0.0, 1.0);
+            s.label = label.to_string();
+            if let Some(entry) = s.files.get_mut(index) {
+                entry.bytes_done = entry.bytes_done.saturating_add(n);
+                if entry.total_bytes > 0 {
+                    entry.progress =
+                        (entry.bytes_done as f32 / entry.total_bytes as f32).clamp(0.0, 1.0);
+                }
+            }
+        }
+    }
+
+    pub fn finish_file_token(&self, index: usize, state: &str) {
         if let Ok(mut s) = self.snapshot.lock() {
             let remaining = if let Some(entry) = s.files.get_mut(index) {
                 entry.state = state.to_string();
@@ -147,19 +153,33 @@ impl ByteProgress {
         }
     }
 
+    pub fn begin_file(&self, name: &str, total: u64) {
+        let index = self.begin_file_token(name, total);
+        if let Ok(mut current) = self.current_file.lock() {
+            *current = Some(index);
+        }
+    }
+
+    pub fn finish_file(&self, state: &str) {
+        let index = self
+            .current_file
+            .lock()
+            .ok()
+            .and_then(|mut current| current.take());
+        if let Some(index) = index {
+            self.finish_file_token(index, state);
+        }
+    }
+
     pub fn add_bytes(&self, n: u64, label: &str) {
-        let done = self.done_bytes.fetch_add(n, Ordering::Relaxed) + n;
-        let progress = (done as f64 / self.total_bytes as f64) as f32;
         let index = self.current_file.lock().ok().and_then(|current| *current);
-        if let Ok(mut s) = self.snapshot.lock() {
-            s.progress = progress.clamp(0.0, 1.0);
-            s.label = label.to_string();
-            if let Some(entry) = index.and_then(|i| s.files.get_mut(i)) {
-                entry.bytes_done = entry.bytes_done.saturating_add(n);
-                if entry.total_bytes > 0 {
-                    entry.progress =
-                        (entry.bytes_done as f32 / entry.total_bytes as f32).clamp(0.0, 1.0);
-                }
+        if let Some(index) = index {
+            self.add_file_bytes(index, n, label);
+        } else {
+            let done = self.done_bytes.fetch_add(n, Ordering::Relaxed) + n;
+            if let Ok(mut s) = self.snapshot.lock() {
+                s.progress = (done as f64 / self.total_bytes as f64).clamp(0.0, 1.0) as f32;
+                s.label = label.to_string();
             }
         }
     }
@@ -189,6 +209,32 @@ pub fn format_bytes(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_file_tokens_track_independent_progress() {
+        let snapshot = Arc::new(Mutex::new(TransferSnapshot::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = ByteProgress::new(cancel, snapshot.clone(), 100);
+        progress.set_plan(&[("a.bin".into(), 40), ("b.bin".into(), 60)]);
+        let a = progress.begin_file_token("a.bin", 40);
+        let b = progress.begin_file_token("b.bin", 60);
+        assert_ne!(a, b);
+        progress.add_file_bytes(a, 10, "a.bin");
+        progress.add_file_bytes(b, 20, "b.bin");
+        {
+            let snap = snapshot.lock().unwrap();
+            assert_eq!(snap.files[a].bytes_done, 10);
+            assert_eq!(snap.files[b].bytes_done, 20);
+            assert!((snap.progress - 0.30).abs() < 0.001);
+        }
+        progress.finish_file_token(a, "done");
+        progress.finish_file_token(b, "done");
+        let snap = snapshot.lock().unwrap();
+        assert_eq!(snap.pending_files, 0);
+        assert_eq!(snap.files[a].state, "done");
+        assert_eq!(snap.files[b].state, "done");
+        assert!((snap.progress - 1.0).abs() < 0.001);
+    }
 
     #[test]
     fn tracks_pending_files_and_per_file_progress() {

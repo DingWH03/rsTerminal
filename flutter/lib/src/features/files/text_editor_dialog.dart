@@ -114,6 +114,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   List<TextHighlightSpanData> _highlightSpans = const [];
   BigInt? _highlightRevision;
   bool _highlightComplete = false;
+  bool _highlightTruncated = false;
   bool _highlightRequestInFlight = false;
   bool _highlightRequestQueued = false;
   bool _highlightSyncInFlight = false;

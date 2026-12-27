@@ -10,6 +10,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
@@ -276,12 +277,17 @@ pub(crate) fn write_database_file(dir: &Path, bytes: &[u8]) -> Result<(), String
     write_atomic(&db_path_in(dir), bytes, true)
 }
 
-pub(crate) fn read_database_file(dir: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_database_file(dir: &Path) -> Result<Option<Vec<u8>>, String> {
     let path = db_path_in(dir);
-    if !path.is_file() {
-        return None;
+    match fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Failed to read {}: {error}", path.display())),
     }
-    fs::read(path).ok()
+}
+
+pub(crate) fn database_path(dir: &Path) -> PathBuf {
+    db_path_in(dir)
 }
 
 pub(crate) fn generate_data_key() -> [u8; KEY_LEN] {
@@ -300,7 +306,7 @@ pub fn database_needs_unlock() -> bool {
         return true;
     };
     match read_database_file(&dir) {
-        Some(bytes) if is_encrypted_db(&bytes) => decrypt_database(&bytes, &key).is_err(),
+        Ok(Some(bytes)) if is_encrypted_db(&bytes) => decrypt_database(&bytes, &key).is_err(),
         _ => false,
     }
 }
@@ -312,7 +318,7 @@ pub fn unlock_database_with_password(password: &str) -> Result<(), String> {
     let meta =
         load_meta_from(&dir)?.ok_or_else(|| "Database encryption is not enabled".to_string())?;
     let key = unwrap_meta(&meta, password)?;
-    if let Some(bytes) = read_database_file(&dir)
+    if let Some(bytes) = read_database_file(&dir)?
         && is_encrypted_db(&bytes)
     {
         decrypt_database(&bytes, &key)?;
@@ -321,24 +327,54 @@ pub fn unlock_database_with_password(password: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_sibling(path: &Path, marker: &str) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "data".to_string());
+    parent.join(format!(
+        ".{name}.{}.{}.{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed),
+        marker
+    ))
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let mut tmp_name = path.as_os_str().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = PathBuf::from(tmp_name);
+    let mut tmp = unique_sibling(path, "tmp");
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(if private { 0o600 } else { 0o644 });
     }
-    let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
-    file.write_all(bytes).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
+    let mut file = loop {
+        match options.open(&tmp) {
+            Ok(file) => break file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                tmp = unique_sibling(path, "tmp");
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let write_result = (|| -> Result<(), String> {
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
     drop(file);
     #[cfg(unix)]
     {
@@ -349,10 +385,32 @@ fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> 
         );
     }
     #[cfg(windows)]
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    let replace_result = if path.exists() {
+        // Windows cannot atomically replace via std::fs::rename. Keep the old
+        // file in a unique backup and restore it if installing the new file fails.
+        let backup = unique_sibling(path, "bak");
+        match fs::rename(path, &backup) {
+            Ok(()) => match fs::rename(&tmp, path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    let _ = fs::rename(&backup, path);
+                    Err(error.to_string())
+                }
+            },
+            Err(error) => Err(error.to_string()),
+        }
+    } else {
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
+    };
+    #[cfg(not(windows))]
+    let replace_result = fs::rename(&tmp, path).map_err(|e| e.to_string());
+    if let Err(error) = replace_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
     }
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
     // Persist the directory entry update for crash consistency (best effort on
     // platforms/filesystems that do not support directory fsync).
     if let Some(parent) = path.parent()
@@ -378,6 +436,25 @@ mod tests {
 
         let other = generate_data_key();
         assert!(decrypt_database(&encrypted, &other).is_err());
+    }
+
+    #[test]
+    fn write_atomic_replaces_without_leaving_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-atomic-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let path = dir.join("data.bin");
+        write_atomic(&path, b"first", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        write_atomic(&path, b"second", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["data.bin".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

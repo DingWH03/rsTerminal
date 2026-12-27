@@ -2,18 +2,18 @@
 //!
 //! Wire lines (LF-terminated), v2:
 //! - `H a=rsterm-agent v=0.2.0`
-//! - `S t=<unix_sec> [h=<host>] [m=<kib_t>,<kib_a>,<kib_u>] [d=<mount>,<kib_t>,<kib_a>] [c=<l1>,<l5>,<l15>] [u=<uptime_sec>] [w=<cwd>]`
+//! - `S t=<unix_sec> [h=<host>] [m=<kib_t>,<kib_a>,<kib_u>] [d=<mount>,<kib_t>,<kib_a>] [c=<l1>,<l5>,<l15>] [n=<rx_bps>,<tx_bps>] [u=<uptime_sec>] [w=<cwd>]`
 //! - `E c=<code> m=<msg>`
 //!
 //! Status frames are **deltas**: omitted tags keep the previous snapshot.
-//! Volatile fields (`m`, `c`, `t`) are sent every tick; `u` about once a minute;
-//! stable ones (`h`, `d`, `w`) only on change.
+//! Volatile fields (`m`, `c`, `n`, `t`) are sent every tick; `u` about once a minute;
+//! stable ones (`h`, `d`, `w`) only on change (the agent refreshes disks once a minute).
 //!
 //! Legacy NDJSON (`{"type":...}`) is still accepted for older agents.
 
 use serde::{Deserialize, Serialize};
 
-use super::status::{CpuInfo, DiskInfo, MemInfo, RemoteStatus};
+use super::status::{CpuInfo, DiskInfo, MemInfo, NetworkInfo, RemoteStatus};
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
@@ -43,6 +43,8 @@ pub enum AgentToClient {
         disk: Vec<DiskInfo>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cpu: Option<CpuInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<NetworkInfo>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         uptime_secs: Option<u64>,
         #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
@@ -77,6 +79,7 @@ impl AgentToClient {
                 mem,
                 disk,
                 cpu,
+                net,
                 uptime_secs,
                 ext,
                 ..
@@ -88,6 +91,7 @@ impl AgentToClient {
                 mem,
                 disk,
                 cpu,
+                net,
                 uptime_secs,
                 ext,
             }),
@@ -252,6 +256,10 @@ fn parse_status_tags(rest: &str) -> Result<AgentToClient, String> {
         Some(v) => Some(parse_cpu(v)?),
         None => None,
     };
+    let net = match tags.get("n") {
+        Some(v) => Some(parse_net(v)?),
+        None => None,
+    };
     let uptime_secs = match tags.get("u") {
         Some(v) => Some(v.parse().map_err(|_| "invalid u=".to_string())?),
         None => None,
@@ -265,6 +273,7 @@ fn parse_status_tags(rest: &str) -> Result<AgentToClient, String> {
         mem,
         disk,
         cpu,
+        net,
         uptime_secs,
         ext: serde_json::Value::Null,
         disk_present,
@@ -350,6 +359,17 @@ fn parse_disk_kib(v: &str) -> Result<DiskInfo, String> {
     })
 }
 
+fn parse_net(v: &str) -> Result<NetworkInfo, String> {
+    let parts: Vec<&str> = v.split(',').collect();
+    if parts.len() != 2 {
+        return Err(format!("bad n= tag: {v}"));
+    }
+    Ok(NetworkInfo {
+        rx_bps: parts[0].parse().map_err(|_| "bad n= rx")?,
+        tx_bps: parts[1].parse().map_err(|_| "bad n= tx")?,
+    })
+}
+
 fn parse_cpu(v: &str) -> Result<CpuInfo, String> {
     let parts: Vec<&str> = v.split(',').collect();
     if parts.len() != 3 {
@@ -430,7 +450,7 @@ mod tests {
         ));
 
         let msg = parse_agent_line(
-            "S t=1710000000 h=box m=100,40,60 d=/,500,100 c=0.5,0.4,0.3 w=/home/u",
+            "S t=1710000000 h=box m=100,40,60 d=/,500,100 c=0.5,0.4,0.3 n=1234,5678 w=/home/u",
         )
         .unwrap()
         .unwrap();
@@ -440,6 +460,13 @@ mod tests {
         assert_eq!(st.hostname.as_deref(), Some("box"));
         assert_eq!(st.mem.unwrap().total, 100 * 1024);
         assert_eq!(st.disk[0].mount, "/");
+        assert_eq!(
+            st.net,
+            Some(NetworkInfo {
+                rx_bps: 1234,
+                tx_bps: 5678,
+            })
+        );
         let msg = parse_agent_line(
             "S t=1710000000 m=100,40,60 d=/,500,100 d=/home,900,200 c=0.5,0.4,0.3",
         )
@@ -466,6 +493,7 @@ mod tests {
                 disk_present: false,
                 mem: Some(_),
                 cpu: Some(_),
+                net: None,
                 ..
             } => {}
             other => panic!("unexpected: {other:?}"),

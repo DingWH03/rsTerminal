@@ -9,10 +9,12 @@
 //! - this module: CLI startup, background tick and connection routing.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,15 +27,16 @@ mod state;
 mod static_files;
 
 use http::{
-    HostPolicy, RequestError, normalize_host_input, parse_query, read_request, url_decode,
-    write_response, write_response_with_headers,
+    HostPolicy, Request, RequestError, ResponseOptions, normalize_host_input, parse_query,
+    read_request_buffered, url_decode, write_response, write_response_opts,
+    write_response_with_headers_opts,
 };
 use rpc::dispatch_rpc;
 use state::{
-    ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
+    LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
     sessions_metadata_changed,
 };
-use static_files::{discover_web_dir, resolve_static};
+use static_files::{discover_web_dir, resolve_static_range};
 
 fn main() {
     let mut bind = std::env::var("RSTERM_WEB_BIND").unwrap_or_else(|_| "127.0.0.1:7337".into());
@@ -59,6 +62,22 @@ fn main() {
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(128);
+    let mut max_long_polls = std::env::var("RSTERM_WEB_MAX_LONG_POLLS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(32);
+    let mut max_poll_wait_ms = std::env::var("RSTERM_WEB_MAX_POLL_WAIT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(30_000);
+    let mut secure_cookie = std::env::var("RSTERM_WEB_SECURE_COOKIE")
+        .ok()
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        });
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -93,12 +112,39 @@ fn main() {
                     }
                 }
             }
+            "--max-long-polls" => {
+                if let Some(value) = args.next() {
+                    match value.parse::<usize>() {
+                        Ok(parsed) if parsed > 0 => max_long_polls = parsed,
+                        _ => {
+                            eprintln!("error: --max-long-polls must be a positive integer");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
+            "--max-poll-wait-ms" => {
+                if let Some(value) = args.next() {
+                    match value.parse::<u64>() {
+                        Ok(parsed) if parsed > 0 => max_poll_wait_ms = parsed,
+                        _ => {
+                            eprintln!("error: --max-poll-wait-ms must be a positive integer");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
+            "--secure-cookie" => {
+                secure_cookie = true;
+            }
             "--help" | "-h" => {
                 println!(
                     "rsterm-server [--bind 127.0.0.1:7337] [--token TOKEN] [--web-dir DIR]\n\
-                     [--allow-host HOST]... [--max-connections N]\n\
+                     [--allow-host HOST]... [--max-connections N] [--max-long-polls N]\n\
+                     [--max-poll-wait-ms MS] [--secure-cookie]\n\
                      Serves the shared rsTerminal Flutter web client and session backend.\n\
-                     Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN)."
+                     Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN).\n\
+                     Use --secure-cookie (or RSTERM_WEB_SECURE_COOKIE=1) behind HTTPS."
                 );
                 return;
             }
@@ -112,6 +158,8 @@ fn main() {
         eprintln!("error: max connections must be positive");
         std::process::exit(2);
     }
+    let max_long_polls = max_long_polls.min(max_connections).max(1);
+    let max_poll_wait_ms = max_poll_wait_ms.min(300_000);
     if token.as_deref().is_some_and(str::is_empty) {
         eprintln!("error: token must not be empty");
         std::process::exit(2);
@@ -142,7 +190,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let host_policy = HostPolicy::new(allowed_hosts, !loopback);
+    let host_policy = HostPolicy::new(allowed_hosts, false);
     let Some(web_dir) = web_dir.or_else(discover_web_dir) else {
         eprintln!(
             "error: Flutter web assets not found. Build them with `flutter build web -t lib/main_web.dart --release --no-web-resources-cdn` or pass --web-dir DIR."
@@ -164,6 +212,28 @@ fn main() {
         eprintln!("[log] initialization failed: {err}");
     }
 
+    if rust_lib_rsterm::api::engine::database_needs_unlock() {
+        let Some(password) = std::env::var("RSTERM_DB_PASSWORD")
+            .ok()
+            .filter(|value| !value.is_empty())
+        else {
+            eprintln!(
+                "error: database is encrypted and locked; set RSTERM_DB_PASSWORD or unlock it from the desktop app first"
+            );
+            std::process::exit(2);
+        };
+        let result = rust_lib_rsterm::api::engine::unlock_database(password);
+        if !result.ok {
+            eprintln!(
+                "error: failed to unlock encrypted database: {}",
+                result
+                    .message
+                    .unwrap_or_else(|| "unknown error".to_string())
+            );
+            std::process::exit(2);
+        }
+    }
+
     let engine = Arc::new(create_engine());
     let cache = Arc::new(Mutex::new(WebCache {
         sessions: engine.sessions(),
@@ -177,17 +247,22 @@ fn main() {
         text_events: Vec::new(),
         next_event_seq: 0,
         clients: HashMap::new(),
+        generations: Default::default(),
     }));
-    if let Err(error) = refresh_cache(&engine, &cache) {
+    let poll_wake = Arc::new(Condvar::new());
+    if let Err(error) = refresh_cache(&engine, &cache, &poll_wake) {
         log::error!("initial web cache refresh failed: {error}");
     }
 
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
+    let tick_wake = Arc::clone(&poll_wake);
     thread::spawn(move || {
         let mut tick_count: u64 = 0;
+        let mut last_prompt_ids: Vec<String> = Vec::new();
         loop {
             let delta = tick_engine.tick();
+            let mut changed = false;
             let mut cache = match tick_cache.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => {
@@ -200,8 +275,10 @@ fn main() {
                 let metadata_changed = sessions_metadata_changed(&cache.sessions, &delta.sessions);
                 cache.sessions = delta.sessions.clone();
                 if metadata_changed {
+                    changed = true;
                     cache.focused = tick_engine.focused_session_id();
                     cache.session_version = cache.session_version.wrapping_add(1);
+                    cache.bump_sessions();
                     let terminal_ids: std::collections::HashSet<String> = cache
                         .sessions
                         .iter()
@@ -214,11 +291,27 @@ fn main() {
             }
             for id in &delta.changed_ids {
                 if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
-                    cache.frames.insert(id.clone(), frame);
+                    let frame_changed = cache
+                        .frames
+                        .get(id)
+                        .is_none_or(|old| old.revision != frame.revision);
+                    if frame_changed {
+                        cache.frames.insert(id.clone(), frame);
+                        cache.bump_frames();
+                        changed = true;
+                    }
                 }
             }
-            cache.has_transfers = delta.has_transfers;
+            if cache.has_transfers != delta.has_transfers {
+                cache.has_transfers = delta.has_transfers;
+                cache.bump_transfers();
+                changed = true;
+            }
             let has_text_events = !delta.text_edit_events.is_empty();
+            if has_text_events {
+                cache.bump_events();
+                changed = true;
+            }
             for event in delta.text_edit_events {
                 let seq = cache.next_event_seq.wrapping_add(1);
                 cache.next_event_seq = seq;
@@ -229,7 +322,29 @@ fn main() {
                 cache.text_events.drain(0..remove);
             }
             if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
-                refresh_slow_caches(&tick_engine, &mut cache);
+                let slow = refresh_slow_caches(&tick_engine, &mut cache);
+                if slow.terminal_files {
+                    cache.bump_terminal_files();
+                    changed = true;
+                }
+                if slow.files_frames {
+                    cache.bump_files_frames();
+                    changed = true;
+                }
+                if slow.monitors {
+                    cache.bump_monitors();
+                    changed = true;
+                }
+            }
+            let prompt_ids: Vec<String> = tick_engine
+                .host_key_prompts()
+                .into_iter()
+                .map(|prompt| prompt.id)
+                .collect();
+            if prompt_ids != last_prompt_ids {
+                last_prompt_ids = prompt_ids;
+                cache.bump_prompts();
+                changed = true;
             }
             if tick_count.is_multiple_of(1200) {
                 let cutoff = Instant::now() - Duration::from_secs(300);
@@ -239,6 +354,9 @@ fn main() {
             }
             let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
             tick_count = tick_count.wrapping_add(1);
+            if changed {
+                tick_wake.notify_all();
+            }
             drop(cache);
             thread::sleep(tick_sleep(active));
         }
@@ -249,7 +367,11 @@ fn main() {
         cache,
         web_dir,
         token,
+        secure_cookie,
         host_policy,
+        poll_wake,
+        long_polls: LongPollLimiter::new(max_long_polls),
+        max_poll_wait_ms,
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -260,17 +382,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let local_addr = match listener.local_addr() {
+        Ok(addr) => addr,
+        Err(e) => {
+            eprintln!("Failed to inspect bound address: {e}");
+            log::error!("failed to inspect bound address: {e}");
+            std::process::exit(1);
+        }
+    };
     let url_suffix = if context.token.is_some() {
         "?token=<token>"
     } else {
         ""
     };
-    println!("rsTerminal web server listening on http://{bind}/{url_suffix}");
-    log::info!("web server listening on http://{bind}/{url_suffix}");
+    println!("rsTerminal web server listening on http://{local_addr}/{url_suffix}");
+    log::info!("web server listening on http://{local_addr}/{url_suffix}");
     println!(
         "Serving Flutter web assets from {}",
         context.web_dir.display()
     );
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
     let active_connections = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {
@@ -368,98 +500,161 @@ fn bind_is_loopback(bind: &str) -> bool {
             .unwrap_or(false)
 }
 
-fn write_json(stream: &mut TcpStream, status: u16, value: &Value) -> std::io::Result<()> {
+fn write_json(
+    stream: &mut TcpStream,
+    status: u16,
+    value: &Value,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
     match serde_json::to_vec(value) {
-        Ok(body) => write_response(stream, status, "application/json", &body),
+        Ok(body) => write_response_opts(stream, status, "application/json", &body, options),
         Err(e) => {
             log::error!("JSON serialization failed: {e}");
-            write_response(
+            write_response_opts(
                 stream,
                 500,
                 "application/json",
                 br#"{"ok":false,"error":"serialization failed"}"#,
+                options,
             )
         }
     }
 }
 
+fn request_keep_alive(request: &Request) -> bool {
+    let connection = request
+        .headers
+        .get("connection")
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let tokens: Vec<&str> = connection.split(',').map(str::trim).collect();
+    if tokens.contains(&"close") {
+        return false;
+    }
+    if tokens.contains(&"keep-alive") {
+        return true;
+    }
+    request.http11
+}
+
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let request = match read_request(&mut stream) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(()),
-        Err(RequestError::PayloadTooLarge) => {
-            return write_response(
-                &mut stream,
-                413,
-                "application/json",
-                br#"{"ok":false,"error":"request body too large"}"#,
-            );
+    let mut pending = Vec::new();
+    loop {
+        let request = match read_request_buffered(&mut stream, &mut pending) {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(RequestError::PayloadTooLarge) => {
+                return write_response(
+                    &mut stream,
+                    413,
+                    "application/json",
+                    br#"{"ok":false,"error":"request body too large"}"#,
+                );
+            }
+            Err(RequestError::BadRequest(message)) => {
+                return write_response(
+                    &mut stream,
+                    400,
+                    "application/json",
+                    format!(r#"{{"ok":false,"error":"{message}"}}"#).as_bytes(),
+                );
+            }
+            Err(RequestError::Io(error)) => return Err(error),
+        };
+        let keep_alive = request_keep_alive(&request);
+        let options = ResponseOptions {
+            include_body: true,
+            keep_alive,
+        };
+        handle_request(&mut stream, ctx, &request, options)?;
+        if !keep_alive {
+            return Ok(());
         }
-        Err(RequestError::BadRequest(message)) => {
-            return write_response(
-                &mut stream,
-                400,
-                "application/json",
-                format!(r#"{{"ok":false,"error":"{message}"}}"#).as_bytes(),
-            );
-        }
-        Err(RequestError::Io(error)) => return Err(error),
-    };
+    }
+}
+
+fn handle_request(
+    stream: &mut TcpStream,
+    ctx: &ServerContext,
+    request: &Request,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
     let raw_path = request.path.split('?').next().unwrap_or("/");
     let path = url_decode(raw_path);
     let query = request.path.split_once('?').map(|(_, q)| q).unwrap_or("");
     if path.starts_with("/api/") {
-        if !ctx.host_policy.allows_request(&request) {
-            return write_response(
-                &mut stream,
+        if !ctx.host_policy.allows_request(request) {
+            return write_response_opts(
+                stream,
                 403,
                 "application/json",
                 br#"{"ok":false,"error":"forbidden host or origin"}"#,
+                options,
             );
         }
-        if path != "/api/login" && !http::authorized(&request, query, ctx.token.as_deref()) {
-            return write_response(
-                &mut stream,
+        if path != "/api/login" && !http::authorized(request, query, ctx.token.as_deref()) {
+            return write_response_opts(
+                stream,
                 403,
                 "application/json",
                 br#"{"ok":false,"error":"unauthorized"}"#,
+                options,
             );
         }
     }
     match (request.method.as_str(), path.as_str()) {
+        ("GET", "/healthz") | ("HEAD", "/healthz") => {
+            let body = br#"{"ok":true}"#;
+            let headers = [("Content-Type", "application/json")];
+            let response = ResponseOptions {
+                include_body: request.method == "GET",
+                keep_alive: options.keep_alive,
+            };
+            write_response_with_headers_opts(
+                stream,
+                200,
+                "application/json",
+                body,
+                &headers,
+                response,
+            )
+        }
         ("POST", "/api/login") => {
-            if !http::login_authorized(&request, query, ctx.token.as_deref()) {
-                return write_response(
-                    &mut stream,
+            if !http::login_authorized(request, query, ctx.token.as_deref()) {
+                return write_response_opts(
+                    stream,
                     403,
                     "application/json",
                     br#"{"ok":false,"error":"unauthorized"}"#,
+                    options,
                 );
             }
             if let Some(token) = ctx.token.as_deref() {
-                let cookie = http::auth_cookie_header(token);
-                return write_response_with_headers(
-                    &mut stream,
+                let cookie = http::auth_cookie_header_with_secure(token, ctx.secure_cookie);
+                return write_response_with_headers_opts(
+                    stream,
                     200,
                     "application/json",
                     br#"{"ok":true}"#,
                     &[("Set-Cookie", cookie.as_str())],
+                    options,
                 );
             }
-            write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
+            write_response_opts(stream, 200, "application/json", br#"{"ok":true}"#, options)
         }
         ("GET", "/api/state") => {
             let cache = match lock_cache(&ctx.cache) {
                 Ok(cache) => cache,
                 Err(error) => {
                     log::error!("{error}");
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         500,
                         "application/json",
                         br#"{"ok":false,"error":"cache unavailable"}"#,
+                        options,
                     );
                 }
             };
@@ -469,7 +664,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 "focused": cache.focused,
             });
             drop(cache);
-            write_json(&mut stream, 200, &body)
+            write_json(stream, 200, &body, options)
         }
         ("GET", "/api/frame") => {
             let params = parse_query(query);
@@ -482,11 +677,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 Ok(cache) => cache,
                 Err(error) => {
                     log::error!("{error}");
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         500,
                         "application/json",
                         br#"{"ok":false,"error":"cache unavailable"}"#,
+                        options,
                     );
                 }
             };
@@ -500,17 +696,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 json!({"ok": true, "unchanged": true, "revision": 0})
             };
             drop(cache);
-            write_json(&mut stream, 200, &response)
+            write_json(stream, 200, &response, options)
         }
         ("POST", "/api/rpc") => {
             let value: Value = match serde_json::from_slice(&request.body) {
                 Ok(v) => v,
                 Err(e) => {
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         400,
                         "application/json",
                         format!(r#"{{"ok":false,"error":"invalid json: {e}"}}"#).as_bytes(),
+                        options,
                     );
                 }
             };
@@ -520,20 +717,40 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 .filter(|p| p.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            let _long_poll_guard = if method == "webPoll"
+                && params.get("waitMs").and_then(Value::as_u64).unwrap_or(0) > 0
+            {
+                match ctx.long_polls.try_acquire() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        return write_json(
+                            stream,
+                            503,
+                            &json!({"ok": false, "error": "server busy: too many long polls"}),
+                            options,
+                        );
+                    }
+                }
+            } else {
+                None
+            };
             let body = match dispatch_rpc(ctx, method, &params) {
                 Ok(result) => json!({"ok": true, "result": result}),
                 Err(error) => json!({"ok": false, "error": error}),
             };
-            write_json(&mut stream, 200, &body)
+            write_json(stream, 200, &body, options)
         }
-        ("OPTIONS", _) => write_response(&mut stream, 204, "text/plain", &[]),
+        ("OPTIONS", _) => write_response_opts(stream, 204, "text/plain", &[], options),
         ("GET", _) | ("HEAD", _) => serve_static(
             ctx,
-            &mut stream,
+            stream,
             &path,
             request.headers.get("if-none-match").map(String::as_str),
+            request.headers.get("range").map(String::as_str),
+            request.method == "HEAD",
+            options.keep_alive,
         ),
-        _ => write_response(&mut stream, 404, "text/plain", b"not found"),
+        _ => write_response_opts(stream, 404, "text/plain", b"not found", options),
     }
 }
 
@@ -542,18 +759,89 @@ fn serve_static(
     stream: &mut TcpStream,
     path: &str,
     if_none_match: Option<&str>,
+    range: Option<&str>,
+    head: bool,
+    keep_alive: bool,
 ) -> std::io::Result<()> {
-    let response = resolve_static(&ctx.web_dir, path, if_none_match);
+    let response = resolve_static_range(&ctx.web_dir, path, if_none_match, range);
+    write_static_response(stream, &response, head, keep_alive)
+}
+
+fn write_static_response(
+    stream: &mut TcpStream,
+    response: &static_files::StaticResponse,
+    head: bool,
+    keep_alive: bool,
+) -> std::io::Result<()> {
     let mut headers: Vec<(&str, &str)> = vec![("Cache-Control", "no-cache")];
     if let Some(etag) = response.etag.as_deref() {
         headers.push(("ETag", etag));
     }
-    write_response_with_headers(
+    if response.file.is_some() || response.status == 416 {
+        headers.push(("Accept-Ranges", "bytes"));
+    }
+    if let Some(content_range) = response.content_range.as_deref() {
+        headers.push(("Content-Range", content_range));
+    }
+    if let Some(file) = &response.file {
+        let mut handle = match File::open(&file.path) {
+            Ok(handle) => handle,
+            Err(error) => {
+                log::warn!(
+                    "failed to open static asset {}: {error}",
+                    file.path.display()
+                );
+                return write_response_opts(
+                    stream,
+                    500,
+                    "application/json",
+                    br#"{"ok":false,"error":"static asset unavailable"}"#,
+                    ResponseOptions {
+                        include_body: !head,
+                        keep_alive,
+                    },
+                );
+            }
+        };
+        if let Err(error) = handle.seek(SeekFrom::Start(file.offset)) {
+            log::warn!(
+                "failed to seek static asset {}: {error}",
+                file.path.display()
+            );
+            return write_response_opts(
+                stream,
+                500,
+                "application/json",
+                br#"{"ok":false,"error":"static asset unavailable"}"#,
+                ResponseOptions {
+                    include_body: !head,
+                    keep_alive,
+                },
+            );
+        }
+        return http::write_file_response_opts(
+            stream,
+            response.status,
+            response.content_type,
+            &mut handle,
+            file.length,
+            &headers,
+            ResponseOptions {
+                include_body: !head,
+                keep_alive,
+            },
+        );
+    }
+    write_response_with_headers_opts(
         stream,
         response.status,
         response.content_type,
         &response.body,
         &headers,
+        ResponseOptions {
+            include_body: !head,
+            keep_alive,
+        },
     )
 }
 
@@ -575,6 +863,34 @@ mod tests {
     fn idle_tick_backs_off_when_no_sessions_are_active() {
         assert_eq!(tick_sleep(true), Duration::from_millis(16));
         assert_eq!(tick_sleep(false), Duration::from_millis(120));
+    }
+
+    #[test]
+    fn static_head_omits_body_but_keeps_headers() {
+        use std::io::Read;
+        let response = static_files::StaticResponse {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body: b"<html>hello</html>".to_vec(),
+            etag: Some("\"v1\"".into()),
+            file: None,
+            content_range: None,
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_static_response(&mut stream, &response, true, false).unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("Content-Length: 18\r\n"));
+        assert!(text.contains("ETag: \"v1\"\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+        assert!(!text.contains("<html>"));
     }
 
     #[test]

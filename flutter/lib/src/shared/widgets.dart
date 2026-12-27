@@ -330,6 +330,17 @@ String formatUptime(int? seconds) {
 String formatPercent(double ratio) =>
     '${(ratio.clamp(0, 1) * 100).toStringAsFixed(0)}%';
 
+String formatRate(num bytesPerSecond) {
+  final value = bytesPerSecond < 0 ? 0.0 : bytesPerSecond.toDouble();
+  const kb = 1024.0;
+  const mb = kb * 1024;
+  const gb = mb * 1024;
+  if (value >= gb) return '${(value / gb).toStringAsFixed(1)}G/s';
+  if (value >= mb) return '${(value / mb).toStringAsFixed(1)}M/s';
+  if (value >= kb) return '${(value / kb).toStringAsFixed(0)}K/s';
+  return '${value.toStringAsFixed(0)}B/s';
+}
+
 Future<bool> confirm(
   BuildContext context, {
   required String title,

@@ -15,6 +15,7 @@
 
 pub mod ble;
 pub mod enumeration;
+pub mod forward;
 pub mod host_keys;
 pub mod local;
 pub mod params;
@@ -29,7 +30,10 @@ pub mod ssh_config;
 pub mod ssh_keys;
 pub mod winchg;
 
-pub use params::{BleConnectParams, LocalConnectParams, SerialConnectParams, SshConnectParams};
+pub use params::{
+    BleConnectParams, JumpHostSpec, LocalConnectParams, PortForwardKind, PortForwardSpec,
+    SerialConnectParams, SshConnectParams,
+};
 pub use sftp_endpoint::{
     SftpDirEntry, SftpEndpoint, SftpProgress, SftpRequest, SftpStatInfo, SftpStatus,
 };

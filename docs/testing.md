@@ -1,0 +1,159 @@
+# rsTerminal 测试策略与集成测试指南
+
+本文说明 rsTerminal 的测试分层、集成测试目录约定、用例矩阵、隔离与稳定性规则，以及新增用例的操作清单。日常验证命令与质量门禁见 [development.md](development.md) 和 [iteration-workflow.md](iteration-workflow.md)，系统边界见 [architecture.md](architecture.md)。
+
+## 1. 目标与原则
+
+测试的目标是让高风险行为**可重复、可定位、可在 CI 中稳定运行**：
+
+1. **风险优先**：并发/锁、持久化、认证边界、长轮询、文件写入、协议与凭据相关改动必须补回归测试。
+2. **真实边界用真实组件**：Web 集成测试启动真实 `rsterm-server` 二进制，通过 TCP 发送 HTTP/1.1 与 JSON-RPC；Engine 集成测试使用真实 `Persist` + SQLite 临时目录，而不是全量 mock。
+3. **完全隔离**：测试不得读写用户真实配置、真实 `~/.ssh`，不得访问真实外网或 SSH 主机，不得占用固定端口。
+4. **确定性优先**：使用临时目录、临时端口、屏障/通道、超时与状态轮询；不用固定 `sleep` 作为主同步手段。
+5. **文档与用例同步**：新增/调整集成测试时，同步更新本文的用例矩阵与目录说明。
+
+## 2. 测试分层与目录
+
+| 层级 | 位置 | 职责 | 典型命令 |
+|------|------|------|----------|
+| 单元测试 | 各 crate / 模块内 `#[cfg(test)]` | 纯函数、解析器、状态机、单个并发原语；执行快、覆盖分支 | `cargo test --workspace` |
+| Engine 组件/集成测试 | `flutter/rust/src/api/engine/integration_tests/` | 真实 `Engine` + 真实 `Persist`（独立临时 SQLite）、文件操作、并发写、锁中毒恢复、重启后读取 | `cargo test -p rust_lib_rsterm engine::integration_tests` |
+| Web 黑盒集成测试 | `crates/rsterm-server/tests/web_server/` | 启动真实 `rsterm-server` 子进程，验证 HTTP/JSON-RPC、认证/Cookie/安全头、进程锁与重启持久化、长轮询唤醒/限流 | `cargo test -p rsterm-server --test web_server` |
+| Flutter 契约/Widget 测试 | `flutter/test/` | Bridge 契约、Web codec、关键交互 Widget | 容器内 `flutter --no-version-check test` |
+| 平台/人工验收 | 见迭代计划对应条目 | Windows IME、真实 SSH/ProxyJump、TLS/Android 签名等当前环境无法自动化的场景 | 对应环境执行并记录证据 |
+
+集成测试目录结构：
+
+```text
+crates/rsterm-server/tests/web_server/
+├── main.rs              # 测试目标入口：声明模块
+├── support/
+│   └── mod.rs           # 子进程、临时环境、HTTP/JSON-RPC 客户端、统一 payload
+├── auth.rs              # WEB-AUTH-*：认证、Host 策略、静态资源安全头
+├── persistence.rs       # WEB-PERSIST-*：重启持久化、单写者进程锁
+└── long_poll.rs         # WEB-POLL-*：按域唤醒、editorOnly、长轮询限流
+
+flutter/rust/src/api/engine/integration_tests/
+├── mod.rs               # 隔离 Engine 夹具、临时目录、公共 payload
+├── catalog.rs           # ENGINE-CATALOG-*：目录数据持久化与密码保留
+├── files.rs             # ENGINE-FILES-*：本地文件操作与会话清理
+├── lock.rs              # ENGINE-LOCK-*：锁中毒恢复
+└── concurrency.rs       # ENGINE-CONCURRENCY-*：并发写不丢更新
+```
+
+## 3. 当前集成测试用例矩阵
+
+用例编号格式为 `AREA-SUBJECT-NN`，每个 `#[test]` 的文档注释以对应编号开头，便于从失败报告快速定位到本文矩阵。
+
+### 3.1 Web 黑盒集成测试
+
+| 用例 ID | 测试函数 | 文件 | 验证内容 |
+|---------|----------|------|----------|
+| `WEB-AUTH-01` | `authenticated_http_contract_and_host_policy` | `auth.rs` | `/healthz` 可用；未认证 `/api/state` 返回 403；`/api/login` 换取 `HttpOnly; SameSite=Strict` Cookie；Cookie/Header 认证成功，查询参数 token 在登录后被拒绝；伪造 Host 被拒绝 |
+| `WEB-AUTH-02` | `static_assets_security_headers_etag_and_byte_ranges` | `auth.rs` | 安全响应头（`nosniff`、`DENY`、`no-store`）；HTML 含 CSP；JS MIME；ETag + `If-None-Match` 返回 304 空 body；Range 返回 206/`Content-Range`/`Accept-Ranges`，HEAD 无 body，越界 Range 返回 416 |
+| `WEB-AUTH-03` | `secure_cookie_switch_marks_login_cookie_secure` | `auth.rs` | `--secure-cookie` 与 `RSTERM_WEB_SECURE_COOKIE=1` 两种配置都会在登录 Cookie 中增加 `Secure`（同时保留 `HttpOnly`/`SameSite=Strict`）；默认 HTTP 模式不带 `Secure` |
+| `WEB-PERSIST-01` | `catalog_and_prefs_survive_server_restart` | `persistence.rs` | 确认服务端配置目录位于隔离临时根内；`savePrefs` 与连接新增/更新写入后在进程重启后仍可读 |
+| `WEB-PERSIST-02` | `second_server_is_read_only_while_writer_is_active` | `persistence.rs` | 首个进程持有数据库文件锁时，第二个进程可读已持久化数据但写入明确失败（`already in use`）；首个进程仍可写，重启后保留其写入且不含失败写入 |
+| `WEB-POLL-01` | `long_poll_wakes_when_files_frame_changes` | `long_poll.rs` | 普通客户端长轮询在文件帧 revision 变化后提前唤醒，并收到对应 `filesFrames` 投影；不会无谓耗尽完整等待时间 |
+| `WEB-POLL-02` | `editor_only_long_poll_ignores_files_frame_changes` | `long_poll.rs` | `editorOnly` 客户端遇到仅文件帧变化时不提前唤醒，等待超时返回且不携带文件/监视/终端文件投影 |
+| `WEB-POLL-03` | `long_poll_limiter_returns_503_and_releases_slot` | `long_poll.rs` | `--max-long-polls 1` 下并发等待仅一个成功，其余返回 HTTP 503 与明确错误；等待结束后槽位释放、后续请求成功 |
+
+### 3.2 Engine 组件/集成测试
+
+| 用例 ID | 测试函数 | 文件 | 验证内容 |
+|---------|----------|------|----------|
+| `ENGINE-CATALOG-01` | `catalog_mutations_persist_and_preserve_secrets_across_reopen` | `catalog.rs` | 连接/配置/用户/命令的保存、更新、删除在重开数据库后保持；更新连接/用户未传密码时保留既有凭据；DTO 不返回明文密码；删除命令不残留 |
+| `ENGINE-FILES-01` | `local_file_operations_update_filesystem_and_close_cleans_temp` | `files.rs` | 本地右栏创建/重命名/删除真实生效并递增 revision；路径穿越名被拒绝；关闭会话清理 external-open 临时目录并移除会话，后续操作报 not found |
+| `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使状态锁中毒后，保存连接与 bootstrap 仍可恢复执行，落盘数据在重开数据库后存在 |
+| `ENGINE-CONCURRENCY-01` | `concurrent_catalog_writes_are_serialized_without_lost_updates` | `concurrency.rs` | 多线程并发切换同一连接收藏状态不丢更新（偶数次后仍未收藏）；并发保存多个不同连接全部同时存在于内存与磁盘 |
+
+> 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚等），全量门禁仍必须执行 `cargo test --workspace`。
+
+## 4. 夹具隔离与稳定性约定
+
+### 4.1 Web 集成测试
+
+`support/mod.rs` 提供统一夹具，新增用例不得自行复制出第二套环境初始化逻辑：
+
+- `TestEnv`：为每个用例创建独立的 `root/`、`home/`、`config-root/`、`web/`；通过 `HOME`、`XDG_CONFIG_HOME`、`APPDATA`、`LOCALAPPDATA` 等环境变量把配置与日志锁定在临时目录内；`WEB-PERSIST-01` 还会断言 `bootstrap.configDir` 位于该临时根下，防止隔离失效后误写真实用户配置。
+- `TestServer`：启动真实 `rsterm-server` 子进程，固定传入 `--bind 127.0.0.1:0`，从 stdout 的 `listening on http://...` 行解析实际端口；启动失败时在 panic 中附带捕获的 stdout/stderr；`Drop` 负责 `kill` + `wait`，避免遗留进程。
+- 环境变量清理：启动子进程前移除继承的 `RSTERM_WEB_*`（含 `RSTERM_WEB_SECURE_COOKIE`）、`RSTERM_DB_PASSWORD`、日志容量覆盖等变量，再注入用例显式要求的变量，避免宿主环境污染测试。
+- `http_request` / `rpc_raw` / `rpc_ok`：用标准库 `TcpStream` 发送真实 HTTP/1.1，客户端连接/读写均设置超时；断言失败时输出状态码、响应体或完整响应，便于 CI 定位。
+- 目录 mtime 造成异步刷新时，测试先通过 `filesNavigate` 同步加载左右栏，建立确定的缓存版本，再启动长轮询；不使用固定 `sleep` 等待“应该已经编译/加载完成”。
+- 并发的长轮询限流用例使用 `Barrier` 同时发起请求，并以“1 个成功 + 4 个 503”的不变量断言，而不是假设某个客户端先到。
+- 需要等待子进程事件时使用 `mpsc::Receiver::recv_timeout` 与明确上限；需要等待限流槽位释放时在有限截止时间内轮询重试，避免无限阻塞。
+
+### 4.2 Engine 集成测试
+
+- 每个用例通过 `TempDir` 创建唯一配置目录；`test_engine()` 使用公开的 `Persist::open_in_dir` 打开真实 SQLite，不使用进程级 `SHARED_STATE`，因此多个用例可并行运行互不干扰。
+- 测试结束由 `TempDir::drop` 清理目录；文件锁随 `Persist` 释放，避免残留锁阻止后续用例。
+- 并发行为用真实线程 + `Barrier` 并发执行，断言“最终状态/持久化结果”这类稳定性不变量，而不是断言线程调度顺序。
+- 锁中毒用例显式触发 panic 并断言 `Mutex::is_poisoned()`，随后继续通过 Engine API 验证恢复与持久化。
+- 不访问真实 `~/.ssh`、真实远端主机或用户目录；涉及 SSH 的内容使用伪造主机名/本地临时文件，或放入单元测试的可注入路径。
+
+## 5. 运行与复核
+
+定向运行（开发时快速迭代）：
+
+```bash
+cargo test -p rsterm-server --test web_server
+cargo test -p rust_lib_rsterm engine::integration_tests
+```
+
+只跑某一个用例：
+
+```bash
+cargo test -p rsterm-server --test web_server long_poll_limiter_returns_503_and_releases_slot -- --nocapture
+cargo test -p rust_lib_rsterm engine::integration_tests::concurrent_catalog_writes_are_serialized_without_lost_updates -- --nocapture
+```
+
+提交前完整门禁（与 CI 对齐）：
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+出现疑似偶发失败时，对集成目标重复运行确认稳定性：
+
+```bash
+for i in $(seq 1 20); do
+  cargo test -p rsterm-server --test web_server || exit 1
+  cargo test -p rust_lib_rsterm engine::integration_tests || exit 1
+done
+```
+
+CI 中 `cargo test --workspace` 已经包含上述两个集成测试目标；Flutter 契约/Widget 测试在 Flutter 质量任务中单独执行。
+
+## 6. 新增集成测试清单
+
+1. **先定风险与用例**：在本文矩阵登记新用例 ID（`AREA-SUBJECT-NN`）、测试函数名、验证不变量；若涉及需求项，同步更新 `iteration-plan.md` 的进展/验收说明。
+2. **选对层级**：纯逻辑放单元测试；需要真实 Engine + SQLite/文件系统语义放 `engine/integration_tests/`；需要验证 HTTP 协议、真实进程初始化/重启/进程锁放 `web_server/`。
+3. **复用夹具**：Web 用例只用 `support/` 的 `TestEnv`/`TestServer`/HTTP/RPC helper；Engine 用例只用 `integration_tests/mod.rs` 的 `TempDir`/`test_engine`/`local_connection`。
+4. **保持隔离**：不连接真实外网、不用固定端口、不读写 `~/.ssh` 或真实配置目录；新增文件/目录必须放在测试临时根下。
+5. **明确失败信息**：断言包含关键状态/响应体；复杂流程拆成多个断言并附上下文（如 session id、状态码、错误消息）。
+6. **稳定性审查**：避免依赖固定 `sleep`、线程完成顺序或系统时间；需要等待时使用通道/屏障/带截止时间的轮询。用例应可重复、可并行、可清理。
+7. **同步文档与门禁**：更新本文矩阵；运行定向、全量 Rust 门禁与相关 Flutter/Web codec 检查。
+
+## 7. 与开源工程实践对齐
+
+成熟开源项目通常不会只用“跑通一遍”的脚本，而是按测试金字塔组织，并把协议边界与进程生命周期纳入集成测试：
+
+- **Cargo 标准集成测试**：`tests/` 下每个文件/目录是独立测试 crate，只能通过公开 API 或真实二进制验证行为。Rust 生态常用 `assert_cmd`、`tempfile`、`predicates` 等辅助工具；本项目为不引入额外依赖，在 `support/` 中实现了等价的子进程/临时目录/HTTP 断言辅助。
+- **HTTP 服务双路径**：框架型项目（如 Axum/Tower 生态）常用 `ServiceExt::oneshot` 在进程内测试路由，同时保留真实监听端口/真实二进制测试覆盖连接生命周期、超时与重启；Go 项目常用 `net/http/httptest`，Python 项目常用 `pytest` 的 `tmp_path` + `TestClient`/子进程夹具。本项目的 Web 服务使用自研极简 HTTP 层，因此选择黑盒真实进程 + 临时回环端口，验证解析、认证、连接关闭与子进程重启等真实路径。
+- **临时目录与完全隔离**：SQLite/配置类应用通常在测试中使用独立数据库/配置目录，并通过 `HOME`/`XDG_*`/`APPDATA` 把库和缓存引导到临时根；测试同时断言实际配置路径位于临时根，防止环境隔离配置失效后污染开发者数据。
+- **进程级持久化与锁测试**：不仅在同一进程内重开句柄，还通过“停止/重启真实进程”和“保留第一个进程时启动第二个进程”验证持久化与单写者锁；并发正确性用屏障让线程同时起跑，再用可重复的不变量（奇偶性、记录数量、重开数据库后可见性）判定，而不是依赖调度顺序。
+- **故障与异常路径显式注入**：锁中毒、超限、空/坏参数、只读第二实例等异常分支与成功路径同等重要；复杂的长耗时 I/O 或 SFTP 故障，优先通过可注入边界/本地 mock 服务构造确定性场景，不用真实网络碰运气。
+- **可维护的测试基础设施**：夹具、启动/清理生命周期、HTTP/RPC 客户端集中管理；测试命名和文档矩阵映射到风险项；CI 失败时能从断言与日志直接定位是认证、锁、限流还是投影逻辑；对疑似 flaky 用例用重复运行与超时上限排查，而不是加大随机 `sleep`。
+
+## 8. 当前边界与后续工作
+
+以下内容尚未由当前集成测试覆盖，继续在 [iteration-plan.md](iteration-plan.md) 的 `R2-9` / `R4-11` 等条目跟踪：
+
+- 浏览器端到端测试（Flutter Web 真实渲染 + WebSocket/长轮询交互）与 Flutter Widget 全链路；
+- 可通过测试钩子稳定注入“慢数据库/慢 SFTP/慢挂载”以直接测量全局状态锁等待与 UI 帧延迟的基准测试；
+- SFTP 断点续传、覆盖失败恢复、取消/并发 4 路上限的本地 mock 故障注入集成测试；
+- Windows/macOS 运行时 CI 与平台锁语义验证、覆盖率报告、fuzz/基准流水线的固定化运行。

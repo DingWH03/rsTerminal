@@ -15,6 +15,21 @@ void main() {
     expect(compareVersions([1, 2, 6], [1, 2, 7]), lessThan(0));
   });
 
+  test('startup check respects the preference and runs once', () {
+    expect(
+      shouldAutoCheckForUpdates(enabled: true, alreadyStarted: false),
+      isTrue,
+    );
+    expect(
+      shouldAutoCheckForUpdates(enabled: false, alreadyStarted: false),
+      isFalse,
+    );
+    expect(
+      shouldAutoCheckForUpdates(enabled: true, alreadyStarted: true),
+      isFalse,
+    );
+  });
+
   test('returns newer stable GitHub releases', () async {
     final client = MockClient((request) async {
       expect(request.url.toString(), UpdateChecker.latestReleaseApi);
@@ -83,4 +98,58 @@ void main() {
       );
     },
   );
+
+  test('only trusts GitHub release urls for the project', () async {
+    expect(
+      UpdateChecker.isTrustedReleaseUrl(
+        'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
+      ),
+      isTrue,
+    );
+    for (final url in [
+      'http://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
+      'https://evil.example/DingWH03/rsTerminal/releases/tag/v1.2.8',
+      'https://github.com.evil.example/DingWH03/rsTerminal/releases/tag/v1.2.8',
+      'https://github.com/DingWH03/rsTerminal/releases',
+      'javascript:alert(1)',
+    ]) {
+      expect(UpdateChecker.isTrustedReleaseUrl(url), isFalse, reason: url);
+    }
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'tag_name': 'v1.2.8',
+          'html_url': 'https://evil.example/release',
+          'draft': false,
+          'prerelease': false,
+        }),
+        200,
+      ),
+    );
+    expect(
+      await UpdateChecker.fetchLatest(currentVersion: '1.2.7', client: client),
+      isNull,
+    );
+  });
+
+  test('rejects oversized release responses', () async {
+    final pad = 'x' * (UpdateChecker.maxResponseBytes + 1);
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'tag_name': 'v1.2.8',
+          'html_url':
+              'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
+          'draft': false,
+          'prerelease': false,
+          'body': pad,
+        }),
+        200,
+      ),
+    );
+    expect(
+      await UpdateChecker.fetchLatest(currentVersion: '1.2.7', client: client),
+      isNull,
+    );
+  });
 }

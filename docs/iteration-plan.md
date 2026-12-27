@@ -1,251 +1,625 @@
-# rsTerminal 改进与新功能迭代计划
+# rsTerminal 迭代计划与问题登记
 
-本文档用于交给 AI 逐项迭代，内容来自对当前仓库的代码检视。每个任务都带有目标、涉及文件、验收标准与验证方式，建议按 P0 → P1 → P2 → 新功能 的顺序推进，一任务一提交，保持可回滚。
+本文档是当前**活跃问题**（缺陷、架构风险、工程治理任务）的唯一登记入口。
 
-## 执行状态
+- 已完成任务与历史轮次：[iteration-history.md](iteration-history.md)
+- 新功能想法与产品路线：[feature-roadmap.md](feature-roadmap.md)
+- 每轮协作、验证、提交与打包规范：[iteration-workflow.md](iteration-workflow.md)
+- 文档总索引：[README.md](README.md)
 
-- [x] P0-1 SSH 主机密钥策略（`cb69726`）：首次连接确认 SHA256 指纹后写入 `known_hosts`，未知主机默认拒绝，已知主机密钥变更直接拒绝；终端与 SFTP 统一校验
-- [x] P0-2 Web 认证与请求边界（`18e403d`、`80d960b`）：非回环强制 token、Host/Origin/请求体/并发限制、Cookie 会话
-- [x] P0-3 凭据存储与收敛（`9b6c56c`）：DTO 不再下发明文密码，新增 `has_password` 与独立设置接口，脱敏 Debug 与 `zeroize`；系统 keyring 与关闭自动解锁留待后续
-- [x] P0-4 文件路径边界与编辑器 IPC 校验（`1e12206`）
-- [x] D-1 文档一致性、架构文档与个人路径清理（`225ea11`，CHANGELOG 随本轮补充）
-- [x] P1-1 panic 与静默失败收敛（`86c92a3`）：锁中毒恢复/错误传播、序列化错误处理、panic hook
-- [x] P1-2 服务端空闲轮询与缓存刷新优化（`a45660f`）：空闲 tick 退避 120ms、会话版本按元数据变化、增量帧刷新；全局 `Mutex<State>` 拆分留待后续评估
-- [x] P1-3 数据库批量持久化（`4997be6`）：`Persist::batch` savepoint 单次落盘、原子写盘 fsync
-- [x] P1-4 Web codec 生成与 Bridge 契约（`a114656`）：`scripts/generate_web_codec.py`、`BridgeContract`
-- [x] P1-5 超大文件拆分（`314c4f9`）：transfer 执行、文本编辑、任务切换卡片、编辑器标题栏
-- [x] P1-6 关键路径测试补齐（`27beea9`）：SFTP mux/端点、传输取消/剪切、选区/粘贴、schema 迁移、终端/连接编辑 widget 测试
-- [x] CI-1 CI 加固（`7329e15`）：Actions 固定 SHA、Rust 缓存、`cargo deny`、Web codec 一致性检查
-- [x] F-1 已选功能：SSH agent/`~/.ssh/config` 导入（`6f5b4de`）、终端内搜索（`4351453`）、OSC 8/OSC 52/多行粘贴确认（`bcea795`）、主题/字体导入（`e4d477e`）；命令面板、分屏、更多语言等留待后续
+## 1. 使用与维护规则
 
-其余条目保持为待办路线基线；已完成项以 `[x]` 标记。
+### 1.1 优先级
 
-## 0. 执行约定（给 AI 的约束）
+| 优先级 | 含义 | 处理原则 |
+|--------|------|----------|
+| **P0** | 安全、数据丢失、启动/发布阻断或明确可利用的资源耗尽 | 优先修复；必须补回归测试并在改动说明中写明验证证据 |
+| **P1** | 重要架构风险、并发/稳定性、凭据/发布治理与关键体验问题 | P0 之后按批次推进；可分阶段交付，但每阶段都需可验证 |
+| **P2** | 边界改进、体验优化或需要先做产品/威胁模型评估的事项 | 按反馈与投入产出排期；评估结论也需回写条目 |
 
-- 开始前阅读 `README.md`、`docs/development.md` 与相关 crate 代码，遵循仓库现有风格。
-- 每次只做一个任务或一个紧密相关的任务组，不要顺手大规模重构无关代码。
-- 不新增不必要的依赖；新增依赖需说明用途并更新 `Cargo.lock` / `pubspec.lock`。
-- 不破坏既有公开 API、FRB 绑定或数据兼容性；若必须变更，要同步生成绑定并补充迁移。
-- 提交前必须通过（与 CI 对齐）：
-  ```bash
-  cargo fmt --all
-  cargo clippy --workspace --all-targets --all-features -- -D warnings
-  cargo check --workspace --all-targets
-  cargo test --workspace
-  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-  # 涉及 Flutter 时：
-  cd flutter && flutter --no-version-check analyze && flutter --no-version-check test
-  ```
-- 修改 `flutter/rust/src/api/**` 后需要重新生成 FRB 绑定（`flutter_rust_bridge_codegen generate`），并同步 `web_json_codec.dart`（若有新增 DTO）。
-- 处理安全问题时不使用 `#[allow(...)]` 掩盖问题；测试中避免依赖真实网络与真实 `~/.ssh`。
+### 1.2 状态
 
----
+| 状态 | 含义 |
+|------|------|
+| `待办` | 已确认需要处理，尚未开始 |
+| `进行中` | 正在实现或拆分阶段实施中 |
+| `待验收` | 实现与本地测试已完成，等待完整门禁/用户测试/环境验证 |
+| `搁置` | 暂缓处理，必须记录原因与重新评估条件 |
 
-## 1. P0：安全修复
+> 标记 `已完成` 前必须满足：对应实现已落地、验收标准有证据、必要文档同步；随后从本文件移除并归档到 [iteration-history.md](iteration-history.md)。未通过验收不得只凭代码修改标完成。
 
-### P0-1 SSH 主机密钥校验（最高优先级）
+### 1.3 编号与合并规则
 
-- **现状**：`crates/rsterm-connection/src/ssh.rs:46` 的 `check_server_key` 直接返回 `Ok(true)`，等价于关闭主机密钥校验，存在中间人攻击风险。
-- **目标**：
-  1. 校验 `~/.ssh/known_hosts`（支持默认路径，可考虑 `RSTERM_KNOWN_HOSTS` 覆盖）。
-  2. 首次连接采用 TOFU（Trust On First Use）：记录未知主机指纹，并在 UI 上让用户确认指纹后持久化；或提供显式 `accept_new_host` 参数，默认拒绝未知主机。
-  3. 主机密钥变更时拒绝连接并返回明确错误，UI 展示指纹与风险提示。
-  4. 允许用户通过 connection/profile 设置开启“严格模式/首次信任模式”。
-- **涉及文件**：`crates/rsterm-connection/src/ssh.rs`、`crates/rsterm-connection/src/params.rs`、`crates/rsterm-session-core/src/connect_params.rs`、`flutter/rust/src/api/engine/**`、`flutter/lib/src/features/connections/**`。
-- **验收标准**：
-  - 单元测试覆盖：已知主机校验通过、未知主机默认拒绝/确认后通过、主机密钥变更被拒绝。
-  - 不依赖真实 SSH 服务端（可使用内存密钥对或 mock handler）。
-  - 连接失败错误信息包含主机与指纹，不泄露私钥内容。
-  - 现有 `tests/ssh_auth_fallback.rs` 仍通过。
+- 历史编号（`P0-x`、`P1-x`、`D-x`、`CI-x`、`F-x`、`R2-x`、`R3-x`、`R4-x`）保持不变，便于追溯提交与评审记录；不复用、不重编号。
+- 后续新增问题统一使用 `ISSUE-NNN`（三位递增，如 `ISSUE-001`），不按轮次重排；“来源”字段记录来自用户反馈、某轮检视、CI/运行时或安全审计。
+- 每个问题只有一份活跃详情；旧问题被扩展或合并时，在下方映射表与“关联”字段交叉说明，不复制多份并行维护。
 
-### P0-2 收紧 Web 服务认证与请求边界
+| 历史编号 | 当前跟踪位置 / 说明 |
+|----------|---------------------|
+| `P1-1` | 已部分完成（序列化错误处理、panic hook、部分锁恢复）；剩余并入 `R2-2`、`R3-7`、`R4-1`、`R4-5` |
+| `R2-5` | 扩展并入 `R3-6`（取消、生命周期、并发去重与 handler 可注入） |
+| `R3-7` | 伞形跟踪 `R2-2`/`R2-3`/`R2-8`，详细验收保留在各自条目 |
 
-- **现状**：`crates/rsterm-server/src/main.rs`、`http.rs`、`static_files.rs`。
-  - 未指定 token 时 `/api/*` 全部放行；绑定非回环地址时风险极高。
-  - token 使用 `==` 比较，且允许 query string 传递。
-  - 每个连接 `thread::spawn` 无并发上限，请求体允许 16MB。
-- **目标**：
-  1. 绑定非 loopback 地址时必须提供 token（可通过参数或环境变量），否则拒绝启动并提示。
-  2. token 使用常量时间比较（如 `subtle` crate 或手写恒定时间比较）。
-  3. Web 客户端优先通过 header 传递 token；支持登录后换取 `HttpOnly`/`SameSite=Strict` Cookie，或在文档中明确 query token 仅用于本地开发，避免长期停留在 URL 中。
-  4. 校验 `Origin`/`Host` 防 DNS rebinding（对 `/api/*` 生效）。
-  5. 增加最大并发连接数、每连接读取/写入超时与更小的请求体上限（按路由区分：RPC 与静态资源各自限制）。
-  6. `static_files::resolve_static` 增加 `canonicalize` + 前缀校验，防止符号链接越界。
-- **验收标准**：
-  - 单元/集成测试覆盖：无 token 绑定非回环启动失败、token 错误返回 403、正确 header/query 行为、超限请求被拒绝、`../` 与符号链接逃逸被拒绝。
-  - README 的 Web 服务章节同步更新启动参数与安全提示。
+### 1.4 新问题登记流程
 
-### P0-3 收敛敏感凭据的数据模型与存储
+1. 先查重：搜索本文档与 [iteration-history.md](iteration-history.md)，已有条目则补充“关联/目标/验收”，不要重复建项。
+2. 新问题分配下一个 `ISSUE-NNN`，按下表字段在“活跃问题总表”追加一行，并在对应优先级详情区（P0/P1/P2）末尾追加详情；标题前加 `<a id="issue-nnn"></a>`（小写编号）供总表链接。
+3. 优先级/状态变化时同步更新总表与详情头部两处；实现完成但尚无验收证据时状态用 `待验收`。
+4. 验收通过后：更新对应文档与 CHANGELOG，从活跃表/详情移除，并在历史归档记录编号、提交哈希、验证结果与遗留限制。
+5. 文档/提交/打包约束遵循 [iteration-workflow.md](iteration-workflow.md)；用户要求先审阅时保持未提交。
 
-- **现状**：
-  - `ConnectionData.ssh_password`、`UserData.password` 会随 `bootstrap` 下发到 Flutter/Web 客户端（`flutter/rust/src/api/types.rs`），且结构体 `derive(Debug)`。
-  - 未开启数据库加密时密码明文存储；`secret_backend.rs` 的系统 keyring 后端仍是 stub。
-  - 数据库加密开启后，自动解锁密钥文件 `db.key` 与数据库同目录，削弱静态加密效果。
-- **目标**：
-  1. UI 侧 DTO 不再下发明文密码：改为 `has_password: bool` / `credential_ref`，编辑时单独调用设置接口；保持旧客户端/旧数据库可读。
-  2. 为包含密码/口令的类型实现脱敏 `Debug`（不输出明文），并排查日志中可能的敏感信息输出。
-  3. 接入系统 keyring（Linux Secret Service / Windows Credential Manager / Android Keystore），至少让“保存口令”功能真实可用，或明确标注为仅本地数据库存储。
-  4. 评估 `db.key` 与 `app.db` 同目录的威胁模型：文档化说明，并考虑将自动解锁密钥迁移到系统 keyring；提供关闭自动解锁的选项。
-  5. 密钥材料使用 `zeroize` 清理（数据库数据密钥、SSH 口令缓存等）。
-- **验收标准**：
-  - `bootstrap` 响应中不再包含明文 SSH 密码与用户密码（测试断言）。
-  - 现有连接/用户迁移后仍可正常登录 SSH。
-  - 敏感 DTO 的 `Debug` 输出不包含明文。
-  - 相关测试与 `cargo test --workspace` 通过。
+新条目模板：
 
-### P0-4 文件访问与编辑器 IPC 边界检查
+```markdown
+<a id="issue-nnn"></a>
+### ISSUE-NNN 标题
+- **状态**：待办
+- **优先级**：P1
+- **来源**：用户反馈 / 第 N 轮检视 / CI / 运行时
+- **关联**：相关编号或架构/ADR 文档
+- **现状**：可复现现象、代码位置或证据（区分事实与推测）
+- **目标**：要达成的行为、边界与兼容性要求
+- **涉及文件**：路径列表
+- **验收标准**：可验证的结果；需要新增的测试与不能依赖的环境
+```
 
-- **现状**：本地/远端文件操作的路径校验、IPC 服务与文件打开逻辑分散在 `rust/src/api/engine/**` 与 `rsterm-fs`。
-- **目标**：审查并加固路径处理（规范化、拒绝 NUL/`..` 越界、符号链接策略一致），确认远端 SFTP 路径不会逃逸服务端约定；为文件打开 IPC 增加来源校验。
-- **验收标准**：新增针对路径越界、符号链接与异常文件名的单元测试；无行为回归。
+## 2. 活跃问题总表
 
----
+| ID | 优先级 | 状态 | 领域 | 概述 | 来源 / 关联 |
+|----|--------|------|------|------|-------------|
+| [R3-1](#r3-1) | P0 | 进行中 | 文件/传输 | SFTP 断点续传身份校验、原子覆盖与全局并发上限 | 第三轮检视（v1.2.8）；新增 |
+| [R3-2](#r3-2) | P0 | 待验收 | 连接/安全 | ProxyJump 跳板认证隔离（含 none 与 SSH config 别名） | 第三轮检视（v1.2.8）；新增 |
+| [R4-1](#r4-1) | P0 | 进行中 | 数据/安全 | 持久化 fail-closed、事务迁移/备份、跨进程锁与加密库解锁 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R2-8/R3-7 |
+| [R4-2](#r4-2) | P0 | 待验收 | 终端/安全 | 终端解析器 DCS/CSI 等缓冲区硬上限与 fuzz | 独立架构与开源成熟度检视（v1.2.8）；新增 |
+| [R4-3](#r4-3) | P0 | 进行中 | 文件/编辑器 | 本地复制/编辑器保存原子化、符号链接递归与跨平台路径名校验 | 独立架构与开源成熟度检视（v1.2.8）；补强 R3-1 |
+| [R4-4](#r4-4) | P0 | 进行中 | 安全/发布 | 凭据删除残留、临时文件/IPC 权限与 Android 发布安全 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R3-1 |
+| [R2-2](#r2-2) | P1 | 进行中 | 架构/并发 | Engine 锁治理与 panic 中毒防护 | 第二轮检视（v1.2.7）；R3-7a、R4-5 继续扩展 |
+| [R2-3](#r2-3) | P1 | 待办 | 安全/数据 | 凭据系统收尾（系统 keyring 与关闭自动解锁） | 第二轮检视（v1.2.7）；R3-7b、R4-1 继续扩展 |
+| [R2-8](#r2-8) | P1 | 待办 | 数据/持久化 | 数据库写入去抖与合并落盘 | 第二轮检视（v1.2.7）；R3-7c、R4-1 |
+| [R2-9](#r2-9) | P1 | 进行中 | 测试 | 回归测试持续补齐与稳定性跟踪 | 第二轮检视（v1.2.7）；汇总 R3/R4 回归测试 |
+| [R3-3](#r3-3) | P1 | 待验收 | 编辑器/并发 | 高亮 WorkSlot 丢唤醒竞争与截断/取消时序测试 | 第三轮检视（v1.2.8）；R2-4 后续修复 |
+| [R3-4](#r3-4) | P1 | 待验收 | 连接/资源 | 共享 SSH 会话 SFTP JoinSet 已完成任务回收 | 第三轮检视（v1.2.8）；新增 |
+| [R3-5](#r3-5) | P1 | 待验收 | Web/服务端 | Web 长轮询资源模型与按数据域唤醒 | 第三轮检视（v1.2.8）；扩展 R2-1 |
+| [R3-6](#r3-6) | P1 | 进行中 | 连接/安全 | 主机密钥确认取消、生命周期绑定与并发去重 | 第三轮检视（v1.2.8）；原 R2-5 扩展 |
+| [R3-7](#r3-7) | P1 | 进行中 | 架构/并发 | 遗留架构项分阶段推进（R2-2/R2-3/R2-8） | 第三轮检视（v1.2.8）；伞形跟踪 R2-2/R2-3/R2-8 |
+| [R4-5](#r4-5) | P1 | 进行中 | 架构/并发 | Engine 同步 FFI 与锁内重 I/O 移出 UI/全局锁 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-2/R3-7a |
+| [R4-6](#r4-6) | P1 | 进行中 | 资源/后台任务 | 资源上限、远程大文件下载限制与 SSH/SFTP 复用 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R3-6/R4-5 |
+| [R4-7](#r4-7) | P1 | 进行中 | Web/运维 | Web slowloris、静态资源流式响应、安全头与部署边界 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R3-5/R3-8 |
+| [R4-8](#r4-8) | P1 | 待办 | 架构/协议 | 依赖倒置清理、headless Engine、协议版本与 codec 门禁 | 独立架构与开源成熟度检视（v1.2.8）；扩展 P1-4/R3-7 |
+| [R4-9](#r4-9) | P1 | 进行中 | CI/发布 | CI 矩阵/工具链固定、发布签名校验、供应链与许可证合规 | 独立架构与开源成熟度检视（v1.2.8）；扩展 CI-1 |
+| [R4-10](#r4-10) | P1 | 待办 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
+| [R4-11](#r4-11) | P1 | 进行中 | 测试/可观测性 | 测试矩阵、覆盖率、可观测性与 200 MiB/锁竞争基准 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-9 |
+| [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
+| [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
+| [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
+| [R3-10](#r3-10) | P2 | 进行中 | 连接/转发 | 端口转发路由键/连接校验、失败可见性与 SOCKS5 边界 | 第三轮检视（v1.2.8）；端口转发/SOCKS5 后续 |
+| [R3-11](#r3-11) | P2 | 进行中 | 监控/终端 | 网络接口口径、磁盘上限与空闲主机标题识别收紧 | 第三轮检视（v1.2.8）；监控与标题识别后续 |
 
-## 2. P1：健壮性与工程质量
+> 锚点使用 ID 小写形式（如 `#r3-1`）；如编辑器不支持中文标题锚点，可直接按 ID 搜索详情。
 
-### P1-1 消除生产路径中的 panic 与静默失败
+## 3. 推荐执行顺序
 
-- **现状**：`crates/` 中约 259 处 `unwrap()/expect()`；`serde_json::to_vec(...).unwrap_or_default()` 出错时静默返回空响应。
-- **目标**：
-  1. 先处理 `rsterm-server`、`rsterm-data`、`rsterm-session-core`、`rsterm-fs` 中非测试代码的 `unwrap/expect`，能返回错误的改为 `Result`，锁中毒按需处理或使用更安全的锁封装。
-  2. 服务端序列化失败返回 500 并记录日志，而不是空 body。
-  3. 审查 `thread::spawn` 未捕获 panic 的情况，必要时为后台线程加 panic hook/日志。
-- **验收标准**：目标 crate 非测试路径 `unwrap/expect` 数量显著下降；新增或更新测试覆盖错误分支；Clippy 无警告。
-
-### P1-2 降低全局锁竞争与轮询开销
-
-- **现状**：`flutter/rust/src/api/engine.rs` 使用 `OnceLock<Arc<Mutex<State>>>` 单一全局锁；服务端 16ms tick 在锁内刷新缓存。
-- **目标**：
-  1. 评估把单一 `Mutex<State>` 拆分为按领域（会话/文件/编辑器/偏好）或使用 `RwLock`，减少轮询与 UI 请求互相阻塞。
-  2. 服务端 tick 只在有变化时刷新相应缓存，降低空闲 CPU。
-  3. 移动端/后台时降低轮询频率的现有逻辑保持或优化。
-- **验收标准**：提供简单基准或前后对比（空闲 CPU、tick 耗时）；行为与现有测试一致。
-
-### P1-3 数据库写入性能与可靠性
-
-- **现状**：`crates/rsterm-data/src/persist/mod.rs` 每次变更序列化整库并原子写盘（含加密），大数据量下有写放大。
-- **目标**：评估写入去抖/批处理、增量持久化或更高效的加密落盘方案；保证崩溃一致性与现有加密格式兼容（或提供迁移）。
-- **验收标准**：压测/测试证明批量写入提升明显；既有加密与非加密数据库可正常打开；`db_security` 往返测试通过。
-
-### P1-4 统一代码生成与减少重复层
-
-- **现状**：
-  - `flutter/lib/src/app/web_json_codec.dart`（约 1276 行）手写编解码与 `flutter/lib/src/rust/api/types.dart` 重复，字段变更易漂移。
-  - `bridge_io.dart` 与 `bridge_web.dart` 重复实现大量 API，且 `dynamic` 类型丢失编译期检查。
-- **目标**：
-  1. 让 Web 编解码从类型/声明生成，或统一由 FRB/单一序列化层产出，保留现有 `web_json_codec_test.dart` 契约测试。
-  2. 抽出 `Bridge` 的统一抽象/接口，IO 与 Web 各自实现，避免方法签名漂移。
-- **验收标准**：两端接口一致；现有 Flutter 测试全部通过；新增生成一致性测试或 CI 校验。
-
-### P1-5 拆分超大文件
-
-- 候选：`crates/rsterm-session-core/src/transfer.rs`（918 行）、`flutter/rust/src/api/engine/file_editor.rs`（879 行）、`flutter/lib/src/app/shell/task_switcher.dart`（1035 行）、`flutter/lib/src/app/editor_chrome.dart`（812 行）。
-- **目标**：按职责拆分模块/part 文件，不改变行为与公开路径（必要时 re-export）。
-- **验收标准**：测试与静态检查全部通过，无功能变化。
-
-### P1-6 补齐关键路径测试
-
-- **现状**：测试集中于终端解析（约 70 个）；`rsterm-platform` 无测试，`rsterm-session-core` 仅 10 个，`rsterm-fs` 4 个；Flutter 48 个功能文件仅 15 个测试文件。
-- **目标**：
-  1. 为 SSH/SFTP mux、传输续传/中断、Web 认证与静态文件路径、数据库 schema 旧版本迁移补充集成测试（避免真实外网）。
-  2. Flutter 增加关键 widget 测试：终端输入/选择/复制粘贴、文件操作、连接编辑、快捷键。
-  3. 可引入可选覆盖率报告（仅报告，不设阻塞门槛或逐步提高）。
-- **验收标准**：新增测试在 CI 稳定运行，无 flaky；不需要真实网络/设备。
-
----
-
-## 3. P1/P2：文档与 CI 卫生
-
-### D-1 文档一致性
-
-- **现状**：
-  - `README.md` 引用了不存在的 `docs/architecture-flutter-migration.md`、`docs/parity-plan.md`。
-  - `README.md` 与 `packaging/dev/build-flutter.sh` 硬编码 `/home/dwh/...`。
-  - `flutter/README.md` 提到不存在的 `../../locales` 与 `/work` 挂载假设。
-- **目标**：
-  1. 补齐缺失的架构文档（可精简），或移除失效引用。
-  2. 清理个人绝对路径，统一使用环境变量与相对路径，保证其他机器可按文档构建。
-  3. 更新 Web 服务安全说明、敏感配置存储说明。
-  4. 增加 `CHANGELOG.md` 或发布说明约定。
-- **验收标准**：文档中不存在的文件引用清零；在干净环境按 README 步骤可完成基本构建（至少命令与路径自洽）。
-
-### CI-1 CI 加固
-
-- **目标**：
-  1. 第三方 GitHub Actions 固定到 commit SHA。
-  2. 增加 Rust 缓存、`cargo deny`（许可证/依赖重复/漏洞）检查。
-  3. 检查 `web_json_codec.dart` 与 DTO 的一致性（若 P1-4 完成）。
-  4. 保持现有 Develop / RC / Master / Release 流程不变。
-- **验收标准**：workflow 语法合法，PR 上可运行，不显著增加耗时。
-
----
-
-## 4. 新功能建议
-
-> 建议在 P0 安全项完成后再排期；以下按“投入小 → 价值高”排序，可作为独立迭代项。
-
-### F-1 快速见效（小到中等投入）
-
-1. **SSH agent 与 `~/.ssh/config` 导入**
-   - 支持 `SSH_AUTH_SOCK` agent 认证；解析 `~/.ssh/config` 的 Host/HostName/User/Port/IdentityFile/ProxyJump 导入为连接。
-   - 价值：大幅降低 SSH 使用门槛。
-2. **终端内搜索**
-   - 滚动缓冲区搜索（当前编辑器有搜索，但终端侧缺失）：高亮、上一个/下一个、区分大小写。
-3. **命令面板**
-   - `Ctrl+Shift+P` 统一入口：切换主题/配置、打开设置、连接、分屏、发送常用命令。
-4. **复制粘贴与超链接增强**
-   - OSC 52 写入剪贴板（带确认）、OSC 8 超链接点击打开（带安全确认）、粘贴多行确认（已支持 bracketed paste 的强化）。
-5. **更多工作区布局**
-   - 终端分屏（水平/垂直）、标签页拖拽排序、跨会话广播输入（需显式开关与危险提示）。
-6. **配色主题与字体**
-   - 导入 iTerm2 `.itermcolors` / Windows Terminal JSON 主题；支持 Nerd Font 图标字形回退；连字（ligature）可选支持。
-7. **多语言与无障碍**
-   - 扩充语言包（如 ja/ko/de/es），终端字体缩放与高对比度主题，键盘完整导航。
-
-### F-2 中等到较大投入
-
-8. **会话持久化与恢复（tmux-like）**
-   - 异常退出或重启后恢复本地/SSH 会话（结合远端 shell 集成或内建守护进程）；至少支持布局、连接与工作目录恢复。
-9. **SSH 端口转发与跳板机**
-   - 本地/远程/动态转发（`-L/-R/-D`）UI 管理，ProxyJump 链式连接；复用现有 mux 连接。
-10. **远程状态代理扩展**
-    - 基于现有 `rsterm-remote` / OSC 状态协议增加进程列表、网络速率、GPU/温度、服务状态卡片，并允许自定义 agent 脚本。
-11. **文件管理器增强**
-    - 压缩包浏览/解压（zip/tar）、内置预览（图片/PDF/文本）、批量重命名、断点续传与传输队列优先级、拖拽到系统文件管理器。
-12. **终端图像协议**
-    - Sixel / Kitty graphics / iTerm2 inline images 支持，便于在终端中预览图片（与现有字形渲染架构配合评估）。
-13. **Shell 集成扩展**
-    - fish / PowerShell 的 OSC 133 + OSC 7 集成；当前仅 bash/zsh。
-14. **会话录制与回放**
-    - 录制终端输出（含时间戳/尺寸），用于演示、排障与审计；注意脱敏与加密存储。
-15. **配置同步与备份**
-    - 导出/导入连接、主题、快捷键为加密文件；可选 WebDAV/自建服务同步（默认关闭、端到端加密）。
-
-### F-3 平台与生态
-
-16. **Web 客户端 PWA 与协作边界**
-    - 增加 manifest/service worker、移动端浏览器适配、只读分享模式（受限 token + 权限分级，如只读终端/仅文件）。
-    - 多用户/多会话隔离模型设计（当前是单用户本地服务，若开放给局域网需先完成 P0-2 并补齐权限模型）。
-17. **插件/脚本扩展**
-    - 定义受限扩展接口（自定义命令、状态栏组件、文件处理器），优先选择沙箱可控的方式，避免任意代码默认执行。
-18. **自动更新与诊断**
-    - 桌面端可选自动更新检查（签名校验）；一键导出脱敏诊断包（日志、版本、环境信息），方便问题反馈。
-19. **移动端体验**
-    - Android 外接键盘快捷键、分屏/悬浮窗适配、手势选择优化；BLE/串口连接配置记忆与快速切换。
-20. **AI 辅助（可选、默认关闭）**
-    - 基于终端选中内容的命令解释/错误诊断/命令生成；明确隐私开关，敏感输出不默认上传，接口可配置本地模型或自建端点。
-
----
-
-## 5. 建议迭代顺序
-
-| 阶段 | 内容 | 完成标志 |
+| 阶段 | 条目 | 完成标志 |
 |------|------|----------|
-| 第 1 批 | P0-1、P0-2 | SSH 校验与 Web 认证有测试覆盖，文档更新 |
-| 第 2 批 | P0-3、P0-4 | 凭据不再明文下发，路径边界有测试 |
-| 第 3 批 | P1-1、P1-6、D-1 | panic 收敛、核心测试补齐、文档一致 |
-| 第 4 批 | P1-2、P1-3、P1-4、P1-5、CI-1 | 性能/重复代码/CI 完成 |
-| 第 5 批起 | F-1 逐项 | 每项独立提交并通过全部检查 |
-| 后续 | F-2 / F-3 | 按用户反馈排优先级 |
+| 阶段 1（P0 输入与数据安全） | `R4-2`、`R4-1`、`R3-1`、`R3-2`、`R4-3`、`R4-4` | 解析器有界；持久化 fail-closed/可恢复；覆盖/保存/路径安全、SFTP 续传与跳板认证隔离均有回归测试 |
+| 阶段 2（P1 架构与并发） | `R4-5`、`R2-2`、`R3-7`、`R3-3`、`R3-4`、`R3-6` | UI 不再被锁内重活阻塞；锁/高亮/SFTP 任务/prompt 生命周期与并发问题可验证 |
+| 阶段 3（P1 凭据、存储与资源） | `R2-3`、`R2-8`、`R4-6` | keyring/自动解锁策略明确；写入去抖；会话/任务/远程打开资源有上限与清理 |
+| 阶段 4（P1 Web 与测试） | `R3-5`、`R4-7`、`R2-9` | 长轮询限流/按域唤醒；Web 安全头/slowloris/部署边界；回归测试补齐并稳定 |
+| 阶段 5（P1 工程/治理与文档） | `R4-8`、`R4-9`、`R4-10`、`R4-11`、`R4-12` | 依赖/协议/codec 门禁；CI/发布/许可证；社区/用户文档；测试可观测性；文档与实现一致 |
+| 阶段 6（P2 边界） | `R3-8`、`R3-9`、`R3-10`、`R3-11` | Web Cookie/认证边界、更新检查隐私、端口转发/SOCKS5、监视/标题边界测试通过 |
 
-每完成一项，可在本文件对应条目前标注 `[x]` 并补充简短实现说明（涉及文件、测试方式、遗留问题）。
+> 同阶段内可按依赖并行/拆分提交；每次完成实现后按 `iteration-workflow.md` 执行完整 Rust/Flutter/Web 与版本检查。文档/CHANGELOG 变更按用户审阅要求保持未提交，不自行 push/tag。
+
+## 4. 待办详情
+
+### 4.1 P0 待办
+
+<a id="r3-1"></a>
+### R3-1 SFTP 断点续传身份校验与原子覆盖
+- **状态**：进行中
+- **优先级**：P0
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：新增
+- **进展**：已实现 part 元数据校验（源/目标身份，不匹配丢弃重传）、上传/下载成功后备份替换并失败恢复、下载结果长度校验、SFTP 文件传输全局 4 路信号量、远端到远端唯一私有临时目录与全路径清理；仍需补完整 SFTP 故障/旧 part 回归测试与并发冲突 part 路径细化。
+
+- **现状**：
+  - `sftp_mux.rs` 的 `local_part_path` / `remote_part_path` 只按文件名生成固定 `.rsterm-part` 路径，续传只比较 part 文件大小；源文件或目标文件变化后会拼接出损坏文件。
+  - `download_file` 在本地目标文件大小等于远端大小时直接判定完成，未校验远端元数据/内容一致性；`upload_file` / `download_file` 递归目录时每个层级各自以 `FuturesUnordered` 限制 4 路，嵌套后会突破全局 4 路。
+  - `transfer/execution.rs` 的 `resolve_local_dest` / `resolve_remote_dest` 在 `Overwrite` 策略下于传输开始前删除旧目标；SFTP 上传/下载提交时也存在先删目标再 rename 的行为，失败/取消/网络中断可能丢失原文件。
+  - 远端到远端复制使用固定 `rsterm-copy-job-{job_id}-{index}` 临时目录，且仅在成功时清理，失败/取消会残留。
+- **目标**：
+  1. 为 part 保存并校验源/目标身份信息（至少包含格式版本、源原始大小与 mtime 或稳定摘要/标识、目标身份/大小；能取得摘要时优先校验内容摘要）；part 与当前源/目标元数据不匹配、旧格式不可识别或校验失败时丢弃并从头传输，禁止盲目拼接；提交前再次校验源/目标快照，下载完成后校验远端元数据/长度与写入结果一致。
+  2. 覆盖传输不得提前删除旧目标：目标先写入唯一临时文件，全部写入、校验并 `sync` 成功后再原子替换；服务器支持 `posix-rename@openssh.com` 时使用扩展原子替换，不支持时保留旧文件备份，失败/取消/中断时恢复旧目标并清理临时文件；补原目标保留、覆盖失败恢复与中断重试测试。
+  3. 引入作业级全局并发信号量（含目录递归与远端到远端复制），确保全任务同时在途传输不超过 4 路；并行任务不得共享冲突的 part/临时路径；取消时停止调度并清理本次创建的临时文件。
+  4. 远端到远端复制使用私有唯一临时目录（按 job/attempt 隔离），成功、失败、取消路径都清理；补清理测试。
+- **涉及文件**：`crates/rsterm-connection/src/sftp_mux.rs`、`crates/rsterm-connection/src/sftp_endpoint.rs`、`crates/rsterm-fs/src/sftp.rs`、`crates/rsterm-session-core/src/transfer/execution.rs`。
+- **验收标准**：
+  - 测试使用临时目录与本地 mock/嵌入式 SFTP 路径，不依赖真实 SSH 主机。
+  - 覆盖旧 part 无身份信息、源文件大小/mtime 变化后重传、下载远端元数据变化/大小不符时不误判完成、覆盖失败保留原目标、取消/失败后临时文件清理、目录嵌套并发峰值不超过 4、远端到远端失败/取消临时目录清理。
+  - 现有冲突策略 `skip/rename/overwrite`、续传与进度测试不回归。
+
+<a id="r3-2"></a>
+### R3-2 ProxyJump 跳板认证隔离
+- **状态**：待验收
+- **优先级**：P0
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：新增
+- **进展**：已完成后端独立认证解析（裸地址不继承目标凭据、支持 `none` 与 SSH config 别名）、编辑器已有连接有序多选（禁止自身/重复/循环并提示旧条目）及 SSH config 导入引用映射；新增 Rust 单测与 Flutter widget 测试。
+
+- **现状**：
+  - `connect_params.rs` 的 `ssh_jump_hosts` 对裸 ProxyJump 条目（如 `bastion.example`、`ops@jump.example:2222`）直接复制 `target_auth`，会把目标连接的用户名/密码/私钥及口令发送给跳板机；同时 `none` 会被当作普通主机解析。
+  - 跳板解析只查已保存连接，不处理 SSH config 中尚未导入的别名配置。
+- **目标**：
+  1. 每跳独立解析认证，优先级明确：已保存 SSH 连接（按 id/name）使用该连接自己的 host/port/auth；未导入的 SSH config 别名按该别名解析 host/port/user/identity 等配置；裸 `[user@]host[:port]` 仅使用显式用户名（缺省为本地用户名）与默认密钥/agent，不得继承目标连接的密码、私钥或私钥口令。
+  2. 支持 `ProxyJump none` 表示不启用跳板；处理跳板别名/递归引用与格式错误，避免循环或静默回退到目标凭据。
+  3. 认证信息只在对应跳板/目标握手时使用；目标连接密码/私钥不能出现在跳板认证流程中。
+  4. 编辑器 UI 主路径仅允许按顺序选择已保存的 SSH 连接作为跳板（禁止自身、重复与循环引用）；旧数据中的裸地址/别名仅作兼容读取并提示迁移；`~/.ssh/config` 导入时把可解析的 ProxyJump 引用转换为已保存连接 ID。
+- **涉及文件**：`crates/rsterm-session-core/src/connect_params.rs`、`crates/rsterm-connection/src/{ssh.rs,ssh_config.rs,ssh_auth.rs,params.rs}`、`flutter/lib/src/features/connections/connection_editor.dart`、`flutter/rust/src/api/engine/catalog.rs`、`flutter/assets/locales/{en,zh-CN}.yml`。
+- **验收标准**：
+  - 新增“不同跳板使用不同凭据、目标密码不会发往跳板”的测试（使用 mock/本地传输捕获认证尝试，不依赖真实主机）。
+  - 覆盖已保存跳板、裸地址、显式用户名覆盖、`ProxyJump none`、SSH config 未导入别名、非法/循环引用。
+  - 编辑器仅可选已保存连接并序列化为连接 ID，旧条目有提示，循环/重复/自身校验有 widget 测试。
+  - 现有 ProxyJump 多级链路与会话连接测试保持兼容。
+
+<a id="r4-1"></a>
+### R4-1 持久化打开/迁移/加密与多进程可靠性
+- **状态**：进行中
+- **优先级**：P0
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：补强 R2-3/R2-8/R3-7
+- **进展**：已实现打开/迁移 fail-closed、迁移前备份与事务/版本上限拒绝、唯一临时文件原子写、跨进程 `app.db.lock`、batch 落盘失败回滚、偏好原子写/损坏隔离及 `RSTERM_DB_PASSWORD` 服务端解锁；剩余待补 UI 状态展示与更完整加密迁移/故障注入验收。
+
+- **现状**：
+  - `crates/rsterm-data/src/persist/mod.rs::open` 对数据库反序列化失败、schema 迁移失败仅记录 `info!`，随后仍可能在 `!write_blocked` 下 `migrate_legacy_data()`/`flush()`，将空白或半迁移状态写回原文件；`schema::migrate` 无单事务包裹、无迁移前备份、未拒绝 `user_version > SCHEMA_VERSION`。
+  - `db_security.rs::write_atomic` 使用固定 `<path>.tmp`，Windows 在 `rename` 前先 `remove_file` 目标，崩溃窗口会丢数据库；`Persist::batch` 在 `save_locked` 落盘前已释放 savepoint，落盘失败后内存变更仍保留；偏好 `prefs.json` 使用非原子 `std::fs::write`，解析失败回退默认值并覆盖。
+  - 无跨进程文件锁/单写者协调，桌面与 `rsterm-server` 同时打开完整内存副本会产生最后写入覆盖；加密库在自动解锁密钥不可用时，`rsterm-server` 直接 `create_engine()`，缺少可用解锁入口。
+  - 加密状切换（`enable_encryption`/`disable_encryption`/`change_encryption_password`）跨 `app.db`/`db.meta.json`/`db.key` 多文件更新，失败可能不一致。
+- **目标**：
+  1. 打开/迁移改为 fail-closed：读取、解密、反序列化或迁移失败时禁止覆盖原文件，保留损坏库/备份并向上报告状态；迁移前备份、迁移步骤包在单事务内、拒绝高于当前代码支持的 schema 版本；`load_meta`/`load_auto_key` 错误不得静默吞掉。
+  2. 原子写盘改为唯一临时文件 + 同步 + 平台原子替换（Windows 使用 `ReplaceFileW` 或等价策略），并加跨进程文件锁/单写者协调（或明确多进程协议）；`batch` 保证落盘失败时内存回滚或可重放一致；偏好文件同样原子写 + 备份/损坏隔离。
+  3. 为加密库提供运行时解锁接口或服务端明确启动解锁流程（交互/环境变量/拒绝启动并说明原因），明确关闭自动解锁与 keyring 的关系（与 R3-7b 联动）；加密开关/改密跨文件更新具备崩溃恢复或备份回滚。
+- **涉及文件**：`crates/rsterm-data/src/persist/{mod.rs,db_security.rs,db/schema.rs}`、`crates/rsterm-data/src/prefs/**`、`flutter/rust/src/api/engine/**`、`crates/rsterm-server/src/{main.rs,rpc.rs}`。
+- **验收标准**：新增损坏库/反序列化失败/迁移失败回滚与备份、`user_version` 过高拒绝、写盘失败注入的 batch 一致性、偏好损坏备份、进程间锁/双打开测试；加密库无需自动密钥时 Web 服务/unlock 流程有明确测试。平台相关原子替换路径需至少平台条件测试或可注入抽象测试。
+
+<a id="r4-2"></a>
+### R4-2 终端解析器缓冲区硬上限与 fuzz
+- **状态**：待验收
+- **优先级**：P0
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：新增
+- **进展**：已为 OSC/DCS/CSI/ESC 缓冲区增加硬上限与超限丢弃恢复，新增超长序列及确定性伪随机压力测试（81 项终端测试通过）；未引入独立 `cargo-fuzz` 工程。
+
+- **现状**：`crates/rsterm-terminal/src/parser.rs` 仅对 OSC 设置 `MAX_OSC_BYTES`；`dcs_buf`、CSI/DCS `params`/`intermediates` 可持续增长，恶意或异常远端输出可耗尽内存；解析在 `Engine::tick` 持锁期间执行会放大影响。
+- **目标**：
+  1. 为 DCS 负载、CSI/DCS 参数数量与长度、intermediate 字节、未知/长序列及 UTF-8 pending 等所有持留缓冲区设置硬上限；超限后安全消费并丢弃该序列，保持解析器状态可恢复、不崩溃、不再分配无界内存。
+  2. 增加超长 DCS/CSI/OSC、参数字节洪泛、未终止序列和状态恢复回归测试；增加可本地运行的 fuzz/确定性伪随机压力测试目标（`cargo-fuzz` 或等价），防止后续回归。
+  3. 避免在 Engine 全局锁内执行大段解析（与 R4-5 联动）。
+- **涉及文件**：`crates/rsterm-terminal/src/parser.rs`、终端测试与 fuzz target。
+- **验收标准**：新增上限边界/超限恢复/超长输入测试与 fuzz 入口；确保无 panic、无无界内存增长，现有终端解析/屏幕测试通过。
+
+<a id="r4-3"></a>
+### R4-3 本地复制/移动、编辑器保存与路径安全
+- **状态**：进行中
+- **优先级**：P0
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：补强 R3-1
+- **进展**：已新增跨平台路径/保留名校验、本地复制/移动/编辑保存原子临时文件替换、目录复制使用已访问目录集合防止符号链接环路；按设计要求递归文件夹传输不设深度/文件数/总字节上限；本地与远端 `write_bytes` 已走原子替换；冲突检测仍为大小+mtime，待补内容摘要与完整失败恢复测试。
+
+- **现状**：
+  - `crates/rsterm-fs/src/local.rs` 的本地复制直接 `File::create(dst)` 覆盖目标且无临时文件/回滚，取消或失败会留下半截目标；跨文件系统移动依赖先复制后删源。
+  - `flutter/rust/src/api/engine/file_text_editor.rs::files_text_save` 本地保存用 `std::fs::write`、远端用 `write_bytes` 直接截断目标；`file_editor.rs` 外部编辑器保存同样直接写；冲突检测仅比较大小+mtime，文档却称“原子写盘”。
+  - `copy_dir_recursive_progress`/`collect_local_plan` 跟随目录符号链接且无 visited 集合、深度/数量上限，可形成递归环/磁盘膨胀。
+  - `crates/rsterm-fs/src/lib.rs` 路径校验未覆盖 Windows 盘符相对前缀（如 `C:foo`）、ADS `:`、保留设备名（CON/NUL 等）、末尾空格/点等跨平台语义。
+- **目标**：
+  1. 统一本地/SFTP 安全写入助手：唯一临时文件（私密权限）→ 写入/sync → 校验 → 原子替换/备份回滚；本地复制/移动、编辑器保存、外部保存与覆盖传输共用该语义；保存冲突检测在可行时使用内容摘要/稳定快照而非仅大小+mtime，失败保留原文件。
+  2. 递归复制/遍历增加明确符号链接策略、visited 集合、深度/文件数/总字节上限与错误报告，避免环和无限扩张。
+  3. 统一跨平台名称/相对路径校验（拒绝盘符相对路径、ADS/冒号、Windows 保留名、末尾点/空格、控制字符等），在创建/重命名/上传目标路径一致应用并补边界测试。
+- **涉及文件**：`crates/rsterm-fs/src/{local.rs,lib.rs}`、`crates/rsterm-session-core/src/transfer/execution.rs`、`crates/rsterm-connection/src/sftp_mux.rs`、`flutter/rust/src/api/engine/{file_text_editor.rs,file_editor.rs}`。
+- **验收标准**：覆盖写入失败/取消保留原文件、编辑器本地+远端保存失败恢复、冲突内容校验、符号链接环终止、Windows 超长/保留名/ADS/盘符边界（平台条件测试）、跨平台路径校验一致性测试；不依赖真实 SSH/外网。
+
+<a id="r4-4"></a>
+### R4-4 凭据删除残留、临时权限与 Android 发布安全
+- **状态**：进行中
+- **优先级**：P0
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：补强 R2-3/R3-1
+- **进展**：已启用 SQLite `secure_delete` 并验证删除凭据无明文残留，本地 `.rsterm-part` 使用 0600，Android 已关闭自动备份，打开/拖拽/远端复制临时目录改为 0700 私有目录，编辑器 IPC 拒绝空 configDir 相对路径回退；Windows argv、POSIX endpoint 创建窗口、shell rc 安全创建、Android 正式签名与 APK CI 检查待补。
+
+- **现状**：
+  - SQLite 未设置 `secure_delete`/删除密钥后未 `VACUUM`，删除/更新的密码和私钥可能残留在数据库空闲页。
+  - 本地 `.rsterm-part`、`rsterm-open-*`、`rsterm-drag-*` 等临时文件/目录使用默认权限（通常 0644/0755），本地/bash/zsh 临时 rc 使用可预测名称并通过 `fs::write` 写入；IPC endpoint 用外部 `chmod` 存在窗口，`configDir` 为空时 endpoint 回退相对路径；Windows 编辑器 IPC 通过命令行 argv 传递 token。
+  - Android manifest 含 `MANAGE_EXTERNAL_STORAGE`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 等宽权限且未设置 `allowBackup`/数据提取规则；release 构建无签名配置时回退 debug 签名，APK btleplug 检查脚本未接入 CI。
+- **目标**：
+  1. 数据库启用 `secure_delete`（或迁移/删除时重建与 `VACUUM` 清理残留页），删除/轮换密钥后验证旧明文不残留在序列化数据库；加密状态文件切换保持原子/可恢复。
+  2. 统一私密临时文件/目录助手（Unix 0700/0600、`create_new`/`O_EXCL`、避免可预测符号链接目标；启动/关闭清理过期临时目录）；IPC endpoint 直接以安全权限创建、移除相对路径回退；Windows IPC token 改继承管道而非 argv。
+  3. Android 明确关闭/排除自动备份敏感数据，复核并说明敏感权限用途；release 无正式签名配置时失败或显式阻止发布，不使用 debug 签名冒充正式版；CI 运行 APK 内容/btleplug 检查脚本（依赖配置按用户确认）。
+- **涉及文件**：`crates/rsterm-data/src/persist/**`、`crates/rsterm-fs/src/**`、`crates/rsterm-connection/src/local.rs`、`flutter/rust/src/api/engine/**`、`flutter/lib/src/app/editor_ipc_server.dart`、`flutter/android/**`、`.github/workflows/**`。
+- **验收标准**：删除凭据后原始 db 字节无旧明文残留测试；临时文件权限/符号链接/O_EXCL/清理测试；IPC 权限与无相对路径回退测试；Android manifest/gradle/CI 配置检查；跨平台待验证项如实标注。
+
+### 4.2 P1 待办
+
+<a id="r2-2"></a>
+### R2-2 Engine 锁治理与 panic 中毒防护
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：第二轮检视（v1.2.7）
+- **关联**：R3-7a、R4-5 继续扩展
+- **进展**：Engine 147 处 `.lock().unwrap()` 已全部替换为可恢复 `lock_recover`（含中毒注入单测）；`Persist` 改为 `Arc`，连接/用户/配置/密钥等数据库落盘在全局状态锁外执行；SFTP 创建/重命名/删除与 `close_session` 临时目录清理移出锁；剩余 State 按域拆分与完整锁/延迟基准待补。
+
+- **现状**：
+  - `flutter/rust/src/api/engine.rs` 仍是 `OnceLock<Arc<Mutex<State>>>` 全局单锁；`flutter/rust` 中约 154 处 `.lock().unwrap()`，全仓库非测试路径约 195 处 `unwrap()/expect()`。
+  - 持有全局锁期间若发生 panic 会导致锁中毒，后续所有 `.lock().unwrap()` 持续 panic。
+- **目标**：
+  1. 在入口层提供安全锁获取 helper：遇到中毒时记录日志并恢复（或返回可控错误），优先消除 Engine 侧 `.lock().unwrap()`；
+  2. 将长耗时工作移出全局锁：大文本页读取/保存、搜索、高亮调度、文件枚举、SFTP/传输准备、数据库序列化等；
+  3. 评估按领域拆分状态或改用 `RwLock`（会话/配置持久化/编辑器），减少 UI 轮询与后台任务互相阻塞；
+  4. 用多会话 + 200 MiB 日志 + 高频高亮查询场景评估锁等待与帧延迟。
+- **验收标准**：
+  - 目标路径锁中毒后可恢复或返回错误，新增注入测试；
+  - 非测试路径 `unwrap/expect` 明显减少，Clippy 无告警；
+  - 行为与现有测试一致，提供锁持有时间/延迟的简单测量结果。
+
+<a id="r2-3"></a>
+### R2-3 凭据系统收尾（安全）
+- **状态**：待办
+- **优先级**：P1
+- **来源**：第二轮检视（v1.2.7）
+- **关联**：R3-7b、R4-1 继续扩展
+
+- **现状**：
+  - `crates/rsterm-data/src/persist/secret_backend.rs` 的 `SystemKeyringBackend` 仍为 stub；
+  - 未开启数据库加密时，连接/用户/SSH 密钥凭据仍存于 `app.db` 明文；
+  - 数据库加密自动解锁依赖与 `app.db` 同目录的 `db.key`；尚无关闭自动解锁的选项（`docs/architecture.md` 已标注为后续项）；
+  - `known_hosts` 写入权限（0700/0600）、文件锁、锁内复查与 `sync_all` 已在 1.2.8 完成；剩余为系统 keyring 与关闭自动解锁。
+- **目标**：
+  1. 接入系统 keyring（Linux Secret Service、Windows Credential Manager、Android Keystore），实现保存口令/自动解锁密钥的迁移或降级策略；
+  2. 设置中增加“关闭自动解锁密钥，每次启动输入口令”的选项；
+  3. 保持 1.2.8 已完成的 `.ssh` / `known_hosts` 权限、文件锁与并发写入测试不回归；
+  4. 文档更新加密与凭据威胁模型。
+- **验收标准**：
+  - keyring 不可用时安全降级并提示，不阻断启动；
+  - 自动解锁关闭后重启需输入口令，开启后行为保持兼容；
+  - 既有 `known_hosts` 权限/并发写入测试保持通过；加密/非加密数据库旧格式兼容。
+
+<a id="r2-8"></a>
+### R2-8 数据库写入去抖评估
+- **状态**：待办
+- **优先级**：P1
+- **来源**：第二轮检视（v1.2.7）
+- **关联**：R3-7c、R4-1
+
+- **现状**：`Persist::batch` 已合并批量写入，但单次变更仍整体序列化（并可能加密）落盘，高频偏好/连接字段更新存在写放大。
+- **目标**：评估脏标记 + 短延迟合并落盘，退出/关键变更强制 flush；保证崩溃一致性与现有加密格式兼容（或提供迁移）。
+- **验收标准**：高频单条写入基准有明显改善；断电/异常退出语义明确并有测试；旧数据库正常打开。
+
+<a id="r2-9"></a>
+### R2-9 第二轮测试补齐
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：第二轮检视（v1.2.7）
+- **关联**：汇总 R3/R4 回归测试
+- **进展**：已建立 `docs/testing.md` 测试分层/集成用例矩阵与稳定性规范；新增 8 个 Web 黑盒用例（认证/Host、静态安全头/ETag/HTTP Range、Secure Cookie 开关、重启持久化、单写者进程锁、按域长轮询唤醒/editorOnly/限流）与 4 个 Engine 集成用例（目录 CRUD/密码保留、本地文件操作/临时目录清理、锁中毒恢复、并发写不丢更新）；仍待补多客户端 delta/事件游标完整覆盖、Flutter 端到端与覆盖率门禁。
+
+- 新增/加强：
+  - Web 增量轮询 delta 正确性（多客户端、会话关闭、事件游标、长轮询/keep-alive）；
+  - 高亮队列合并/取消/截断；
+  - 主机密钥 prompt 取消、超时与并发；
+  - 更新检查开关与离线行为；
+  - `known_hosts` 权限与并发写入；
+  - Flutter 关键交互集成/ widget 测试（终端输入、分屏/布局、文件操作、快捷键）逐步补齐。
+- **验收标准**：CI 稳定，无真实外网/真实 `~/.ssh` 依赖，无 flaky。
+
+<a id="r3-3"></a>
+### R3-3 高亮 `WorkSlot` 丢唤醒竞争
+- **状态**：待验收
+- **优先级**：P1
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：R2-4 后续修复
+- **进展**：`WorkSlot` 已改为 `pending`/`queued` 同锁协议；新增受控交错 `take`/`replace`、取消与截断时序测试。
+
+- **现状**：`crates/rsterm-highlight/src/worker.rs` 中 `pending` 与 `queued` 分开同步：`replace()` 先改 `pending` 再 `queued.swap(true)`，`take()` 先释放 `pending` 锁再 `queued.store(false)`。两者交错时新任务可能留在槽位中且永远不会再次入队。
+- **目标**：
+  1. 将 `pending` 与 `queued` 状态放入同一锁/同步协议，保证 `replace()` 与 `take()` 的原子性：要么新任务被本次入队，要么明确发现队列已存在并保证后续唤醒，不丢失调度。
+  2. 明确 `clear`/取消/`truncated` 与 worker 退出的时序，避免取消后残留任务被重新入队。
+- **涉及文件**：`crates/rsterm-highlight/src/worker.rs` 及相关测试。
+- **验收标准**：
+  - 增加可控制交错的并发回归测试（例如通过同步屏障/测试钩子固定 `take` 与 `replace` 顺序），证明不丢唤醒。
+  - 补 `truncated`、取消、连续 revision 替换时序测试；现有高亮与编辑器测试通过。
+
+<a id="r3-4"></a>
+### R3-4 共享 SSH 会话 SFTP `JoinSet` 累积
+- **状态**：待验收
+- **优先级**：P1
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：新增
+- **进展**：主循环入口调用 `reap_finished_sftp_tasks`，新增 JoinSet 完成后回收测试；Shutdown 语义不变。
+
+- **现状**：`crates/rsterm-connection/src/ssh.rs` 的 `sftp_tasks: JoinSet<()>` 只在 Shutdown/会话退出时 `join_next` 回收，长会话持续处理 SFTP 请求会使已完成任务在集合中累积。
+- **目标**：
+  1. 在处理新请求前或主循环中持续用 `try_join_next()` 回收已完成任务（或使用不保留结果的有界任务跟踪方式）；控制同时在途任务数量。
+  2. 保持 Shutdown 时等待/清理在途任务的语义，避免取消路径泄漏。
+- **涉及文件**：`crates/rsterm-connection/src/ssh.rs`。
+- **验收标准**：
+  - 新增长会话多请求测试，验证任务完成后从跟踪集合移除且不在会话期间累积。
+  - 验证 Shutdown 仍等待或按约定终止在途任务，无 panic/资源泄漏。
+
+<a id="r3-5"></a>
+### R3-5 Web 长轮询资源模型与按数据域唤醒
+- **状态**：待验收
+- **优先级**：P1
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：扩展 R2-1
+- **进展**：`WebCache` 改为按会话/帧/文件/监视/传输/文本事件/主机密钥分域 generation；等待使用客户端可见域 `WaitKey`，`editorOnly` 忽略终端帧/监视/传输等无关变化；新增长轮询专用 `LongPollLimiter`、`--max-long-polls`/`--max-poll-wait-ms` 配置与超限 503，补按域唤醒与限流单测；仍有每连接 OS 线程模型待后续迁移。
+
+- **现状**：
+  - `rsterm-server` 每个连接仍占一个 OS 线程，长轮询默认等待 25 秒；当前只有全局 `max_connections`，没有单独的长轮询数量/等待限流，超限时无法区分返回 503。
+  - `WebCache::generation` 在每次刷新时递增并 `notify_all()`；即使只有编辑器事件或无关会话变化也会唤醒所有等待者；`editorOnly` 客户端仍等待全局 generation。
+- **目标**：
+  1. 对长轮询数量、连接数、单次等待时间分别做有界限流，超限返回明确 503 并释放资源；中期/必要时迁移到有界异步或事件驱动模型，避免每个空闲长轮询长期占用独立 OS 线程（可分阶段交付，但需明确阶段边界与资源上限）。
+  2. 将唤醒/版本改为按客户端可见数据域或游标差异通知：只有当前客户端关心的会话帧、文件列表、监视数据、文本事件或主机密钥提示变化时才唤醒，`editorOnly` 客户端不被无关终端/监视变化反复唤醒。
+  3. 保留现有增量 delta 语义与 `webPoll` 契约，兼容已有客户端游标。
+- **涉及文件**：`crates/rsterm-server/src/{main.rs,rpc.rs,state.rs,http.rs}`、`flutter/lib/src/app/bridge_web.dart` 及相关测试。
+- **验收标准**：
+  - 新增多客户端长轮询、keep-alive 复用、游标增量、长轮询/连接超限 503、无关变化不唤醒（含 `editorOnly`）测试。
+  - 若采用异步/事件驱动阶段方案，需验证空闲等待不占独立线程或不产生忙轮询，并提供资源上限与行为兼容证明。
+
+<a id="r3-6"></a>
+### R3-6 主机密钥确认取消、生命周期绑定与并发去重
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：原 R2-5 扩展
+- **进展**：prompt handler 改为可替换/可清除；增加相同 `host:port+fingerprint` 并发去重（leader 只弹一次，等待者共享结果，leader panic 也收敛为拒绝）；保留 known_hosts 权限/锁/fsync；剩余待补连接取消/关闭与 pending prompt 生命周期绑定及可配置超时测试。
+
+- **现状**（扩展 R2-5）：
+  - `flutter/rust/src/api/engine.rs` 的 prompt 回调在 SSH 工作线程阻塞等待最长 120 秒；关闭会话/取消连接不会移除 pending prompt 或唤醒等待线程。
+  - `crates/rsterm-connection/src/host_keys.rs` 的 `PROMPT_HANDLER` 为进程级 `OnceLock`，首个 Engine 注册后不可替换/隔离，测试与多 Engine 场景受限。
+  - 并发的相同未知主机连接可能各自弹出相同指纹确认，缺少按 `host:port + fingerprint` 去重。
+- **目标**：
+  1. 为每次连接尝试建立可取消的 prompt handle；连接取消/关闭/超时时移除对应 pending prompt 并唤醒等待线程，保证资源清理。
+  2. 主机密钥 prompt handler 可注入/按连接传递或可重置，不依赖进程级一次性 `OnceLock`；保留已知测试兼容路径。
+  3. 并发相同未知主机（同 host/port/fingerprint）合并为单个待确认请求，等待者共享结果；不同指纹/主机不误合并，拒绝/超时正确传播。
+  4. 保持既有 `known_hosts` 安全行为：`.ssh` 0700、`known_hosts` 0600、独占文件锁、锁内复查、`sync_all` 与 Shell 变更拒绝。
+- **涉及文件**：`flutter/rust/src/api/engine.rs`、`flutter/rust/src/api/engine/sessions.rs`、`crates/rsterm-connection/src/host_keys.rs`、`crates/rsterm-connection/src/ssh.rs`。
+- **验收标准**：
+  - 使用临时 `known_hosts` 路径和本地 mock，不触碰真实 `~/.ssh`。
+  - 覆盖接受、拒绝、超时、连接取消唤醒、并发相同主机去重、不同指纹不合并、关闭后无残留 prompt。
+  - 现有 known_hosts 权限/并发写入测试继续通过。
+
+<a id="r3-7"></a>
+### R3-7 遗留架构项分阶段推进（R2-2 / R2-3 / R2-8）
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：伞形跟踪 R2-2/R2-3/R2-8
+- **进展**：`R3-7a`（Engine 锁与重活移出）和 `R3-7c`（批量/错误处理基础）已有实质性进展，详见 `R2-2`/`R4-5` 与 `R4-1`；`R2-3` keyring/关闭自动解锁与 R2-8 去抖仍待继续。
+
+- **现状**：沿用第 6 节 R2-2、R2-3、R2-8 的问题描述；第三轮确认这些仍是 1.2.8 的主要长期架构风险，需避免一次性半成品大改。
+- **目标（可按独立可交付单元拆批，每批单独验证/提交）**：
+  1. **R3-7a（R2-2）**：先落地安全锁 helper 与中毒恢复、清理 Engine 非测试路径 `.lock().unwrap()`；再将搜索/高亮/文件枚举/传输准备/数据库序列化等长耗时工作移出全局锁；在保持 API 兼容前提下按领域拆分状态或采用更细粒度锁，并补充锁竞争/延迟测量。
+  2. **R3-7b（R2-3）**：实现系统 keyring backend 或明确安全降级策略（不可用不阻断启动并提示）；增加“关闭数据库自动解锁、启动时输入口令”设置与持久化/迁移；更新凭据威胁模型文档。
+  3. **R3-7c（R2-8）**：为高频单条偏好/连接更新增加脏标记与短延迟合并落盘，关键变更/退出强制 flush；保持崩溃一致性、加密格式与旧数据库兼容，补批量/失败回滚与写放大改善测试。
+- **涉及文件**：`flutter/rust/src/api/engine.rs` 及 `engine/**`、`crates/rsterm-data/src/persist/**`、`crates/rsterm-session-core/**`、相关 Flutter 设置/状态投影。
+- **验收标准**：每个子项独立满足 R2-2/R2-3/R2-8 原验收标准；未完成全部阶段前如实标注阶段进度，不将整项标记为已验收。
+
+<a id="r4-5"></a>
+### R4-5 Engine 同步 FFI 与锁内重 I/O
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 R2-2/R3-7a
+- **进展**：23 个数据库/SFTP/清理相关 FFI 方法改为异步生成绑定（不再 `#[frb(sync)]` 阻塞 UI isolate）；`tick` 的本地监控采样移出全局状态锁；连接/配置/密钥持久化及 SFTP 文件操作在锁外执行；Engine 全部锁改为中毒恢复 helper；剩余完整 State 分域/actor 化、帧构建移出锁及慢操作基准待补。
+
+- **现状**（扩展 R2-2/R3-7a）：
+  - `flutter/rust/src/api/engine.rs` 全局 `OnceLock<Arc<Mutex<State>>>`，`engine/**` 约 154 处 `.lock().unwrap()`；约 66 个 `frb(sync)` 方法在 UI isolate 同步阻塞。
+  - `save_connection`/`delete_connection`/`save_profile` 等在全局锁内执行整库序列化/加密/fsync；`files_create_dir`/`rename`/`delete` 在锁内同步操作 SFTP（单操作超时 120s）；`close_session` 锁内递归删除；`tick` 在锁内调用 `sample_local_status`（`/proc`、挂载点 statvfs）、目录枚举、终端解析；`terminal_frame` 锁内重建克隆整帧。
+- **目标**：
+  1. 将数据库写、SFTP/本地文件操作、递归清理、监控采样/目录枚举、完整帧构建等移出 Engine 全局锁与 UI 线程；重操作提供异步/后台任务 API 与加载/完成状态，兼容并同步更新 FRB/Web/bridge 契约。
+  2. 引入统一安全锁 helper（中毒恢复或可控错误），清除 Engine 非测试路径 `.lock().unwrap()`；按会话/配置/编辑/监控/持久化拆分状态或采用 actor/命令队列，减少跨域阻塞并提供锁等待/持有时间测量。
+  3. 保持公开 API/兼容层渐进迁移，不半成品切换；补中毒注入、慢操作 mock（假 SFTP/慢挂载/慢存储）与 UI/tick 不阻塞测试。
+- **涉及文件**：`flutter/rust/src/api/engine.rs`、`flutter/rust/src/api/engine/**`、`flutter/lib/src/app/{bridge_*,app_controller*}.dart`、`crates/rsterm-session-core/**`、`crates/rsterm-data/src/persist/**`。
+- **验收标准**：锁中毒恢复测试；模拟慢 SFTP/数据库写入/挂载点时异步接口不阻塞其他会话与 tick；API 契约与现有 Flutter/Web 测试通过；提供锁等待/帧延迟前后测量。
+
+<a id="r4-6"></a>
+### R4-6 资源上限与后台任务生命周期
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 R3-6/R4-5
+- **进展**：远程文件的内部/外部打开路径新增 512 MiB 外部临时下载上限与边界测试；`rsterm-open-*`/`rsterm-drag-*`/`rsterm-copy-*` 临时目录统一使用 0700 私有目录助手；剩余会话/打开任务队列总上限、SSH/SFTP 复用与 200 MiB 基准待补。
+
+- **现状**：
+  - 无全局会话/连接/打开任务上限；每个 SSH 连接有独立 tokio runtime/线程；独立 SSH 文件管理器通过 `FileManagerSession::open_ssh` 另建 SFTP/SSH 连接，不复用终端连接。
+  - `open_jobs.rs` 每次打开文件 `thread::spawn`；`edit_monitor` 每次检查也 spawn；远程文件 `>200 MiB` 走下载到临时文件路径但下载大小无上限；多个 200 MiB 文件并开会放大内存；高亮线程池默认占满可用 CPU；缺少持续内存/延迟基准。
+- **目标**：
+  1. 为会话/连接、打开任务、传输、监控任务、高亮工作线程设置可配置/合理默认上限，统一取消令牌与生命周期回收；限制远程大文件下载大小并在超限时先提示/拒绝。
+  2. 统一临时文件清理（取消/失败/启动恢复）；评估 SSH 终端与文件管理器共享连接/认证提示或明确独立连接限制；补充 R3-6 prompt 取消和 R3-4 任务回收资源语义。
+  3. 增加并发打开/切换大文件、传输/监控的资源预算与清理测试，输出 200 MiB 场景内存/延迟基线。
+- **涉及文件**：`flutter/rust/src/api/engine/{open_jobs.rs,edit_monitor.rs,sessions.rs,file_operations.rs}`、`crates/rsterm-session-core/src/file_manager.rs`、`crates/rsterm-fs/src/sftp.rs`、`crates/rsterm-highlight/src/worker.rs`。
+- **验收标准**：超限/取消/关闭后线程与临时文件被回收；远程超限下载拒绝并提示；并发大文件/多会话基准记录在案；现有传输/打开/编辑器测试通过。
+
+<a id="r4-7"></a>
+### R4-7 Web 可用性、安全头与部署边界
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 R3-5/R3-8
+- **进展**：所有响应新增 `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`/`Permissions-Policy`，HTML 响应增加 CSP；新增 `/healthz` 只读探针；请求解析增加 30 秒总读取截止时间防慢速占线；静态资源改为 64 KiB 分块流式发送并支持单段 Range/206/416/HEAD/Accept-Ranges（保留 ETag/304）；新增 `docs/web-deployment.md`（HTTPS 反向代理 Caddy/Nginx、systemd、容器、`Secure` Cookie、长轮询超时与安全边界）；剩余有界异步/事件驱动线程模型、压缩/认证限速/轮换与多标签提示隔离待补。
+
+- **现状**（扩展 R3-5/R3-8）：
+  - 已具备安全响应头/CSP、`/healthz`、请求总读取截止时间、静态流式响应与单段 Range、ETag/304、HTTPS 部署文档和常量时间 token 校验。
+  - 尚未实现每连接线程模型替换、响应压缩、认证失败限速/审计/注销轮换以及多标签主机密钥提示隔离；明文公网部署仍应被文档明确禁止。
+- **目标**：
+  1. 为连接/请求设置总生命周期截止时间并检测慢读/限制每 IP 或全局请求速率；结合 R3-5 采用有界异步/事件驱动模型；静态资源流式发送、支持压缩/Range，控制并发内存。
+  2. 增加合理安全响应头；token 长度/随机性检查与生成提示；提供注销/轮换与认证失败日志/限速（按部署需求），补健康检查端点；明确多标签/多客户端焦点与主机密钥提示隔离或去重协议。
+  3. 文档明确“不要明文暴露公网”，补充反向代理 HTTPS/TLS、systemd/容器部署示例与 header 配置。
+- **涉及文件**：`crates/rsterm-server/src/{main.rs,http.rs,rpc.rs,state.rs,static_files.rs}`、`flutter/lib/src/app/bridge_web.dart`、`flutter/lib/src/app/shell.dart`、Web 部署文档。
+- **验收标准**：slowloris/慢读超时、静态大文件内存/流式/Range、安全头、健康检查、多标签提示去重、认证限速/审计测试；Web/Flutter 契约测试通过。
+
+<a id="r4-8"></a>
+### R4-8 依赖清理、headless Engine、协议版本与 codec 门禁
+- **状态**：待办
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 P1-4/R3-7
+
+- **现状**：
+  - `crates/rsterm-config/Cargo.toml` 依赖 `rsterm-connection` 仅为复用 SSH prompt 常量，配置层反向依赖连接层；`rsterm-server` 依赖 `rust_lib_rsterm`（`flutter/rust`），后者无条件编译 `frb_generated` 并链接 FRB 依赖。
+  - `flutter/rust/src/api/engine/*` 约 8,600 行包含分页/搜索/打开任务/监控/文件编排业务，超出“薄 API/DTO”边界；Web/编辑器 IPC/FRB 无协议版本/能力协商；`web_json_codec.dart` 约 1,431 行、bridge_io/web 手写映射重复。
+  - `scripts/generate_web_codec.py --check` 依赖外部 `dart` formatter；本机无 `dart` 时直接失败，formatter 版本变化也可能造成不可复现门禁。
+- **目标**：
+  1. 移除 `rsterm-config → rsterm-connection` 反向依赖（常量迁到 config/核心）；规划并分阶段将 Engine 运行时/业务迁至独立 headless crate 或 `rsterm-session-core`，让 `flutter/rust` 与 `rsterm-server` 只做薄适配并通过 feature 隔离 FRB 生成代码；不破坏现有 API，按阶段验证。
+  2. 为 Web RPC/编辑器 IPC/bootstrap 增加协议版本/能力字段与兼容/降级策略，补 golden/字段集合契约测试防止 DTO 漂移。
+  3. 将 Web codec 校验改为 hermetic：固定 Dart/格式化版本或在 Python 内产生确定性规范格式，容器/CI 与主机结果一致；补“无 dart 环境/不同格式”回归说明。
+  4. 评估拆分仍超大的文件和重复桥接实现（如 bridge_web/codec/ssh_key_manager 等），设置维护边界，不混入功能改动。
+- **涉及文件**：`crates/rsterm-config/Cargo.toml`、`crates/rsterm-server/Cargo.toml`、`flutter/rust/{Cargo.toml,src/lib.rs,src/api/engine/**}`、`scripts/generate_web_codec.py`、`flutter/lib/src/app/bridge_*.dart`、`crates/rsterm-session-core/**`、相关测试。
+- **验收标准**：`cargo tree` 验证依赖方向；headless 目标可在不依赖 FRB/Flutter 胶水的条件构建/测试（按阶段）；协议版本兼容/golden 测试；codec 校验在无 dart 的干净环境可复现通过或给出明确固定环境前置。
+
+<a id="r4-9"></a>
+### R4-9 CI、发布、供应链与许可证合规
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 CI-1
+- **进展**：所有质量/构建/平台 CI workflow 声明最小 `contents: read` 权限；Android 构建后运行 btleplug Java 类检查脚本；`check-version.sh` 增加 CHANGELOG 当前版本章节校验；剩余工具链固定、发布签名/哈希/SBOM、第三方许可证清单与非 Cargo 资产合规待补。
+
+- **现状**：
+  - CI 质量任务只在 Ubuntu 运行 Rust/Flutter 测试；Windows 仅构建不跑运行时测试，Android 未跑 instrumentation/内容检查；无覆盖率、E2E、fuzz/benchmark 流水线；Rust 工具链未固定（无 `rust-toolchain.toml`）；多数 workflow 未声明最小 `permissions`；`scripts/check-apk-btleplug-java.sh` 未在 workflow 调用。
+  - Release 以 `v*` tag 触发但未验证 tag 来自 `master`/版本一致性之外的来源；Android 无签名回退 debug，Windows 无 Authenticode，GPG 签名在 secret 缺失时静默跳过；`check-release-assets.sh` 主要校验文件名/存在，未校验版本/哈希；AppImage 构建脚本从 GitHub `continuous` 下载打包器，未固定版本/校验和；Linux/Web 打包存在重复或需核实的构建路径。
+  - 合规：`third_party/7zip-sfx/7zS.sfx`（LGPL-2.1）与 `third_party/btleplug-android` 带局部许可证，但发行包/仓库无统一 `THIRD_PARTY_NOTICES`/SBOM，字体 `DejaVuSansMono*.ttf` 与 `RsCjkFallback.ttf` 缺少随附许可证；`cargo deny` 不覆盖非 Cargo 二进制/字体；无 Dependabot/Renovate 或依赖更新策略。
+- **目标**：
+  1. 固定 Rust 工具链；给 workflow 声明最小权限；将 Windows 运行时测试/关键 Flutter 测试、APK 内容检查纳入 CI；增加覆盖率报告（先非阻塞）与关键 fuzz/benchmark（可定时运行）。
+  2. 发布门禁强化：校验 tag 来源/版本/哈希；正式发布禁止 Android debug 签名；配置并验证 Windows 签名（或明确未签名限制）、GPG 签名策略（必须或显式说明）；固定并校验 AppImage 工具下载，清理重复构建；生成 SBOM。
+  3. 补充第三方许可证/字体/7zS/btleplug 说明并纳入发行包；把非 Cargo 资产纳入合规检查；建立依赖更新/安全公告流程。
+- **涉及文件**：`.github/workflows/**`、`rust-toolchain.toml`（新增）、`packaging/**`、`scripts/check-release-assets.sh`、`deny.toml`、`third_party/**`、`flutter/assets/fonts/**`、`flutter/web/fonts/**`、`flutter/android/**`。
+- **验收标准**：workflow 语法/最小权限检查；本地可模拟的脚本测试；签名缺失时明确行为；许可证清单覆盖全部发行资产；版本/哈希/tag 校验脚本测试通过。
+
+<a id="r4-10"></a>
+### R4-10 开源社区治理与用户文档
+- **状态**：待办
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 D-1/文档体系
+
+- **现状**：
+  - 缺少 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、Issue/PR 模板、`CODEOWNERS`、`SUPPORT.md`、隐私/更新检查说明、安装/升级/卸载指南、系统依赖/工具链要求、平台支持矩阵（README 未覆盖 macOS/iOS 支持边界，但代码含 macOS 分支）、Web 反向代理/TLS/systemd/容器部署说明、快捷键/FAQ/排障、环境变量完整索引。
+  - 无备份/恢复/诊断包导出/重置应用数据文档与 UI；无稳定版/支持周期/CVE 处理政策；无障碍/多语言贡献指南缺失；`en.yml` 缺少 `zh-CN.yml` 中的 `connection_mgmt` key。
+  - 架构/用例/计划存在多处与实现不一致（见 R4-12），会误导使用者与贡献者。
+- **目标**：
+  1. 补齐最小开源治理文件：`SECURITY.md`（私密披露渠道、响应目标，不含个人敏感联系方式）、`CONTRIBUTING.md`（引用 development/iteration-workflow 不重复）、CoC、Issue/PR 模板（含安全漏洞转私密）、支持/平台支持矩阵/版本支持政策。
+  2. 补齐用户文档：安装/升级/卸载、配置/数据/日志/临时文件/加密恢复位置、隐私与默认启动更新联网说明、备份恢复/诊断导出/重置数据、Web 部署与安全加固、排障 FAQ、无障碍/多语言贡献说明。
+  3. 更新文档体系链接到 `docs/README.md`，按 R4-12 修正不实声明；保持中英文文档/文案同步，避免复制粘贴重复规范。
+- **涉及文件**：仓库根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`SUPPORT.md`、`PRIVACY.md`（或等效章节）、`.github/ISSUE_TEMPLATE/**`、`.github/PULL_REQUEST_TEMPLATE.md`、`.github/CODEOWNERS`、`docs/**`、`flutter/assets/locales/{en,zh-CN}.yml`。
+- **验收标准**：新文档无个人信息/绝对路径、相对链接全部可解析；安全披露/贡献流程与实际 CI/分支模型一致；locale key 集合对齐测试通过；用户能按文档完成构建、部署、备份与升级。
+
+<a id="r4-11"></a>
+### R4-11 测试矩阵、基准与可观测性
+- **状态**：进行中
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 R2-9
+- **进展**：已补 Web 黑盒与 Engine 组件集成测试（12 个用例）及夹具/文档规范（见 `docs/testing.md`）；覆盖率、慢 I/O 注入与锁等待基准、fuzz/benchmark 流水线、Windows/Android 运行时验证仍待补。
+
+- **现状**：Rust 测试集中于终端解析等模块，`rsterm-highlight`/`rsterm-session-core`/`rsterm-platform` 部分覆盖较少；Flutter 无端到端/集成/golden 测试；无覆盖率/基准/模糊测试；日志是文本行，缺结构化字段/请求或会话 ID，缺健康/就绪指标、诊断包导出、认证失败审计与崩溃报告；部分测试依赖真实 `/proc`/挂载环境。
+- **目标**：
+  1. 按风险补测试：解析器 fuzz/超长序列、持久化损坏/迁移/解锁/多实例、Web 慢连接/静态资源、传输并发/源变更/取消、锁中毒/慢操作、200 MiB 内存/帧延迟基准；环境敏感测试使用 mock/临时目录或显式跳过说明。
+  2. 增加覆盖率采集（先报告后设渐进门槛）、Windows 关键路径运行时测试、Android 构建/instrumentation（环境允许时）；CI 定时跑 fuzz/benchmark。
+  3. 日志补充请求/会话/任务关联 ID（敏感信息脱敏），提供健康/就绪检查与脱敏诊断包导出入口；补认证失败/升级迁移等关键审计日志。
+- **涉及文件**：`crates/**` 测试与日志、`flutter/test/**`、`scripts/**`、`.github/workflows/**`、`docs/development.md`、`docs/iteration-workflow.md`。
+- **验收标准**：新增测试/基准可重复运行且不依赖外网/真实 SSH/~/.ssh；覆盖率与基准报告可产出；诊断包不包含明文密码/私钥/token。
+
+<a id="r4-12"></a>
+### R4-12 修正文档与实现不一致
+- **状态**：待办
+- **优先级**：P1
+- **来源**：独立架构与开源成熟度检视（v1.2.8）
+- **关联**：扩展 D-1
+- **进展**：已补齐 `en.yml` 缺失的 `connection_mgmt` key，并在 Flutter `l10n_test.dart` 增加中英文 locale key 集合一致性断言；其余文档与实现不一致项继续按 R4-1/R4-3/R4-6/R4-8 修复后同步。
+
+- **现状与对应修正项**：
+  - `docs/architecture.md`/`docs/use-cases.md` 声称编辑器“原子写盘/冲突检测”，实际 `files_text_save`/`file_editor` 直接 `std::fs::write` 或 `write_bytes` 截断，冲突仅大小+mtime → 实现修复见 R4-3，未修复前文档明确标注限制。
+  - `docs/iteration-history.md` 曾把 `P1-1` 记为锁中毒恢复完成，但 `engine/**` 仍有大量 `.lock().unwrap()` → 已改为部分完成，剩余跟踪 `R2-2`/`R3-7`/`R4-1`/`R4-5`；其余状态以实际验收为准。
+  - `docs/architecture.md` 称 `write_atomic` 跨平台原子，但 Windows 在 rename 前删除目标且临时文件名固定 → 修复见 R4-1，并在实现前注明 Windows 限制。
+  - 架构图/分层描述把 `flutter/rust` 称为薄 Engine API/DTO、业务在领域 crate，但 `flutter/rust/src/api/engine/**` 含大量业务逻辑，且 `rsterm-config → rsterm-connection`、`rsterm-server → rust_lib_rsterm` 存在依赖倒置 → 修正实现/依赖见 R4-8，文档分阶段更新。
+  - `docs/use-cases.md`/ADR-0005 对覆盖 `overwrite` 的安全描述不足，实际会提前删除目标；续传只按 part 大小且本地复制无 partial/回滚 → 以 R3-1/R4-3 实际修复后重写 ADR/用例与限制说明。
+  - `docs/architecture.md` 称所有 SSH/SFTP 单连接复用，实际独立文件管理器会另建 SSH/SFTP 连接；`docs/use-cases.md`/ADR 对加密库自动解锁、Web 服务启动、迁移可靠性描述高于现状 → 由 R4-1/R4-6/R4-8 修复后同步。
+  - `en.yml` 缺 `connection_mgmt`（`zh-CN.yml` 已有）；`docs/architecture.md` 描述 Web codec 检查已可靠门禁但脚本依赖外部 Dart formatter → locale 同步与 R4-8 门禁修复。
+- **目标**：凡实现先行修复的，按修复结果更新 architecture/use-cases/ADR/README/locales；暂未修复的已知限制必须在相关文档显式注明，不能保留超额承诺；每次同步执行文档相对链接检查与中英文 locale 对齐检查；同步 CHANGELOG/计划/历史归档状态时区分“实现完成”和“验收通过”。
+- **涉及文件**：`docs/{architecture.md,use-cases.md,iteration-plan.md,iteration-history.md,adr/**}`、`README.md`、`flutter/assets/locales/{en,zh-CN}.yml`、相关 CHANGELOG。
+- **验收标准**：文档声明与代码行为逐项对应；无断链/个人路径；locale key 集合一致；不把未验证行为写成已完成。
+
+### 4.3 P2 待办
+
+<a id="r3-8"></a>
+### R3-8 Web Cookie、RPC 凭据来源与 IP 字面量收紧
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：扩展 R2-7
+- **进展**：Cookie 解析逐片段容错；RPC/常规 API 仅接受 header 或 Cookie，query token 仅保留登录兼容；非回环 `HostPolicy` 不再放行任意 IP 字面量；新增 `--secure-cookie` / `RSTERM_WEB_SECURE_COOKIE` 接线，HTTPS 部署登录 Cookie 可带 `Secure`，并补 Web 黑盒用例 `WEB-AUTH-03`（默认无 Secure、flag/env 两种开启方式）；剩余真实 HTTPS 反向代理部署验收。
+
+- **现状**：
+  - Cookie 片段容错、登录后 RPC 查询参数 token 拒绝、HostPolicy IP 字面量收紧与 `Secure` Cookie 配置均已完成并有测试覆盖。
+  - 旧版部署若需保持明文回环调试可不开启 Secure；生产 HTTPS 需显式配置 `--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE=1` 并参考部署文档。
+- **目标**：
+  1. Cookie 解析逐片段容错，跳过无效片段并继续查找有效键值；支持按部署配置 `Secure` Cookie（HTTPS 场景）。
+  2. 登录后的 RPC 仅接受 `X-Rsterm-Token` 或 Cookie；query/body token 仅保留给初始登录兼容（明确兼容窗口/限制）。
+  3. 非回环绑定时 `allow_ip_literals` 仅允许实际绑定 IP/显式 `--allow-host` 列表，不因“请求 Host 是任意 IP 字面量”而放行；补 Host/Origin 拒绝测试。
+- **涉及文件**：`crates/rsterm-server/src/{http.rs,main.rs,rpc.rs}`、Web 文档与相关测试。
+- **验收标准**：新增 Cookie 片段容错、Secure Cookie、RPC query token 拒绝、允许列表外 IP 字面量拒绝、合法部署配置通过测试。
+
+<a id="r3-9"></a>
+### R3-9 更新检查 URL 白名单、响应上限与默认联网策略
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：扩展 R2-6
+- **进展**：`html_url` 仅接受 `https://github.com/DingWH03/rsTerminal/releases/...`；GitHub 响应改为流式读取并限制 512 KiB；补 URL/超大响应测试；默认 opt-in 策略待维护者评估。
+
+- **现状**：
+  - `flutter/lib/src/app/update_checker.dart` 直接使用 GitHub API 返回的 `html_url`，未限制受信发布页域名/前缀，也没有 HTTP 响应体大小上限。
+  - 启动检查更新开关已实现，但默认开启会联网的隐私含义需在文案/文档明确，并评估是否改为显式 opt-in。
+- **目标**：
+  1. `html_url` 只允许受信 GitHub 发布页 HTTPS 域名/路径前缀（项目仓库 releases 页面），拒绝其他链接；响应体设置合理上限或流式读取，异常/超限静默失败。
+  2. 确认并测试关闭开关时启动阶段不发起任何更新请求；设置说明/README/隐私说明明确默认开启会访问 GitHub，手动检查行为保留。
+  3. 由维护者评估默认开启还是 opt-in；无论默认值如何，需有测试锁定行为并在变更时更新文档/CHANGELOG。
+- **涉及文件**：`flutter/lib/src/app/{update_checker.dart,shell.dart,app_controller*.dart}`、locale、文档与相关 Flutter 测试。
+- **验收标准**：新增恶意/非 GitHub URL 拒绝、超大响应截断/失败、开关关闭无请求、URL 解析边界测试；现有 69+ Flutter 测试通过。
+
+<a id="r3-10"></a>
+### R3-10 端口转发路由键、失败可见性与 SOCKS5 边界
+- **状态**：进行中
+- **优先级**：P2
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：端口转发/SOCKS5 后续
+- **进展**：逆向转发路由键改为 `(bind_host, port)` 并校验 `connected_address`（支持通配绑定回退），SOCKS5 要求客户端提供 method 0 且非回环绑定输出警告；失败警告接入 UI 与连接/空闲限流待补。
+
+- **现状**：
+  - `crates/rsterm-connection/src/ssh.rs` 的 `ReverseRoutes = HashMap<u32, ...>` 只用端口作 key，且 `server_channel_open_forwarded_tcpip` 忽略 `connected_address`；同端口不同绑定地址会互相覆盖或误路由。
+  - `-L/-R/-D` 启动失败、服务器拒绝或绑定失败目前只写日志，不向会话/UI 暴露警告。
+  - `forward.rs` 的 SOCKS5 未检查客户端是否确实提供方法 0，就回复选择无认证；非回环绑定无明确警告，缺少连接数/空闲超时等限制。
+- **目标**：
+  1. `ReverseRoutes` 使用 `(bind_host, bind_port)` 作为键，并在入站 forwarded-tcpip 时校验 `connected_address` 与注册绑定匹配（处理通配绑定与实际地址的规范化规则）。
+  2. 收集转发启动/运行失败并通过会话状态/UI 至少显示可见警告（不伪造成功）；保留清理任务。
+  3. SOCKS5 握手仅在客户端 `methods` 包含 0 时选择无认证，否则回复 `0xFF` 拒绝；非回环绑定时明确警告并考虑来源/认证限制、连接数上限与空闲超时。
+- **涉及文件**：`crates/rsterm-connection/src/{ssh.rs,forward.rs,params.rs}`、`flutter/rust/src/api/engine/**` 与连接/会话状态 UI。
+- **验收标准**：新增逆向转发同端口不同绑定不覆盖/地址校验测试、转发启动失败上报测试、SOCKS5 方法协商与限流/超时测试；现有解析/转发默认测试通过。
+
+<a id="r3-11"></a>
+### R3-11 监视口径、磁盘上限与空闲主机标题收紧
+- **状态**：进行中
+- **优先级**：P2
+- **来源**：第三轮检视（v1.2.8）
+- **关联**：监控与标题识别后续
+- **进展**：`title_is_idle_host` 收紧为合法用户名 + hostname/IP 形态并补边界测试；本地与 SSH agent 网络统计优先读取默认路由接口，避免容器 bridge/veth 重复计数；磁盘 64 项上限与状态帧影响仍待评估。
+
+- **现状**：
+  - `crates/rsterm-remote/src/local.rs` 的 `parse_proc_net_dev` 与 `crates/rsterm-remote/src/agent.sh` 的 `read_net_totals` 汇总所有非 loopback 接口；容器 bridge/veth/tun/bond 下会重复计数，口径不明确。
+  - 本地与 SSH agent 最多上报 64 个挂载点，状态帧还有 64 KiB 上限；挂载点很多时可能截断或导致 UI/协议压力，需要评估裁剪/提示策略。
+  - `crates/rsterm-platform/src/process.rs` 的 `title_is_idle_host` 对任意 `x@y` 前缀（非已知主机）都判为空闲主机，可能把自定义程序标题误判为宿主标题。
+- **目标**：
+  1. 明确网络统计口径（例如默认路由网卡，或过滤虚拟接口/按接口去重）并让 Rust 本地采集与 shell agent 保持一致；补 bridge/veth/tun/bond 混合场景解析测试。
+  2. 评估磁盘 64 项上限与 64 KiB 帧大小的影响，明确截断/分页/提示或优先级策略并补 UI/协议测试。
+  3. 收紧 `title_is_idle_host`：优先匹配已知连接主机/用户维度，或限制 host 为合法 hostname/IP 形态，避免任意 `x@y` 误判；补程序标题与主机标题边界测试。
+- **涉及文件**：`crates/rsterm-remote/src/{local.rs,agent.sh,protocol.rs}`、`crates/rsterm-platform/src/process.rs`、`flutter/lib/src/features/{monitor,terminal}/**`、`flutter/rust/src/api/engine/**`。
+- **验收标准**：Rust/shell 解析测试、磁盘上限与帧边界测试、标题匹配边界测试；不改动无关标题优先级行为。

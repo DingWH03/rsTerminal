@@ -4,13 +4,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use russh::client::{self};
+use russh::client::{self, Handle};
 use russh_sftp::client::SftpSession;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::timeout;
 
 use crate::FileEntry;
 use crate::entry_info::EntryInfo;
 use crate::transfer_progress::ByteProgress;
+use rsterm_connection::JumpHostSpec;
 use rsterm_connection::RepaintNotifier;
 pub use rsterm_connection::sftp_endpoint::DiskUsageResult;
 use rsterm_connection::sftp_endpoint::{
@@ -18,7 +20,7 @@ use rsterm_connection::sftp_endpoint::{
     mark_connected, mark_error,
 };
 use rsterm_connection::sftp_mux;
-use rsterm_connection::ssh_auth::{ResolvedSshAuth, authenticate_handle};
+use rsterm_connection::ssh_auth::{ResolvedSshAuth, SshAuthOutcome, authenticate_handle};
 
 pub struct SftpClient {
     req_tx: mpsc::Sender<SftpRequest>,
@@ -75,6 +77,18 @@ impl SftpProgress for ByteProgress {
     fn finish_file(&self, state: &str) {
         ByteProgress::finish_file(self, state);
     }
+
+    fn begin_file_token(&self, name: &str, total: u64) -> usize {
+        ByteProgress::begin_file_token(self, name, total)
+    }
+
+    fn add_bytes_token(&self, token: usize, n: u64, label: &str) {
+        ByteProgress::add_file_bytes(self, token, n, label);
+    }
+
+    fn finish_file_token(&self, token: usize, state: &str) {
+        ByteProgress::finish_file_token(self, token, state);
+    }
 }
 
 fn lock_status(status: &Mutex<SftpStatus>) -> MutexGuard<'_, SftpStatus> {
@@ -129,6 +143,7 @@ impl SftpClient {
         host: impl Into<String>,
         port: u16,
         auth: ResolvedSshAuth,
+        jump_hosts: Vec<JumpHostSpec>,
         repaint: Option<RepaintNotifier>,
     ) -> Result<Self, String> {
         let host = host.into();
@@ -141,7 +156,15 @@ impl SftpClient {
         let thread_status = status.clone();
         let thread_repaint = repaint.clone();
         let thread = thread::spawn(move || {
-            if let Err(e) = sftp_worker(&host, port, auth, req_rx, thread_status, thread_repaint) {
+            if let Err(e) = sftp_worker(
+                &host,
+                port,
+                auth,
+                jump_hosts,
+                req_rx,
+                thread_status,
+                thread_repaint,
+            ) {
                 log::error!("SFTP worker ended: {e}");
             }
         });
@@ -443,15 +466,22 @@ impl Drop for SftpClient {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sftp_worker(
     host: &str,
     port: u16,
     auth: ResolvedSshAuth,
+    jump_hosts: Vec<JumpHostSpec>,
     req_rx: mpsc::Receiver<SftpRequest>,
     status: Arc<Mutex<SftpStatus>>,
     repaint: Option<RepaintNotifier>,
 ) -> Result<(), String> {
-    let rt = tokio::runtime::Builder::new_current_thread()
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 4);
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
@@ -462,13 +492,17 @@ fn sftp_worker(
         }
     };
 
-    let sftp = match rt
-        .block_on(async { timeout(Duration::from_secs(25), connect_sftp(host, port, &auth)).await })
-    {
-        Ok(Ok(sftp)) => {
+    let (sftp, _handles) = match rt.block_on(async {
+        timeout(
+            Duration::from_secs(25),
+            connect_sftp(host, port, &auth, &jump_hosts),
+        )
+        .await
+    }) {
+        Ok(Ok((sftp, handles))) => {
             mark_connected(&status);
             notify();
-            sftp
+            (sftp, handles)
         }
         Ok(Err(e)) => {
             let msg = format!("SFTP connection failed: {e}");
@@ -487,20 +521,72 @@ fn sftp_worker(
     };
     sftp.set_timeout(120);
 
+    let sftp = Arc::new(sftp);
+    let mut tasks = Vec::new();
     while let Ok(req) = req_rx.recv() {
         if matches!(req, SftpRequest::Shutdown) {
             break;
         }
-        rt.block_on(sftp_mux::apply_sftp_request(&sftp, req));
+        tasks.retain(|task: &tokio::task::JoinHandle<()>| !task.is_finished());
+        let sftp = Arc::clone(&sftp);
+        tasks.push(rt.spawn(async move {
+            sftp_mux::apply_sftp_request(sftp.as_ref(), req).await;
+        }));
+    }
+    for task in tasks {
+        let _ = rt.block_on(task);
     }
     Ok(())
+}
+
+async fn connect_sftp_hop<R>(
+    stream: R,
+    host: &str,
+    port: u16,
+    auth: &ResolvedSshAuth,
+    ssh_config: Arc<client::Config>,
+) -> Result<(Handle<SftpSshClient>, SshAuthOutcome), String>
+where
+    R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let rejection = Arc::new(Mutex::new(None));
+    let client = SftpSshClient {
+        host: host.to_string(),
+        port,
+        rejection: Arc::clone(&rejection),
+    };
+    let mut handle = match timeout(
+        Duration::from_secs(20),
+        client::connect_stream(ssh_config, stream, client),
+    )
+    .await
+    {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(error)) => {
+            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
+            return Err(rejection.unwrap_or_else(|| error.to_string()));
+        }
+        Err(_) => return Err(format!("SFTP SSH connection to {host}:{port} timed out")),
+    };
+    let outcome = match timeout(
+        Duration::from_secs(30),
+        authenticate_handle(&mut handle, auth),
+    )
+    .await
+    {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(error)) => return Err(error),
+        Err(_) => return Err("SSH authentication timed out (30s)".to_string()),
+    };
+    Ok((handle, outcome))
 }
 
 async fn connect_sftp(
     host: &str,
     port: u16,
     auth: &ResolvedSshAuth,
-) -> Result<SftpSession, String> {
+    jump_hosts: &[JumpHostSpec],
+) -> Result<(SftpSession, Vec<Arc<Handle<SftpSshClient>>>), String> {
     let ssh_config = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(15)),
         keepalive_max: 3,
@@ -508,22 +594,90 @@ async fn connect_sftp(
         nodelay: true,
         ..Default::default()
     });
-    let rejection = Arc::new(Mutex::new(None));
-    let client = SftpSshClient {
-        host: host.to_string(),
-        port,
-        rejection: Arc::clone(&rejection),
-    };
-    let mut handle = match client::connect(ssh_config, (host, port), client).await {
-        Ok(handle) => handle,
-        Err(error) => {
-            let rejection = rejection.lock().ok().and_then(|mut slot| slot.take());
-            return Err(rejection.unwrap_or_else(|| error.to_string()));
+    let mut handles = Vec::new();
+    if jump_hosts.is_empty() {
+        let tcp = timeout(
+            Duration::from_secs(20),
+            tokio::net::TcpStream::connect((host, port)),
+        )
+        .await
+        .map_err(|_| format!("SSH connection to {host}:{port} timed out (20s)"))?
+        .map_err(|e| e.to_string())?;
+        if ssh_config.nodelay {
+            let _ = tcp.set_nodelay(true);
         }
-    };
-
-    authenticate_handle(&mut handle, auth).await?;
-    sftp_mux::open_sftp_on_handle(&handle).await
+        let (handle, _) = connect_sftp_hop(tcp, host, port, auth, Arc::clone(&ssh_config)).await?;
+        let sftp = sftp_mux::open_sftp_on_handle(&handle).await?;
+        handles.push(Arc::new(handle));
+        return Ok((sftp, handles));
+    }
+    let first = &jump_hosts[0];
+    let tcp = timeout(
+        Duration::from_secs(20),
+        tokio::net::TcpStream::connect((first.host.as_str(), first.port)),
+    )
+    .await
+    .map_err(|_| format!("ProxyJump {}:{} timed out", first.host, first.port))?
+    .map_err(|e| e.to_string())?;
+    if ssh_config.nodelay {
+        let _ = tcp.set_nodelay(true);
+    }
+    let (first_handle, _) = connect_sftp_hop(
+        tcp,
+        &first.host,
+        first.port,
+        &first.auth,
+        Arc::clone(&ssh_config),
+    )
+    .await?;
+    handles.push(Arc::new(first_handle));
+    for jump in jump_hosts.iter().skip(1) {
+        let previous = handles
+            .last()
+            .ok_or_else(|| "ProxyJump chain is empty".to_string())?;
+        let channel = timeout(
+            Duration::from_secs(10),
+            previous.channel_open_direct_tcpip(
+                jump.host.as_str(),
+                jump.port as u32,
+                "127.0.0.1",
+                0,
+            ),
+        )
+        .await
+        .map_err(|_| format!("ProxyJump channel to {}:{} timed out", jump.host, jump.port))?
+        .map_err(|e| format!("ProxyJump {}:{} failed: {e}", jump.host, jump.port))?;
+        let (handle, _) = connect_sftp_hop(
+            channel.into_stream(),
+            &jump.host,
+            jump.port,
+            &jump.auth,
+            Arc::clone(&ssh_config),
+        )
+        .await?;
+        handles.push(Arc::new(handle));
+    }
+    let previous = handles
+        .last()
+        .ok_or_else(|| "ProxyJump chain is empty".to_string())?;
+    let channel = timeout(
+        Duration::from_secs(10),
+        previous.channel_open_direct_tcpip(host.to_string(), port as u32, "127.0.0.1", 0),
+    )
+    .await
+    .map_err(|_| format!("ProxyJump channel to {host}:{port} timed out"))?
+    .map_err(|e| format!("ProxyJump to {host}:{port} failed: {e}"))?;
+    let (handle, _) = connect_sftp_hop(
+        channel.into_stream(),
+        host,
+        port,
+        auth,
+        Arc::clone(&ssh_config),
+    )
+    .await?;
+    let sftp = sftp_mux::open_sftp_on_handle(&handle).await?;
+    handles.push(Arc::new(handle));
+    Ok((sftp, handles))
 }
 
 fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {

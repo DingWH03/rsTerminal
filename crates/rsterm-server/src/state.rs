@@ -4,13 +4,39 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
     FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TerminalFrame, TextEditEventData,
 };
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CacheGenerations {
+    pub(crate) sessions: u64,
+    pub(crate) frames: u64,
+    pub(crate) terminal_files: u64,
+    pub(crate) files_frames: u64,
+    pub(crate) monitors: u64,
+    pub(crate) transfers: u64,
+    pub(crate) events: u64,
+    pub(crate) prompts: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WaitKey {
+    editor_only: bool,
+    generations: CacheGenerations,
+}
+
+#[derive(Default)]
+pub(crate) struct SlowCacheChanges {
+    pub(crate) terminal_files: bool,
+    pub(crate) files_frames: bool,
+    pub(crate) monitors: bool,
+}
 
 #[derive(Default)]
 /// Incremental poll cursor for one browser tab.
@@ -23,10 +49,12 @@ pub(crate) struct ClientCursor {
     pub(crate) files_revs: HashMap<String, u64>,
     pub(crate) monitor_revs: HashMap<String, u64>,
     pub(crate) event_seq: u64,
+    pub(crate) host_key_prompt_ids: HashSet<String>,
     pub(crate) last_seen: Option<Instant>,
 }
 
 /// Server-side projection of the Rust engine consumed by web clients.
+#[derive(Default)]
 pub(crate) struct WebCache {
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) session_version: u64,
@@ -39,6 +67,99 @@ pub(crate) struct WebCache {
     pub(crate) text_events: Vec<(u64, TextEditEventData)>,
     pub(crate) next_event_seq: u64,
     pub(crate) clients: HashMap<String, ClientCursor>,
+    /// Per-domain generations so unrelated changes do not wake every client.
+    pub(crate) generations: CacheGenerations,
+}
+
+impl WebCache {
+    pub(crate) fn wait_key(&self, editor_only: bool) -> WaitKey {
+        let mut generations = self.generations;
+        if editor_only {
+            generations.frames = 0;
+            generations.terminal_files = 0;
+            generations.files_frames = 0;
+            generations.monitors = 0;
+            generations.transfers = 0;
+        }
+        WaitKey {
+            editor_only,
+            generations,
+        }
+    }
+
+    pub(crate) fn bump_sessions(&mut self) {
+        self.generations.sessions = self.generations.sessions.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_frames(&mut self) {
+        self.generations.frames = self.generations.frames.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_terminal_files(&mut self) {
+        self.generations.terminal_files = self.generations.terminal_files.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_files_frames(&mut self) {
+        self.generations.files_frames = self.generations.files_frames.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_monitors(&mut self) {
+        self.generations.monitors = self.generations.monitors.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_transfers(&mut self) {
+        self.generations.transfers = self.generations.transfers.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_events(&mut self) {
+        self.generations.events = self.generations.events.wrapping_add(1);
+    }
+
+    pub(crate) fn bump_prompts(&mut self) {
+        self.generations.prompts = self.generations.prompts.wrapping_add(1);
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct LongPollLimiter {
+    active: Arc<AtomicUsize>,
+    limit: usize,
+}
+
+pub(crate) struct LongPollGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for LongPollGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl LongPollLimiter {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            active: Arc::new(AtomicUsize::new(0)),
+            limit: limit.max(1),
+        }
+    }
+
+    pub(crate) fn try_acquire(&self) -> Option<LongPollGuard> {
+        let current = self.active.fetch_add(1, Ordering::AcqRel) + 1;
+        if current > self.limit {
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            None
+        } else {
+            Some(LongPollGuard {
+                active: Arc::clone(&self.active),
+            })
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active(&self) -> usize {
+        self.active.load(Ordering::Acquire)
+    }
 }
 
 /// Shared HTTP/RPC server dependencies.
@@ -47,7 +168,11 @@ pub(crate) struct ServerContext {
     pub(crate) cache: Arc<Mutex<WebCache>>,
     pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
+    pub(crate) secure_cookie: bool,
     pub(crate) host_policy: crate::http::HostPolicy,
+    pub(crate) poll_wake: Arc<Condvar>,
+    pub(crate) long_polls: LongPollLimiter,
+    pub(crate) max_poll_wait_ms: u64,
 }
 
 fn lock_guard<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
@@ -60,6 +185,26 @@ pub(crate) fn lock_cache(cache: &Mutex<WebCache>) -> Result<MutexGuard<'_, WebCa
     lock_guard(cache)
 }
 
+/// Wait until a client-visible projection domain changes or `timeout` elapses.
+/// Returns true when the relevant wait key changed.
+pub(crate) fn wait_for_change(
+    cache: &Mutex<WebCache>,
+    wake: &Condvar,
+    key: WaitKey,
+    timeout: Duration,
+) -> Result<bool, String> {
+    let guard = lock_cache(cache)?;
+    if guard.wait_key(key.editor_only) != key {
+        return Ok(true);
+    }
+    let (guard, _) = wake
+        .wait_timeout_while(guard, timeout, |cache| {
+            cache.wait_key(key.editor_only) == key
+        })
+        .map_err(|_| "web cache lock poisoned while waiting".to_string())?;
+    Ok(guard.wait_key(key.editor_only) != key)
+}
+
 /// True when the session list or its summary metadata changed.
 pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]) -> bool {
     old.len() != new.len()
@@ -69,25 +214,63 @@ pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]
 }
 
 /// Refresh session/frame projections immediately after a mutating command.
-pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) -> Result<(), String> {
+pub(crate) fn refresh_cache(
+    engine: &Engine,
+    cache: &Mutex<WebCache>,
+    poll_wake: &Condvar,
+) -> Result<(), String> {
     let sessions = engine.sessions();
+    let focused = engine.focused_session_id();
     let mut cache = lock_cache(cache)?;
+    let mut changed = false;
     if sessions_metadata_changed(&cache.sessions, &sessions) {
         cache.session_version = cache.session_version.wrapping_add(1);
+        cache.bump_sessions();
+        changed = true;
     }
+    if cache.focused != focused {
+        cache.bump_sessions();
+        changed = true;
+    }
+    cache.focused = focused;
     cache.sessions = sessions.clone();
-    cache.focused = engine.focused_session_id();
     for session in sessions.iter().filter(|s| s.kind == "terminal") {
-        if let Some(frame) = engine.terminal_frame(session.id.clone()) {
+        let Some(frame) = engine.terminal_frame(session.id.clone()) else {
+            continue;
+        };
+        let frame_changed = cache
+            .frames
+            .get(&session.id)
+            .is_none_or(|old| old.revision != frame.revision);
+        if frame_changed {
             cache.frames.insert(session.id.clone(), frame);
+            cache.bump_frames();
+            changed = true;
         }
     }
-    refresh_slow_caches(engine, &mut cache);
+    let slow = refresh_slow_caches(engine, &mut cache);
+    if slow.terminal_files {
+        cache.bump_terminal_files();
+        changed = true;
+    }
+    if slow.files_frames {
+        cache.bump_files_frames();
+        changed = true;
+    }
+    if slow.monitors {
+        cache.bump_monitors();
+        changed = true;
+    }
+    if changed {
+        poll_wake.notify_all();
+    }
     Ok(())
 }
 
 /// Refresh file listings, file-manager frames and monitor snapshots.
-pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
+/// Returns which projection domains changed.
+pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) -> SlowCacheChanges {
+    let mut changed = SlowCacheChanges::default();
     let sessions = cache.sessions.clone();
     let terminal_ids: HashSet<String> = sessions
         .iter()
@@ -106,6 +289,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             && let Some(data) = engine.terminal_files(id.clone())
         {
             cache.terminal_files.insert(id.clone(), (revision, data));
+            changed.terminal_files = true;
         }
     }
     for id in &files_ids {
@@ -114,6 +298,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             && let Some(frame) = engine.files_frame(id.clone())
         {
             cache.files_frames.insert(id.clone(), (revision, frame));
+            changed.files_frames = true;
         }
     }
     for id in &all_ids {
@@ -122,6 +307,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             cache
                 .monitors
                 .insert(id.clone(), (revision, engine.monitor(id.clone())));
+            changed.monitors = true;
         }
     }
     cache
@@ -129,6 +315,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
         .retain(|id, _| terminal_ids.contains(id));
     cache.files_frames.retain(|id, _| files_ids.contains(id));
     cache.monitors.retain(|id, _| all_ids.contains(id));
+    changed
 }
 
 #[cfg(test)]
@@ -158,6 +345,63 @@ mod tests {
         ));
         let one = [base];
         assert!(sessions_metadata_changed(&one, &[]));
+    }
+
+    #[test]
+    fn long_poll_waiter_wakes_on_relevant_domain_change_and_times_out() {
+        let cache = Arc::new(Mutex::new(WebCache::default()));
+        let wake = Arc::new(Condvar::new());
+        let key = cache.lock().unwrap().wait_key(false);
+        let writer_cache = Arc::clone(&cache);
+        let writer_wake = Arc::clone(&wake);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            let mut guard = writer_cache.lock().unwrap();
+            guard.bump_frames();
+            writer_wake.notify_all();
+        });
+        assert!(wait_for_change(&cache, &wake, key, Duration::from_millis(500)).unwrap());
+        writer.join().unwrap();
+        let latest = cache.lock().unwrap().wait_key(false);
+        let timed_out = wait_for_change(&cache, &wake, latest, Duration::from_millis(10)).unwrap();
+        assert!(!timed_out);
+    }
+
+    #[test]
+    fn editor_only_waits_ignore_unrelated_terminal_changes() {
+        let cache = Arc::new(Mutex::new(WebCache::default()));
+        let wake = Arc::new(Condvar::new());
+        let key = cache.lock().unwrap().wait_key(true);
+        {
+            let mut guard = cache.lock().unwrap();
+            guard.bump_frames();
+            guard.bump_monitors();
+            wake.notify_all();
+        }
+        let changed = wait_for_change(&cache, &wake, key, Duration::from_millis(20)).unwrap();
+        assert!(!changed);
+        {
+            let mut guard = cache.lock().unwrap();
+            guard.bump_events();
+            wake.notify_all();
+        }
+        let changed = wait_for_change(&cache, &wake, key, Duration::from_millis(200)).unwrap();
+        assert!(changed);
+    }
+
+    #[test]
+    fn long_poll_limiter_rejects_over_limit_and_releases_guard() {
+        let limiter = LongPollLimiter::new(2);
+        let first = limiter.try_acquire().expect("first long poll");
+        let second = limiter.try_acquire().expect("second long poll");
+        assert!(limiter.try_acquire().is_none());
+        assert_eq!(limiter.active(), 2);
+        drop(first);
+        assert_eq!(limiter.active(), 1);
+        let third = limiter.try_acquire().expect("slot released");
+        drop(second);
+        drop(third);
+        assert_eq!(limiter.active(), 0);
     }
 
     #[test]

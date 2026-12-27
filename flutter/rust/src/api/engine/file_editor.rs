@@ -13,7 +13,7 @@ impl Engine {
         with_chooser: bool,
     ) -> FileOpenData {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -119,7 +119,7 @@ impl Engine {
                 let open_id = uuid::Uuid::new_v4().to_string();
                 let baseline = local_file_sig(&path).ok();
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Files(f) if f.id == id => f
                             .external_opens
@@ -140,7 +140,7 @@ impl Engine {
                         ..Default::default()
                     };
                 }
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
                     fm.external_opens.push(ExternalOpenState {
                         id: open_id.clone(),
@@ -168,7 +168,7 @@ impl Engine {
             }
             FileSource::Remote(client, remote_path) => {
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Files(f) if f.id == id => f
                             .external_opens
@@ -195,31 +195,35 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    let mut st = self.state.lock().unwrap();
+                    let mut st = self.state.lock_recover();
                     if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
                         fm.external_opens.retain(|o| o.id != open.id);
                     }
                 }
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return file_open_error(&pane, &name, &e.to_string());
+                let (remote_size, remote_modified) = match remote_file_meta(&client, &remote_path) {
+                    Ok(meta) => meta,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
+                if let Err(e) = check_external_open_size(remote_size) {
+                    return file_open_error(&pane, &name, &e);
                 }
+                let temp_dir = match create_private_temp_dir("rsterm-open-") {
+                    Ok(dir) => dir,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
                 let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
                 let local_path = temp_dir.join(base);
                 if let Err(e) = client.download(&remote_path, &local_path) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, &e);
                 }
-                let (remote_size, remote_modified) =
-                    remote_file_meta(&client, &remote_path).unwrap_or((0, String::new()));
                 let local_baseline = local_file_sig(&local_path).ok();
                 if let Err(e) = rsterm_platform::open::open_file(&local_path, with_chooser) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, &e);
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, "file session not found");
@@ -268,7 +272,7 @@ impl Engine {
         force: bool,
     ) -> FileSaveResultData {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -295,8 +299,7 @@ impl Engine {
                         modified: current.1,
                     };
                 }
-                std::fs::write(path, content.as_bytes())
-                    .map_err(|e| e.to_string())
+                rsterm_fs::local::write_file_atomic(path, content.as_bytes())
                     .and_then(|()| local_file_meta(path))
             }
             FileSource::Remote(client, remote_path) => {
@@ -336,7 +339,7 @@ impl Engine {
 
     /// Poll locally modified temporary copies of remote external files.
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let mut out = Vec::new();
         let mut changed_panes = Vec::new();
         if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
@@ -371,7 +374,7 @@ impl Engine {
         force: bool,
     ) -> FileSaveResultData {
         let (open, client, is_terminal) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             if let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -424,7 +427,7 @@ impl Engine {
             remote_file_meta(&client, &open.remote_path).unwrap_or((current.0, current.1));
         let baseline = local_file_sig(&open.local_path).ok();
         {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock_recover();
             if is_terminal {
                 if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
                     if let Some(state) = term
@@ -460,7 +463,7 @@ impl Engine {
     }
 
     pub(super) fn refresh_files_pane(&self, id: &str, pane: &str) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if let Some(fm) = find_files_mut(&mut st.sessions, id) {
             fm.revision = fm.revision.wrapping_add(1);
             mark_pane_loading(fm, pane);
@@ -469,15 +472,14 @@ impl Engine {
     }
 
     pub(super) fn refresh_terminal_files(&self, id: &str) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if let Some(term) = find_terminal_mut(&mut st.sessions, id) {
             term.core.files.reload();
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_info(&self, id: String, pane: String, name: String) -> Option<EntryInfoData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let fm = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -501,7 +503,7 @@ impl Engine {
     /// Compute a directory's recursive size off the main thread.
     pub fn files_dir_size(&self, id: String, pane: String, name: String) -> u64 {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -519,7 +521,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_set_permissions(
         &self,
         id: String,
@@ -528,7 +529,7 @@ impl Engine {
         mode: u32,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -555,7 +556,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_set_owner(
         &self,
         id: String,
@@ -565,7 +565,7 @@ impl Engine {
         group: String,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(&**f),
                 _ => None,
@@ -598,7 +598,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_cancel(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -609,7 +609,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_clear(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -620,7 +620,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_retry(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };

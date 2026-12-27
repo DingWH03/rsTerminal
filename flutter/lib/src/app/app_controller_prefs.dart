@@ -63,6 +63,8 @@ extension AppControllerPrefsExtension on AppController {
       savePrefs(_copyPrefs(fileDragMode: mode));
   Future<void> setMonitorRemoteFiles(bool value) =>
       savePrefs(_copyPrefs(monitorRemoteFiles: value));
+  Future<void> setCheckUpdates(bool value) =>
+      savePrefs(_copyPrefs(checkUpdates: value));
   Future<void> setTextOpenMode(String mode) =>
       savePrefs(_copyPrefs(textOpenMode: mode));
   Future<void> setFunctionPaneWidth(double width) =>
@@ -92,6 +94,7 @@ extension AppControllerPrefsExtension on AppController {
     String? uiTheme,
     String? inputMode,
     bool? monitorRemoteFiles,
+    bool? checkUpdates,
     String? textOpenMode,
     double? editorFontSize,
     bool? editorShowSearch,
@@ -111,6 +114,7 @@ extension AppControllerPrefsExtension on AppController {
       uiTheme: uiTheme ?? prefs.uiTheme,
       inputMode: inputMode ?? prefs.inputMode,
       monitorRemoteFiles: monitorRemoteFiles ?? prefs.monitorRemoteFiles,
+      checkUpdates: checkUpdates ?? prefs.checkUpdates,
       textOpenMode: textOpenMode ?? prefs.textOpenMode,
       editorFontSize: editorFontSize ?? prefs.editorFontSize,
       editorShowSearch: editorShowSearch ?? prefs.editorShowSearch,

@@ -336,6 +336,9 @@ class Bridge extends BridgeContract {
     final raw = await _rpc('webPoll', {
       'clientId': _clientId,
       if (editorOnly) 'editorOnly': true,
+      // Long poll: the server responds immediately on changes, otherwise holds
+      // the request open until data changes or the timeout elapses.
+      'waitMs': 25000,
     });
     final map = Map<String, dynamic>.from(raw as Map);
     final delta = decodeRuntimeDelta(map);

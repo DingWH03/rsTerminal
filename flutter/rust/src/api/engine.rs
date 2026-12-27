@@ -61,6 +61,8 @@ use super::types::{
     TransferData, TransferTaskData, UserData,
 };
 
+use crate::lock_recover::LockRecover;
+
 static PLATFORM_INIT: Once = Once::new();
 
 fn ensure_platform() {
@@ -72,6 +74,19 @@ fn ensure_platform() {
     });
 }
 
+pub(super) fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// One open session tracked by the engine.
 enum SessionEntry {
     Terminal(Box<ActiveSession>),
@@ -80,7 +95,7 @@ enum SessionEntry {
 
 /// Shared mutable runtime state guarded by [`Engine`]'s mutex.
 struct State {
-    persist: Persist,
+    persist: Arc<Persist>,
     prefs: rsterm_data::prefs::Prefs,
     profiles: Vec<TerminalProfile>,
     connections: Vec<SavedConnection>,
@@ -96,6 +111,9 @@ struct State {
     sessions_dirty: bool,
     command_finish_seen: HashMap<String, u64>,
     host_key_prompts: Vec<PendingHostKeyPrompt>,
+    /// Serializes persisted read-modify-write catalog/key mutations without
+    /// holding the main state lock across database or filesystem I/O.
+    persistence_gate: Arc<Mutex<()>>,
 }
 
 struct PendingHostKeyPrompt {
@@ -188,7 +206,7 @@ pub fn create_engine() -> Engine {
         let users = persist.list_auth_users();
         let ssh_keys = persist.list_ssh_keys();
         Arc::new(Mutex::new(State {
-            persist,
+            persist: Arc::new(persist),
             prefs,
             profiles,
             connections,
@@ -204,6 +222,7 @@ pub fn create_engine() -> Engine {
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
             host_key_prompts: Vec::new(),
+            persistence_gate: Arc::new(Mutex::new(())),
         }))
     });
     let prompt_state = Arc::clone(&state);
@@ -241,9 +260,19 @@ pub fn create_engine() -> Engine {
 }
 
 impl Engine {
+    pub(super) fn persist_handle(&self) -> Arc<Persist> {
+        Arc::clone(&self.state.lock_recover().persist)
+    }
+
+    /// Serialize persisted read-modify-write operations while keeping the
+    /// global runtime state available to reads, terminal ticks and frames.
+    pub(super) fn persistence_gate(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.state.lock_recover().persistence_gate)
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn bootstrap(&self) -> BootstrapData {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let caps = rsterm_platform::get();
         BootstrapData {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -286,6 +315,8 @@ mod file_operations;
 mod file_panes;
 mod file_text;
 mod file_text_editor;
+#[cfg(test)]
+mod integration_tests;
 mod key_management;
 mod monitor;
 mod open_files;
@@ -609,5 +640,16 @@ mod tests {
         assert_eq!(pages.concat(), long);
         assert!(pages.len() >= 2);
         assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+    }
+
+    #[test]
+    fn lock_recover_recovers_poisoned_mutex() {
+        use crate::lock_recover::LockRecover;
+        let mutex = std::sync::Mutex::new(7u32);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison mutex");
+        }));
+        assert_eq!(*mutex.lock_recover(), 7);
     }
 }

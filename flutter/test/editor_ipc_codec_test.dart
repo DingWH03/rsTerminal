@@ -11,6 +11,7 @@ void main() {
       uiTheme: 'dark',
       inputMode: 'pointer',
       monitorRemoteFiles: false,
+      checkUpdates: true,
       textOpenMode: 'external',
       editorFontSize: 15,
       editorShowSearch: true,
@@ -106,6 +107,7 @@ void main() {
       revision: BigInt.from(9),
       spans: const [TextHighlightSpanData(start: 2, end: 6, kind: 'keyword')],
       complete: true,
+      truncated: false,
       error: null,
     );
     final decodedHighlight = textHighlightFromJson(

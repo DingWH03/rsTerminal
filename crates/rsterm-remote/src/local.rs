@@ -7,9 +7,10 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::status::{CpuInfo, DiskInfo, MemInfo, RemoteStatus};
+use crate::status::{CpuInfo, DiskInfo, MemInfo, NetworkInfo, RemoteStatus};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
+const DISK_SAMPLE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 struct CpuTimes {
@@ -21,6 +22,9 @@ struct CpuTimes {
 struct LocalSampler {
     last_sample: Option<Instant>,
     prev_cpu: Option<CpuTimes>,
+    prev_net: Option<(u64, u64, Instant)>,
+    disk: Vec<DiskInfo>,
+    disk_sampled_at: Option<Instant>,
 }
 
 static SAMPLER: OnceLock<Mutex<LocalSampler>> = OnceLock::new();
@@ -47,6 +51,26 @@ pub fn sample_local_status() -> Option<RemoteStatus> {
         sampler.prev_cpu = cpu_times;
     }
     let (load1, load5, load15) = read_loadavg(usage);
+    let net = read_net_bytes().map(|(rx, tx)| {
+        let (mut rx_bps, mut tx_bps) = (0u64, 0u64);
+        if let Some((prev_rx, prev_tx, prev_at)) = sampler.prev_net {
+            let elapsed = now.duration_since(prev_at).as_secs_f64().max(0.001);
+            rx_bps = (rx.saturating_sub(prev_rx) as f64 / elapsed) as u64;
+            tx_bps = (tx.saturating_sub(prev_tx) as f64 / elapsed) as u64;
+        }
+        sampler.prev_net = Some((rx, tx, now));
+        NetworkInfo { rx_bps, tx_bps }
+    });
+    let disk = if sampler
+        .disk_sampled_at
+        .is_none_or(|last| now.duration_since(last) >= DISK_SAMPLE_INTERVAL)
+    {
+        sampler.disk_sampled_at = Some(now);
+        sampler.disk = read_disk();
+        sampler.disk.clone()
+    } else {
+        sampler.disk.clone()
+    };
 
     Some(RemoteStatus {
         schema: 1,
@@ -54,13 +78,14 @@ pub fn sample_local_status() -> Option<RemoteStatus> {
         cwd: None,
         hostname: read_hostname(),
         mem: read_mem(),
-        disk: read_disk(),
+        disk,
         cpu: Some(CpuInfo {
             load1,
             load5,
             load15,
             usage_percent: usage,
         }),
+        net,
         uptime_secs: read_uptime(),
         ext: serde_json::Value::Null,
     })
@@ -345,8 +370,73 @@ fn read_mem() -> Option<MemInfo> {
     None
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_default_route_interface(raw: &str) -> Option<String> {
+    let mut selected: Option<(u64, String)> = None;
+    for line in raw.lines().skip(1) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 8 || fields[1] != "00000000" {
+            continue;
+        }
+        let flags = u16::from_str_radix(fields[3], 16).ok()?;
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        let metric = fields[6].parse::<u64>().unwrap_or(u64::MAX);
+        if selected.as_ref().is_none_or(|(best, _)| metric < *best) {
+            selected = Some((metric, fields[0].to_string()));
+        }
+    }
+    selected.map(|(_, name)| name)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_proc_net_dev(raw: &str, preferred: Option<&str>) -> (u64, u64) {
+    let mut rx_total = 0u64;
+    let mut tx_total = 0u64;
+    let mut preferred_total = None;
+    for line in raw.lines() {
+        let Some((name, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.len() < 9 {
+            continue;
+        }
+        let rx = fields[0].parse::<u64>().unwrap_or(0);
+        let tx = fields[8].parse::<u64>().unwrap_or(0);
+        if preferred == Some(name) {
+            let (prev_rx, prev_tx) = preferred_total.unwrap_or((0u64, 0u64));
+            preferred_total = Some((prev_rx.saturating_add(rx), prev_tx.saturating_add(tx)));
+        }
+        if name == "lo" {
+            continue;
+        }
+        rx_total = rx_total.saturating_add(rx);
+        tx_total = tx_total.saturating_add(tx);
+    }
+    preferred_total.unwrap_or((rx_total, tx_total))
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_net_bytes() -> Option<(u64, u64)> {
+    let route = std::fs::read_to_string("/proc/net/route").ok();
+    let preferred = route.as_deref().and_then(parse_default_route_interface);
+    let raw = std::fs::read_to_string("/proc/net/dev").ok()?;
+    Some(parse_proc_net_dev(&raw, preferred.as_deref()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn read_net_bytes() -> Option<(u64, u64)> {
+    None
+}
+
 #[cfg(unix)]
-const MAX_REPORTED_DISKS: usize = 12;
+const MAX_REPORTED_DISKS: usize = 64;
 
 #[cfg(unix)]
 fn is_virtual_filesystem(fs: &str) -> bool {
@@ -594,9 +684,6 @@ fn read_disk() -> Vec<DiskInfo> {
             total,
             avail,
         });
-        if out.len() >= 6 {
-            break;
-        }
     }
     out
 }
@@ -626,8 +713,42 @@ mod tests {
         {
             assert!(status.mem.as_ref().is_some_and(|m| m.total > 0));
             assert!(!status.disk.is_empty());
+            assert!(status.net.is_some());
         }
         let _ = (status.ts_ms, status.uptime_secs);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn proc_net_dev_sums_non_loopback_interfaces_without_default_route() {
+        let raw = "Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+  eth0: 5000 20 0 0 0 0 0 0 3000 15 0 0 0 0 0 0
+  wlan0: 700 5 0 0 0 0 0 0 900 6 0 0 0 0 0 0
+";
+        assert_eq!(parse_proc_net_dev(raw, None), (5700, 3900));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn default_route_interface_avoids_container_double_counting() {
+        let route =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+eth0\t00000000\t010011AC\t0003\t0\t0\t100\t00000000\t0\t0\t0
+wlan0\t00000000\t010011AC\t0003\t0\t0\t600\t00000000\t0\t0\t0
+";
+        let iface = parse_default_route_interface(route);
+        assert_eq!(iface.as_deref(), Some("eth0"));
+        let dev = "Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+  eth0: 5000 20 0 0 0 0 0 0 3000 15 0 0 0 0 0 0
+  wlan0: 700 5 0 0 0 0 0 0 900 6 0 0 0 0 0 0
+ docker0: 9000 10 0 0 0 0 0 0 8000 10 0 0 0 0 0 0
+";
+        assert_eq!(parse_proc_net_dev(dev, iface.as_deref()), (5000, 3000));
+        assert_eq!(parse_proc_net_dev(dev, Some("missing")), (14700, 11900));
     }
 
     #[cfg(unix)]

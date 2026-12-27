@@ -128,6 +128,9 @@ class EditorIpcServer {
       _endpointPath = null;
       return;
     }
+    if (dir.isEmpty) {
+      throw StateError('configDir is required for editor IPC');
+    }
     _endpointPath = editorEndpointPath(dir);
     _server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final info = jsonEncode({

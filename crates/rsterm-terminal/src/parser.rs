@@ -41,12 +41,18 @@ pub struct Parser {
     osc_buf: Vec<u8>,
     osc_overflow: bool,
     dcs_buf: Vec<u8>,
+    dcs_overflow: bool,
+    sequence_overflow: bool,
     utf8_pending: Vec<u8>,
 }
 
-/// Upper bound for one OSC payload; oversized sequences are consumed and
-/// dropped instead of growing memory without limit.
+/// Upper bounds for terminal sequence state. Oversized sequences are consumed
+/// and dropped instead of growing memory or dispatching truncated data.
 const MAX_OSC_BYTES: usize = 1024 * 1024;
+const MAX_DCS_BYTES: usize = 1024 * 1024;
+const MAX_SEQUENCE_PARAMS: usize = 64;
+const MAX_SEQUENCE_INTERMEDIATES: usize = 16;
+const MAX_UTF8_PENDING: usize = 4;
 
 impl Default for Parser {
     fn default() -> Self {
@@ -64,6 +70,8 @@ impl Parser {
             osc_buf: Vec::new(),
             osc_overflow: false,
             dcs_buf: Vec::new(),
+            dcs_overflow: false,
+            sequence_overflow: false,
             utf8_pending: Vec::new(),
         }
     }
@@ -85,7 +93,7 @@ impl Parser {
                 handler.print(ch);
             }
             self.utf8_pending.clear();
-        } else if self.utf8_pending.len() >= 4 {
+        } else if self.utf8_pending.len() >= MAX_UTF8_PENDING {
             self.flush_utf8(handler);
         }
     }
@@ -100,24 +108,50 @@ impl Parser {
         self.params.clear();
         self.intermediates.clear();
         self.current_param = 0;
+        self.sequence_overflow = false;
+    }
+
+    fn push_param(&mut self) -> bool {
+        if self.params.len() < MAX_SEQUENCE_PARAMS {
+            self.params.push(self.current_param);
+            self.current_param = 0;
+            true
+        } else {
+            self.sequence_overflow = true;
+            false
+        }
+    }
+
+    fn push_intermediate(&mut self, byte: u8) {
+        if self.intermediates.len() < MAX_SEQUENCE_INTERMEDIATES {
+            self.intermediates.push(byte);
+        } else {
+            self.sequence_overflow = true;
+        }
     }
 
     fn finish_csi(&mut self, handler: &mut dyn TermHandler, final_byte: u8) {
-        self.params.push(self.current_param);
-        handler.csi_dispatch(&self.params, &self.intermediates, final_byte);
+        let accepted = self.push_param();
+        if accepted && !self.sequence_overflow {
+            handler.csi_dispatch(&self.params, &self.intermediates, final_byte);
+        }
         self.reset_csi();
         self.state = State::Ground;
     }
 
     fn finish_dcs(&mut self, handler: &mut dyn TermHandler) {
-        let prefix: String = self.intermediates.iter().map(|&b| b as char).collect();
-        let body = String::from_utf8_lossy(&self.dcs_buf).to_string();
-        let data = format!("{prefix}{body}");
-        handler.dcs_dispatch(&data);
+        if !self.sequence_overflow && !self.dcs_overflow {
+            let prefix: String = self.intermediates.iter().map(|&b| b as char).collect();
+            let body = String::from_utf8_lossy(&self.dcs_buf).to_string();
+            let data = format!("{prefix}{body}");
+            handler.dcs_dispatch(&data);
+        }
         self.dcs_buf.clear();
         self.intermediates.clear();
         self.params.clear();
         self.current_param = 0;
+        self.dcs_overflow = false;
+        self.sequence_overflow = false;
         self.state = State::Ground;
     }
 
@@ -127,14 +161,14 @@ impl Parser {
             0x18 | 0x1A => {
                 self.reset_csi();
                 self.dcs_buf.clear();
-                self.intermediates.clear();
+                self.dcs_overflow = false;
                 handler.execute(byte);
                 self.state = State::Ground;
             }
             0x1B => {
                 self.reset_csi();
                 self.dcs_buf.clear();
-                self.intermediates.clear();
+                self.dcs_overflow = false;
                 self.state = State::Escape;
             }
             _ => {}
@@ -176,6 +210,7 @@ impl Parser {
                 self.flush_utf8(handler);
                 self.state = State::Escape;
                 self.intermediates.clear();
+                self.sequence_overflow = false;
             }
             0x7F => {
                 self.flush_utf8(handler);
@@ -196,46 +231,76 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x20..=0x2F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::EscapeIntermediate;
             }
             0x30..=0x4F => {
                 // SS3 introducer (ESC O): needs one more byte (e.g. arrow keys, F1–F4).
                 if byte == b'O' {
-                    self.intermediates.push(byte);
+                    self.push_intermediate(byte);
                     self.state = State::EscapeIntermediate;
                 } else {
-                    handler.esc_dispatch(&self.intermediates, byte);
+                    if !self.sequence_overflow {
+                        handler.esc_dispatch(&self.intermediates, byte);
+                    }
+                    self.intermediates.clear();
+                    self.sequence_overflow = false;
                     self.state = State::Ground;
                 }
             }
             0x50 => {
                 // DCS
-                self.state = State::DcsEntry;
                 self.params.clear();
+                self.intermediates.clear();
                 self.current_param = 0;
+                self.dcs_buf.clear();
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
+                self.state = State::DcsEntry;
             }
             0x51..=0x57 => {
                 // SOS, etc.
                 self.state = State::SosPmApcString;
             }
-            0x58 | 0x5A => handler.esc_dispatch(&self.intermediates, byte),
+            0x58 | 0x5A => {
+                if !self.sequence_overflow {
+                    handler.esc_dispatch(&self.intermediates, byte);
+                }
+                self.intermediates.clear();
+                self.sequence_overflow = false;
+                self.state = State::Ground;
+            }
             0x5B => {
                 // CSI
                 self.reset_csi();
                 self.state = State::CsiEntry;
             }
-            0x5C => handler.esc_dispatch(&self.intermediates, byte),
+            0x5C => {
+                if !self.sequence_overflow {
+                    handler.esc_dispatch(&self.intermediates, byte);
+                }
+                self.intermediates.clear();
+                self.sequence_overflow = false;
+                self.state = State::Ground;
+            }
             0x5D => {
                 // OSC
                 self.state = State::OscString;
                 self.osc_buf.clear();
                 self.osc_overflow = false;
+                self.sequence_overflow = false;
             }
             0x5E..=0x5F => {
                 self.state = State::SosPmApcString;
             }
-            0x60..=0x7E => handler.esc_dispatch(&self.intermediates, byte),
+            0x60..=0x7E => {
+                if !self.sequence_overflow {
+                    handler.esc_dispatch(&self.intermediates, byte);
+                }
+                self.intermediates.clear();
+                self.sequence_overflow = false;
+                self.state = State::Ground;
+            }
             0x7F => handler.execute(byte),
             _ => {}
         }
@@ -244,9 +309,13 @@ impl Parser {
     fn escape_intermediate(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
-            0x20..=0x2F => self.intermediates.push(byte),
+            0x20..=0x2F => self.push_intermediate(byte),
             0x30..=0x7E => {
-                handler.esc_dispatch(&self.intermediates, byte);
+                if !self.sequence_overflow {
+                    handler.esc_dispatch(&self.intermediates, byte);
+                }
+                self.intermediates.clear();
+                self.sequence_overflow = false;
                 self.state = State::Ground;
             }
             0x7F => handler.execute(byte),
@@ -258,7 +327,7 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x20..=0x2F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::CsiIntermediate;
             }
             0x3A => {
@@ -269,12 +338,14 @@ impl Parser {
                 self.state = State::CsiParam;
             }
             0x3B => {
-                self.params.push(self.current_param);
-                self.current_param = 0;
-                self.state = State::CsiParam;
+                self.state = if self.push_param() {
+                    State::CsiParam
+                } else {
+                    State::CsiIgnore
+                };
             }
             0x3C..=0x3F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::CsiParam;
             }
             0x40..=0x7E => {
@@ -289,7 +360,7 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x20..=0x2F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::CsiIntermediate;
             }
             0x30..=0x39 => {
@@ -299,15 +370,16 @@ impl Parser {
                     .saturating_add((byte - 0x30) as i64);
             }
             0x3B => {
-                self.params.push(self.current_param);
-                self.current_param = 0;
+                if !self.push_param() {
+                    self.state = State::CsiIgnore;
+                }
             }
             0x3A => {
                 // SGR subparameters (e.g. 38:2:r:g:b) — ignore until final byte.
                 self.state = State::CsiIgnore;
             }
             0x3C..=0x3F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
             }
             0x40..=0x7E => {
                 self.finish_csi(handler, byte);
@@ -320,7 +392,7 @@ impl Parser {
     fn csi_intermediate(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
-            0x20..=0x2F => self.intermediates.push(byte),
+            0x20..=0x2F => self.push_intermediate(byte),
             0x30..=0x3F => {
                 self.state = State::CsiIgnore;
             }
@@ -409,7 +481,7 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x20..=0x2F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::DcsIntermediate;
             }
             0x3A => self.state = State::DcsIgnore,
@@ -418,12 +490,14 @@ impl Parser {
                 self.state = State::DcsParam;
             }
             0x3B => {
-                self.params.push(self.current_param);
-                self.current_param = 0;
-                self.state = State::DcsParam;
+                self.state = if self.push_param() {
+                    State::DcsParam
+                } else {
+                    State::DcsIgnore
+                };
             }
             0x3C..=0x3F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::DcsParam;
             }
             0x40..=0x7E => {
@@ -438,7 +512,7 @@ impl Parser {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
             0x20..=0x2F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
                 self.state = State::DcsIntermediate;
             }
             0x30..=0x39 => {
@@ -448,11 +522,12 @@ impl Parser {
                     .saturating_add((byte - 0x30) as i64);
             }
             0x3B => {
-                self.params.push(self.current_param);
-                self.current_param = 0;
+                if !self.push_param() {
+                    self.state = State::DcsIgnore;
+                }
             }
             0x3A | 0x3C..=0x3F => {
-                self.intermediates.push(byte);
+                self.push_intermediate(byte);
             }
             0x40..=0x7E => {
                 self.state = State::DcsIgnore;
@@ -465,11 +540,12 @@ impl Parser {
     fn dcs_intermediate(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
-            0x20..=0x2F => {}
+            0x20..=0x2F => self.push_intermediate(byte),
             0x30..=0x3F => self.state = State::DcsIgnore,
             0x40..=0x7E => {
                 self.state = State::DcsPassthrough;
                 self.dcs_buf.clear();
+                self.dcs_overflow = false;
             }
             0x7F => {}
             _ => {}
@@ -484,15 +560,25 @@ impl Parser {
                 handler.execute(byte);
                 self.dcs_buf.clear();
                 self.intermediates.clear();
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
                 self.state = State::Ground;
             }
             0x07 => {
                 self.dcs_buf.clear();
                 self.intermediates.clear();
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
                 self.state = State::Ground;
             }
             0x7F => handler.execute(byte),
-            _ => self.dcs_buf.push(byte),
+            _ => {
+                if self.dcs_buf.len() < MAX_DCS_BYTES {
+                    self.dcs_buf.push(byte);
+                } else {
+                    self.dcs_overflow = true;
+                }
+            }
         }
     }
 
@@ -500,8 +586,12 @@ impl Parser {
         if byte == b'\\' {
             self.finish_dcs(handler);
         } else {
-            self.dcs_buf.push(0x1B);
-            self.dcs_buf.push(byte);
+            if self.dcs_buf.len() + 2 <= MAX_DCS_BYTES {
+                self.dcs_buf.push(0x1B);
+                self.dcs_buf.push(byte);
+            } else {
+                self.dcs_overflow = true;
+            }
             self.state = State::DcsPassthrough;
         }
     }
@@ -514,6 +604,8 @@ impl Parser {
                 handler.execute(byte);
                 self.dcs_buf.clear();
                 self.intermediates.clear();
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
                 self.state = State::Ground;
             }
             0x7F => handler.execute(byte),
@@ -543,4 +635,116 @@ pub trait TermHandler {
     fn csi_dispatch(&mut self, params: &[i64], intermediates: &[u8], final_byte: u8);
     fn osc_dispatch(&mut self, data: &str);
     fn dcs_dispatch(&mut self, _data: &str) {}
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingHandler {
+        printed: String,
+        executes: usize,
+        esc_calls: usize,
+        csi_calls: usize,
+        dcs_calls: usize,
+        osc_calls: usize,
+    }
+
+    impl TermHandler for RecordingHandler {
+        fn print(&mut self, c: char) {
+            self.printed.push(c);
+        }
+        fn execute(&mut self, _byte: u8) {
+            self.executes += 1;
+        }
+        fn esc_dispatch(&mut self, _intermediates: &[u8], _final_byte: u8) {
+            self.esc_calls += 1;
+        }
+        fn csi_dispatch(&mut self, _params: &[i64], _intermediates: &[u8], _final_byte: u8) {
+            self.csi_calls += 1;
+        }
+        fn osc_dispatch(&mut self, _data: &str) {
+            self.osc_calls += 1;
+        }
+        fn dcs_dispatch(&mut self, _data: &str) {
+            self.dcs_calls += 1;
+        }
+    }
+
+    #[test]
+    fn oversized_dcs_is_dropped_and_parser_recovers() {
+        let mut parser = Parser::new();
+        let mut handler = RecordingHandler::default();
+        parser.process(b"\x1bP+q", &mut handler);
+        let chunk = vec![b'a'; 64 * 1024];
+        for _ in 0..(MAX_DCS_BYTES / chunk.len() + 1) {
+            parser.process(&chunk, &mut handler);
+        }
+        assert!(parser.dcs_buf.len() <= MAX_DCS_BYTES);
+        assert!(parser.dcs_overflow);
+        parser.process(b"\x1b\\", &mut handler);
+        assert_eq!(handler.dcs_calls, 0);
+        assert!(parser.dcs_buf.is_empty());
+        parser.process(b"ok", &mut handler);
+        assert_eq!(handler.printed, "ok");
+    }
+
+    #[test]
+    fn oversized_csi_params_and_intermediates_are_dropped_and_parser_recovers() {
+        let mut parser = Parser::new();
+        let mut handler = RecordingHandler::default();
+        parser.process(b"\x1b[", &mut handler);
+        parser.process(&b"1;".repeat(MAX_SEQUENCE_PARAMS * 2), &mut handler);
+        parser.process(b"m", &mut handler);
+        assert!(parser.params.len() <= MAX_SEQUENCE_PARAMS);
+        assert_eq!(handler.csi_calls, 0);
+
+        parser.process(b"\x1b", &mut handler);
+        parser.process(&b"!".repeat(MAX_SEQUENCE_INTERMEDIATES * 2), &mut handler);
+        parser.process(b"p", &mut handler);
+        assert!(parser.intermediates.len() <= MAX_SEQUENCE_INTERMEDIATES);
+        assert_eq!(handler.esc_calls, 0);
+
+        parser.process(b"ok", &mut handler);
+        assert_eq!(handler.printed, "ok");
+    }
+
+    #[test]
+    fn oversized_osc_is_dropped_and_parser_recovers() {
+        let mut parser = Parser::new();
+        let mut handler = RecordingHandler::default();
+        parser.process(b"\x1b]", &mut handler);
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..(MAX_OSC_BYTES / chunk.len() + 1) {
+            parser.process(&chunk, &mut handler);
+        }
+        assert!(parser.osc_buf.len() <= MAX_OSC_BYTES);
+        assert!(parser.osc_overflow);
+        parser.process(b"\x07", &mut handler);
+        assert_eq!(handler.osc_calls, 0);
+        parser.process(b"ok", &mut handler);
+        assert_eq!(handler.printed, "ok");
+    }
+
+    #[test]
+    fn pseudorandom_input_keeps_all_parser_buffers_bounded() {
+        let mut parser = Parser::new();
+        let mut handler = RecordingHandler::default();
+        let mut state = 0x9e37_79b9_u32;
+        for _ in 0..4096 {
+            let mut chunk = Vec::with_capacity(64);
+            for _ in 0..64 {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                chunk.push((state & 0xff) as u8);
+            }
+            parser.process(&chunk, &mut handler);
+            assert!(parser.params.len() <= MAX_SEQUENCE_PARAMS);
+            assert!(parser.intermediates.len() <= MAX_SEQUENCE_INTERMEDIATES);
+            assert!(parser.osc_buf.len() <= MAX_OSC_BYTES);
+            assert!(parser.dcs_buf.len() <= MAX_DCS_BYTES);
+            assert!(parser.utf8_pending.len() <= MAX_UTF8_PENDING);
+        }
+    }
 }

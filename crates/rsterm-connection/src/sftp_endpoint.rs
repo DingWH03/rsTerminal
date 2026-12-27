@@ -50,6 +50,19 @@ pub trait SftpProgress: Send + Sync {
     fn set_label(&self, label: &str);
     fn begin_file(&self, _name: &str, _total: u64) {}
     fn finish_file(&self, _state: &str) {}
+    /// Concurrent-safe per-file progress hooks.
+    fn begin_file_token(&self, name: &str, total: u64) -> usize {
+        self.begin_file(name, total);
+        0
+    }
+    fn add_bytes_token(&self, token: usize, n: u64, label: &str) {
+        let _ = token;
+        self.add_bytes(n, label);
+    }
+    fn finish_file_token(&self, token: usize, state: &str) {
+        let _ = token;
+        self.finish_file(state);
+    }
 }
 
 pub enum SftpRequest {

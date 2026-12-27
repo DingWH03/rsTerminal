@@ -220,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MetricsPoint> dco_decode_list_metrics_point(dynamic raw);
 
   @protected
+  List<PortForwardData> dco_decode_list_port_forward_data(dynamic raw);
+
+  @protected
   List<PortInfo> dco_decode_list_port_info(dynamic raw);
 
   @protected
@@ -322,6 +325,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  PortForwardData dco_decode_port_forward_data(dynamic raw);
 
   @protected
   PortInfo dco_decode_port_info(dynamic raw);
@@ -656,6 +662,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PortForwardData> sse_decode_list_port_forward_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PortInfo> sse_decode_list_port_info(SseDeserializer deserializer);
 
   @protected
@@ -790,6 +801,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  PortForwardData sse_decode_port_forward_data(SseDeserializer deserializer);
 
   @protected
   PortInfo sse_decode_port_info(SseDeserializer deserializer);
@@ -1204,6 +1218,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_port_forward_data(
+    List<PortForwardData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_port_info(List<PortInfo> self, SseSerializer serializer);
 
   @protected
@@ -1373,6 +1393,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_port_forward_data(
+    PortForwardData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_port_info(PortInfo self, SseSerializer serializer);

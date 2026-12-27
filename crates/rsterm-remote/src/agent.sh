@@ -4,7 +4,7 @@
 #
 # Wire (LF lines), delta tags:
 #   H a=rsterm-agent v=0.2.0
-#   S t=<unix_sec> [h=<host>] [m=<kib_t>,<kib_a>,<kib_u>] [d=<mount>,<kib_t>,<kib_a>] [c=<l1>,<l5>,<l15>] [w=<cwd>]
+#   S t=<unix_sec> [h=<host>] [m=<kib_t>,<kib_a>,<kib_u>] [d=<mount>,<kib_t>,<kib_a>] [c=<l1>,<l5>,<l15>] [n=<rx_bps>,<tx_bps>] [w=<cwd>]
 # Stable tags (h/d/w) are omitted when unchanged to save bandwidth.
 
 # Re-exec under line buffering when launched from the uploaded script file.
@@ -32,6 +32,11 @@ DISK_MOUNT=${RSTERM_DISK_MOUNT:-/}
 PREV_H=
 PREV_U=
 PREV_W=
+PREV_NET_RX=
+PREV_NET_TX=
+PREV_NET_TS=
+PREV_DISK_TS=
+DISK_TOKENS=
 SHELL_PID=${RSTERM_SHELL_PID:-}
 
 to_u() {
@@ -93,6 +98,62 @@ read_cpu() {
     case $L5 in ''|*[!0-9.]*) L5=0 ;; esac
     case $L15 in ''|*[!0-9.]*) L15=0 ;; esac
     printf '%s %s %s' "$L1" "$L5" "$L15"
+}
+
+read_default_iface() {
+    DEFAULT_IFACE=
+    BEST_METRIC=
+    if [ -r /proc/net/route ]; then
+        while read -r IFACE DEST _GATEWAY FLAGS _REF _USE METRIC _MASK _; do
+            [ "$IFACE" != "Iface" ] || continue
+            [ "$DEST" = "00000000" ] || continue
+            case "$FLAGS" in
+                ''|*[!0-9A-Fa-f]*) continue ;;
+            esac
+            case "${FLAGS#${FLAGS%?}}" in
+                1|3|5|7|9|B|b|D|d|F|f) ;;
+                *) continue ;;
+            esac
+            case "$METRIC" in ''|*[!0-9]*) METRIC=0 ;; esac
+            if [ -z "$BEST_METRIC" ] || [ "$METRIC" -lt "$BEST_METRIC" ]; then
+                BEST_METRIC=$METRIC
+                DEFAULT_IFACE=$IFACE
+            fi
+        done < /proc/net/route
+    fi
+}
+
+read_net_totals() {
+    NET_RX_TOTAL=0
+    NET_TX_TOTAL=0
+    if [ -r /proc/net/dev ]; then
+        read_default_iface
+        while IFS= read -r line; do
+            case $line in
+                *:*) ;;
+                *) continue ;;
+            esac
+            IFACE=${line%%:*}
+            # Trim leading whitespace from the interface name.
+            # shellcheck disable=SC2086
+            set -- $IFACE
+            [ $# -gt 0 ] || continue
+            IFACE=$1
+            if [ -n "$DEFAULT_IFACE" ]; then
+                [ "$IFACE" = "$DEFAULT_IFACE" ] || continue
+            else
+                [ "$IFACE" != "lo" ] || continue
+            fi
+            DATA=${line#*:}
+            # shellcheck disable=SC2086
+            set -- $DATA
+            [ $# -ge 9 ] || continue
+            RX=$(to_u "${1:-0}")
+            TX=$(to_u "${9:-0}")
+            NET_RX_TOTAL=$((NET_RX_TOTAL + RX))
+            NET_TX_TOTAL=$((NET_TX_TOTAL + TX))
+        done < /proc/net/dev
+    fi
 }
 
 read_disk_kib() {
@@ -166,7 +227,7 @@ read_disks() {
                 TOKENS="${TOKENS} d=${MK},${TK},${AK}"
             fi
             EMITTED=$((EMITTED + 1))
-            [ "$EMITTED" -lt 12 ] || break
+            [ "$EMITTED" -lt 64 ] || break
         done < /proc/mounts
     fi
     if [ -n "$TOKENS" ]; then
@@ -302,11 +363,40 @@ emit_status() {
     MT=${1:-0} MA=${2:-0} MU=${3:-0}
     set -- $(read_cpu)
     L1=${1:-0} L5=${2:-0} L15=${3:-0}
-    DISK_TOKENS=$(read_disks)
+
+    NET_AVAILABLE=0
+    RX_BPS=0
+    TX_BPS=0
+    if [ -r /proc/net/dev ]; then
+        NET_AVAILABLE=1
+        read_net_totals
+        if [ -n "$PREV_NET_TS" ] && [ "$TS" -gt "$PREV_NET_TS" ] 2>/dev/null; then
+            DELTA_T=$((TS - PREV_NET_TS))
+            DELTA_RX=$((NET_RX_TOTAL - PREV_NET_RX))
+            DELTA_TX=$((NET_TX_TOTAL - PREV_NET_TX))
+            [ "$DELTA_RX" -ge 0 ] 2>/dev/null || DELTA_RX=0
+            [ "$DELTA_TX" -ge 0 ] 2>/dev/null || DELTA_TX=0
+            RX_BPS=$((DELTA_RX / DELTA_T))
+            TX_BPS=$((DELTA_TX / DELTA_T))
+        fi
+        PREV_NET_RX=$NET_RX_TOTAL
+        PREV_NET_TX=$NET_TX_TOTAL
+        PREV_NET_TS=$TS
+    fi
+
+    DISK_REFRESH=0
+    if [ -z "$PREV_DISK_TS" ] || [ $((TS - PREV_DISK_TS)) -ge 60 ] 2>/dev/null || [ $((PREV_DISK_TS - TS)) -ge 60 ] 2>/dev/null; then
+        DISK_TOKENS=$(read_disks)
+        PREV_DISK_TS=$TS
+        DISK_REFRESH=1
+    fi
 
     # Always send volatile tags; stable tags only on change.
     out="S t=${TS} m=${MT},${MA},${MU} c=${L1},${L5},${L15}"
-    if [ -n "$DISK_TOKENS" ]; then
+    if [ "$NET_AVAILABLE" = 1 ]; then
+        out="${out} n=${RX_BPS},${TX_BPS}"
+    fi
+    if [ "$DISK_REFRESH" = 1 ] && [ -n "$DISK_TOKENS" ]; then
         out="${out} ${DISK_TOKENS}"
     fi
 
