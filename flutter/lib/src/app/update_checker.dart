@@ -47,6 +47,24 @@ bool shouldAutoCheckForUpdates({
 class UpdateChecker {
   static const String latestReleaseApi =
       'https://api.github.com/repos/DingWH03/rsTerminal/releases/latest';
+  static const int maxResponseBytes = 512 * 1024;
+
+  static bool isTrustedReleaseUrl(String value) {
+    final Uri uri;
+    try {
+      uri = Uri.parse(value);
+    } catch (_) {
+      return false;
+    }
+    if (uri.scheme != 'https' || uri.host.toLowerCase() != 'github.com') {
+      return false;
+    }
+    if (uri.port != 443) return false;
+    if (uri.userInfo.isNotEmpty) return false;
+    final path = uri.path.toLowerCase();
+    return path.startsWith('/dingwh03/rsterminal/releases/') &&
+        path.length > '/dingwh03/rsterminal/releases/'.length;
+  }
 
   static Future<UpdateInfo?> fetchLatest({
     required String currentVersion,
@@ -59,17 +77,22 @@ class UpdateChecker {
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
     try {
-      final response = await httpClient
-          .get(
-            Uri.parse(latestReleaseApi),
-            headers: const {
-              'Accept': 'application/vnd.github+json',
-              'User-Agent': 'RsTerminal',
-            },
-          )
-          .timeout(timeout);
-      if (response.statusCode != 200) return null;
-      final decoded = jsonDecode(response.body);
+      final request = http.Request('GET', Uri.parse(latestReleaseApi));
+      request.headers.addAll(const {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'RsTerminal',
+      });
+      final response = await httpClient.send(request).timeout(timeout);
+      if (response.statusCode != 200) {
+        await response.stream.drain<void>();
+        return null;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.stream.timeout(timeout)) {
+        if (bytes.length + chunk.length > maxResponseBytes) return null;
+        bytes.addAll(chunk);
+      }
+      final decoded = jsonDecode(utf8.decode(bytes));
       if (decoded is! Map) return null;
       if (decoded['draft'] == true || decoded['prerelease'] == true) {
         return null;
@@ -77,7 +100,9 @@ class UpdateChecker {
       final tag = (decoded['tag_name'] as String? ?? '').trim();
       final latest = parseVersion(tag);
       final url = (decoded['html_url'] as String? ?? '').trim();
-      if (latest == null || url.isEmpty) return null;
+      if (latest == null || url.isEmpty || !isTrustedReleaseUrl(url)) {
+        return null;
+      }
       if (compareVersions(latest, current) <= 0) return null;
       final normalized = tag.replaceFirst(RegExp(r'^[vV]'), '');
       return UpdateInfo(
