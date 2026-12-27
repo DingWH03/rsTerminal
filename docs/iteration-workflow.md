@@ -114,6 +114,7 @@
 ### 5.5 测试与文档
 
 - 每个 bug 修复应补能复现该 bug 的回归测试（Rust 单测、Flutter widget/单测或 codec 测试）。
+- 涉及持久化/并发/锁/HTTP 协议/文件操作等高风险路径时，按 [testing.md](testing.md) 补集成测试，更新用例矩阵，并遵守临时目录、临时端口、无真实外网/SSH/`~/.ssh` 的隔离要求。
 - 更新 `CHANGELOG.md`：条目写在 `VERSION` 对应版本下；不要把新版本内容写进旧版本章节。
 - 架构/流程变化更新 `docs/architecture.md`、`docs/use-cases.md`，重大决策新增 `docs/adr/NNNN-*.md` 并更新 ADR 索引。
 - 文档变更不夹带代码变更之外的新需求；不在规范文档中写死个人绝对路径。
@@ -157,7 +158,7 @@ bash -n crates/rsterm-remote/src/agent.sh
 ### 6.3 验证判定
 
 - 不能只看部分测试；涉及共享 API/核心状态时跑完整 workspace。
-- 新增测试若偶发（flaky）必须修复或移除原因，不留下确定性依赖（避免依赖真实网络、真实 `~/.ssh`、固定端口）。
+- 新增测试若偶发（flaky）必须修复或移除原因，不留下确定性依赖（避免依赖真实网络、真实 `~/.ssh`、固定端口）；集成测试夹具、用例编号与稳定性约定见 [testing.md](testing.md)。
 - 修改生成绑定后必须重新跑 Web codec 一致性检查与 Flutter 全量测试。
 
 ## 7. 阶段 5：提交规范

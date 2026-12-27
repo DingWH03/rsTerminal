@@ -12,6 +12,7 @@ The application is now a **Rust core + Flutter front-end**:
 - `docs/architecture.md` — current code architecture, data flow and security boundaries.
 - `docs/use-cases.md` — actors, use-case diagrams, interaction flows and state models.
 - `docs/development.md` — branch model, commit conventions and quality gates.
+- `docs/testing.md` — test layers, integration test layout, case matrix and stability rules.
 - `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
 - `docs/adr/README.md` — architecture decision records and index.
 - `docs/iteration-plan.md` — active issue registry, priority/status rules and issue template.
@@ -112,7 +113,7 @@ Web security notes:
 - The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
 - `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
 - Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
-- HTTP/1.1 keep-alive is enabled and `webPoll` is a long poll (returns on changes or after 25 seconds), so idle browser tabs no longer open a new connection every polling tick.
+- HTTP/1.1 keep-alive is enabled and `webPoll` is a long poll (returns on relevant changes or after 30 seconds by default; configurable via `--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`, max 300 seconds), so idle browser tabs no longer open a new connection every polling tick. Concurrent wait requests are bounded (`--max-long-polls`, default 32; excess returns HTTP 503).
 - Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body; `HEAD` responses send headers without a body.
 
 ## Logging
@@ -180,6 +181,8 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
+
+Integration tests and their isolation rules are documented in [docs/testing.md](docs/testing.md).
 
 Rust documentation lives alongside the code: crate/module docs use `//!`,
 public APIs and DTOs use `///`, and `rsterm-logging` enables

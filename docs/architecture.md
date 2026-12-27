@@ -82,6 +82,8 @@ Flutter 通过 `tick()` 定时驱动会话：连接线程产生的 `ConnIn` 事�
 
 Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/连接）、`terminal`（输入/帧）、`open_files` / `open_jobs`（异步打开）、`file_editor` / `file_text_editor` / `file_text`（文件打开、页式编辑/搜索）、`file_operations` / `file_panes`（文件管理）、`sidebar_files`、`monitor`（远端指标）、`dto`（DTO 映射）等。
 
+锁与异步边界：Engine 锁统一使用可恢复的 `lock_recover`（含中毒恢复测试）；数据库/SFTP 变更、会话关闭临时目录清理和本地指标采样在全局状态锁外执行，目录/密钥等持久化读改写通过专用 `persistence_gate` 串行化；数据库与文件操作类 FFI 方法使用异步生成绑定，避免阻塞 Flutter UI isolate。Engine 集成测试使用独立临时 SQLite 实例并行运行。
+
 ### 2.2 终端与连接传输
 
 - `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；每个页面只保留一个最新任务槽位，连续编辑/翻页会直接替换旧任务文本；达到 span 上限时返回 `truncated` 标记。界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
@@ -189,15 +191,16 @@ rsterm-highlight crate
   - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
   - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
   - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
-  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读超时 30 秒（支持 keep-alive 空闲复用）、写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。HTTP/1.1 keep-alive 复用连接；`webPoll` 支持 `waitMs` 长轮询，基于缓存 generation 与条件变量在数据变化时立即唤醒，否则最多等待 25 秒。
+  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读超时 30 秒（支持 keep-alive 空闲复用）、写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。HTTP/1.1 keep-alive 复用连接；`webPoll` 支持 `waitMs` 长轮询，默认最多等待 30 秒（`--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`，上限 300 秒），按客户端可见数据域 generation 与条件变量在变化时立即唤醒；并发等待默认上限 32（`--max-long-polls` / `RSTERM_WEB_MAX_LONG_POLLS`），超限返回 HTTP 503。
   - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
-- `state.rs`：维护会话、终端帧、文件帧、监控和编辑器事件的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复。每次实际投影变化递增 `generation` 并唤醒长轮询等待者，客户端游标记录各自已见帧/列表/事件/主机密钥提示，互不干扰。
+- `state.rs`：维护会话、终端帧、文件帧、监控、传输、文本事件和主机密钥提示的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复。各数据域独立维护 generation，长轮询按客户端可见域（`editorOnly` 忽略终端帧/终端文件/文件帧/监视/传输域）构造等待键并唤醒，避免无关变化惊群；客户端游标记录各自已见帧/列表/事件/提示，互不干扰，常态客户端超过 300 秒未活动会被清理。
 - `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；`webPoll` 可带 `waitMs` 长轮询超时，保持原有增量 delta 契约；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
 - `http.rs` / `static_files.rs`：支持 keep-alive 顺序请求、保留流水线剩余字节、`HEAD` 仅返回头部但保留正确 `Content-Length`；Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
 
 ## 5. 构建、测试与发布
 
 - Rust 检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`。
+- 集成测试：Web 黑盒用例位于 `crates/rsterm-server/tests/web_server/`（真实子进程 + 临时回环端口），Engine 组件用例位于 `flutter/rust/src/api/engine/integration_tests/`（独立临时 SQLite）；用例矩阵、夹具、隔离与稳定性规则见 [testing.md](testing.md)。
 - Flutter 检查：`flutter analyze`、`flutter test`；桥接方法或 DTO 变化后重新生成 FRB、运行 `scripts/generate_web_codec.py` 并执行 `web_bridge_contract_test`。
 - 打包脚本位于 `packaging/`：桌面/移动 Flutter 构建、Linux tarball/AppImage/Arch/deb、Windows 安装包与便携包、Web 服务端 tar/AppImage。版本号来自根 `VERSION`，发布流程由 `.github/workflows/` 的 Develop → RC → Master → Release 与 Security 流水线约束，外部 Actions 固定 commit SHA，质量流水线启用 Rust 缓存、`cargo deny`（`deny.toml`）与 Web codec 生成检查；发布产物由 `scripts/check-release-assets.sh` 白名单校验。
 

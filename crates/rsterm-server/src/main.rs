@@ -367,17 +367,27 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let local_addr = match listener.local_addr() {
+        Ok(addr) => addr,
+        Err(e) => {
+            eprintln!("Failed to inspect bound address: {e}");
+            log::error!("failed to inspect bound address: {e}");
+            std::process::exit(1);
+        }
+    };
     let url_suffix = if context.token.is_some() {
         "?token=<token>"
     } else {
         ""
     };
-    println!("rsTerminal web server listening on http://{bind}/{url_suffix}");
-    log::info!("web server listening on http://{bind}/{url_suffix}");
+    println!("rsTerminal web server listening on http://{local_addr}/{url_suffix}");
+    log::info!("web server listening on http://{local_addr}/{url_suffix}");
     println!(
         "Serving Flutter web assets from {}",
         context.web_dir.display()
     );
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
     let active_connections = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {

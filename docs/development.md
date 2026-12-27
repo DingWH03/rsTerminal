@@ -1,6 +1,6 @@
 # rsTerminal 开发规范
 
-架构与模块边界见 [architecture.md](architecture.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；文档索引见 [README.md](README.md)。
+架构与模块边界见 [architecture.md](architecture.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；测试分层、集成测试矩阵与运行规范见 [testing.md](testing.md)；文档索引见 [README.md](README.md)。
 
 本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。
 
