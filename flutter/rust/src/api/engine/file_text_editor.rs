@@ -11,7 +11,7 @@ impl Engine {
                 ..Default::default()
             };
         };
-        let mut inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock_recover();
         let count = inner.pages.len();
         let index = page_index as usize;
         if index >= count {
@@ -47,7 +47,7 @@ impl Engine {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return err_result("text edit session not found");
         };
-        let mut inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock_recover();
         let index = page_index as usize;
         if index >= inner.pages.len() {
             return err_result("page out of range");
@@ -64,7 +64,7 @@ impl Engine {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return Vec::new();
         };
-        handle.inner.lock().unwrap().page_newlines.clone()
+        handle.inner.lock_recover().page_newlines.clone()
     }
 
     /// Query cached syntax tokens for a visible slice of one page.
@@ -87,7 +87,7 @@ impl Engine {
                 ..Default::default()
             };
         };
-        let mut inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock_recover();
         let index = page_index as usize;
         let TextEditInner {
             pages,
@@ -161,7 +161,7 @@ impl Engine {
             };
         }
         let (size, modified) = {
-            let mut inner = handle.inner.lock().unwrap();
+            let mut inner = handle.inner.lock_recover();
             let mut content = String::with_capacity(inner.size as usize);
             for page in &inner.pages {
                 content.push_str(page);
@@ -188,9 +188,9 @@ impl Engine {
             }
         };
         {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             if let Some(monitor) = st.edit_monitors.get(&edit_id) {
-                let mut m = monitor.lock().unwrap();
+                let mut m = monitor.lock_recover();
                 m.observed_sig = Some((size, modified.clone()));
                 m.pending_event = None;
                 m.missing = false;
@@ -210,7 +210,7 @@ impl Engine {
     /// Release a Rust text edit session (working copies are discarded).
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_text_close(&self, id: String, edit_id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
             fm.text_edits.retain(|edit| edit.id != edit_id);
         }
@@ -244,7 +244,7 @@ impl Engine {
         if query.is_empty() {
             return TextSearchResultData::default();
         }
-        let mut inner = handle.inner.lock().unwrap();
+        let mut inner = handle.inner.lock_recover();
         let page_indices: Vec<usize> = if all_pages {
             (0..inner.pages.len()).collect()
         } else {
@@ -304,7 +304,7 @@ impl Engine {
     }
 
     pub(super) fn clone_text_edit(&self, id: &str, edit_id: &str) -> Option<TextEditState> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(fm) if fm.id == id => fm
                 .text_edits

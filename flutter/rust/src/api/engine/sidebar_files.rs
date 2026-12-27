@@ -7,7 +7,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files(&self, id: String) -> Option<SessionFilesData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let term = find_terminal(&st.sessions, &id)?;
         Some(SessionFilesData {
             cwd: term.core.files.effective_cwd().map(str::to_string),
@@ -35,7 +35,7 @@ impl Engine {
     ) -> FileOpenData {
         let pane = "terminal".to_string();
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return file_open_error(&pane, &name, "session not found");
             };
@@ -134,7 +134,7 @@ impl Engine {
                     return file_open_error(&pane, &name, &e);
                 }
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Terminal(term) if term.core.id == id => term
                             .core
@@ -161,7 +161,7 @@ impl Engine {
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
                 let baseline = local_file_sig(&path).ok();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
                     term.core.external_opens.push(ExternalOpenState {
                         id: open_id.clone(),
@@ -195,7 +195,7 @@ impl Engine {
             }
             FileSource::Remote(client, remote_path) => {
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Terminal(term) if term.core.id == id => term
                             .core
@@ -226,7 +226,7 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    let mut st = self.state.lock().unwrap();
+                    let mut st = self.state.lock_recover();
                     if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
                         term.core.external_opens.retain(|o| o.id != open.id);
                     }
@@ -254,7 +254,7 @@ impl Engine {
                     return file_open_error(&pane, &name, &e);
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, "session not found");
@@ -296,7 +296,7 @@ impl Engine {
         if let Err(e) = rsterm_fs::validate_entry_name(&name) {
             return err_result(e);
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return err_result("session not found");
         };
@@ -307,7 +307,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_up(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return err_result("session not found");
         };
@@ -318,7 +318,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_info(&self, id: String, name: String) -> Option<EntryInfoData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let term = find_terminal(&st.sessions, &id)?;
         let source = resolve_terminal_file_source(term, &name).ok()?;
         let info = match source {
@@ -331,7 +331,7 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_set_permissions(&self, id: String, name: String, mode: u32) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -359,7 +359,7 @@ impl Engine {
     /// folders do not block the properties dialog or engine lock.
     pub fn terminal_files_dir_size(&self, id: String, name: String) -> u64 {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return 0;
             };
@@ -386,7 +386,7 @@ impl Engine {
             };
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return FileDragData {
                     error: Some("session not found".into()),
@@ -471,7 +471,7 @@ impl Engine {
             return err_result("No files to import");
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -577,7 +577,7 @@ impl Engine {
             return err_result(e);
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -693,7 +693,7 @@ impl Engine {
         group: String,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };

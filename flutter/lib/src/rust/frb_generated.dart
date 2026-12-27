@@ -110,12 +110,12 @@ abstract class RustLibApi extends BaseApi {
     required String newPassword,
   });
 
-  OpResult crateApiEngineEngineClearSshKeyPassphrase({
+  Future<OpResult> crateApiEngineEngineClearSshKeyPassphrase({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineCloseSession({
+  Future<OpResult> crateApiEngineEngineCloseSession({
     required Engine that,
     required String id,
   });
@@ -130,27 +130,27 @@ abstract class RustLibApi extends BaseApi {
     required ConnectionData data,
   });
 
-  OpResult crateApiEngineEngineDeleteCommand({
+  Future<OpResult> crateApiEngineEngineDeleteCommand({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineDeleteConnection({
+  Future<OpResult> crateApiEngineEngineDeleteConnection({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineDeleteProfile({
+  Future<OpResult> crateApiEngineEngineDeleteProfile({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineDeleteSshKey({
+  Future<OpResult> crateApiEngineEngineDeleteSshKey({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineDeleteUser({
+  Future<OpResult> crateApiEngineEngineDeleteUser({
     required Engine that,
     required String id,
   });
@@ -225,14 +225,14 @@ abstract class RustLibApi extends BaseApi {
     required bool force,
   });
 
-  OpResult crateApiEngineEngineFilesCreateDir({
+  Future<OpResult> crateApiEngineEngineFilesCreateDir({
     required Engine that,
     required String id,
     required String pane,
     required String name,
   });
 
-  OpResult crateApiEngineEngineFilesDelete({
+  Future<OpResult> crateApiEngineEngineFilesDelete({
     required Engine that,
     required String id,
     required String pane,
@@ -261,7 +261,7 @@ abstract class RustLibApi extends BaseApi {
     required String conflict,
   });
 
-  EntryInfoData? crateApiEngineEngineFilesInfo({
+  Future<EntryInfoData?> crateApiEngineEngineFilesInfo({
     required Engine that,
     required String id,
     required String pane,
@@ -325,7 +325,7 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
-  OpResult crateApiEngineEngineFilesRename({
+  Future<OpResult> crateApiEngineEngineFilesRename({
     required Engine that,
     required String id,
     required String pane,
@@ -383,7 +383,7 @@ abstract class RustLibApi extends BaseApi {
     required String filter,
   });
 
-  OpResult crateApiEngineEngineFilesSetOwner({
+  Future<OpResult> crateApiEngineEngineFilesSetOwner({
     required Engine that,
     required String id,
     required String pane,
@@ -392,7 +392,7 @@ abstract class RustLibApi extends BaseApi {
     required String group,
   });
 
-  OpResult crateApiEngineEngineFilesSetPermissions({
+  Future<OpResult> crateApiEngineEngineFilesSetPermissions({
     required Engine that,
     required String id,
     required String pane,
@@ -571,7 +571,7 @@ abstract class RustLibApi extends BaseApi {
     required String path,
   });
 
-  OpResult crateApiEngineEngineRenameSshKey({
+  Future<OpResult> crateApiEngineEngineRenameSshKey({
     required Engine that,
     required String id,
     required String name,
@@ -590,27 +590,27 @@ abstract class RustLibApi extends BaseApi {
     required bool accept,
   });
 
-  OpResult crateApiEngineEngineSaveCommand({
+  Future<OpResult> crateApiEngineEngineSaveCommand({
     required Engine that,
     required CommandData data,
   });
 
-  OpResult crateApiEngineEngineSaveConnection({
+  Future<OpResult> crateApiEngineEngineSaveConnection({
     required Engine that,
     required ConnectionData data,
   });
 
-  OpResult crateApiEngineEngineSavePrefs({
+  Future<OpResult> crateApiEngineEngineSavePrefs({
     required Engine that,
     required PrefsData prefs,
   });
 
-  OpResult crateApiEngineEngineSaveProfile({
+  Future<OpResult> crateApiEngineEngineSaveProfile({
     required Engine that,
     required ProfileData data,
   });
 
-  OpResult crateApiEngineEngineSaveUser({
+  Future<OpResult> crateApiEngineEngineSaveUser({
     required Engine that,
     required UserData data,
   });
@@ -664,18 +664,18 @@ abstract class RustLibApi extends BaseApi {
 
   List<SessionInfo> crateApiEngineEngineSessions({required Engine that});
 
-  OpResult crateApiEngineEngineSetConnectionPassword({
+  Future<OpResult> crateApiEngineEngineSetConnectionPassword({
     required Engine that,
     required String id,
     required String password,
   });
 
-  OpResult crateApiEngineEngineSetDefaultProfile({
+  Future<OpResult> crateApiEngineEngineSetDefaultProfile({
     required Engine that,
     required String id,
   });
 
-  OpResult crateApiEngineEngineSetUserPassword({
+  Future<OpResult> crateApiEngineEngineSetUserPassword({
     required Engine that,
     required String id,
     required String password,
@@ -786,7 +786,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<RuntimeDelta> crateApiEngineEngineTick({required Engine that});
 
-  OpResult crateApiEngineEngineToggleConnectionFavorite({
+  Future<OpResult> crateApiEngineEngineToggleConnectionFavorite({
     required Engine that,
     required String id,
   });
@@ -1113,20 +1113,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineClearSshKeyPassphrase({
+  Future<OpResult> crateApiEngineEngineClearSshKeyPassphrase({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1146,20 +1151,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineCloseSession({
+  Future<OpResult> crateApiEngineEngineCloseSession({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1255,20 +1265,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineDeleteCommand({
+  Future<OpResult> crateApiEngineEngineDeleteCommand({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1288,20 +1303,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineDeleteConnection({
+  Future<OpResult> crateApiEngineEngineDeleteConnection({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1321,20 +1341,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineDeleteProfile({
+  Future<OpResult> crateApiEngineEngineDeleteProfile({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1354,20 +1379,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineDeleteSshKey({
+  Future<OpResult> crateApiEngineEngineDeleteSshKey({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1387,20 +1417,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineDeleteUser({
+  Future<OpResult> crateApiEngineEngineDeleteUser({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1886,15 +1921,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineFilesCreateDir({
+  Future<OpResult> crateApiEngineEngineFilesCreateDir({
     required Engine that,
     required String id,
     required String pane,
     required String name,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -1903,7 +1938,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(pane, serializer);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -1923,15 +1963,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineFilesDelete({
+  Future<OpResult> crateApiEngineEngineFilesDelete({
     required Engine that,
     required String id,
     required String pane,
     required List<String> names,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -1940,7 +1980,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(pane, serializer);
           sse_encode_list_String(names, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -2083,15 +2128,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  EntryInfoData? crateApiEngineEngineFilesInfo({
+  Future<EntryInfoData?> crateApiEngineEngineFilesInfo({
     required Engine that,
     required String id,
     required String pane,
     required String name,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -2100,7 +2145,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(pane, serializer);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_box_autoadd_entry_info_data,
@@ -2456,16 +2506,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineFilesRename({
+  Future<OpResult> crateApiEngineEngineFilesRename({
     required Engine that,
     required String id,
     required String pane,
     required String oldName,
     required String newName,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -2475,7 +2525,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(pane, serializer);
           sse_encode_String(oldName, serializer);
           sse_encode_String(newName, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 41,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -2787,7 +2842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineFilesSetOwner({
+  Future<OpResult> crateApiEngineEngineFilesSetOwner({
     required Engine that,
     required String id,
     required String pane,
@@ -2795,9 +2850,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String owner,
     required String group,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -2808,7 +2863,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(name, serializer);
           sse_encode_String(owner, serializer);
           sse_encode_String(group, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 48,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -2828,16 +2888,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineFilesSetPermissions({
+  Future<OpResult> crateApiEngineEngineFilesSetPermissions({
     required Engine that,
     required String id,
     required String pane,
     required String name,
     required int mode,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -2847,7 +2907,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(pane, serializer);
           sse_encode_String(name, serializer);
           sse_encode_u_32(mode, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 49,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4001,14 +4066,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineRenameSshKey({
+  Future<OpResult> crateApiEngineEngineRenameSshKey({
     required Engine that,
     required String id,
     required String name,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -4016,7 +4081,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(id, serializer);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 79)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 79,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4112,20 +4182,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSaveCommand({
+  Future<OpResult> crateApiEngineEngineSaveCommand({
     required Engine that,
     required CommandData data,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_box_autoadd_command_data(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 82)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 82,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4145,20 +4220,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSaveConnection({
+  Future<OpResult> crateApiEngineEngineSaveConnection({
     required Engine that,
     required ConnectionData data,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_box_autoadd_connection_data(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 83)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 83,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4178,20 +4258,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSavePrefs({
+  Future<OpResult> crateApiEngineEngineSavePrefs({
     required Engine that,
     required PrefsData prefs,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_box_autoadd_prefs_data(prefs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 84)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 84,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4211,20 +4296,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSaveProfile({
+  Future<OpResult> crateApiEngineEngineSaveProfile({
     required Engine that,
     required ProfileData data,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_box_autoadd_profile_data(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 85)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 85,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4244,20 +4334,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSaveUser({
+  Future<OpResult> crateApiEngineEngineSaveUser({
     required Engine that,
     required UserData data,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_box_autoadd_user_data(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 86)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 86,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4583,14 +4678,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Engine_sessions", argNames: ["that"]);
 
   @override
-  OpResult crateApiEngineEngineSetConnectionPassword({
+  Future<OpResult> crateApiEngineEngineSetConnectionPassword({
     required Engine that,
     required String id,
     required String password,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -4598,7 +4693,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(id, serializer);
           sse_encode_String(password, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 96)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 96,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4618,20 +4718,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSetDefaultProfile({
+  Future<OpResult> crateApiEngineEngineSetDefaultProfile({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 97)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 97,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -4651,14 +4756,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  OpResult crateApiEngineEngineSetUserPassword({
+  Future<OpResult> crateApiEngineEngineSetUserPassword({
     required Engine that,
     required String id,
     required String password,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
@@ -4666,7 +4771,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(id, serializer);
           sse_encode_String(password, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 98)!;
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 98,
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -5358,24 +5468,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "Engine_tick", argNames: ["that"]);
 
   @override
-  OpResult crateApiEngineEngineToggleConnectionFavorite({
+  Future<OpResult> crateApiEngineEngineToggleConnectionFavorite({
     required Engine that,
     required String id,
   }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
             that,
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(
+          pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
             funcId: 116,
-          )!;
+            port: port_,
+          );
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -11936,10 +12047,12 @@ class EngineImpl extends RustOpaque implements Engine {
   );
 
   /// Clear both the saved and in-memory passphrase for a key.
-  OpResult clearSshKeyPassphrase({required String id}) => RustLib.instance.api
+  Future<OpResult> clearSshKeyPassphrase({required String id}) => RustLib
+      .instance
+      .api
       .crateApiEngineEngineClearSshKeyPassphrase(that: this, id: id);
 
-  OpResult closeSession({required String id}) =>
+  Future<OpResult> closeSession({required String id}) =>
       RustLib.instance.api.crateApiEngineEngineCloseSession(that: this, id: id);
 
   Future<OpResult> connect({required String connectionId}) => RustLib
@@ -11953,20 +12066,22 @@ class EngineImpl extends RustOpaque implements Engine {
       .api
       .crateApiEngineEngineConnectTemporary(that: this, data: data);
 
-  OpResult deleteCommand({required String id}) => RustLib.instance.api
+  Future<OpResult> deleteCommand({required String id}) => RustLib.instance.api
       .crateApiEngineEngineDeleteCommand(that: this, id: id);
 
-  OpResult deleteConnection({required String id}) => RustLib.instance.api
+  Future<OpResult> deleteConnection({required String id}) => RustLib
+      .instance
+      .api
       .crateApiEngineEngineDeleteConnection(that: this, id: id);
 
-  OpResult deleteProfile({required String id}) => RustLib.instance.api
+  Future<OpResult> deleteProfile({required String id}) => RustLib.instance.api
       .crateApiEngineEngineDeleteProfile(that: this, id: id);
 
   /// Delete a stored key. Keys referenced by any user cannot be deleted.
-  OpResult deleteSshKey({required String id}) =>
+  Future<OpResult> deleteSshKey({required String id}) =>
       RustLib.instance.api.crateApiEngineEngineDeleteSshKey(that: this, id: id);
 
-  OpResult deleteUser({required String id}) =>
+  Future<OpResult> deleteUser({required String id}) =>
       RustLib.instance.api.crateApiEngineEngineDeleteUser(that: this, id: id);
 
   Future<OpResult> disableDatabaseEncryption({required String password}) =>
@@ -12072,7 +12187,7 @@ class EngineImpl extends RustOpaque implements Engine {
     force: force,
   );
 
-  OpResult filesCreateDir({
+  Future<OpResult> filesCreateDir({
     required String id,
     required String pane,
     required String name,
@@ -12083,7 +12198,7 @@ class EngineImpl extends RustOpaque implements Engine {
     name: name,
   );
 
-  OpResult filesDelete({
+  Future<OpResult> filesDelete({
     required String id,
     required String pane,
     required List<String> names,
@@ -12128,7 +12243,7 @@ class EngineImpl extends RustOpaque implements Engine {
     conflict: conflict,
   );
 
-  EntryInfoData? filesInfo({
+  Future<EntryInfoData?> filesInfo({
     required String id,
     required String pane,
     required String name,
@@ -12234,7 +12349,7 @@ class EngineImpl extends RustOpaque implements Engine {
   OpResult filesRefresh({required String id}) =>
       RustLib.instance.api.crateApiEngineEngineFilesRefresh(that: this, id: id);
 
-  OpResult filesRename({
+  Future<OpResult> filesRename({
     required String id,
     required String pane,
     required String oldName,
@@ -12324,7 +12439,7 @@ class EngineImpl extends RustOpaque implements Engine {
     filter: filter,
   );
 
-  OpResult filesSetOwner({
+  Future<OpResult> filesSetOwner({
     required String id,
     required String pane,
     required String name,
@@ -12339,7 +12454,7 @@ class EngineImpl extends RustOpaque implements Engine {
     group: group,
   );
 
-  OpResult filesSetPermissions({
+  Future<OpResult> filesSetPermissions({
     required String id,
     required String pane,
     required String name,
@@ -12596,10 +12711,12 @@ class EngineImpl extends RustOpaque implements Engine {
       .api
       .crateApiEngineEngineReadTerminalTheme(that: this, path: path);
 
-  OpResult renameSshKey({required String id, required String name}) => RustLib
-      .instance
-      .api
-      .crateApiEngineEngineRenameSshKey(that: this, id: id, name: name);
+  Future<OpResult> renameSshKey({required String id, required String name}) =>
+      RustLib.instance.api.crateApiEngineEngineRenameSshKey(
+        that: this,
+        id: id,
+        name: name,
+      );
 
   void resize({required String id, required int rows, required int cols}) =>
       RustLib.instance.api.crateApiEngineEngineResize(
@@ -12619,21 +12736,25 @@ class EngineImpl extends RustOpaque implements Engine {
     accept: accept,
   );
 
-  OpResult saveCommand({required CommandData data}) => RustLib.instance.api
+  Future<OpResult> saveCommand({required CommandData data}) => RustLib
+      .instance
+      .api
       .crateApiEngineEngineSaveCommand(that: this, data: data);
 
-  OpResult saveConnection({required ConnectionData data}) => RustLib
+  Future<OpResult> saveConnection({required ConnectionData data}) => RustLib
       .instance
       .api
       .crateApiEngineEngineSaveConnection(that: this, data: data);
 
-  OpResult savePrefs({required PrefsData prefs}) => RustLib.instance.api
+  Future<OpResult> savePrefs({required PrefsData prefs}) => RustLib.instance.api
       .crateApiEngineEngineSavePrefs(that: this, prefs: prefs);
 
-  OpResult saveProfile({required ProfileData data}) => RustLib.instance.api
+  Future<OpResult> saveProfile({required ProfileData data}) => RustLib
+      .instance
+      .api
       .crateApiEngineEngineSaveProfile(that: this, data: data);
 
-  OpResult saveUser({required UserData data}) =>
+  Future<OpResult> saveUser({required UserData data}) =>
       RustLib.instance.api.crateApiEngineEngineSaveUser(that: this, data: data);
 
   Future<List<String>> scanBle() =>
@@ -12697,7 +12818,7 @@ class EngineImpl extends RustOpaque implements Engine {
 
   /// Set or clear the stored SSH password for an existing connection.
   /// Passing an empty string clears the stored password.
-  OpResult setConnectionPassword({
+  Future<OpResult> setConnectionPassword({
     required String id,
     required String password,
   }) => RustLib.instance.api.crateApiEngineEngineSetConnectionPassword(
@@ -12706,17 +12827,21 @@ class EngineImpl extends RustOpaque implements Engine {
     password: password,
   );
 
-  OpResult setDefaultProfile({required String id}) => RustLib.instance.api
+  Future<OpResult> setDefaultProfile({required String id}) => RustLib
+      .instance
+      .api
       .crateApiEngineEngineSetDefaultProfile(that: this, id: id);
 
   /// Set or clear the stored password for an existing user.
   /// Passing an empty string clears the stored password.
-  OpResult setUserPassword({required String id, required String password}) =>
-      RustLib.instance.api.crateApiEngineEngineSetUserPassword(
-        that: this,
-        id: id,
-        password: password,
-      );
+  Future<OpResult> setUserPassword({
+    required String id,
+    required String password,
+  }) => RustLib.instance.api.crateApiEngineEngineSetUserPassword(
+    that: this,
+    id: id,
+    password: password,
+  );
 
   void switchPort({required String id, required int port}) => RustLib
       .instance
@@ -12867,7 +12992,7 @@ class EngineImpl extends RustOpaque implements Engine {
   Future<RuntimeDelta> tick() =>
       RustLib.instance.api.crateApiEngineEngineTick(that: this);
 
-  OpResult toggleConnectionFavorite({required String id}) => RustLib
+  Future<OpResult> toggleConnectionFavorite({required String id}) => RustLib
       .instance
       .api
       .crateApiEngineEngineToggleConnectionFavorite(that: this, id: id);

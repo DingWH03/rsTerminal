@@ -28,7 +28,7 @@ impl Engine {
             None,
         }
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,
@@ -86,7 +86,7 @@ impl Engine {
             None,
         }
         let (names, source) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,
@@ -155,7 +155,7 @@ impl Engine {
         if paths.is_empty() {
             return err_result("No files to import");
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -217,7 +217,7 @@ impl Engine {
             None,
         }
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,
@@ -330,7 +330,7 @@ impl Engine {
         show_hidden: bool,
         filter: String,
     ) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -371,32 +371,49 @@ impl Engine {
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_create_dir(&self, id: String, pane: String, name: String) -> OpResult {
         let name = match validate_entry(name.trim()) {
             Ok(name) => name.to_string(),
             Err(e) => return err_result(e),
         };
-        let mut st = self.state.lock().unwrap();
+        enum Target {
+            Remote(Arc<SftpClient>, String),
+            Local(PathBuf),
+            UnknownPane,
+            MissingPane(&'static str),
+        }
+        let target = {
+            let mut st = self.state.lock_recover();
+            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+                return err_result("file session not found");
+            };
+            fm.revision = fm.revision.wrapping_add(1);
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| Target::Remote(Arc::clone(&r.client), join_remote(&r.cwd, &name)))
+                    .unwrap_or(Target::MissingPane("no remote pane")),
+                Some(FileActivePane::LeftLocal) => fm
+                    .left_local
+                    .as_ref()
+                    .map(|p| Target::Local(local_fs::join_path(&p.cwd, &name)))
+                    .unwrap_or(Target::MissingPane("no left pane")),
+                Some(FileActivePane::Right) => {
+                    Target::Local(local_fs::join_path(&fm.right.cwd, &name))
+                }
+                None => Target::UnknownPane,
+            }
+        };
+        let result = match target {
+            Target::Remote(client, path) => client.mkdir(&path),
+            Target::Local(path) => local_fs::mkdir(&path),
+            Target::UnknownPane => Err("unknown pane".to_string()),
+            Target::MissingPane(message) => Err(message.to_string()),
+        };
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
-        };
-        fm.revision = fm.revision.wrapping_add(1);
-        let result = match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => fm
-                .remote
-                .as_ref()
-                .ok_or_else(|| "no remote pane".to_string())
-                .and_then(|r| r.client.mkdir(&join_remote(&r.cwd, &name))),
-            Some(FileActivePane::LeftLocal) => fm
-                .left_local
-                .as_ref()
-                .ok_or_else(|| "no left pane".to_string())
-                .and_then(|p| local_fs::mkdir(&local_fs::join_path(&p.cwd, &name))),
-            Some(FileActivePane::Right) => {
-                local_fs::mkdir(&local_fs::join_path(&fm.right.cwd, &name))
-            }
-            None => Err("unknown pane".to_string()),
         };
         match result {
             Ok(()) => {
@@ -408,7 +425,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_rename(
         &self,
         id: String,
@@ -420,58 +436,70 @@ impl Engine {
             return err_result(e);
         }
         let trimmed = match validate_entry(new_name.trim()) {
-            Ok(name) => name,
+            Ok(name) => name.to_string(),
             Err(e) => return err_result(e),
         };
-        let mut st = self.state.lock().unwrap();
+        enum Target {
+            Remote(Arc<SftpClient>, String, String),
+            Local(PathBuf, PathBuf),
+            UnknownPane,
+            MissingPane(&'static str),
+        }
+        let target = {
+            let mut st = self.state.lock_recover();
+            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+                return err_result("file session not found");
+            };
+            fm.revision = fm.revision.wrapping_add(1);
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| {
+                        Target::Remote(
+                            Arc::clone(&r.client),
+                            join_remote(&r.cwd, &old_name),
+                            join_remote(&r.cwd, &trimmed),
+                        )
+                    })
+                    .unwrap_or(Target::MissingPane("no remote pane")),
+                Some(FileActivePane::LeftLocal) => fm
+                    .left_local
+                    .as_ref()
+                    .map(|p| {
+                        Target::Local(
+                            local_fs::join_path(&p.cwd, &old_name),
+                            local_fs::join_path(&p.cwd, &trimmed),
+                        )
+                    })
+                    .unwrap_or(Target::MissingPane("no left pane")),
+                Some(FileActivePane::Right) => Target::Local(
+                    local_fs::join_path(&fm.right.cwd, &old_name),
+                    local_fs::join_path(&fm.right.cwd, &trimmed),
+                ),
+                None => Target::UnknownPane,
+            }
+        };
+        let result = match target {
+            Target::Remote(client, src, dst) => client.rename(&src, &dst),
+            Target::Local(src, dst) => (|| -> Result<(), String> {
+                if !src.exists() {
+                    return Err("Source not found".into());
+                }
+                if dst.exists() {
+                    return Err("A file with that name already exists".into());
+                }
+                if let Some(parent) = dst.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                local_fs::move_path(&src, &dst)
+            })(),
+            Target::UnknownPane => Err("unknown pane".to_string()),
+            Target::MissingPane(message) => Err(message.to_string()),
+        };
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
-        };
-        fm.revision = fm.revision.wrapping_add(1);
-        let result = match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => fm
-                .remote
-                .as_ref()
-                .ok_or_else(|| "no remote pane".to_string())
-                .and_then(|r| {
-                    r.client.rename(
-                        &join_remote(&r.cwd, &old_name),
-                        &join_remote(&r.cwd, trimmed),
-                    )
-                }),
-            Some(FileActivePane::LeftLocal) => fm
-                .left_local
-                .as_ref()
-                .ok_or_else(|| "no left pane".to_string())
-                .and_then(|p| {
-                    let src = local_fs::join_path(&p.cwd, &old_name);
-                    let dst = local_fs::join_path(&p.cwd, trimmed);
-                    if !src.exists() {
-                        return Err("Source not found".into());
-                    }
-                    if dst.exists() {
-                        return Err("A file with that name already exists".into());
-                    }
-                    if let Some(parent) = dst.parent() {
-                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    }
-                    local_fs::move_path(&src, &dst)
-                }),
-            Some(FileActivePane::Right) => {
-                let src = local_fs::join_path(&fm.right.cwd, &old_name);
-                let dst = local_fs::join_path(&fm.right.cwd, trimmed);
-                if !src.exists() {
-                    Err("Source not found".into())
-                } else if dst.exists() {
-                    Err("A file with that name already exists".into())
-                } else {
-                    if let Some(parent) = dst.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    local_fs::move_path(&src, &dst)
-                }
-            }
-            None => Err("unknown pane".to_string()),
         };
         match result {
             Ok(()) => {
@@ -483,62 +511,100 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_delete(&self, id: String, pane: String, names: Vec<String>) -> OpResult {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
         }
-        let mut st = self.state.lock().unwrap();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
-            return err_result("file session not found");
-        };
-        fm.revision = fm.revision.wrapping_add(1);
-        let result = match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => fm
-                .remote
-                .as_ref()
-                .ok_or_else(|| "no remote pane".to_string())
-                .and_then(|r| {
-                    for name in &names {
-                        let path = join_remote(&r.cwd, name);
-                        let is_dir = r
-                            .entries
+        enum Target {
+            Remote {
+                client: Arc<SftpClient>,
+                cwd: String,
+                entries: Vec<(String, Option<bool>)>,
+            },
+            Local(Vec<PathBuf>),
+            UnknownPane,
+            MissingPane(&'static str),
+        }
+        let target = {
+            let mut st = self.state.lock_recover();
+            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+                return err_result("file session not found");
+            };
+            fm.revision = fm.revision.wrapping_add(1);
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => fm
+                    .remote
+                    .as_ref()
+                    .map(|r| Target::Remote {
+                        client: Arc::clone(&r.client),
+                        cwd: r.cwd.clone(),
+                        entries: names
                             .iter()
-                            .find(|e| e.name == *name)
-                            .map(|e| e.is_dir)
-                            .or_else(|| {
-                                r.client
-                                    .entry_info(&path)
-                                    .ok()
-                                    .map(|info| info.kind.to_lowercase().contains("dir"))
+                            .map(|name| {
+                                let cached =
+                                    r.entries.iter().find(|e| e.name == *name).map(|e| e.is_dir);
+                                (name.clone(), cached)
                             })
-                            .unwrap_or(false);
-                        r.client.remove(&path, is_dir)?;
-                    }
-                    Ok(())
-                }),
-            Some(FileActivePane::LeftLocal) => fm
-                .left_local
-                .as_ref()
-                .ok_or_else(|| "no left pane".to_string())
-                .and_then(|p| {
-                    for name in &names {
-                        local_fs::remove_path(&local_fs::join_path(&p.cwd, name))?;
-                    }
-                    Ok(())
-                }),
-            Some(FileActivePane::Right) => {
+                            .collect(),
+                    })
+                    .unwrap_or(Target::MissingPane("no remote pane")),
+                Some(FileActivePane::LeftLocal) => fm
+                    .left_local
+                    .as_ref()
+                    .map(|p| {
+                        Target::Local(
+                            names
+                                .iter()
+                                .map(|name| local_fs::join_path(&p.cwd, name))
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or(Target::MissingPane("no left pane")),
+                Some(FileActivePane::Right) => Target::Local(
+                    names
+                        .iter()
+                        .map(|name| local_fs::join_path(&fm.right.cwd, name))
+                        .collect(),
+                ),
+                None => Target::UnknownPane,
+            }
+        };
+        let result = match target {
+            Target::Remote {
+                client,
+                cwd,
+                entries,
+            } => (|| -> Result<(), String> {
+                for (name, cached_is_dir) in entries {
+                    let path = join_remote(&cwd, &name);
+                    let is_dir = cached_is_dir
+                        .or_else(|| {
+                            client
+                                .entry_info(&path)
+                                .ok()
+                                .map(|info| info.kind.to_lowercase().contains("dir"))
+                        })
+                        .unwrap_or(false);
+                    client.remove(&path, is_dir)?;
+                }
+                Ok(())
+            })(),
+            Target::Local(paths) => {
                 let mut outcome = Ok(());
-                for name in &names {
-                    if let Err(e) = local_fs::remove_path(&local_fs::join_path(&fm.right.cwd, name))
-                    {
+                for path in paths {
+                    if let Err(e) = local_fs::remove_path(&path) {
                         outcome = Err(e);
                         break;
                     }
                 }
                 outcome
             }
-            None => Err("unknown pane".to_string()),
+            Target::UnknownPane => Err("unknown pane".to_string()),
+            Target::MissingPane(message) => Err(message.to_string()),
+        };
+        let mut st = self.state.lock_recover();
+        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            return err_result("file session not found");
         };
         match result {
             Ok(()) => {
@@ -561,7 +627,7 @@ impl Engine {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -636,7 +702,7 @@ impl Engine {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -732,7 +798,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_paste(&self, id: String, pane: String, conflict: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };

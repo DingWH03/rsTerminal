@@ -8,7 +8,7 @@ impl Engine {
     /// Shared editor window snapshot: open text documents + open jobs.
     #[flutter_rust_bridge::frb(sync)]
     pub fn editor_snapshot(&self) -> EditorSnapshotData {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let mut documents = Vec::new();
         for entry in &st.sessions {
             match entry {
@@ -31,7 +31,7 @@ impl Engine {
     /// Cheap poll payload for active file-open jobs.
     #[flutter_rust_bridge::frb(sync)]
     pub fn open_jobs(&self) -> Vec<FileOpenJobData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         open_job_snapshots(&st)
     }
 
@@ -42,7 +42,7 @@ impl Engine {
         name: String,
         open_mode: String,
     ) -> FileOpenStartData {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let prefer_internal = resolve_text_open_mode(&st, &open_mode);
         let source = match find_terminal(&st.sessions, &id) {
             Some(term) => resolve_terminal_file_source(term, &name),
@@ -66,7 +66,7 @@ impl Engine {
         name: String,
         open_mode: String,
     ) -> FileOpenStartData {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let prefer_internal = resolve_text_open_mode(&st, &open_mode);
         let source = match st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(&**f),
@@ -81,7 +81,7 @@ impl Engine {
     /// Fetch the completed open result. Registers the text edit session or
     /// external-open tracking and removes the job.
     pub fn take_file_open_result(&self, job_id: String, include_content: bool) -> FileOpenData {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(job) = st.file_open_jobs.get(&job_id).cloned() else {
             return file_open_error("", "", "open job not found");
         };
@@ -92,10 +92,10 @@ impl Engine {
         if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
             st.file_open_by_session.remove(&job.session_id);
         }
-        if let Some(err) = job.error.lock().unwrap().clone() {
+        if let Some(err) = job.error.lock_recover().clone() {
             return file_open_error(&job.pane, &job.name, &err);
         }
-        let payload = job.payload.lock().unwrap().take();
+        let payload = job.payload.lock_recover().take();
         let Some(payload) = payload else {
             return file_open_error(&job.pane, &job.name, "file open produced no result");
         };
@@ -272,7 +272,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn cancel_file_open(&self, job_id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if let Some(job) = st.file_open_jobs.remove(&job_id) {
             job.cancel.store(true, Ordering::Relaxed);
             if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
@@ -287,11 +287,11 @@ impl Engine {
     /// Stop monitoring one open edit for external changes until it is closed.
     #[flutter_rust_bridge::frb(sync)]
     pub fn mute_text_edit_monitor(&self, session_id: String, edit_id: String) -> OpResult {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(monitor) = st.edit_monitors.get(&edit_id) else {
             return err_result("text edit session not found");
         };
-        let mut m = monitor.lock().unwrap();
+        let mut m = monitor.lock_recover();
         if m.session_id != session_id {
             return err_result("text edit session not found");
         }
@@ -348,15 +348,15 @@ impl Engine {
         let first_page = pages.first().cloned().unwrap_or_default();
         let page_count = pages.len() as u32;
         {
-            let mut inner = handle.inner.lock().unwrap();
+            let mut inner = handle.inner.lock_recover();
             inner.replace_pages(pages);
             inner.size = size;
             inner.modified = modified.clone();
             inner.start_page_highlight(0, &handle.name);
         }
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         if let Some(monitor) = st.edit_monitors.get(&edit_id) {
-            let mut m = monitor.lock().unwrap();
+            let mut m = monitor.lock_recover();
             m.observed_sig = Some((size, modified.clone()));
             m.pending_event = None;
             m.missing = false;

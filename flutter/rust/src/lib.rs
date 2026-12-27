@@ -9,3 +9,4 @@
 mod android_ble;
 pub mod api;
 mod frb_generated;
+mod lock_recover;

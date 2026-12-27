@@ -7,7 +7,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn monitor(&self, id: String) -> MonitorData {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return MonitorData::default();
         };
@@ -35,7 +35,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn monitor_revision(&self, id: String) -> u64 {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         find_terminal(&st.sessions, &id)
             .map(|term| term.core.metrics.revision())
             .unwrap_or(0)
@@ -44,7 +44,7 @@ impl Engine {
     /// Drain queued remote-agent debug events (currently logged, kept for parity).
     #[flutter_rust_bridge::frb(sync)]
     pub fn drain_metrics_events(&self, id: String) -> Vec<String> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return Vec::new();
         };

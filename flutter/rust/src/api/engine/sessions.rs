@@ -7,7 +7,7 @@ impl Engine {
 
     pub fn connect(&self, connection_id: String) -> OpResult {
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(config) = st
                 .connections
                 .iter()
@@ -47,7 +47,7 @@ impl Engine {
             Ok(opened) => {
                 let active = build_active_session(opened, &config, &profile);
                 let id = active.core.id.clone();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -64,7 +64,7 @@ impl Engine {
     /// Connect using ad-hoc parameters without saving a connection.
     pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let mut config = connection_from_data(&data);
             if config.conn_type == ConnectionType::Ssh
                 && data.auth_user_id.is_none()
@@ -135,7 +135,7 @@ impl Engine {
                 let mut active = build_active_session(opened, &config, &profile);
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -156,7 +156,7 @@ impl Engine {
         working_dir: Option<String>,
     ) -> OpResult {
         let (profile, saved_local) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let saved = if shell.is_none() && working_dir.is_none() {
                 st.connections
                     .iter()
@@ -186,7 +186,7 @@ impl Engine {
                     active.core.saved_conn_id = None;
                 }
                 let id = active.core.id.clone();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -202,13 +202,13 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn sessions(&self) -> Vec<SessionInfo> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.sessions.iter().map(session_info).collect()
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn focus_session(&self, id: String) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if st.sessions.iter().any(|s| session_id(s) == id) {
             st.focused = Some(id);
         }
@@ -216,48 +216,54 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn focused_session_id(&self) -> Option<String> {
-        self.state.lock().unwrap().focused.clone()
+        self.state.lock_recover().focused.clone()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn close_session(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
-        if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
-            let mut edit_ids = Vec::new();
-            if let SessionEntry::Terminal(t) = &st.sessions[pos] {
-                t.core.handle.close();
-                for open in &t.core.external_opens {
-                    if !open.temp_dir.as_os_str().is_empty() {
-                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+        let (result, temp_dirs) = {
+            let mut st = self.state.lock_recover();
+            if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
+                let mut edit_ids = Vec::new();
+                let mut temp_dirs = Vec::new();
+                if let SessionEntry::Terminal(t) = &st.sessions[pos] {
+                    t.core.handle.close();
+                    for open in &t.core.external_opens {
+                        if !open.temp_dir.as_os_str().is_empty() {
+                            temp_dirs.push(open.temp_dir.clone());
+                        }
                     }
+                    edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
                 }
-                edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
-            }
-            if let SessionEntry::Files(fm) = &st.sessions[pos] {
-                for open in &fm.external_opens {
-                    if !open.temp_dir.as_os_str().is_empty() {
-                        let _ = std::fs::remove_dir_all(&open.temp_dir);
+                if let SessionEntry::Files(fm) = &st.sessions[pos] {
+                    for open in &fm.external_opens {
+                        if !open.temp_dir.as_os_str().is_empty() {
+                            temp_dirs.push(open.temp_dir.clone());
+                        }
                     }
+                    edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
                 }
-                edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
+                for edit_id in edit_ids {
+                    st.edit_monitors.remove(&edit_id);
+                }
+                st.sessions.remove(pos);
+                st.sessions_dirty = true;
+                if st.focused.as_deref() == Some(id.as_str()) {
+                    st.focused = st.sessions.first().map(session_id);
+                }
+                (ok_result(), temp_dirs)
+            } else {
+                (err_result("session not found"), Vec::new())
             }
-            for edit_id in edit_ids {
-                st.edit_monitors.remove(&edit_id);
-            }
-            st.sessions.remove(pos);
-            st.sessions_dirty = true;
-            if st.focused.as_deref() == Some(id.as_str()) {
-                st.focused = st.sessions.first().map(session_id);
-            }
-            ok_result()
-        } else {
-            err_result("session not found")
+        };
+        for dir in temp_dirs {
+            let _ = std::fs::remove_dir_all(dir);
         }
+        result
     }
 
     pub fn duplicate_session(&self, id: String) -> OpResult {
         let plan = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             st.sessions
                 .iter()
                 .find(|s| session_id(s) == id)
@@ -280,7 +286,22 @@ impl Engine {
 
     /// Advance every session and report changes. Flutter calls this on a timer.
     pub fn tick(&self) -> RuntimeDelta {
-        let mut st = self.state.lock().unwrap();
+        let has_local_terminal = {
+            let st = self.state.lock_recover();
+            st.sessions.iter().any(|s| {
+                matches!(
+                    s,
+                    SessionEntry::Terminal(t) if t.core.conn_type == ConnectionType::Local
+                )
+            })
+        };
+        // Sampling reads /proc and mounts; keep it outside the shared state lock.
+        let local_status = if has_local_terminal {
+            rsterm_remote::sample_local_status()
+        } else {
+            None
+        };
+        let mut st = self.state.lock_recover();
         let State {
             sessions,
             focused,
@@ -324,17 +345,6 @@ impl Engine {
             };
         }
         let mut any_terminal_changed = false;
-        let has_local_terminal = sessions.iter().any(|s| {
-            matches!(
-                s,
-                SessionEntry::Terminal(t) if t.core.conn_type == ConnectionType::Local
-            )
-        });
-        let local_status = if has_local_terminal {
-            rsterm_remote::sample_local_status()
-        } else {
-            None
-        };
 
         for entry in sessions.iter_mut() {
             match entry {
@@ -471,7 +481,7 @@ impl Engine {
     /// Currently pending first-use SSH host key confirmations.
     #[flutter_rust_bridge::frb(sync)]
     pub fn host_key_prompts(&self) -> Vec<HostKeyPromptData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.host_key_prompts
             .iter()
             .map(|prompt| prompt.data.clone())
@@ -480,7 +490,7 @@ impl Engine {
 
     /// Accept or reject a pending first-use SSH host key prompt.
     pub fn resolve_host_key_prompt(&self, id: String, accept: bool) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(pos) = st
             .host_key_prompts
             .iter()

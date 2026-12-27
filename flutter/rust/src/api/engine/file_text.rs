@@ -164,7 +164,7 @@ pub(super) fn register_text_edit(
     let (edit, page_count, first_page) =
         build_text_edit(pane, name, remote, path, client, content, size, modified);
     let edit_id = edit.id.clone();
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock_recover();
     let Some(fm) = find_files_mut(&mut st.sessions, id) else {
         return Err("file session not found".into());
     };
@@ -188,7 +188,7 @@ pub(super) fn register_terminal_text_edit(
         "terminal", name, remote, path, client, content, size, modified,
     );
     let edit_id = edit.id.clone();
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock_recover();
     let Some(term) = find_terminal_mut(&mut st.sessions, id) else {
         return Err("terminal session not found".into());
     };

@@ -61,6 +61,8 @@ use super::types::{
     TransferData, TransferTaskData, UserData,
 };
 
+use crate::lock_recover::LockRecover;
+
 static PLATFORM_INIT: Once = Once::new();
 
 fn ensure_platform() {
@@ -93,7 +95,7 @@ enum SessionEntry {
 
 /// Shared mutable runtime state guarded by [`Engine`]'s mutex.
 struct State {
-    persist: Persist,
+    persist: Arc<Persist>,
     prefs: rsterm_data::prefs::Prefs,
     profiles: Vec<TerminalProfile>,
     connections: Vec<SavedConnection>,
@@ -201,7 +203,7 @@ pub fn create_engine() -> Engine {
         let users = persist.list_auth_users();
         let ssh_keys = persist.list_ssh_keys();
         Arc::new(Mutex::new(State {
-            persist,
+            persist: Arc::new(persist),
             prefs,
             profiles,
             connections,
@@ -254,9 +256,13 @@ pub fn create_engine() -> Engine {
 }
 
 impl Engine {
+    pub(super) fn persist_handle(&self) -> Arc<Persist> {
+        Arc::clone(&self.state.lock_recover().persist)
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn bootstrap(&self) -> BootstrapData {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let caps = rsterm_platform::get();
         BootstrapData {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -622,5 +628,16 @@ mod tests {
         assert_eq!(pages.concat(), long);
         assert!(pages.len() >= 2);
         assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+    }
+
+    #[test]
+    fn lock_recover_recovers_poisoned_mutex() {
+        use crate::lock_recover::LockRecover;
+        let mutex = std::sync::Mutex::new(7u32);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison mutex");
+        }));
+        assert_eq!(*mutex.lock_recover(), 7);
     }
 }

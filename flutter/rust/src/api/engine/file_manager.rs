@@ -11,7 +11,7 @@ impl Engine {
         initial_path: Option<String>,
     ) -> OpResult {
         let (config, user, ssh_key, jump_hosts) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             if let Some(id) = connection_id {
                 let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
                     return err_result("connection not found");
@@ -100,7 +100,7 @@ impl Engine {
             }
         }
 
-        let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
+        let show_hidden = self.state.lock_recover().prefs.file_manager.show_hidden;
         if let Some(remote) = fm.remote.as_mut() {
             remote.show_hidden = show_hidden;
         }
@@ -109,7 +109,7 @@ impl Engine {
         }
         fm.right.show_hidden = show_hidden;
         let id = fm.id.clone();
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         st.sessions.push(SessionEntry::Files(Box::new(fm)));
         st.focused = Some(id.clone());
         st.sessions_dirty = true;
@@ -122,7 +122,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_frame(&self, id: String) -> Option<FileManagerFrame> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let fm = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -132,7 +132,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_revision(&self, id: String) -> u64 {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.sessions
             .iter()
             .find_map(|s| match s {
@@ -144,7 +144,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -186,7 +186,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_refresh(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -205,7 +205,7 @@ impl Engine {
     /// Suggestions for the active path bar. Returns full paths (directories
     /// get a trailing separator) capped at 20 entries.
     pub fn files_autocomplete(&self, id: String, pane: String, input: String) -> Vec<String> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(fm) = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -288,7 +288,7 @@ impl Engine {
             None,
         }
         let (source, cancel) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter_mut().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,
@@ -332,7 +332,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_search_cancel(&self, id: String) -> OpResult {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(fm) = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -357,7 +357,7 @@ impl Engine {
             Local,
         }
         let (source, sort_key, sort_asc, filter) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,

@@ -81,14 +81,14 @@ impl FileOpenJob {
             self.mark_cancelled();
             return;
         }
-        *self.error.lock().unwrap() = Some(message.into());
+        *self.error.lock_recover() = Some(message.into());
         self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
         self.done.store(true, Ordering::Relaxed);
     }
 
     pub(super) fn mark_cancelled(&self) {
         self.stage.store(JOB_STAGE_CANCELLED, Ordering::Relaxed);
-        *self.error.lock().unwrap() = Some("cancelled".to_string());
+        *self.error.lock_recover() = Some("cancelled".to_string());
         self.done.store(true, Ordering::Relaxed);
     }
 
@@ -97,7 +97,7 @@ impl FileOpenJob {
             self.mark_cancelled();
             return;
         }
-        *self.payload.lock().unwrap() = Some(payload);
+        *self.payload.lock_recover() = Some(payload);
         self.stage.store(JOB_STAGE_DONE, Ordering::Relaxed);
         self.done.store(true, Ordering::Relaxed);
     }
@@ -123,7 +123,7 @@ impl FileOpenJob {
             total_bytes: self.total_bytes.load(Ordering::Relaxed),
             cancel_requested: self.is_cancelled(),
             done: self.done.load(Ordering::Relaxed),
-            error: self.error.lock().unwrap().clone(),
+            error: self.error.lock_recover().clone(),
         }
     }
 }
@@ -183,7 +183,7 @@ pub(super) fn text_edit_open_data(
     edit: &TextEditState,
     include_content: bool,
 ) -> FileOpenData {
-    let inner = edit.inner.lock().unwrap();
+    let inner = edit.inner.lock_recover();
     FileOpenData {
         kind: "text".into(),
         session_id: session_id.to_string(),
@@ -224,10 +224,10 @@ pub(super) fn existing_text_open_data(
             let Some(monitor) = st.edit_monitors.get(&edit.id) else {
                 continue;
             };
-            if monitor.lock().unwrap().source_key != source_key {
+            if monitor.lock_recover().source_key != source_key {
                 continue;
             }
-            let inner = edit.inner.lock().unwrap();
+            let inner = edit.inner.lock_recover();
             let page_count = inner.pages.len().max(1) as u32;
             return Some(FileOpenData {
                 kind: "text".into(),

@@ -38,10 +38,11 @@ impl Engine {
             &material.fingerprint,
         );
         let id = key.id.clone();
-        let mut st = self.state.lock().unwrap();
-        if let Err(e) = st.persist.upsert_ssh_key(&key) {
+        let persist = self.persist_handle();
+        if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
+        let mut st = self.state.lock_recover();
         st.ssh_keys.push(key);
         sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
@@ -97,10 +98,11 @@ impl Engine {
             &material.fingerprint,
         );
         let id = key.id.clone();
-        let mut st = self.state.lock().unwrap();
-        if let Err(e) = st.persist.upsert_ssh_key(&key) {
+        let persist = self.persist_handle();
+        if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
+        let mut st = self.state.lock_recover();
         st.ssh_keys.push(key);
         sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
@@ -128,9 +130,12 @@ impl Engine {
     /// Validate and cache a key passphrase in memory. When `save` is true the
     /// passphrase is also persisted in the local database.
     pub fn unlock_ssh_key(&self, id: String, passphrase: String, save: bool) -> OpResult {
-        let mut st = self.state.lock().unwrap();
-        let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) else {
-            return err_result("SSH key not found");
+        let mut key = {
+            let st = self.state.lock_recover();
+            let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
+                return err_result("SSH key not found");
+            };
+            key
         };
         if let Err(e) = ssh_keys::verify_key_passphrase(&key.private_key, &passphrase) {
             return err_result(e);
@@ -139,71 +144,83 @@ impl Engine {
         key.passphrase = Some(passphrase);
         key.passphrase_saved = persist_saved;
         if persist_saved {
-            let stored = key.clone();
-            if let Err(e) = st.persist.upsert_ssh_key(&stored) {
+            let persist = self.persist_handle();
+            if let Err(e) = persist.upsert_ssh_key(&key) {
                 return err_result(e);
             }
+        }
+        let mut st = self.state.lock_recover();
+        if let Some(current) = st.ssh_keys.iter_mut().find(|key| key.id == id) {
+            current.passphrase = key.passphrase.clone();
+            current.passphrase_saved = key.passphrase_saved;
         }
         ok_result()
     }
 
     /// Clear both the saved and in-memory passphrase for a key.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn clear_ssh_key_passphrase(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
-        let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) else {
-            return err_result("SSH key not found");
+        let mut stored = {
+            let st = self.state.lock_recover();
+            let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
+                return err_result("SSH key not found");
+            };
+            key
         };
-        key.passphrase = None;
-        key.passphrase_saved = false;
-        let stored = key.clone();
-        if let Err(e) = st.persist.upsert_ssh_key(&stored) {
+        stored.passphrase = None;
+        stored.passphrase_saved = false;
+        let persist = self.persist_handle();
+        if let Err(e) = persist.upsert_ssh_key(&stored) {
             return err_result(e);
+        }
+        let mut st = self.state.lock_recover();
+        if let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) {
+            key.passphrase = None;
+            key.passphrase_saved = false;
         }
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn rename_ssh_key(&self, id: String, name: String) -> OpResult {
         let name = name.trim().to_string();
         if name.is_empty() {
             return err_result("Key name is required");
         }
-        let mut st = self.state.lock().unwrap();
-        let Some(mut key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
-            return err_result("SSH key not found");
+        let mut key = {
+            let st = self.state.lock_recover();
+            let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
+                return err_result("SSH key not found");
+            };
+            key
         };
         key.name = name;
         key.updated_at = now_secs();
-        match st.persist.upsert_ssh_key(&key) {
-            Ok(()) => {
-                if let Some(pos) = st.ssh_keys.iter().position(|item| item.id == id) {
-                    st.ssh_keys[pos] = key;
-                    sort_ssh_keys(&mut st.ssh_keys);
-                }
-                ok_result()
-            }
-            Err(e) => err_result(e),
+        let persist = self.persist_handle();
+        if let Err(e) = persist.upsert_ssh_key(&key) {
+            return err_result(e);
         }
+        let mut st = self.state.lock_recover();
+        if let Some(pos) = st.ssh_keys.iter().position(|item| item.id == id) {
+            st.ssh_keys[pos] = key;
+            sort_ssh_keys(&mut st.ssh_keys);
+        }
+        ok_result()
     }
 
     /// Delete a stored key. Keys referenced by any user cannot be deleted.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn delete_ssh_key(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
-        match st.persist.delete_ssh_key(&id) {
-            Ok(()) => {
-                st.ssh_keys.retain(|key| key.id != id);
-                ok_result()
-            }
-            Err(e) => err_result(e.to_string()),
+        let persist = self.persist_handle();
+        if let Err(e) = persist.delete_ssh_key(&id) {
+            return err_result(e.to_string());
         }
+        let mut st = self.state.lock_recover();
+        st.ssh_keys.retain(|key| key.id != id);
+        ok_result()
     }
 
     /// Export a key pair to `<path>` and `<path>.pub`.
     pub fn export_ssh_key(&self, id: String, path: String, overwrite: bool) -> OpResult {
         let key = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             st.ssh_keys.iter().find(|key| key.id == id).cloned()
         };
         let Some(key) = key else {
@@ -229,7 +246,7 @@ impl Engine {
         overwrite: bool,
     ) -> OpResult {
         let key = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             st.ssh_keys.iter().find(|key| key.id == id).cloned()
         };
         let Some(key) = key else {
