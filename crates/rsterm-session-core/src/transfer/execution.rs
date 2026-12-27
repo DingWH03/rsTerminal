@@ -1,6 +1,6 @@
 //! Background transfer execution: local/SFTP copies, conflict handling and progress.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,17 @@ fn take_errors(errors: &Mutex<Vec<String>>) -> Vec<String> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     )
+}
+
+fn create_private_temp_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|e| e.to_string())
 }
 
 fn resume_lookup(map: &ResumeMap, key: &str) -> Option<String> {
@@ -236,31 +247,33 @@ pub(super) fn run_paste_job(
                     let r = match mode {
                         FileClipboardMode::Cut => client.rename(&from, &to),
                         FileClipboardMode::Copy => {
-                            let tmp_dir = std::env::temp_dir()
-                                .join(format!("rsterm-copy-job-{job_id}-{index}"));
+                            let tmp_dir = std::env::temp_dir().join(format!(
+                                "rsterm-copy-job-{job_id}-{index}-{}",
+                                uuid::Uuid::new_v4().simple()
+                            ));
                             let tmp = tmp_dir.join(&name);
-                            let label = format!("Downloading {name}");
-                            let r = client
-                                .download_with_progress(
-                                    &from,
-                                    &tmp,
-                                    Some(Arc::clone(&progress)),
-                                    &label,
-                                )
-                                .and_then(|_| {
-                                    upload_local_path(
-                                        &client,
+                            create_private_temp_dir(&tmp_dir).and_then(|()| {
+                                let label = format!("Downloading {name}");
+                                let result = client
+                                    .download_with_progress(
+                                        &from,
                                         &tmp,
-                                        &to,
-                                        Some(&progress),
-                                        &format!("Uploading {name}"),
-                                        &cancel,
+                                        Some(Arc::clone(&progress)),
+                                        &label,
                                     )
-                                });
-                            if r.is_ok() {
+                                    .and_then(|_| {
+                                        upload_local_path(
+                                            &client,
+                                            &tmp,
+                                            &to,
+                                            Some(&progress),
+                                            &format!("Uploading {name}"),
+                                            &cancel,
+                                        )
+                                    });
                                 let _ = std::fs::remove_dir_all(&tmp_dir);
-                            }
-                            r
+                                result
+                            })
                         }
                     };
                     if let Err(e) = r {
@@ -355,11 +368,30 @@ fn collect_transfer_plan(
 }
 
 fn collect_local_plan(path: &Path, out: &mut Vec<(String, u64)>) -> Result<(), String> {
+    collect_local_plan_inner(path, out, &mut HashSet::new(), 0)
+}
+
+fn collect_local_plan_inner(
+    path: &Path,
+    out: &mut Vec<(String, u64)>,
+    visited: &mut HashSet<std::path::PathBuf>,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 64 {
+        return Err("Directory copy exceeded maximum depth".into());
+    }
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.is_dir() {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if !visited.insert(canonical) {
+            return Err(format!(
+                "Directory cycle or repeated symlink target detected at {}",
+                path.display()
+            ));
+        }
         for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            collect_local_plan(&entry.path(), out)?;
+            collect_local_plan_inner(&entry.path(), out, visited, depth + 1)?;
         }
     } else {
         let name = path
@@ -431,17 +463,6 @@ pub(super) fn unique_local_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{stem} (copy){ext}"))
 }
 
-fn remove_local_if_exists(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
-    if path.is_dir() {
-        std::fs::remove_dir_all(path).map_err(|e| e.to_string())
-    } else {
-        std::fs::remove_file(path).map_err(|e| e.to_string())
-    }
-}
-
 fn resolve_local_dest(
     src: Option<&Path>,
     dest_dir: &Path,
@@ -464,10 +485,7 @@ fn resolve_local_dest(
     match policy {
         ConflictPolicy::Skip => Ok(None),
         ConflictPolicy::Rename => Ok(Some(unique_local_path(dest_dir, name))),
-        ConflictPolicy::Overwrite => {
-            remove_local_if_exists(&candidate)?;
-            Ok(Some(candidate))
-        }
+        ConflictPolicy::Overwrite => Ok(Some(candidate)),
     }
 }
 
@@ -515,10 +533,7 @@ fn resolve_remote_dest(
     match policy {
         ConflictPolicy::Skip => Ok(None),
         ConflictPolicy::Rename => Ok(Some(unique_remote_path(client, cwd, name))),
-        ConflictPolicy::Overwrite => {
-            remove_remote(client, &candidate);
-            Ok(Some(candidate))
-        }
+        ConflictPolicy::Overwrite => Ok(Some(candidate)),
     }
 }
 

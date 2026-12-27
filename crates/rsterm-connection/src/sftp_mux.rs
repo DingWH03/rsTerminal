@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -9,6 +10,7 @@ use russh::client::{self, Handle};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
 
 use super::sftp_endpoint::{SftpDirEntry, SftpProgress, SftpRequest, SftpStatInfo};
 
@@ -205,17 +207,54 @@ pub async fn write_remote_bytes(
     remote: &str,
     data: &[u8],
 ) -> Result<(), String> {
-    // Preserve permissions of existing files; newly created files (e.g. the
-    // deployed status agent) remain executable.
+    // Write to a unique remote temp file and swap it in only after the full
+    // payload is synced. Preserve permissions of existing files; newly created
+    // files (e.g. the deployed status agent) remain executable.
     let existing_mode = sftp
         .metadata(remote)
         .await
         .ok()
         .and_then(|meta| meta.permissions);
-    let mut file = sftp.create(remote).await.map_err(|e| e.to_string())?;
-    file.write_all(data).await.map_err(|e| e.to_string())?;
-    let _ = file.sync_all().await;
+    let temp = format!("{remote}.rsterm-tmp-{}", uuid::Uuid::new_v4().simple());
+    let mut file = match sftp.create(&temp).await {
+        Ok(file) => file,
+        Err(error) => return Err(error.to_string()),
+    };
+    let write_result = async {
+        file.write_all(data).await.map_err(|e| e.to_string())?;
+        file.sync_all().await.map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    }
+    .await;
     drop(file);
+    if let Err(error) = write_result {
+        let _ = sftp.remove_file(&temp).await;
+        return Err(error);
+    }
+    let backup = if sftp.metadata(remote).await.is_ok() {
+        Some(format!(
+            "{remote}.rsterm-bak-{}",
+            uuid::Uuid::new_v4().simple()
+        ))
+    } else {
+        None
+    };
+    if let Some(backup) = backup.as_deref()
+        && let Err(error) = sftp.rename(remote, backup).await
+    {
+        let _ = sftp.remove_file(&temp).await;
+        return Err(error.to_string());
+    }
+    if let Err(error) = sftp.rename(&temp, remote).await {
+        if let Some(backup) = backup.as_deref() {
+            let _ = sftp.rename(backup, remote).await;
+        }
+        let _ = sftp.remove_file(&temp).await;
+        return Err(error.to_string());
+    }
+    if let Some(backup) = backup.as_deref() {
+        let _ = sftp.remove_file(backup).await;
+    }
     let _ = sftp
         .set_metadata(
             remote,
@@ -466,6 +505,12 @@ fn local_part_path(local: &Path) -> PathBuf {
     parent.join(format!(".{name}.rsterm-part"))
 }
 
+fn local_part_meta_path(local: &Path) -> PathBuf {
+    let mut name = local_part_path(local).into_os_string();
+    name.push(".meta");
+    PathBuf::from(name)
+}
+
 fn remote_part_path(remote: &str) -> String {
     let trimmed = remote.trim_end_matches('/');
     match trimmed.rsplit_once('/') {
@@ -480,8 +525,57 @@ fn remote_part_path(remote: &str) -> String {
     }
 }
 
+fn remote_part_meta_path(remote: &str) -> String {
+    format!("{}.meta", remote_part_path(remote))
+}
+
 fn resume_offset(existing: u64, total: u64) -> u64 {
     if existing <= total { existing } else { 0 }
+}
+
+static TRANSFER_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
+
+fn transfer_semaphore() -> &'static Semaphore {
+    TRANSFER_SEMAPHORE.get_or_init(|| Semaphore::new(4))
+}
+
+fn local_file_stamp(path: &Path, meta: &std::fs::Metadata) -> String {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|value| format!("{}.{}", value.as_secs(), value.subsec_nanos()))
+        .unwrap_or_else(|| "0".into());
+    format!("{}:{modified}:{}", meta.len(), path.display())
+}
+
+fn remote_file_stamp(meta: &russh_sftp::client::fs::Metadata) -> String {
+    format!("{}:{}", meta.len(), meta.mtime.unwrap_or(0))
+}
+
+fn write_local_private(path: &Path, data: &[u8]) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    file.write_all(data).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn remove_local_any(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.is_dir() {
+        std::fs::remove_dir_all(path).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    }
 }
 
 async fn upload_file(
@@ -526,17 +620,40 @@ async fn upload_file(
         return Ok(());
     }
 
+    let _permit = transfer_semaphore()
+        .acquire()
+        .await
+        .map_err(|e| e.to_string())?;
     let name = local
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| label.to_string());
-    let total = local.metadata().map(|m| m.len()).unwrap_or(0);
+    let source_meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
+    let total = source_meta.len();
+    let expected_meta = format!(
+        "v1 upload\nsource={}\ntarget={remote}\n",
+        local_file_stamp(local, &source_meta)
+    );
     let part_remote = remote_part_path(remote);
+    let meta_remote = remote_part_meta_path(remote);
+    let meta_matches = read_remote_small_file(sftp, &meta_remote, 4096)
+        .await
+        .as_deref()
+        == Some(expected_meta.as_str());
     let existing = match sftp.metadata(&part_remote).await {
         Ok(meta) if !meta.is_dir() => meta.len(),
         _ => 0,
     };
-    let offset = resume_offset(existing, total);
+    let offset = if meta_matches {
+        resume_offset(existing, total)
+    } else {
+        if existing > 0 || sftp.metadata(&meta_remote).await.is_ok() {
+            let _ = sftp.remove_file(&part_remote).await;
+            let _ = sftp.remove_file(&meta_remote).await;
+        }
+        0
+    };
+    write_remote_bytes(sftp, &meta_remote, expected_meta.as_bytes()).await?;
     let token = progress.map(|p| {
         p.set_label(label);
         p.begin_file_token(&name, total)
@@ -583,12 +700,38 @@ async fn upload_file(
         remote_f.shutdown().await.map_err(|e| e.to_string())?;
         drop(remote_f);
         check_cancel(progress)?;
-        if sftp.metadata(remote).await.is_ok() {
-            let _ = sftp.remove_file(remote).await;
+        let backup = if sftp.metadata(remote).await.is_ok() {
+            Some(format!(
+                "{remote}.rsterm-bak-{}",
+                uuid::Uuid::new_v4().simple()
+            ))
+        } else {
+            None
+        };
+        if let Some(backup) = backup.as_deref()
+            && let Err(error) = sftp.rename(remote, backup).await
+        {
+            return Err(error.to_string());
         }
-        sftp.rename(&part_remote, remote)
-            .await
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = sftp.rename(&part_remote, remote).await {
+            if let Some(backup) = backup.as_deref() {
+                let _ = sftp.rename(backup, remote).await;
+            }
+            return Err(error.to_string());
+        }
+        if let Ok(meta) = sftp.metadata(remote).await
+            && meta.len() != total
+        {
+            let _ = sftp.remove_file(remote).await;
+            if let Some(backup) = backup.as_deref() {
+                let _ = sftp.rename(backup, remote).await;
+            }
+            return Err("Remote size mismatch after upload".into());
+        }
+        if let Some(backup) = backup.as_deref() {
+            let _ = sftp.remove_file(backup).await;
+        }
+        let _ = sftp.remove_file(&meta_remote).await;
         Ok(())
     }
     .await;
@@ -640,42 +783,52 @@ async fn download_file(
         return Ok(());
     }
 
+    let _permit = transfer_semaphore()
+        .acquire()
+        .await
+        .map_err(|e| e.to_string())?;
     let name = Path::new(remote)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| label.to_string());
+    let total = meta.len();
+    let expected_meta = format!(
+        "v1 download\nremote={remote}\nsource={}\nlocal={}\n",
+        remote_file_stamp(&meta),
+        local.display()
+    );
     let part = local_part_path(local);
-    let token = progress.map(|p| {
-        p.set_label(label);
-        p.begin_file_token(&name, meta.len())
-    });
-    // A completed child in a retried directory transfer has its final file
-    // and no partial file; keep it instead of downloading it again.
-    if !part.exists()
-        && local.is_file()
-        && std::fs::metadata(local).map(|m| m.len()).ok() == Some(meta.len())
-    {
-        if let (Some(p), Some(token)) = (progress, token) {
-            p.add_bytes_token(token, meta.len(), label);
-            p.finish_file_token(token, "done");
-        }
-        return Ok(());
+    let part_meta = local_part_meta_path(local);
+    if let Some(parent) = local.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let meta_matches =
+        std::fs::read_to_string(&part_meta).ok().as_deref() == Some(expected_meta.as_str());
     let existing = std::fs::metadata(&part)
         .ok()
         .filter(|m| m.is_file())
         .map(|m| m.len())
         .unwrap_or(0);
-    let offset = resume_offset(existing, meta.len());
+    let offset = if meta_matches {
+        resume_offset(existing, total)
+    } else {
+        if part.exists() || part_meta.exists() {
+            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(&part_meta);
+        }
+        0
+    };
+    write_local_private(&part_meta, expected_meta.as_bytes())?;
+    let token = progress.map(|p| {
+        p.set_label(label);
+        p.begin_file_token(&name, total)
+    });
     if let (Some(p), Some(token)) = (progress, token)
         && offset > 0
     {
         p.add_bytes_token(token, offset, label);
     }
     let result: Result<(), String> = async {
-        if let Some(parent) = local.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
         let mut remote_f = sftp.open(remote).await.map_err(|e| e.to_string())?;
         if offset > 0 {
             remote_f
@@ -683,12 +836,19 @@ async fn download_file(
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        let mut local_f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&part)
-            .map_err(|e| e.to_string())?;
+        let mut local_options = OpenOptions::new();
+        local_options.create(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            local_options.mode(0o600);
+        }
+        let mut local_f = local_options.open(&part).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = local_f.set_permissions(std::fs::Permissions::from_mode(0o600));
+        }
         local_f.set_len(offset).map_err(|e| e.to_string())?;
         local_f
             .seek(SeekFrom::Start(offset))
@@ -710,14 +870,32 @@ async fn download_file(
         local_f.sync_all().map_err(|e| e.to_string())?;
         drop(local_f);
         check_cancel(progress)?;
-        if local.exists() {
-            if local.is_dir() {
-                std::fs::remove_dir_all(local).map_err(|e| e.to_string())?;
-            } else {
-                std::fs::remove_file(local).map_err(|e| e.to_string())?;
-            }
+        if std::fs::metadata(&part).map(|m| m.len()).ok() != Some(total) {
+            return Err("Local size mismatch before replace".into());
         }
-        std::fs::rename(&part, local).map_err(|e| e.to_string())?;
+        let backup = if local.exists() {
+            Some(local.with_file_name(format!(
+                ".{name}.rsterm-bak-{}",
+                uuid::Uuid::new_v4().simple()
+            )))
+        } else {
+            None
+        };
+        if let Some(backup) = backup.as_ref()
+            && let Err(error) = std::fs::rename(local, backup)
+        {
+            return Err(error.to_string());
+        }
+        if let Err(error) = std::fs::rename(&part, local) {
+            if let Some(backup) = backup.as_ref() {
+                let _ = std::fs::rename(backup, local);
+            }
+            return Err(error.to_string());
+        }
+        if let Some(backup) = backup.as_ref() {
+            let _ = remove_local_any(backup);
+        }
+        let _ = std::fs::remove_file(&part_meta);
         Ok(())
     }
     .await;
