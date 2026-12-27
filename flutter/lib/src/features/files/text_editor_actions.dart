@@ -653,8 +653,10 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _error = null;
       });
       _dirtyNotifier.value = _fullText != _syncedPageText;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.t(remote ? 'saved_to_remote' : 'saved'))),
+      showAppToast(
+        context,
+        l10n.t(remote ? 'saved_to_remote' : 'saved'),
+        kind: AppToastKind.success,
       );
       return true;
     } finally {

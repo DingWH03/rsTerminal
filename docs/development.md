@@ -2,7 +2,9 @@
 
 架构与模块边界见 [architecture.md](architecture.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；测试分层、集成测试矩阵与运行规范见 [testing.md](testing.md)；文档索引见 [README.md](README.md)。
 
-本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。
+本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。外部贡献者入口、环境准备与 DCO 见 [../CONTRIBUTING.md](../CONTRIBUTING.md)；发布签名与 Secret 配置见 [release-process.md](release-process.md)。
+
+**工具链策略**：Rust 使用滚动最新 stable（不固定版本）。本地用 `rustup update stable && rustup default stable` 保持最新；CI 的 `dtolnay/rust-toolchain` 使用 `stable`。Flutter CI 固定为 `3.50.3` stable（Dart 3.14.x）。升级 Rust 后直接运行完整质量门禁；如最新 stable 引入破坏性告警/编译错误，提交修复并同步必要的 `Cargo.lock`/代码，而不是回退固定版本。
 
 ## 1. 分支模型
 
@@ -68,7 +70,7 @@ feature/* ──PR──► develop ──PR──► RC ──PR──► maste
 
 1. 确认 `Cargo.toml` 中 `version` 已更新，且与即将打的 Tag 一致（例如 `0.7.2` ↔ `v0.7.2`）。
 2. 在 `master` 上创建并推送 Tag：`git tag vX.Y.Z && git push origin vX.Y.Z`。
-3. **Release** 流水线会校验版本号、全平台打包、生成 `SHA256SUMS`（若配置了 GPG Secret 则签名），并创建 GitHub Release。
+3. **Release** 流水线会校验版本号、全平台打包、生成 `SHA256SUMS` 并创建 GitHub Release。Android release 构建必须提供 `ANDROID_KEYSTORE_BASE64`/`ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` Secrets（缺失时 fail-closed）；GPG 签名在未配置 `GPG_PRIVATE_KEY` 时显式 warning 且不生成 `.asc`；Windows 产物当前未签名。配置步骤与签名现状见 [release-process.md](release-process.md)。
 
 发版相关版本号变更应单独 commit（见下文 `chore`），不要与大功能混在同一 commit。
 
@@ -144,6 +146,7 @@ BREAKING CHANGE: `AuthParams` 重命名为 `SshAuthParams`，调用方需同步�
 - **禁止** 把密钥、token、私钥提交进仓库。
 - 合并 PR 时优先 **squash** 或保持线性、可读的 commit 历史；若保留多个 commit，每个都应独立符合本规范。
 - 回滚类改动使用 `revert:` 或说明被回滚的 commit 哈希。
+- **DCO 签署**：外部/内部贡献的每个 commit 都需要 `Signed-off-by`（`git commit -s`），以 Developer Certificate of Origin 1.1 代替 CLA；详见 [../CONTRIBUTING.md](../CONTRIBUTING.md)。
 
 ## 4. Pull Request 建议
 
@@ -176,7 +179,7 @@ cargo test --workspace
 | 日常开发 | `fmt` / `clippy --workspace --all-targets --all-features -- -D warnings` / `test --workspace` | Develop CI |
 | 进 RC | 同上 + 必要时本地打 deb/APK | RC CI（含 Debian 矩阵） |
 | 进 master | 确认 RC 已验证 | Master CI + 打包校验 |
-| 发版 | 对齐 `Cargo.toml` 与 Tag | Release（校验、打包、SHA256、Release） |
+| 发版 | 对齐 `Cargo.toml`/`VERSION` 与 Tag；配置 Android 签名 Secrets | Release（校验、打包、SHA256、可选的 GPG 签名、Release） |
 
 更细的工作流定义见 `.github/workflows/` 下的 `develop-ci.yml`、`rc-ci.yml`、`master-ci.yml`、`release.yml`、`security.yml`。
 

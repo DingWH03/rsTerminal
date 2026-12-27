@@ -30,6 +30,25 @@ void main() {
     );
   });
 
+  test('first-run update consent is asked until answered', () {
+    expect(
+      shouldPromptForUpdateConsent(enabled: false, prompted: false),
+      isTrue,
+    );
+    expect(
+      shouldPromptForUpdateConsent(enabled: true, prompted: false),
+      isFalse,
+    );
+    expect(
+      shouldPromptForUpdateConsent(enabled: false, prompted: true),
+      isFalse,
+    );
+    expect(
+      shouldPromptForUpdateConsent(enabled: true, prompted: true),
+      isFalse,
+    );
+  });
+
   test('returns newer stable GitHub releases', () async {
     final client = MockClient((request) async {
       expect(request.url.toString(), UpdateChecker.latestReleaseApi);

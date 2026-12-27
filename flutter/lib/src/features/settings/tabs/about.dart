@@ -1,5 +1,12 @@
 part of '../settings_page.dart';
 
+const String _projectUrl = 'https://github.com/DingWH03/rsterm';
+const String _releasesUrl = '$_projectUrl/releases';
+const String _guideUrl = '$_projectUrl/blob/master/docs/user-guide/README.md';
+const String _privacyUrl = '$_projectUrl/blob/master/PRIVACY.md';
+const String _issuesUrl = '$_projectUrl/issues';
+const String _securityUrl = '$_projectUrl/blob/master/SECURITY.md';
+
 class _AboutSettings extends StatelessWidget {
   const _AboutSettings({required this.controller});
   final AppController controller;
@@ -8,62 +15,253 @@ class _AboutSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = controller.l10n;
     final caps = controller.capabilities;
+    final scheme = Theme.of(context).colorScheme;
+    final version = controller.appVersion.trim();
+    final logsPath = controller.configDir.trim().isEmpty
+        ? ''
+        : '${controller.configDir}${controller.configDir.endsWith(appPathSeparator) ? '' : appPathSeparator}logs';
     return ListView(
       children: [
-        SectionCard(
+        AppSection(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.terminal_rounded,
-                    size: 42,
-                    color: Theme.of(context).colorScheme.primary,
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(AppRadii.plate),
+                    ),
+                    child: Icon(
+                      Icons.terminal_rounded,
+                      size: 26,
+                      color: scheme.onPrimaryContainer,
+                    ),
                   ),
-                  const SizedBox(width: 14),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'RsTerminal',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'RsTerminal',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                          ),
                         ),
-                      ),
-                      Text(
-                        '${l10n.t('about_version')} ${controller.appVersion}',
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          l10n.t('about_placeholder'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            StatusPill(
+                              label: version.isEmpty
+                                  ? l10n.t('about_version')
+                                  : '${l10n.t('about_version')} $version',
+                              color: scheme.primary,
+                            ),
+                            if (caps.platform.trim().isNotEmpty)
+                              StatusPill(
+                                label: caps.platform,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(l10n.t('about_placeholder')),
-              if (controller.appVersion.trim().isNotEmpty) ...[
-                const SizedBox(height: 10),
-                _UpdateCheckButton(controller: controller),
-              ],
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh.withValues(alpha: .55),
+                  borderRadius: BorderRadius.circular(AppRadii.control),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.t('about_update_section'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.t(
+                        controller.prefs.checkUpdates
+                            ? 'about_update_enabled'
+                            : 'about_update_disabled',
+                      ),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      l10n.t('about_update_privacy'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.35,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (version.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _UpdateCheckButton(controller: controller),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
         ),
         const SizedBox(height: 10),
-        SectionCard(
-          title: l10n.t('about_runtime'),
+        AppSection(
+          title: l10n.t('about_links_title'),
+          icon: Icons.link_outlined,
+          padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
           child: Column(
             children: [
-              _kv(l10n.t('about_platform'), caps.platform),
-              _kv(l10n.t('about_config'), controller.configDir),
-              _kv(l10n.t('about_home'), controller.homeDir),
-              _kv(l10n.t('about_shell'), controller.defaultShell),
-              _kv(
-                l10n.t('about_local_terminal'),
-                l10n.t(caps.localTerminal ? 'yes' : 'no'),
+              _AboutLinkRow(
+                icon: Icons.code,
+                title: l10n.t('about_link_repository'),
+                onTap: () => _openAboutUrl(context, _projectUrl),
               ),
-              _kv(l10n.t('about_ssh'), l10n.t(caps.ssh ? 'yes' : 'no')),
-              _kv(l10n.t('about_serial'), l10n.t(caps.serial ? 'yes' : 'no')),
-              _kv(l10n.t('about_ble'), l10n.t(caps.ble ? 'yes' : 'no')),
+              _AboutLinkRow(
+                icon: Icons.system_update_alt,
+                title: l10n.t('about_link_releases'),
+                onTap: () => _openAboutUrl(context, _releasesUrl),
+              ),
+              _AboutLinkRow(
+                icon: Icons.menu_book_outlined,
+                title: l10n.t('about_link_guide'),
+                onTap: () => _openAboutUrl(context, _guideUrl),
+              ),
+              _AboutLinkRow(
+                icon: Icons.privacy_tip_outlined,
+                title: l10n.t('about_link_privacy'),
+                onTap: () => _openAboutUrl(context, _privacyUrl),
+              ),
+              _AboutLinkRow(
+                icon: Icons.bug_report_outlined,
+                title: l10n.t('about_link_support'),
+                onTap: () => _openAboutUrl(context, _issuesUrl),
+              ),
+              _AboutLinkRow(
+                icon: Icons.verified_user_outlined,
+                title: l10n.t('about_link_security'),
+                onTap: () => _openAboutUrl(context, _securityUrl),
+              ),
+              _AboutLinkRow(
+                icon: Icons.balance_outlined,
+                title: l10n.t('about_link_licenses'),
+                onTap: () {
+                  registerBundledLicenses();
+                  showLicensePage(
+                    context: context,
+                    applicationName: 'RsTerminal',
+                    applicationVersion: version,
+                    applicationLegalese: 'MIT License',
+                    applicationIcon: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Icon(
+                        Icons.terminal_rounded,
+                        size: 40,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        AppSection(
+          title: l10n.t('about_diagnostics_title'),
+          icon: Icons.health_and_safety_outlined,
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l10n.t('about_diagnostics_desc'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.35,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              AppMessageBanner(
+                message: l10n.t('about_diagnostics_privacy'),
+                error: false,
+                icon: Icons.privacy_tip_outlined,
+              ),
+              const SizedBox(height: 8),
+              _DiagnosticsActions(controller: controller),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        AppSection(
+          title: l10n.t('about_runtime'),
+          icon: Icons.memory_outlined,
+          child: Column(
+            children: [
+              AppInfoRow(label: l10n.t('about_platform'), value: caps.platform),
+              AppInfoRow(
+                label: l10n.t('about_config'),
+                value: controller.configDir,
+              ),
+              AppInfoRow(label: l10n.t('about_logs'), value: logsPath),
+              AppInfoRow(
+                label: l10n.t('about_home'),
+                value: controller.homeDir,
+              ),
+              AppInfoRow(
+                label: l10n.t('about_shell'),
+                value: controller.defaultShell,
+              ),
+              AppInfoRow(
+                label: l10n.t('about_database_encrypted'),
+                value: l10n.t(controller.databaseEncrypted ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_local_terminal'),
+                value: l10n.t(caps.localTerminal ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_ssh'),
+                value: l10n.t(caps.ssh ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_serial'),
+                value: l10n.t(caps.serial ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_ble'),
+                value: l10n.t(caps.ble ? 'yes' : 'no'),
+              ),
             ],
           ),
         ),
@@ -71,24 +269,170 @@ class _AboutSettings extends StatelessWidget {
     );
   }
 
-  Widget _kv(String key, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 7),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 120,
-          child: Text(
-            key,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+  Future<void> _openAboutUrl(BuildContext context, String url) async {
+    final result = await controller.bridge.openExternalUrl(url);
+    if (!context.mounted || result.ok) return;
+    showAppToast(
+      context,
+      result.message ?? controller.l10n.t('about_open_link_failed'),
+      kind: AppToastKind.error,
+    );
+  }
+}
+
+class _AboutLinkRow extends StatelessWidget {
+  const _AboutLinkRow({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AppSettingRow(
+      title: title,
+      leading: AppIconBadge(
+        icon: icon,
+        color: scheme.primary,
+        size: 26,
+        iconSize: 15,
+      ),
+      trailing: Icon(
+        Icons.chevron_right,
+        size: 18,
+        color: scheme.onSurfaceVariant,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      onTap: onTap,
+    );
+  }
+}
+
+class _DiagnosticsActions extends StatefulWidget {
+  const _DiagnosticsActions({required this.controller});
+  final AppController controller;
+
+  @override
+  State<_DiagnosticsActions> createState() => _DiagnosticsActionsState();
+}
+
+class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
+  bool _busy = false;
+
+  Future<void> _copy() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final text = await collectDiagnostics(widget.controller);
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      showAppToast(
+        context,
+        widget.controller.l10n.t('about_diagnostics_copied'),
+        kind: AppToastKind.success,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showAppToast(
+        context,
+        widget.controller.l10n.t('about_diagnostics_failed'),
+        kind: AppToastKind.error,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _export() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final path = await exportDiagnostics(widget.controller);
+      if (!mounted) return;
+      final l10n = widget.controller.l10n;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AppDialogFrame(
+          title: l10n.t('about_diagnostics_exported_title'),
+          maxWidth: 460,
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(l10n.t('ok')),
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l10n.t('about_diagnostics_exported'),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(AppRadii.control),
+                ),
+                child: SelectableText(
+                  path,
+                  style: const TextStyle(
+                    fontFamily: 'RsTerminalMono',
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        Expanded(
-          child: SelectableText(value, style: const TextStyle(fontSize: 11.5)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showAppToast(
+        context,
+        widget.controller.l10n.t('about_diagnostics_failed'),
+        kind: AppToastKind.error,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.controller.l10n;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _copy,
+          icon: const Icon(Icons.copy_all_outlined, size: 15),
+          label: Text(
+            l10n.t(_busy ? 'about_diagnostics_busy' : 'about_diagnostics_copy'),
+          ),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _export,
+          icon: const Icon(Icons.save_alt_outlined, size: 15),
+          label: Text(
+            l10n.t(
+              _busy ? 'about_diagnostics_busy' : 'about_diagnostics_export',
+            ),
+          ),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class _UpdateCheckButton extends StatefulWidget {
@@ -117,38 +461,22 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
     setState(() => _checking = false);
     final l10n = widget.controller.l10n;
     if (failed) {
-      ScaffoldMessenger.maybeOf(
+      showAppToast(
         context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_failed'))));
+        l10n.t('about_update_failed'),
+        kind: AppToastKind.error,
+      );
       return;
     }
     if (info == null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_latest'))));
+      showAppToast(context, l10n.t('about_update_latest'));
       return;
     }
     final openRelease = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.t('update_available_title')),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                l10n.t('update_available_message', {'version': info!.version}),
-              ),
-              const SizedBox(height: 8),
-              SelectableText(
-                info.releaseUrl,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ],
-          ),
-        ),
+      builder: (dialogContext) => AppDialogFrame(
+        title: l10n.t('update_available_title'),
+        maxWidth: 440,
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -159,6 +487,20 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
             child: Text(l10n.t('update_view')),
           ),
         ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.t('update_available_message', {'version': info!.version}),
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              info.releaseUrl,
+              style: const TextStyle(fontSize: 11.5),
+            ),
+          ],
+        ),
       ),
     );
     if (openRelease == true && mounted) {

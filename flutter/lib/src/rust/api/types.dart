@@ -1240,8 +1240,11 @@ class PrefsData {
   /// Monitor remote files open in the built-in text editor.
   final bool monitorRemoteFiles;
 
-  /// Check GitHub for a newer stable release on startup.
+  /// Check GitHub for a newer stable release on startup (opt-in).
   final bool checkUpdates;
+
+  /// Whether the user has answered the first-run update-check prompt.
+  final bool updateCheckPrompted;
 
   /// `internal` | `external` — remembered file opening method.
   final String textOpenMode;
@@ -1281,6 +1284,7 @@ class PrefsData {
     required this.inputMode,
     required this.monitorRemoteFiles,
     required this.checkUpdates,
+    required this.updateCheckPrompted,
     required this.textOpenMode,
     required this.editorFontSize,
     required this.editorShowSearch,
@@ -1307,6 +1311,7 @@ class PrefsData {
       inputMode.hashCode ^
       monitorRemoteFiles.hashCode ^
       checkUpdates.hashCode ^
+      updateCheckPrompted.hashCode ^
       textOpenMode.hashCode ^
       editorFontSize.hashCode ^
       editorShowSearch.hashCode ^
@@ -1332,6 +1337,7 @@ class PrefsData {
           inputMode == other.inputMode &&
           monitorRemoteFiles == other.monitorRemoteFiles &&
           checkUpdates == other.checkUpdates &&
+          updateCheckPrompted == other.updateCheckPrompted &&
           textOpenMode == other.textOpenMode &&
           editorFontSize == other.editorFontSize &&
           editorShowSearch == other.editorShowSearch &&

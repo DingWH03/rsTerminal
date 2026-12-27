@@ -113,6 +113,7 @@ class AppRadii {
 
   static const double small = 6;
   static const double control = 8;
+  static const double plate = 10;
   static const double pill = 10;
   static const double card = 12;
   static const double large = 14;

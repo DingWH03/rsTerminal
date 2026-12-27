@@ -8,10 +8,10 @@ void main() {
   test('English and Chinese catalogues define the same keys', () async {
     Future<Set<String>> keys(String asset) async {
       final raw = await rootBundle.loadString(asset);
-      return RegExp(r'^([A-Za-z0-9_]+):', multiLine: true)
-          .allMatches(raw)
-          .map((match) => match.group(1)!)
-          .toSet();
+      return RegExp(
+        r'^([A-Za-z0-9_]+):',
+        multiLine: true,
+      ).allMatches(raw).map((match) => match.group(1)!).toSet();
     }
 
     final en = await keys('assets/locales/en.yml');

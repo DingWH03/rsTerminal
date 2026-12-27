@@ -7,6 +7,7 @@ class _TerminalSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
     final profiles = [...controller.profiles]
       ..sort((a, b) {
         if (a.isDefault != b.isDefault) return a.isDefault ? -1 : 1;
@@ -14,117 +15,92 @@ class _TerminalSettings extends StatelessWidget {
       });
     return ListView(
       children: [
-        SectionCard(
+        AppSection(
           title: l10n.t('settings_section_profiles'),
           subtitle: l10n.t('settings_section_profiles_desc'),
+          icon: Icons.terminal_outlined,
           trailing: FilledButton.icon(
             onPressed: () => editProfile(context, null),
-            icon: const Icon(Icons.add, size: 16),
+            icon: const Icon(Icons.add, size: 15),
             label: Text(l10n.t('settings_create_profile')),
           ),
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
           child: Column(
             children: [
               for (final p in profiles)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 4,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: p.isDefault
-                                  ? Theme.of(context).colorScheme.primary
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(2),
+                AppEntityTile(
+                  leading: AppIconBadge(
+                    icon: Icons.terminal_outlined,
+                    color: p.isDefault
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                  title: p.name,
+                  subtitle: [
+                    '${p.fontSize.toStringAsFixed(0)} px',
+                    if (p.description.isNotEmpty) p.description,
+                  ].join(' · '),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (p.isDefault &&
+                          p.name.trim().toLowerCase() != 'default' &&
+                          p.name.trim() != l10n.t('profiles_default_badge'))
+                        StatusPill(
+                          label: l10n.t('profiles_default_badge'),
+                          color: scheme.primary,
+                        ),
+                      AnchoredMenuButton(
+                        tooltip: l10n.t('edit'),
+                        menuWidth: 190,
+                        entries: [
+                          AnchoredMenuItem(
+                            label: l10n.t('edit'),
+                            icon: Icons.edit_outlined,
+                            onSelected: () async => editProfile(context, p),
+                          ),
+                          if (!p.isDefault)
+                            AnchoredMenuItem(
+                              label: l10n.t('settings_set_default'),
+                              icon: Icons.star_outline,
+                              onSelected: () async =>
+                                  controller.setDefaultProfile(p.id),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Text(
-                                      p.name,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    if (p.isDefault) ...[
-                                      const SizedBox(width: 6),
-                                      StatusPill(
-                                        label: l10n.t('profiles_default_badge'),
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                if (p.description.isNotEmpty)
-                                  Text(
-                                    p.description,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                              ],
+                          if (!p.isDefault)
+                            AnchoredMenuItem(
+                              label: l10n.t('delete'),
+                              icon: Icons.delete_outline,
+                              onSelected: () async {
+                                final ok = await confirm(
+                                  context,
+                                  title: l10n.t('delete'),
+                                  message: p.name,
+                                  danger: true,
+                                  confirmLabel: l10n.t('delete'),
+                                );
+                                if (ok) {
+                                  await controller.deleteProfile(p.id);
+                                }
+                              },
                             ),
-                          ),
-                          Text(
-                            '${p.fontSize.toStringAsFixed(0)} px',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          AnchoredMenuButton(
-                            tooltip: l10n.t('edit'),
-                            menuWidth: 190,
-                            entries: [
-                              AnchoredMenuItem(
-                                label: l10n.t('edit'),
-                                icon: Icons.edit_outlined,
-                                onSelected: () async => editProfile(context, p),
-                              ),
-                              if (!p.isDefault)
-                                AnchoredMenuItem(
-                                  label: l10n.t('settings_set_default'),
-                                  icon: Icons.star_outline,
-                                  onSelected: () async =>
-                                      controller.setDefaultProfile(p.id),
-                                ),
-                              if (!p.isDefault)
-                                AnchoredMenuItem(
-                                  label: l10n.t('delete'),
-                                  icon: Icons.delete_outline,
-                                  onSelected: () async {
-                                    final ok = await confirm(
-                                      context,
-                                      title: l10n.t('delete'),
-                                      message: p.name,
-                                      danger: true,
-                                      confirmLabel: l10n.t('delete'),
-                                    );
-                                    if (ok) {
-                                      await controller.deleteProfile(p.id);
-                                    }
-                                  },
-                                ),
-                            ],
-                            child: const SizedBox(
-                              width: 32,
-                              height: 32,
-                              child: Center(
-                                child: Icon(Icons.more_vert, size: 18),
-                              ),
-                            ),
-                          ),
                         ],
+                        child: const SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Center(child: Icon(Icons.more_vert, size: 16)),
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+              if (profiles.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Text(
+                    l10n.t('settings_section_profiles'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),

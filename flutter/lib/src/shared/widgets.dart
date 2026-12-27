@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app.dart';
 import '../app/app_icons.dart';
 import '../app/app_tokens.dart';
+import 'ui.dart';
+export 'app_toast.dart';
 
 class SectionCard extends StatelessWidget {
   const SectionCard({
@@ -22,49 +24,12 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null || trailing != null) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (title != null)
-                          Text(
-                            title!,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        if (subtitle != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              subtitle!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  ?trailing,
-                ],
-              ),
-              const SizedBox(height: 8),
-            ],
-            ?child,
-          ],
-        ),
-      ),
+    return AppSection(
+      title: title,
+      subtitle: subtitle,
+      trailing: trailing,
+      padding: padding,
+      child: child,
     );
   }
 }
@@ -192,24 +157,29 @@ class LabeledField extends StatelessWidget {
     required this.label,
     required this.child,
     this.hint,
+    this.error,
   });
 
   final String label;
   final String? hint;
+  final String? error;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
             style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: scheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 4),
@@ -220,8 +190,18 @@ class LabeledField extends StatelessWidget {
               child: Text(
                 hint!,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                  height: 1.3,
+                  color: scheme.onSurfaceVariant,
                 ),
+              ),
+            ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                error!,
+                style: TextStyle(fontSize: 11, color: scheme.error),
               ),
             ),
         ],

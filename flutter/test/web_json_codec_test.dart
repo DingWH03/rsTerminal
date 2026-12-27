@@ -13,6 +13,7 @@ void main() {
       inputMode: 'pointer',
       monitorRemoteFiles: true,
       checkUpdates: true,
+      updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 13.5,
       editorShowSearch: true,
@@ -31,6 +32,7 @@ void main() {
     final json = encodePrefsData(prefs);
     expect(json['editorWordWrap'], isTrue);
     expect(json['checkUpdates'], isTrue);
+    expect(json['updateCheckPrompted'], isTrue);
     expect(json['paneAccentColors'], [0xff112233, 0xff445566]);
     expect(json.containsKey('editor_word_wrap'), isFalse);
     final decoded = decodePrefsData(json);
@@ -40,6 +42,7 @@ void main() {
     expect(decoded.editorShowSearch, isTrue);
     expect(decoded.editorWordWrap, isTrue);
     expect(decoded.checkUpdates, isTrue);
+    expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.editorSearchWidth, 280);
     expect(decoded.terminalStatusBar, isFalse);
     expect(decoded.fileDragMode, 'move');

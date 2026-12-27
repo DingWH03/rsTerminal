@@ -43,6 +43,15 @@ bool shouldAutoCheckForUpdates({
   required bool alreadyStarted,
 }) => enabled && !alreadyStarted;
 
+/// Decides whether the first-run update-check prompt should be shown.
+///
+/// Existing installs that already enabled update checks are not prompted
+/// again; fresh/opt-in configurations start with both flags false.
+bool shouldPromptForUpdateConsent({
+  required bool enabled,
+  required bool prompted,
+}) => !enabled && !prompted;
+
 /// Checks the project's latest stable GitHub release.
 class UpdateChecker {
   static const String latestReleaseApi =

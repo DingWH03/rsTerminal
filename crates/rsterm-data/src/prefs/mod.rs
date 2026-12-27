@@ -96,7 +96,8 @@ impl<'de> Deserialize<'de> for Prefs {
             language: raw.language.unwrap_or_default(),
             input_mode: default_input_mode(),
             monitor_remote_files: true,
-            check_updates: true,
+            check_updates: false,
+            update_check_prompted: false,
             text_open_mode: TextOpenMode::Internal,
             editor_font_size: 12.0,
             editor_show_search: false,
@@ -188,16 +189,29 @@ mod tests {
     }
 
     #[test]
-    fn check_updates_defaults_to_enabled_and_roundtrips() {
+    fn check_updates_defaults_to_opt_in_and_roundtrips() {
         let legacy: Prefs = serde_json::from_str("{}").unwrap();
-        assert!(legacy.general.check_updates);
+        assert!(!legacy.general.check_updates);
+        assert!(!legacy.general.update_check_prompted);
         let mut prefs = Prefs::default();
-        assert!(prefs.general.check_updates);
-        prefs.general.check_updates = false;
+        assert!(!prefs.general.check_updates);
+        assert!(!prefs.general.update_check_prompted);
+        prefs.general.check_updates = true;
+        prefs.general.update_check_prompted = true;
         let json = serde_json::to_string(&prefs).unwrap();
-        assert!(json.contains("\"check_updates\":false"));
+        assert!(json.contains("\"check_updates\":true"));
+        assert!(json.contains("\"update_check_prompted\":true"));
         let parsed: Prefs = serde_json::from_str(&json).unwrap();
-        assert!(!parsed.general.check_updates);
+        assert!(parsed.general.check_updates);
+        assert!(parsed.general.update_check_prompted);
+    }
+
+    #[test]
+    fn legacy_prefs_without_prompt_flag_keep_saved_check_choice() {
+        let legacy: Prefs =
+            serde_json::from_str(r#"{"general":{"check_updates":true,"language":"en"}}"#).unwrap();
+        assert!(legacy.general.check_updates);
+        assert!(!legacy.general.update_check_prompted);
     }
 
     #[test]

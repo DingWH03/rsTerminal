@@ -57,6 +57,23 @@ Copy-Item -Path (Join-Path $BundleDir "*") -Destination $appDir -Recurse -Force
 # Standalone editor launcher: same engine bundle, separate executable name.
 Copy-Item -LiteralPath $exe -Destination (Join-Path $appDir "rsTerminalEditor.exe") -Force
 
+# License and third-party notices travel with the portable/SFX/installer payloads.
+Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $appDir "LICENSE") -Force
+Copy-Item -LiteralPath (Join-Path $Root "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $appDir "THIRD_PARTY_NOTICES.md") -Force
+$noticeFiles = @(
+    "third_party\licenses\DejaVu-LICENSE.txt",
+    "third_party\licenses\NotoSansCJK-OFL.txt",
+    "third_party\licenses\LGPL-2.1-or-later.txt",
+    "third_party\7zip-sfx\License.txt",
+    "third_party\btleplug-android\LICENSE.md"
+)
+foreach ($relative in $noticeFiles) {
+    $source = Join-Path $Root $relative
+    $target = Join-Path $appDir $relative
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $target -Force
+}
+
 # Bundle the MSVC runtime DLLs alongside the executable so both the installer
 # and portable builds work on clean Windows installations.
 $vsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"

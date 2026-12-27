@@ -46,13 +46,15 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       const Duration(milliseconds: 700),
       (_) => _pollExternalOpens(),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _hostController = AppScope.of(context);
+    // Load synchronously before the first build so switching tabs does not
+    // briefly show the loading spinner before the post-frame poll.
+    _poll();
   }
 
   @override
@@ -95,8 +97,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
 
   void _showError(String message) {
     if (!mounted || message.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(context, message, kind: AppToastKind.error);
   }
 
   Future<void> _openFile(
@@ -205,8 +206,11 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       }
       _poll();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.t('saved_to_remote'))));
+        showAppToast(
+          context,
+          l10n.t('saved_to_remote'),
+          kind: AppToastKind.success,
+        );
       }
     } catch (e) {
       if (mounted) _showError('$e');

@@ -13,9 +13,11 @@ class _ShortcutsSettings extends StatelessWidget {
     final registry = AppShortcutRegistry.instance;
     return ListView(
       children: [
-        SectionCard(
+        AppSection(
           title: l10n.t('shortcut_section'),
           subtitle: l10n.t('shortcut_section_hint'),
+          icon: Icons.keyboard_outlined,
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -74,13 +76,46 @@ class _ShortcutsSettings extends StatelessWidget {
           final shown =
               captured?.format() ??
               (current.isEmpty ? l10n.t('shortcut_disabled') : current);
-          return AlertDialog(
-            title: Text(
-              l10n.t('shortcut_edit_title', {
-                'name': l10n.t(definition.labelKey),
-              }),
-            ),
-            content: Column(
+          return AppDialogFrame(
+            title: l10n.t('shortcut_edit_title', {
+              'name': l10n.t(definition.labelKey),
+            }),
+            maxWidth: 470,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(l10n.t('cancel')),
+              ),
+              TextButton(
+                onPressed: () {
+                  unawaited(controller.resetShortcut(definition.action));
+                  Navigator.pop(context);
+                },
+                child: Text(l10n.t('shortcut_reset_default')),
+              ),
+              TextButton(
+                onPressed: () {
+                  unawaited(controller.setShortcut(definition.action, ''));
+                  Navigator.pop(context);
+                },
+                child: Text(l10n.t('shortcut_disable')),
+              ),
+              FilledButton(
+                onPressed: captured == null || conflictLabelKey != null
+                    ? null
+                    : () {
+                        unawaited(
+                          controller.setShortcut(
+                            definition.action,
+                            captured!.format(),
+                          ),
+                        );
+                        Navigator.pop(context);
+                      },
+                child: Text(l10n.t('save')),
+              ),
+            ],
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -151,52 +186,14 @@ class _ShortcutsSettings extends StatelessWidget {
                 if (conflictLabelKey != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      l10n.t('shortcut_conflict', {
+                    child: AppMessageBanner(
+                      message: l10n.t('shortcut_conflict', {
                         'name': l10n.t(conflictLabelKey!),
                       }),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
                     ),
                   ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(l10n.t('cancel')),
-              ),
-              TextButton(
-                onPressed: () {
-                  unawaited(controller.resetShortcut(definition.action));
-                  Navigator.pop(context);
-                },
-                child: Text(l10n.t('shortcut_reset_default')),
-              ),
-              TextButton(
-                onPressed: () {
-                  unawaited(controller.setShortcut(definition.action, ''));
-                  Navigator.pop(context);
-                },
-                child: Text(l10n.t('shortcut_disable')),
-              ),
-              FilledButton(
-                onPressed: captured == null || conflictLabelKey != null
-                    ? null
-                    : () {
-                        unawaited(
-                          controller.setShortcut(
-                            definition.action,
-                            captured!.format(),
-                          ),
-                        );
-                        Navigator.pop(context);
-                      },
-                child: Text(l10n.t('save')),
-              ),
-            ],
           );
         },
       ),
@@ -222,45 +219,35 @@ class _ShortcutRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
+    return AppSettingRow(
+      title: label,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 220),
+            child: Text(
+              value.isEmpty ? disabledLabel : value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontFamily: 'RsTerminalMono',
+                color: value.isEmpty
+                    ? scheme.onSurfaceVariant
+                    : customized
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+                fontWeight: customized ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
-            const SizedBox(width: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 220),
-              child: Text(
-                value.isEmpty ? disabledLabel : value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontFamily: 'RsTerminalMono',
-                  color: value.isEmpty
-                      ? scheme.onSurfaceVariant
-                      : customized
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                  fontWeight: customized ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(Icons.edit_outlined, size: 15, color: scheme.onSurfaceVariant),
-          ],
-        ),
+          ),
+          const SizedBox(width: 6),
+          Icon(Icons.edit_outlined, size: 15, color: scheme.onSurfaceVariant),
+        ],
       ),
     );
   }

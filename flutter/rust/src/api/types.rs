@@ -52,8 +52,10 @@ pub struct PrefsData {
     pub input_mode: String,
     /// Monitor remote files open in the built-in text editor.
     pub monitor_remote_files: bool,
-    /// Check GitHub for a newer stable release on startup.
+    /// Check GitHub for a newer stable release on startup (opt-in).
     pub check_updates: bool,
+    /// Whether the user has answered the first-run update-check prompt.
+    pub update_check_prompted: bool,
     /// `internal` | `external` — remembered file opening method.
     pub text_open_mode: String,
     /// Built-in editor font size in logical pixels.

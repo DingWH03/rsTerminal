@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
+import '../../shared/app_toast.dart';
 import '../../rust/api/types.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'terminal_status_bar.dart';
@@ -124,8 +125,11 @@ class _TerminalPageState extends State<TerminalPage> {
     if (!_surface.hasSelection) return;
     await _surface.copyToClipboard();
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(_controller.l10n.t('copied'))));
+    showAppToast(
+      context,
+      _controller.l10n.t('copied'),
+      kind: AppToastKind.success,
+    );
   }
 
   Future<void> _paste() async {
@@ -208,10 +212,10 @@ class _TerminalPageState extends State<TerminalPage> {
     final result = await _controller.bridge.openExternalUrl(url);
     if (!mounted) return;
     if (!result.ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.message ?? l10n.t('terminal_link_open_failed')),
-        ),
+      showAppToast(
+        context,
+        result.message ?? l10n.t('terminal_link_open_failed'),
+        kind: AppToastKind.error,
       );
     }
     _surface.requestFocus();

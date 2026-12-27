@@ -577,7 +577,6 @@ extension _FilesPageOperations on _FilesPageState {
 
   void _error(String? message) {
     if (message == null || message.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(context, message, kind: AppToastKind.error);
   }
 }
