@@ -175,8 +175,7 @@ impl Engine {
                     .map_err(|e| e.to_string())
                     .and_then(|()| remote_file_meta(client, &handle.path))
             } else {
-                std::fs::write(&handle.path, content.as_bytes())
-                    .map_err(|e| e.to_string())
+                rsterm_fs::local::write_file_atomic(Path::new(&handle.path), content.as_bytes())
                     .and_then(|()| local_file_meta(Path::new(&handle.path)))
             };
             match result {

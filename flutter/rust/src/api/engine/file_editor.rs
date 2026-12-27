@@ -295,8 +295,7 @@ impl Engine {
                         modified: current.1,
                     };
                 }
-                std::fs::write(path, content.as_bytes())
-                    .map_err(|e| e.to_string())
+                rsterm_fs::local::write_file_atomic(path, content.as_bytes())
                     .and_then(|()| local_file_meta(path))
             }
             FileSource::Remote(client, remote_path) => {
