@@ -1266,6 +1266,8 @@ MetricsPoint decodeMetricsPoint(Object? raw) {
     load1: ((m['load1'] as num?)?.toDouble() ?? 0.0),
     memUsedRatio: ((m['memUsedRatio'] as num?)?.toDouble() ?? 0.0),
     diskUsedRatio: ((m['diskUsedRatio'] as num?)?.toDouble() ?? 0.0),
+    netRxBps: ((m['netRxBps'] as num?)?.toDouble() ?? 0.0),
+    netTxBps: ((m['netTxBps'] as num?)?.toDouble() ?? 0.0),
   );
 }
 
@@ -1274,6 +1276,8 @@ Map<String, dynamic> encodeMetricsPoint(MetricsPoint value) => {
   'load1': value.load1,
   'memUsedRatio': value.memUsedRatio,
   'diskUsedRatio': value.diskUsedRatio,
+  'netRxBps': value.netRxBps,
+  'netTxBps': value.netTxBps,
 };
 
 DiskStatusData decodeDiskStatusData(Object? raw) {
@@ -1313,6 +1317,8 @@ RemoteStatusData decodeRemoteStatusData(Object? raw) {
     disks: ((m['disks'] as List?) ?? const [])
         .map((e) => decodeDiskStatusData(e))
         .toList(growable: false),
+    netRxBps: BigInt.parse('${m['netRxBps'] ?? 0}'),
+    netTxBps: BigInt.parse('${m['netTxBps'] ?? 0}'),
     uptimeSecs: m['uptimeSecs'] == null
         ? null
         : (BigInt.parse('${m['uptimeSecs'] ?? 0}')),
@@ -1337,6 +1343,8 @@ Map<String, dynamic> encodeRemoteStatusData(RemoteStatusData value) => {
   'disks': value.disks
       .map((e) => encodeDiskStatusData(e))
       .toList(growable: false),
+  'netRxBps': value.netRxBps.toString(),
+  'netTxBps': value.netTxBps.toString(),
   'uptimeSecs': value.uptimeSecs == null ? null : (value.uptimeSecs.toString()),
 };
 

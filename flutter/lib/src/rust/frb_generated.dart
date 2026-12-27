@@ -7749,13 +7749,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MetricsPoint dco_decode_metrics_point(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return MetricsPoint(
       tsMs: dco_decode_u_64(arr[0]),
       load1: dco_decode_f_64(arr[1]),
       memUsedRatio: dco_decode_f_64(arr[2]),
       diskUsedRatio: dco_decode_f_64(arr[3]),
+      netRxBps: dco_decode_f_64(arr[4]),
+      netTxBps: dco_decode_f_64(arr[5]),
     );
   }
 
@@ -7940,8 +7942,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RemoteStatusData dco_decode_remote_status_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return RemoteStatusData(
       hostname: dco_decode_opt_String(arr[0]),
       cwd: dco_decode_opt_String(arr[1]),
@@ -7956,7 +7958,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       diskTotal: dco_decode_u_64(arr[10]),
       diskAvail: dco_decode_u_64(arr[11]),
       disks: dco_decode_list_disk_status_data(arr[12]),
-      uptimeSecs: dco_decode_opt_box_autoadd_u_64(arr[13]),
+      netRxBps: dco_decode_u_64(arr[13]),
+      netTxBps: dco_decode_u_64(arr[14]),
+      uptimeSecs: dco_decode_opt_box_autoadd_u_64(arr[15]),
     );
   }
 
@@ -9427,11 +9431,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_load1 = sse_decode_f_64(deserializer);
     var var_memUsedRatio = sse_decode_f_64(deserializer);
     var var_diskUsedRatio = sse_decode_f_64(deserializer);
+    var var_netRxBps = sse_decode_f_64(deserializer);
+    var var_netTxBps = sse_decode_f_64(deserializer);
     return MetricsPoint(
       tsMs: var_tsMs,
       load1: var_load1,
       memUsedRatio: var_memUsedRatio,
       diskUsedRatio: var_diskUsedRatio,
+      netRxBps: var_netRxBps,
+      netTxBps: var_netTxBps,
     );
   }
 
@@ -9739,6 +9747,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_diskTotal = sse_decode_u_64(deserializer);
     var var_diskAvail = sse_decode_u_64(deserializer);
     var var_disks = sse_decode_list_disk_status_data(deserializer);
+    var var_netRxBps = sse_decode_u_64(deserializer);
+    var var_netTxBps = sse_decode_u_64(deserializer);
     var var_uptimeSecs = sse_decode_opt_box_autoadd_u_64(deserializer);
     return RemoteStatusData(
       hostname: var_hostname,
@@ -9754,6 +9764,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       diskTotal: var_diskTotal,
       diskAvail: var_diskAvail,
       disks: var_disks,
+      netRxBps: var_netRxBps,
+      netTxBps: var_netTxBps,
       uptimeSecs: var_uptimeSecs,
     );
   }
@@ -11154,6 +11166,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.load1, serializer);
     sse_encode_f_64(self.memUsedRatio, serializer);
     sse_encode_f_64(self.diskUsedRatio, serializer);
+    sse_encode_f_64(self.netRxBps, serializer);
+    sse_encode_f_64(self.netTxBps, serializer);
   }
 
   @protected
@@ -11403,6 +11417,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.diskTotal, serializer);
     sse_encode_u_64(self.diskAvail, serializer);
     sse_encode_list_disk_status_data(self.disks, serializer);
+    sse_encode_u_64(self.netRxBps, serializer);
+    sse_encode_u_64(self.netTxBps, serializer);
     sse_encode_opt_box_autoadd_u_64(self.uptimeSecs, serializer);
   }
 

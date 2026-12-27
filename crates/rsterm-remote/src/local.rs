@@ -7,9 +7,10 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::status::{CpuInfo, DiskInfo, MemInfo, RemoteStatus};
+use crate::status::{CpuInfo, DiskInfo, MemInfo, NetworkInfo, RemoteStatus};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
+const DISK_SAMPLE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 struct CpuTimes {
@@ -21,6 +22,9 @@ struct CpuTimes {
 struct LocalSampler {
     last_sample: Option<Instant>,
     prev_cpu: Option<CpuTimes>,
+    prev_net: Option<(u64, u64, Instant)>,
+    disk: Vec<DiskInfo>,
+    disk_sampled_at: Option<Instant>,
 }
 
 static SAMPLER: OnceLock<Mutex<LocalSampler>> = OnceLock::new();
@@ -47,6 +51,26 @@ pub fn sample_local_status() -> Option<RemoteStatus> {
         sampler.prev_cpu = cpu_times;
     }
     let (load1, load5, load15) = read_loadavg(usage);
+    let net = read_net_bytes().map(|(rx, tx)| {
+        let (mut rx_bps, mut tx_bps) = (0u64, 0u64);
+        if let Some((prev_rx, prev_tx, prev_at)) = sampler.prev_net {
+            let elapsed = now.duration_since(prev_at).as_secs_f64().max(0.001);
+            rx_bps = (rx.saturating_sub(prev_rx) as f64 / elapsed) as u64;
+            tx_bps = (tx.saturating_sub(prev_tx) as f64 / elapsed) as u64;
+        }
+        sampler.prev_net = Some((rx, tx, now));
+        NetworkInfo { rx_bps, tx_bps }
+    });
+    let disk = if sampler
+        .disk_sampled_at
+        .is_none_or(|last| now.duration_since(last) >= DISK_SAMPLE_INTERVAL)
+    {
+        sampler.disk_sampled_at = Some(now);
+        sampler.disk = read_disk();
+        sampler.disk.clone()
+    } else {
+        sampler.disk.clone()
+    };
 
     Some(RemoteStatus {
         schema: 1,
@@ -54,13 +78,14 @@ pub fn sample_local_status() -> Option<RemoteStatus> {
         cwd: None,
         hostname: read_hostname(),
         mem: read_mem(),
-        disk: read_disk(),
+        disk,
         cpu: Some(CpuInfo {
             load1,
             load5,
             load15,
             usage_percent: usage,
         }),
+        net,
         uptime_secs: read_uptime(),
         ext: serde_json::Value::Null,
     })
@@ -345,8 +370,43 @@ fn read_mem() -> Option<MemInfo> {
     None
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_proc_net_dev(raw: &str) -> (u64, u64) {
+    let mut rx_total = 0u64;
+    let mut tx_total = 0u64;
+    for line in raw.lines() {
+        let Some((name, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() || name == "lo" {
+            continue;
+        }
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.len() < 9 {
+            continue;
+        }
+        let rx = fields[0].parse::<u64>().unwrap_or(0);
+        let tx = fields[8].parse::<u64>().unwrap_or(0);
+        rx_total = rx_total.saturating_add(rx);
+        tx_total = tx_total.saturating_add(tx);
+    }
+    (rx_total, tx_total)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_net_bytes() -> Option<(u64, u64)> {
+    let raw = std::fs::read_to_string("/proc/net/dev").ok()?;
+    Some(parse_proc_net_dev(&raw))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn read_net_bytes() -> Option<(u64, u64)> {
+    None
+}
+
 #[cfg(unix)]
-const MAX_REPORTED_DISKS: usize = 12;
+const MAX_REPORTED_DISKS: usize = 64;
 
 #[cfg(unix)]
 fn is_virtual_filesystem(fs: &str) -> bool {
@@ -594,9 +654,6 @@ fn read_disk() -> Vec<DiskInfo> {
             total,
             avail,
         });
-        if out.len() >= 6 {
-            break;
-        }
     }
     out
 }
@@ -626,8 +683,21 @@ mod tests {
         {
             assert!(status.mem.as_ref().is_some_and(|m| m.total > 0));
             assert!(!status.disk.is_empty());
+            assert!(status.net.is_some());
         }
         let _ = (status.ts_ms, status.uptime_secs);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn proc_net_dev_sums_non_loopback_interfaces() {
+        let raw = "Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+  eth0: 5000 20 0 0 0 0 0 0 3000 15 0 0 0 0 0 0
+  wlan0: 700 5 0 0 0 0 0 0 900 6 0 0 0 0 0 0
+";
+        assert_eq!(parse_proc_net_dev(raw), (5700, 3900));
     }
 
     #[cfg(unix)]

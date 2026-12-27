@@ -552,6 +552,8 @@ pub(super) fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
                 avail: d.avail,
             })
             .collect(),
+        net_rx_bps: s.net.as_ref().map(|n| n.rx_bps).unwrap_or(0),
+        net_tx_bps: s.net.as_ref().map(|n| n.tx_bps).unwrap_or(0),
         uptime_secs: s.uptime_secs,
     }
 }

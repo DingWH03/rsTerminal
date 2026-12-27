@@ -146,6 +146,8 @@ class _MonitorViewState extends State<MonitorView> {
     }
     final scheme = Theme.of(context).colorScheme;
     final colors = AppColors.of(context);
+    final latestRxBps = latest?.netRxBps ?? 0;
+    final latestTxBps = latest?.netTxBps ?? 0;
     return ScrollConfiguration(
       behavior: const AppDragScrollBehavior(),
       child: Scrollbar(
@@ -155,23 +157,23 @@ class _MonitorViewState extends State<MonitorView> {
           padding: const EdgeInsets.all(4),
           children: [
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               title: l10n.t('sidebar_monitor_cpu'),
               trailing: _CurrentValue(
                 value: latest?.load1.toStringAsFixed(2) ?? '—',
                 color: colors.info,
               ),
               child: SizedBox(
-                height: 64,
+                height: 44,
                 child: _Sparkline(
                   values: history.map((p) => p.load1).toList(growable: false),
                   color: colors.info,
                 ),
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               title: l10n.t('sidebar_monitor_mem'),
               trailing: _CurrentValue(
                 value: latest == null
@@ -180,7 +182,7 @@ class _MonitorViewState extends State<MonitorView> {
                 color: colors.success,
               ),
               child: SizedBox(
-                height: 64,
+                height: 44,
                 child: _Sparkline(
                   values: history
                       .map((p) => p.memUsedRatio)
@@ -190,11 +192,46 @@ class _MonitorViewState extends State<MonitorView> {
                 ),
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              title: l10n.t('sidebar_monitor_net'),
+              trailing: _NetworkValue(
+                rxBps: latestRxBps,
+                txBps: latestTxBps,
+                rxColor: colors.accent,
+                txColor: colors.warning,
+              ),
+              child: SizedBox(
+                height: 44,
+                child: _Sparkline(
+                  values: history
+                      .map((p) => p.netRxBps)
+                      .toList(growable: false),
+                  color: colors.accent,
+                  secondaryValues: history
+                      .map((p) => p.netTxBps)
+                      .toList(growable: false),
+                  secondaryColor: colors.warning,
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            SectionCard(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               title: l10n.t('sidebar_monitor_disk'),
-              subtitle: disks.isEmpty ? null : '${disks.length}',
+              trailing: disks.isEmpty
+                  ? null
+                  : Text(
+                      '${disks.length}',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                        fontFamily: 'RsTerminalMono',
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
               child: disks.isEmpty
                   ? Text(
                       l10n.t('sidebar_monitor_waiting'),
@@ -207,7 +244,14 @@ class _MonitorViewState extends State<MonitorView> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (var i = 0; i < disks.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 6),
+                          if (i > 0)
+                            Divider(
+                              height: 7,
+                              thickness: 1,
+                              color: scheme.outlineVariant.withValues(
+                                alpha: .38,
+                              ),
+                            ),
                           _DiskUsageRow(disk: disks[i]),
                         ],
                       ],
@@ -241,6 +285,39 @@ class _CurrentValue extends StatelessWidget {
   }
 }
 
+class _NetworkValue extends StatelessWidget {
+  const _NetworkValue({
+    required this.rxBps,
+    required this.txBps,
+    required this.rxColor,
+    required this.txColor,
+  });
+
+  final double rxBps;
+  final double txBps;
+  final Color rxColor;
+  final Color txColor;
+
+  @override
+  Widget build(BuildContext context) {
+    TextStyle style(Color color) => TextStyle(
+      fontSize: 10.5,
+      fontWeight: FontWeight.w700,
+      color: color,
+      fontFamily: 'RsTerminalMono',
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('↓${formatRate(rxBps)}', style: style(rxColor)),
+        const SizedBox(width: 5),
+        Text('↑${formatRate(txBps)}', style: style(txColor)),
+      ],
+    );
+  }
+}
+
 class _DiskUsageRow extends StatelessWidget {
   const _DiskUsageRow({required this.disk});
 
@@ -260,20 +337,15 @@ class _DiskUsageRow extends StatelessWidget {
         : ratio >= .75
         ? AppColors.of(context).warning
         : scheme.primary;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .55)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(Icons.storage_rounded, size: 14, color: color),
-              const SizedBox(width: 5),
+              Icon(Icons.storage_rounded, size: 13, color: color),
+              const SizedBox(width: 4),
               Expanded(
                 child: Tooltip(
                   message: disk.mount,
@@ -290,11 +362,11 @@ class _DiskUsageRow extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 formatPercent(ratio),
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: color,
                   fontFeatures: const [FontFeature.tabularFigures()],
@@ -302,17 +374,17 @@ class _DiskUsageRow extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           ClipRRect(
             borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
               value: ratio.clamp(0, 1),
-              minHeight: 4,
+              minHeight: 3,
               backgroundColor: color.withValues(alpha: .12),
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Row(
             children: [
               Expanded(
@@ -321,20 +393,20 @@ class _DiskUsageRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 10,
                     color: scheme.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 l10n.t('sidebar_monitor_disk_free', {
                   'size': formatBytes(disk.avail),
                 }),
                 maxLines: 1,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 10,
                   color: ratio >= .9 ? scheme.error : scheme.onSurfaceVariant,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -348,10 +420,18 @@ class _DiskUsageRow extends StatelessWidget {
 }
 
 class _Sparkline extends StatelessWidget {
-  const _Sparkline({required this.values, required this.color, this.maxValue});
+  const _Sparkline({
+    required this.values,
+    required this.color,
+    this.secondaryValues,
+    this.secondaryColor,
+    this.maxValue,
+  });
 
   final List<double> values;
   final Color color;
+  final List<double>? secondaryValues;
+  final Color? secondaryColor;
   final double? maxValue;
 
   @override
@@ -360,6 +440,8 @@ class _Sparkline extends StatelessWidget {
       painter: _SparkPainter(
         values: values,
         color: color,
+        secondaryValues: secondaryValues,
+        secondaryColor: secondaryColor,
         maxValue: maxValue,
         gridColor: Theme.of(context).dividerColor,
       ),
@@ -373,11 +455,15 @@ class _SparkPainter extends CustomPainter {
     required this.values,
     required this.color,
     required this.gridColor,
+    this.secondaryValues,
+    this.secondaryColor,
     this.maxValue,
   });
 
   final List<double> values;
   final Color color;
+  final List<double>? secondaryValues;
+  final Color? secondaryColor;
   final Color gridColor;
   final double? maxValue;
 
@@ -391,22 +477,52 @@ class _SparkPainter extends CustomPainter {
       final y = size.height * i / 3;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
-    if (values.isEmpty) return;
-    var max = maxValue ?? values.reduce((a, b) => a > b ? a : b);
-    if (max <= 0) max = 1;
+    if (values.isEmpty &&
+        (secondaryValues == null || secondaryValues!.isEmpty)) {
+      return;
+    }
+    var max = maxValue ?? 0.0;
+    if (maxValue == null) {
+      for (final value in values) {
+        if (value > max) max = value;
+      }
+      if (secondaryValues != null) {
+        for (final value in secondaryValues!) {
+          if (value > max) max = value;
+        }
+      }
+      if (max <= 0) max = 1;
+    }
+    _paintSeries(canvas, size, values, color, max, fill: true);
+    final secondary = secondaryValues;
+    final secondaryColor = this.secondaryColor;
+    if (secondary != null && secondary.isNotEmpty && secondaryColor != null) {
+      _paintSeries(canvas, size, secondary, secondaryColor, max, fill: false);
+    }
+  }
+
+  void _paintSeries(
+    Canvas canvas,
+    Size size,
+    List<double> series,
+    Color seriesColor,
+    double max, {
+    required bool fill,
+  }) {
+    if (series.isEmpty) return;
     final line = Paint()
-      ..color = color
+      ..color = seriesColor
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     final path = Path();
     Offset? last;
-    for (var i = 0; i < values.length; i++) {
-      final x = values.length == 1
+    for (var i = 0; i < series.length; i++) {
+      final x = series.length == 1
           ? size.width
-          : size.width * i / (values.length - 1);
-      final y = size.height - (values[i].clamp(0, max) / max) * size.height;
+          : size.width * i / (series.length - 1);
+      final y = size.height - (series[i].clamp(0, max) / max) * size.height;
       final point = Offset(x, y);
       if (i == 0) {
         path.moveTo(x, y);
@@ -415,29 +531,32 @@ class _SparkPainter extends CustomPainter {
       }
       last = point;
     }
-    if (values.length > 1) {
-      final fill = Path.from(path)
+    if (fill && series.length > 1) {
+      final filled = Path.from(path)
         ..lineTo(size.width, size.height)
         ..lineTo(0, size.height)
         ..close();
       canvas.drawPath(
-        fill,
+        filled,
         Paint()
           ..shader = LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [color.withValues(alpha: .22), color.withValues(alpha: 0)],
+            colors: [
+              seriesColor.withValues(alpha: .22),
+              seriesColor.withValues(alpha: 0),
+            ],
           ).createShader(Offset.zero & size),
       );
-      canvas.drawPath(path, line);
     }
+    if (series.length > 1) canvas.drawPath(path, line);
     if (last != null) {
-      canvas.drawCircle(last, 3, Paint()..color = color);
+      canvas.drawCircle(last, 3, Paint()..color = seriesColor);
       canvas.drawCircle(
         last,
         5,
         Paint()
-          ..color = color.withValues(alpha: .25)
+          ..color = seriesColor.withValues(alpha: .25)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1,
       );
@@ -448,6 +567,8 @@ class _SparkPainter extends CustomPainter {
   bool shouldRepaint(covariant _SparkPainter old) =>
       old.values != values ||
       old.color != color ||
+      old.secondaryValues != secondaryValues ||
+      old.secondaryColor != secondaryColor ||
       old.gridColor != gridColor ||
       old.maxValue != maxValue;
 }

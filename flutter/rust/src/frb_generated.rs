@@ -9091,11 +9091,15 @@ impl SseDecode for crate::api::types::MetricsPoint {
         let mut var_load1 = <f64>::sse_decode(deserializer);
         let mut var_memUsedRatio = <f64>::sse_decode(deserializer);
         let mut var_diskUsedRatio = <f64>::sse_decode(deserializer);
+        let mut var_netRxBps = <f64>::sse_decode(deserializer);
+        let mut var_netTxBps = <f64>::sse_decode(deserializer);
         return crate::api::types::MetricsPoint {
             ts_ms: var_tsMs,
             load1: var_load1,
             mem_used_ratio: var_memUsedRatio,
             disk_used_ratio: var_diskUsedRatio,
+            net_rx_bps: var_netRxBps,
+            net_tx_bps: var_netTxBps,
         };
     }
 }
@@ -9406,6 +9410,8 @@ impl SseDecode for crate::api::types::RemoteStatusData {
         let mut var_diskTotal = <u64>::sse_decode(deserializer);
         let mut var_diskAvail = <u64>::sse_decode(deserializer);
         let mut var_disks = <Vec<crate::api::types::DiskStatusData>>::sse_decode(deserializer);
+        let mut var_netRxBps = <u64>::sse_decode(deserializer);
+        let mut var_netTxBps = <u64>::sse_decode(deserializer);
         let mut var_uptimeSecs = <Option<u64>>::sse_decode(deserializer);
         return crate::api::types::RemoteStatusData {
             hostname: var_hostname,
@@ -9421,6 +9427,8 @@ impl SseDecode for crate::api::types::RemoteStatusData {
             disk_total: var_diskTotal,
             disk_avail: var_diskAvail,
             disks: var_disks,
+            net_rx_bps: var_netRxBps,
+            net_tx_bps: var_netTxBps,
             uptime_secs: var_uptimeSecs,
         };
     }
@@ -11136,6 +11144,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::MetricsPoint {
             self.load1.into_into_dart().into_dart(),
             self.mem_used_ratio.into_into_dart().into_dart(),
             self.disk_used_ratio.into_into_dart().into_dart(),
+            self.net_rx_bps.into_into_dart().into_dart(),
+            self.net_tx_bps.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11303,6 +11313,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RemoteStatusData {
             self.disk_total.into_into_dart().into_dart(),
             self.disk_avail.into_into_dart().into_dart(),
             self.disks.into_into_dart().into_dart(),
+            self.net_rx_bps.into_into_dart().into_dart(),
+            self.net_tx_bps.into_into_dart().into_dart(),
             self.uptime_secs.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -12531,6 +12543,8 @@ impl SseEncode for crate::api::types::MetricsPoint {
         <f64>::sse_encode(self.load1, serializer);
         <f64>::sse_encode(self.mem_used_ratio, serializer);
         <f64>::sse_encode(self.disk_used_ratio, serializer);
+        <f64>::sse_encode(self.net_rx_bps, serializer);
+        <f64>::sse_encode(self.net_tx_bps, serializer);
     }
 }
 
@@ -12759,6 +12773,8 @@ impl SseEncode for crate::api::types::RemoteStatusData {
         <u64>::sse_encode(self.disk_total, serializer);
         <u64>::sse_encode(self.disk_avail, serializer);
         <Vec<crate::api::types::DiskStatusData>>::sse_encode(self.disks, serializer);
+        <u64>::sse_encode(self.net_rx_bps, serializer);
+        <u64>::sse_encode(self.net_tx_bps, serializer);
         <Option<u64>>::sse_encode(self.uptime_secs, serializer);
     }
 }

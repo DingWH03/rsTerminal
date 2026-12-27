@@ -1047,12 +1047,16 @@ class MetricsPoint {
   final double load1;
   final double memUsedRatio;
   final double diskUsedRatio;
+  final double netRxBps;
+  final double netTxBps;
 
   const MetricsPoint({
     required this.tsMs,
     required this.load1,
     required this.memUsedRatio,
     required this.diskUsedRatio,
+    required this.netRxBps,
+    required this.netTxBps,
   });
 
   static Future<MetricsPoint> default_() =>
@@ -1063,7 +1067,9 @@ class MetricsPoint {
       tsMs.hashCode ^
       load1.hashCode ^
       memUsedRatio.hashCode ^
-      diskUsedRatio.hashCode;
+      diskUsedRatio.hashCode ^
+      netRxBps.hashCode ^
+      netTxBps.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1073,7 +1079,9 @@ class MetricsPoint {
           tsMs == other.tsMs &&
           load1 == other.load1 &&
           memUsedRatio == other.memUsedRatio &&
-          diskUsedRatio == other.diskUsedRatio;
+          diskUsedRatio == other.diskUsedRatio &&
+          netRxBps == other.netRxBps &&
+          netTxBps == other.netTxBps;
 }
 
 class MonitorData {
@@ -1401,6 +1409,8 @@ class RemoteStatusData {
 
   /// All meaningful mounts, ordered with the primary/root filesystem first.
   final List<DiskStatusData> disks;
+  final BigInt netRxBps;
+  final BigInt netTxBps;
   final BigInt? uptimeSecs;
 
   const RemoteStatusData({
@@ -1417,6 +1427,8 @@ class RemoteStatusData {
     required this.diskTotal,
     required this.diskAvail,
     required this.disks,
+    required this.netRxBps,
+    required this.netTxBps,
     this.uptimeSecs,
   });
 
@@ -1438,6 +1450,8 @@ class RemoteStatusData {
       diskTotal.hashCode ^
       diskAvail.hashCode ^
       disks.hashCode ^
+      netRxBps.hashCode ^
+      netTxBps.hashCode ^
       uptimeSecs.hashCode;
 
   @override
@@ -1458,6 +1472,8 @@ class RemoteStatusData {
           diskTotal == other.diskTotal &&
           diskAvail == other.diskAvail &&
           disks == other.disks &&
+          netRxBps == other.netRxBps &&
+          netTxBps == other.netTxBps &&
           uptimeSecs == other.uptimeSecs;
 }
 

@@ -659,7 +659,7 @@ async fn start_status_agent(
     // visibility /tmp noexec edge cases. `sh -s` leaves `$0` as `sh`, so the
     // script cannot re-exec itself under stdbuf; prefix stdbuf here instead
     // (with a plain sh fallback when coreutils stdbuf is unavailable).
-    let cmd = "/bin/sh -c 'export RSTERM_INTERVAL_MS=1000 RSTERM_DISK_MOUNT=/; if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL /bin/sh -s; else exec /bin/sh -s; fi'";
+    let cmd = "/bin/sh -c 'export RSTERM_INTERVAL_MS=1000; if command -v stdbuf >/dev/null 2>&1; then exec stdbuf -oL -eL /bin/sh -s; else exec /bin/sh -s; fi'";
     log::info!("status agent exec cmd={cmd}");
     ch.exec(true, cmd).await.map_err(|e| e.to_string())?;
     wait_channel_success(&mut ch, "agent exec").await?;

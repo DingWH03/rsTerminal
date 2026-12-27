@@ -687,6 +687,8 @@ pub struct MetricsPoint {
     pub load1: f64,
     pub mem_used_ratio: f64,
     pub disk_used_ratio: f64,
+    pub net_rx_bps: f64,
+    pub net_tx_bps: f64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -714,6 +716,8 @@ pub struct RemoteStatusData {
     pub disk_avail: u64,
     /// All meaningful mounts, ordered with the primary/root filesystem first.
     pub disks: Vec<DiskStatusData>,
+    pub net_rx_bps: u64,
+    pub net_tx_bps: u64,
     pub uptime_secs: Option<u64>,
 }
 

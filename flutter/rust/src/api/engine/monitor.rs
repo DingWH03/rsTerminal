@@ -22,6 +22,8 @@ impl Engine {
                 load1: p.load1 as f64,
                 mem_used_ratio: p.mem_used_ratio as f64,
                 disk_used_ratio: p.disk_used_ratio as f64,
+                net_rx_bps: p.net_rx_bps as f64,
+                net_tx_bps: p.net_tx_bps as f64,
             })
             .collect();
         MonitorData {
