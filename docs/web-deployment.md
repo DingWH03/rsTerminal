@@ -116,7 +116,7 @@ docker run -d --name rsterm-web \
   -e RSTERM_WEB_SECURE_COOKIE=1 \
   -e XDG_CONFIG_HOME=/var/lib/rsterm/config \
   -v rsterm-data:/var/lib/rsterm \
-  rsterm-web:1.3.0
+  rsterm-web:1.3.1
 ```
 
 > 注：当前版本直接支持 `--token` / `RSTERM_WEB_TOKEN`，请通过权限受限的 `--env-file`、容器 Secret 环境变量或受控启动包装脚本注入，不要把 token 写入镜像、仓库或共享命令历史。
@@ -131,5 +131,5 @@ curl -fsS http://127.0.0.1:7337/healthz
 
 - 同一配置目录的 `app.db` 通过 OS 文件锁限制单写者：只有第一个进程可写，第二个进程会进入只读（写入返回明确错误）；多个 Web 实例不要共享同一个配置目录作为可写后端。
 - 静态资源来自 `--web-dir`；更新 Flutter Web 产物后重启服务或确保部署目录原子替换，客户端可通过 ETag/304 重新验证。
-- 日志目录由运行用户配置，注意限制权限并避免把 token/密码写入日志；使用 `RSTERM_DB_PASSWORD` 时请通过受保护的环境/Secret 注入。
+- 日志目录由运行用户配置（默认 `<配置目录>/logs`，可用 `RSTERM_LOG_DIR` 覆盖），注意限制权限并避免把 token/密码写入日志；使用 `RSTERM_DB_PASSWORD` 时请通过受保护的环境/Secret 注入。Web 界面的诊断导出不包含服务端日志摘录，排障时需到服务器主机查看日志目录。
 - 多标签共享同一 Engine 会话；需要隔离用户时请为每个用户部署独立进程/配置目录，而不是依赖单个共享实例。

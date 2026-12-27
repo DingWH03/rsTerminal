@@ -8,8 +8,9 @@ import 'diagnostics_format.dart' show diagnosticsFileName;
 Future<String> exportDiagnosticsText(
   String text, {
   required String configDir,
+  DateTime? now,
 }) async {
-  final name = diagnosticsFileName();
+  final name = diagnosticsFileName(now);
   final blob = web.Blob(
     [text.toJS].toJS,
     web.BlobPropertyBag(type: 'text/plain;charset=utf-8'),

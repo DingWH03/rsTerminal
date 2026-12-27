@@ -55,6 +55,12 @@ class _SidebarBridge extends Bridge {
 
   @override
   SessionFilesData? terminalFiles(String id) => filesData;
+
+  @override
+  TerminalFrame? terminalFrame(String id) => null;
+
+  @override
+  FileManagerFrame? filesFrame(String id) => null;
 }
 
 BootstrapData _bootstrap() {
@@ -163,6 +169,50 @@ void main() {
     expect(find.text('probe home'), findsNothing);
     expect(find.text('probe active'), findsOneWidget);
     expect(activeInits, 1);
+  });
+
+  testWidgets('task switcher skips motion with reduced-motion setting', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    final switcherKey = GlobalKey<TaskSwitcherStageState>();
+    var closed = 0;
+    Widget app({required bool open}) {
+      return MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: TaskSwitcherStage(
+              key: switcherKey,
+              controller: controller,
+              open: open,
+              onClosed: () => closed++,
+              child: const ColoredBox(color: Colors.black),
+            ),
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(app(open: false));
+    await tester.pumpWidget(app(open: true));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('switcher-overlay')), findsOneWidget);
+    expect(controller.taskSwitcherOpen, isTrue);
+
+    switcherKey.currentState!.dismiss();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('switcher-overlay')), findsNothing);
+    expect(controller.taskSwitcherOpen, isFalse);
+    expect(closed, 1);
   });
 
   testWidgets('monitor view renders initial data before the first frame ends', (

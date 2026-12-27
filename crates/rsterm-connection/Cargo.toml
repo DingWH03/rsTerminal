@@ -10,11 +10,11 @@ rsterm-platform = { workspace = true }
 rsterm-remote = { workspace = true }
 log = "0.4"
 directories = "6"
-russh = "0.66"
+russh = "0.67"
 russh-sftp = "4.0"
 serialport = "4"
 tokio = { version = "1", features = ["full"] }
-btleplug = "0.12"
+btleplug = "0.13"
 futures = "0.3"
 uuid = { version = "1", features = ["v4"] }
 portable-pty = "0.9"

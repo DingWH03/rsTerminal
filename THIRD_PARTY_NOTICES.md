@@ -15,8 +15,8 @@ source form or in release packages, together with their licenses.
 
 | Component | Location | License | License text |
 |-----------|----------|---------|--------------|
-| 7-Zip Extra 9.20 SFX module (`7zS.sfx`) | `third_party/7zip-sfx/7zS.sfx` | GNU LGPL 2.1 or later | [third_party/7zip-sfx/License.txt](third_party/7zip-sfx/License.txt), [third_party/licenses/LGPL-2.1-or-later.txt](third_party/licenses/LGPL-2.1-or-later.txt) |
-| btleplug Android Java sources (v0.12.0) | `third_party/btleplug-android/` | BSD-3-Clause; forked Rumble parts under MIT/Apache-2.0 | [third_party/btleplug-android/LICENSE.md](third_party/btleplug-android/LICENSE.md) |
+| 7-Zip Extra 9.20 SFX module (`7zS.sfx`) | `third_party/7zip-sfx/7zS.sfx` | GNU LGPL 2.1 or later; copyright/distribution terms in `License.txt` | [third_party/7zip-sfx/License.txt](third_party/7zip-sfx/License.txt), [third_party/licenses/LGPL-2.1-or-later.txt](third_party/licenses/LGPL-2.1-or-later.txt) |
+| btleplug Android Java sources (v0.13.7) | `third_party/btleplug-android/` | BSD-3-Clause; forked Rumble parts under MIT/Apache-2.0 | [third_party/btleplug-android/LICENSE.md](third_party/btleplug-android/LICENSE.md) |
 
 The 7-Zip SFX module source is available from
 <https://www.7-zip.org/a/7z920_extra.7z> (verified in
@@ -38,7 +38,8 @@ When adding or replacing a bundled non-Cargo asset:
 1. Add the license text under `third_party/licenses/` (or beside the component,
    as with `third_party/7zip-sfx/License.txt`).
 2. Update the tables above.
-3. Copy `LICENSE`, this file, and the license texts to
-   `flutter/assets/licenses/` (the About → Open-source licenses dialog reads
-   those assets).
+3. Copy `LICENSE` and the license texts to `flutter/assets/licenses/`; update
+   `flutter/assets/licenses/THIRD_PARTY_NOTICES.md` with flat links to the
+   bundled asset names (the About → Open-source licenses dialog reads those
+   assets).
 4. Run `./scripts/check-third-party-notices.sh` before committing.

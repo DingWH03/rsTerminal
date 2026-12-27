@@ -8,14 +8,14 @@ license.workspace = true
 [dependencies]
 log = "0.4"
 serialport = "4"
-btleplug = "0.12"
+btleplug = "0.13"
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.19"
+jni = "0.22"

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.3.0+1
+version: 1.3.1+1
 
 environment:
   sdk: ^3.14.0
@@ -32,14 +32,14 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  material_ui: ^1.1.0
+  material_ui: ^1.14.0
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^2.0.0
   rust_lib_rsterm:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
-  path_provider: ^2.1.5
+  path_provider: ^2.1.7
   window_manager: ^0.7.2
   screen_retriever: ^0.4.2
   super_drag_and_drop: ^0.9.1
@@ -78,6 +78,7 @@ flutter:
     - assets/licenses/DejaVu-LICENSE.txt
     - assets/licenses/NotoSansCJK-OFL.txt
     - assets/licenses/LGPL-2.1-or-later.txt
+    - assets/licenses/7zip-LICENSE.txt
     - assets/licenses/btleplug-LICENSE.md
 
   fonts:

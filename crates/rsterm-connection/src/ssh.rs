@@ -409,13 +409,12 @@ async fn run_ssh_session(
         }
     });
 
-    let ssh_config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(15)),
-        keepalive_max: 3,
-        inactivity_timeout: Some(Duration::from_secs(180)),
-        nodelay: true,
-        ..Default::default()
-    });
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(Duration::from_secs(15));
+    config.keepalive_max = 3;
+    config.inactivity_timeout = Some(Duration::from_secs(180));
+    config.nodelay = true;
+    let ssh_config = Arc::new(config);
 
     let reverse_routes: ReverseRoutes = Arc::new(Mutex::new(HashMap::new()));
     type SshConnection = Result<

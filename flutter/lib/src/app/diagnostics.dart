@@ -3,9 +3,11 @@ import 'app_controller.dart';
 import 'diagnostics_export.dart';
 import 'diagnostics_format.dart';
 import 'diagnostics_log.dart';
+import 'diagnostics_path.dart';
 import 'platform_info.dart';
 
 export 'diagnostics_format.dart';
+export 'diagnostics_path.dart';
 
 /// Builds the plain-text diagnostics bundle shown/copied from Settings → About.
 ///
@@ -34,7 +36,7 @@ String buildDiagnosticsText({
     ..writeln('Config directory: $configDir')
     ..writeln('Home directory: $homeDir')
     ..writeln('Default shell: $defaultShell')
-    ..writeln('Log file: ${_join(configDir, 'logs', 'rsterm.log')}')
+    ..writeln('Log file: ${diagnosticsLogFile(configDir)}')
     ..writeln('Database file: ${_join(configDir, 'app.db')}')
     ..writeln('Database encrypted: $dbEncrypted')
     ..writeln('Capabilities:')
@@ -59,6 +61,14 @@ String buildDiagnosticsText({
       ..writeln()
       ..writeln('--- Recent log excerpt (secrets redacted) ---')
       ..writeln(redactDiagnosticSecrets(tail));
+  } else if (appIsWeb) {
+    buffer
+      ..writeln()
+      ..writeln('--- No log excerpt in web browser builds ---')
+      ..writeln(
+        'Browser diagnostics do not read server log files; inspect the '
+        'server log directory configured by RSTERM_LOG_DIR on the server.',
+      );
   } else {
     buffer
       ..writeln()

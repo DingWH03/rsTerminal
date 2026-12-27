@@ -1,9 +1,11 @@
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
 
 import '../rust/api/engine.dart';
 import '../rust/api/types.dart';
 import 'bridge_contract.dart';
 import 'editor_ipc.dart';
+import 'platform_info.dart';
+import 'platform_services.dart';
 
 /// Thin Dart facade over the generated flutter_rust_bridge API.
 ///
@@ -49,8 +51,20 @@ class Bridge extends BridgeContract {
   @override
   Future<OpResult> importSshConfig() async => engine.importSshConfig();
   @override
-  Future<OpResult> openExternalUrl(String url) async =>
-      engine.openExternalUrl(url: url);
+  Future<OpResult> openExternalUrl(String url) async {
+    if (appIsAndroid) {
+      try {
+        await NativePlatform.instance.openExternalUrl(url);
+        return const OpResult(ok: true);
+      } on PlatformException catch (e) {
+        return OpResult(ok: false, message: e.message ?? 'Could not open link');
+      } catch (e) {
+        return OpResult(ok: false, message: e.toString());
+      }
+    }
+    return engine.openExternalUrl(url: url);
+  }
+
   @override
   Future<ImportedThemeData> readTerminalTheme(String path) async =>
       engine.readTerminalTheme(path: path);

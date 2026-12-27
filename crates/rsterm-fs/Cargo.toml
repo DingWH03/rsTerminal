@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 directories = "6"
 log = "0.4"
-russh = "0.66"
+russh = "0.67"
 russh-sftp = "4.0"
 tokio = { version = "1", features = ["full"] }
 rsterm-connection = { workspace = true }
@@ -17,4 +17,4 @@ rsterm-connection = { workspace = true }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

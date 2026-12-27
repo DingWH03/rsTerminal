@@ -13,6 +13,10 @@ class NativePlatform {
 
   Future<Map<String, bool>> getPermissionStatuses() async => const {};
   Future<Map<String, bool>> requestPermission(String type) async => const {};
+  Future<void> openExternalUrl(String url) async =>
+      throw UnsupportedError('Not available on web');
+  Future<void> shareDiagnosticsFile(String path) async =>
+      throw UnsupportedError('Not available on web');
 
   Future<void> syncBackground({
     required bool background,

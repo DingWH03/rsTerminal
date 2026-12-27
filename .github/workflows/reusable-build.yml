@@ -45,7 +45,7 @@ jobs:
     if: inputs.build_linux
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
@@ -79,7 +79,7 @@ jobs:
         run: ./packaging/web/build-linux-server.sh
       - name: Build Linux web server AppImage
         run: ./packaging/web/build-linux-server-appimage.sh x64
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-linux-x64
@@ -98,7 +98,7 @@ jobs:
     if: inputs.build_windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
@@ -116,7 +116,7 @@ jobs:
       - name: Package Windows installer and portable builds
         shell: pwsh
         run: ./packaging/windows/build-windows.ps1
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-windows-x64
@@ -128,7 +128,7 @@ jobs:
     if: inputs.build_android
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
@@ -255,7 +255,7 @@ jobs:
           for apk in "${apks[@]}"; do
             ./scripts/check-apk-btleplug-java.sh "$apk"
           done
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-android
@@ -267,7 +267,7 @@ jobs:
     if: inputs.build_deb
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: 3.50.3
@@ -285,7 +285,7 @@ jobs:
           flutter --no-version-check build linux --release
       - name: Build .deb
         run: ./packaging/linux/build-deb.sh amd64 x64
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
           name: rsTerminal-deb-amd64

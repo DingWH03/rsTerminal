@@ -117,9 +117,10 @@ fn encrypt_bytes(key: &[u8; KEY_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Ve
     let cipher =
         Aes256Gcm::new_from_slice(key).map_err(|_| "Invalid encryption key".to_string())?;
     let nonce = random_nonce();
+    let nonce = Nonce::try_from(&nonce[..]).map_err(|_| "Invalid nonce length".to_string())?;
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &nonce,
             Payload {
                 msg: plaintext,
                 aad,
@@ -139,9 +140,10 @@ fn decrypt_bytes(key: &[u8; KEY_LEN], aad: &[u8], data: &[u8]) -> Result<Vec<u8>
     let cipher =
         Aes256Gcm::new_from_slice(key).map_err(|_| "Invalid encryption key".to_string())?;
     let (nonce, ciphertext) = data.split_at(NONCE_LEN);
+    let nonce = Nonce::try_from(nonce).map_err(|_| "Invalid nonce length".to_string())?;
     cipher
         .decrypt(
-            Nonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad,

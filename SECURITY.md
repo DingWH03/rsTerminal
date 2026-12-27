@@ -43,9 +43,11 @@ against hosts you do not own or have permission to test.
   the report; critical issues may be disclosed sooner once a fix is available.
 - We may ask you to keep the report confidential until a fix or mitigation is
   released. Reporters are credited in release notes if they wish.
-- Please report third-party dependency vulnerabilities upstream as well; we
-  track Rust/Flutter dependency advisories in CI (`cargo audit`/`cargo-deny`)
-  and will update affected dependencies.
+- Please report third-party dependency vulnerabilities upstream as well. Rust
+  dependency advisories are checked in CI (`cargo audit`/`cargo-deny`); Dart and
+  Flutter package updates are tracked through Dependabot (no automated
+  Dart/Flutter vulnerability scanner is configured in CI yet). We will update
+  affected dependencies when reported.
 
 ## Scope
 

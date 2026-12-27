@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/app/diagnostics.dart';
+import 'package:rsterm/src/app/diagnostics_export.dart';
 import 'package:rsterm/src/app/diagnostics_log.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
@@ -64,25 +65,77 @@ void main() {
     },
   );
 
-  test('redacts common secrets and builds stable bundle names', () {
+  test('redacts prefixed, quoted, multi-word and CLI secrets', () {
     const sample = '''
 Authorization: Bearer abc.def
+Proxy-Authorization: Basic xyz
 RSTERM_WEB_TOKEN=tok-123
 RSTERM_DB_PASSWORD=pw-456
+SSH_PASSWORD=ssh-secret
+ANDROID_KEY_PASSWORD="android secret with spaces"
+GPG_PASSPHRASE='gpg secret'
+MY_SECRET=multi word secret continues
+{"password": "json secret"}
+MY_SECRET: "yaml secret"
+web --token=cli-secret
+web --api-key "cli quoted secret" --other value
 SSH passphrase: hunter2
+normal user=alice line
 ''';
     final redacted = redactDiagnosticSecrets(sample);
     expect(redacted, contains('Authorization: <redacted>'));
+    expect(redacted, contains('Proxy-Authorization: <redacted>'));
     expect(redacted, contains('RSTERM_WEB_TOKEN=<redacted>'));
     expect(redacted, contains('RSTERM_DB_PASSWORD=<redacted>'));
-    expect(redacted, isNot(contains('abc.def')));
-    expect(redacted, isNot(contains('tok-123')));
-    expect(redacted, isNot(contains('pw-456')));
-    expect(redacted, isNot(contains('hunter2')));
+    expect(redacted, contains('SSH_PASSWORD=<redacted>'));
+    expect(redacted, contains('ANDROID_KEY_PASSWORD=<redacted>'));
+    expect(redacted, contains('GPG_PASSPHRASE=<redacted>'));
+    expect(redacted, contains('MY_SECRET=<redacted>'));
+    expect(redacted, contains('"password": <redacted>'));
+    expect(redacted, contains('--token=<redacted>'));
+    expect(redacted, contains('--api-key <redacted>'));
+    expect(redacted, contains('normal user=alice line'));
+    for (final secret in [
+      'abc.def',
+      'xyz',
+      'tok-123',
+      'pw-456',
+      'ssh-secret',
+      'android secret',
+      'with spaces',
+      'gpg secret',
+      'multi word',
+      'continues',
+      'json secret',
+      'yaml secret',
+      'cli-secret',
+      'cli quoted',
+      'hunter2',
+    ]) {
+      expect(redacted, isNot(contains(secret)), reason: secret);
+    }
     expect(
       diagnosticsFileName(DateTime.utc(2026, 12, 27, 13, 5, 9)),
       'rsterm-diagnostics-20261227-130509.txt',
     );
+  });
+
+  test('redacts PEM and truncated private key blocks', () {
+    const sample = '''
+before
+-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAA=
+-----END OPENSSH PRIVATE KEY-----
+after
+-----BEGIN RSA PRIVATE KEY-----
+truncated-key-body
+''';
+    final redacted = redactDiagnosticSecrets(sample);
+    expect(redacted, contains('before'));
+    expect(redacted, contains('after'));
+    expect(redacted, contains('<redacted private key>'));
+    expect(redacted, isNot(contains('b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAA=')));
+    expect(redacted, isNot(contains('truncated-key-body')));
   });
 
   test('reads a bounded redacted tail from the active log file', () async {
@@ -100,5 +153,51 @@ SSH passphrase: hunter2
     expect(tail, contains('token=<redacted>'));
     expect(tail, isNot(contains('secret')));
     expect(await readDiagnosticsLogTail(''), isNull);
+
+    final override = Directory('${dir.path}/custom-logs')
+      ..createSync(recursive: true);
+    File('${override.path}/rsterm.log').writeAsStringSync('custom-line');
+    final custom = await readDiagnosticsLogTail(
+      dir.path,
+      logDirOverride: override.path,
+    );
+    expect(custom, 'custom-line');
+    expect(
+      diagnosticsLogFile(dir.path, logDirOverride: override.path),
+      '${override.path}/rsterm.log',
+    );
+    expect(
+      diagnosticsLogDirectory(dir.path, logDirOverride: '  /var/log/rsterm  '),
+      '/var/log/rsterm',
+    );
+    expect(diagnosticsLogDirectory(dir.path), '${dir.path}/logs');
+  });
+
+  test('writes private diagnostics exports without overwriting', () async {
+    final dir = await Directory.systemTemp.createTemp('rsterm-export-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    final now = DateTime.utc(2026, 12, 27, 13, 5, 9);
+    final first = await exportDiagnosticsText(
+      'first bundle',
+      configDir: dir.path,
+      now: now,
+    );
+    final second = await exportDiagnosticsText(
+      'second bundle',
+      configDir: dir.path,
+      now: now,
+    );
+    expect(first, isNot(second));
+    expect(first, endsWith('rsterm-diagnostics-20261227-130509.txt'));
+    expect(second, endsWith('rsterm-diagnostics-20261227-130509-1.txt'));
+    expect(File(first).readAsStringSync(), 'first bundle');
+    expect(File(second).readAsStringSync(), 'second bundle');
+    if (!Platform.isWindows) {
+      final fileMode = File(first).statSync().mode & 0x1ff;
+      final dirMode =
+          Directory('${dir.path}/diagnostics').statSync().mode & 0x1ff;
+      expect(fileMode, 0x180, reason: 'file should be 0600');
+      expect(dirMode, 0x1c0, reason: 'directory should be 0700');
+    }
   });
 }

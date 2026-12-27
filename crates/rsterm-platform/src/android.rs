@@ -14,7 +14,7 @@ static BLE_READY: AtomicBool = AtomicBool::new(false);
 
 /// Called from the JNI entry point in `rust_lib_rsterm` with a JNIEnv that has
 /// the app class loader, which lets btleplug cache the Android Java classes.
-pub fn init_android_ble(env: &jni::JNIEnv) -> Result<(), String> {
+pub fn init_android_ble(env: &mut jni::Env<'_>) -> Result<(), String> {
     if BLE_READY.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -22,10 +22,12 @@ pub fn init_android_ble(env: &jni::JNIEnv) -> Result<(), String> {
     // against a missing/obfuscated class before calling into btleplug so a bad
     // build degrades to "BLE unavailable" instead of aborting app startup.
     if env
-        .find_class("com/nonpolynomial/btleplug/android/impl/Adapter")
+        .find_class(jni::jni_str!(
+            "com/nonpolynomial/btleplug/android/impl/Adapter"
+        ))
         .is_err()
     {
-        let _ = env.exception_clear();
+        env.exception_clear();
         return Err(
             "BLE Android classes are missing from this build (check proguard rules)".into(),
         );

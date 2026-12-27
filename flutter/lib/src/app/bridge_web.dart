@@ -9,6 +9,7 @@ import 'package:web/web.dart' as web;
 import '../rust/api/types.dart';
 import 'app_log.dart';
 import 'bridge_contract.dart';
+import 'external_url.dart';
 import 'web_json_codec.dart';
 
 /// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
@@ -143,8 +144,23 @@ class Bridge extends BridgeContract {
   Future<OpResult> importSshConfig() async =>
       decodeOpResult(await _rpc('importSshConfig'));
   @override
-  Future<OpResult> openExternalUrl(String url) async =>
-      decodeOpResult(await _rpc('openExternalUrl', {'url': url}));
+  Future<OpResult> openExternalUrl(String url) async {
+    final error = validateExternalUrl(url);
+    if (error != null) return OpResult(ok: false, message: error);
+    final opened = web.window.open(
+      normalizedExternalUrl(url),
+      '_blank',
+      'noopener,noreferrer',
+    );
+    if (opened == null) {
+      return const OpResult(
+        ok: false,
+        message: 'The browser blocked opening the link',
+      );
+    }
+    return const OpResult(ok: true);
+  }
+
   @override
   Future<ImportedThemeData> readTerminalTheme(String path) async =>
       decodeImportedThemeData(await _rpc('readTerminalTheme', {'path': path}));

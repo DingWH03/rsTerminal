@@ -1,28 +1,41 @@
 /// Masks common secret values that might appear in pasted log lines.
 String redactDiagnosticSecrets(String input) {
   var out = input;
-  out = out.replaceAllMapped(
+
+  // PEM/PGP/OpenSSH private key blocks, including a truncated log tail where
+  // the END marker was cut off.
+  out = out.replaceAll(
     RegExp(
-      r'\b(password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key)\b(\s*[:=]\s*|\s+)([^\s,;]+)',
+      r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)',
       caseSensitive: false,
     ),
-    (m) => '${m[1]}${m[2]}<redacted>',
+    '<redacted private key>',
   );
-  out = out.replaceAllMapped(
-    RegExp(r'\b(authorization)\s*:\s*[^\r\n]+', caseSensitive: false),
-    (m) => '${m[1]}: <redacted>',
-  );
-  out = out.replaceAllMapped(
-    RegExp(r'(--token\s+)(\S+)', caseSensitive: false),
-    (m) => '${m[1]}<redacted>',
-  );
+
+  // Authorization header (including Proxy-Authorization).
   out = out.replaceAllMapped(
     RegExp(
-      r'\b(RSTERM_WEB_TOKEN|RSTERM_DB_PASSWORD)=([^\s]+)',
+      r'(^|[^A-Za-z0-9_])((?:proxy[-_])?authorization)([ \t]*:[ \t]*)[^\r\n]*',
       caseSensitive: false,
+      multiLine: true,
     ),
-    (m) => '${m[1]}=<redacted>',
+    (m) => '${m[1]}${m[2]}${m[3]}<redacted>',
   );
+
+  // Assignment-style secrets: env vars with prefixes (SSH_PASSWORD,
+  // ANDROID_KEY_PASSWORD, GPG_PASSPHRASE, MY_SECRET), JSON/YAML keys, quoted
+  // values, multi-word values and CLI flags such as `--token=...`.
+  // Redact the whole remainder of the line so quoted/multi-word values and
+  // trailing fragments cannot leak.
+  out = out.replaceAllMapped(
+    RegExp(
+      r'''(^|[^A-Za-z0-9_])([A-Za-z0-9_.-]*(?:password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key|access[_-]?key|credential))(["']?[ \t]*(?::=|[:=])[ \t]*|[ \t]+)[^\r\n]*''',
+      caseSensitive: false,
+      multiLine: true,
+    ),
+    (m) => '${m[1]}${m[2]}${m[3]}<redacted>',
+  );
+
   return out;
 }
 

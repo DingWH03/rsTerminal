@@ -76,7 +76,9 @@ feature/* ──PR──► develop ──PR──► RC ──PR──► maste
 
 ### 2.5 安全扫描
 
-**Security** 流水线（`cargo audit`、CodeQL）在 `develop` / `RC` / `master` 的 PR 与推送以及定期任务上运行。发现漏洞时应优先修复或评估豁免，不要长期忽略红色 audit。
+**Security** 流水线（`cargo audit`、CodeQL）在 `develop` / `RC` / `master` 的 PR 与推送以及定期任务上运行。发现漏洞时应优先修复或评估豁免，不要长期忽略红色 audit。Dart/Flutter 依赖更新由 Dependabot 跟踪，目前未接入自动漏洞扫描。
+
+Rust/Flutter 测试本身不访问外部主机；首次构建会拉取 Cargo/pub/Gradle 依赖。AppImage 打包脚本首次在缓存缺失时下载固定版本 `appimagetool` 1.9.1 与 `type2-runtime` `20251108` 到 `${XDG_CACHE_HOME:-$HOME/.cache}/rsterm`（可用 `APPIMAGETOOL`/`APPIMAGE_RUNTIME` 指定已有文件），校验 SHA256 后缓存复用，后续可离线打包。详见 [release-process.md](release-process.md)。
 
 ## 3. Commit 格式
 

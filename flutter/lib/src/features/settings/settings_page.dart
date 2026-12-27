@@ -12,6 +12,7 @@ import '../../rust/api/types.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/editor_ipc.dart';
 import '../../app/platform_info.dart';
+import '../../app/platform_services.dart';
 import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/ui.dart';

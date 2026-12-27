@@ -49,7 +49,9 @@ Desktop builds run with your normal user account:
   Android permissions above). Some Linux setups require Bluetooth/DBus
   permissions for your user.
 - **External links/opening files**: only triggered by explicit user action;
-  terminal OSC links show a warning before opening.
+  terminal OSC links show a warning before opening. Android opens allowed
+  `http`/`https`/`mailto` links with the system browser Intent; the Web UI opens
+  a new browser tab/window instead of launching anything on the server.
 
 ## macOS / iOS
 

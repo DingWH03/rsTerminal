@@ -27,16 +27,32 @@ val hasReleaseSigning = listOf(
     releaseKeyAlias,
     releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
+val releaseSigningError =
+    "Android release signing is not configured. Set RSTERM_ANDROID_KEYSTORE, " +
+        "RSTERM_ANDROID_STORE_PASSWORD, RSTERM_ANDROID_KEY_ALIAS and " +
+        "RSTERM_ANDROID_KEY_PASSWORD, or create an untracked " +
+        "flutter/android/signing.properties. See docs/release-process.md."
 val wantsReleaseBuild = gradle.startParameter.taskNames.any {
     it.contains("release", ignoreCase = true)
 }
 if (wantsReleaseBuild && !hasReleaseSigning) {
-    throw GradleException(
-        "Android release signing is not configured. Set RSTERM_ANDROID_KEYSTORE, " +
-            "RSTERM_ANDROID_STORE_PASSWORD, RSTERM_ANDROID_KEY_ALIAS and " +
-            "RSTERM_ANDROID_KEY_PASSWORD, or create an untracked " +
-            "flutter/android/signing.properties. See docs/release-process.md.",
-    )
+    throw GradleException(releaseSigningError)
+}
+// Also fail closed for aggregate tasks such as `assemble` / `build` whose
+// task graph pulls in a release variant even though the requested task name
+// itself does not contain "release".
+val appProject = project
+gradle.taskGraph.whenReady {
+    val releaseTask = allTasks.firstOrNull { task ->
+        task.project == appProject &&
+            Regex(
+                "^(assemble|bundle|package|install|connected).*Release",
+                RegexOption.IGNORE_CASE,
+            ).matches(task.name)
+    }
+    if (releaseTask != null && !hasReleaseSigning) {
+        throw GradleException("$releaseSigningError (task ${releaseTask.path})")
+    }
 }
 
 android {
