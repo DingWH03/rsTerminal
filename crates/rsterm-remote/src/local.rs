@@ -371,15 +371,36 @@ fn read_mem() -> Option<MemInfo> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn parse_proc_net_dev(raw: &str) -> (u64, u64) {
+fn parse_default_route_interface(raw: &str) -> Option<String> {
+    let mut selected: Option<(u64, String)> = None;
+    for line in raw.lines().skip(1) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 8 || fields[1] != "00000000" {
+            continue;
+        }
+        let flags = u16::from_str_radix(fields[3], 16).ok()?;
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        let metric = fields[6].parse::<u64>().unwrap_or(u64::MAX);
+        if selected.as_ref().is_none_or(|(best, _)| metric < *best) {
+            selected = Some((metric, fields[0].to_string()));
+        }
+    }
+    selected.map(|(_, name)| name)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_proc_net_dev(raw: &str, preferred: Option<&str>) -> (u64, u64) {
     let mut rx_total = 0u64;
     let mut tx_total = 0u64;
+    let mut preferred_total = None;
     for line in raw.lines() {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
         };
         let name = name.trim();
-        if name.is_empty() || name == "lo" {
+        if name.is_empty() {
             continue;
         }
         let fields: Vec<&str> = rest.split_whitespace().collect();
@@ -388,16 +409,25 @@ fn parse_proc_net_dev(raw: &str) -> (u64, u64) {
         }
         let rx = fields[0].parse::<u64>().unwrap_or(0);
         let tx = fields[8].parse::<u64>().unwrap_or(0);
+        if preferred == Some(name) {
+            let (prev_rx, prev_tx) = preferred_total.unwrap_or((0u64, 0u64));
+            preferred_total = Some((prev_rx.saturating_add(rx), prev_tx.saturating_add(tx)));
+        }
+        if name == "lo" {
+            continue;
+        }
         rx_total = rx_total.saturating_add(rx);
         tx_total = tx_total.saturating_add(tx);
     }
-    (rx_total, tx_total)
+    preferred_total.unwrap_or((rx_total, tx_total))
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn read_net_bytes() -> Option<(u64, u64)> {
+    let route = std::fs::read_to_string("/proc/net/route").ok();
+    let preferred = route.as_deref().and_then(parse_default_route_interface);
     let raw = std::fs::read_to_string("/proc/net/dev").ok()?;
-    Some(parse_proc_net_dev(&raw))
+    Some(parse_proc_net_dev(&raw, preferred.as_deref()))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -690,14 +720,35 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
-    fn proc_net_dev_sums_non_loopback_interfaces() {
+    fn proc_net_dev_sums_non_loopback_interfaces_without_default_route() {
         let raw = "Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
     lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
   eth0: 5000 20 0 0 0 0 0 0 3000 15 0 0 0 0 0 0
   wlan0: 700 5 0 0 0 0 0 0 900 6 0 0 0 0 0 0
 ";
-        assert_eq!(parse_proc_net_dev(raw), (5700, 3900));
+        assert_eq!(parse_proc_net_dev(raw, None), (5700, 3900));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn default_route_interface_avoids_container_double_counting() {
+        let route =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+eth0\t00000000\t010011AC\t0003\t0\t0\t100\t00000000\t0\t0\t0
+wlan0\t00000000\t010011AC\t0003\t0\t0\t600\t00000000\t0\t0\t0
+";
+        let iface = parse_default_route_interface(route);
+        assert_eq!(iface.as_deref(), Some("eth0"));
+        let dev = "Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0
+  eth0: 5000 20 0 0 0 0 0 0 3000 15 0 0 0 0 0 0
+  wlan0: 700 5 0 0 0 0 0 0 900 6 0 0 0 0 0 0
+ docker0: 9000 10 0 0 0 0 0 0 8000 10 0 0 0 0 0 0
+";
+        assert_eq!(parse_proc_net_dev(dev, iface.as_deref()), (5000, 3000));
+        assert_eq!(parse_proc_net_dev(dev, Some("missing")), (14700, 11900));
     }
 
     #[cfg(unix)]

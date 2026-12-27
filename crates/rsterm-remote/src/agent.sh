@@ -100,10 +100,34 @@ read_cpu() {
     printf '%s %s %s' "$L1" "$L5" "$L15"
 }
 
+read_default_iface() {
+    DEFAULT_IFACE=
+    BEST_METRIC=
+    if [ -r /proc/net/route ]; then
+        while read -r IFACE DEST _GATEWAY FLAGS _REF _USE METRIC _MASK _; do
+            [ "$IFACE" != "Iface" ] || continue
+            [ "$DEST" = "00000000" ] || continue
+            case "$FLAGS" in
+                ''|*[!0-9A-Fa-f]*) continue ;;
+            esac
+            case "${FLAGS#${FLAGS%?}}" in
+                1|3|5|7|9|B|b|D|d|F|f) ;;
+                *) continue ;;
+            esac
+            case "$METRIC" in ''|*[!0-9]*) METRIC=0 ;; esac
+            if [ -z "$BEST_METRIC" ] || [ "$METRIC" -lt "$BEST_METRIC" ]; then
+                BEST_METRIC=$METRIC
+                DEFAULT_IFACE=$IFACE
+            fi
+        done < /proc/net/route
+    fi
+}
+
 read_net_totals() {
     NET_RX_TOTAL=0
     NET_TX_TOTAL=0
     if [ -r /proc/net/dev ]; then
+        read_default_iface
         while IFS= read -r line; do
             case $line in
                 *:*) ;;
@@ -115,7 +139,11 @@ read_net_totals() {
             set -- $IFACE
             [ $# -gt 0 ] || continue
             IFACE=$1
-            [ "$IFACE" != "lo" ] || continue
+            if [ -n "$DEFAULT_IFACE" ]; then
+                [ "$IFACE" = "$DEFAULT_IFACE" ] || continue
+            else
+                [ "$IFACE" != "lo" ] || continue
+            fi
             DATA=${line#*:}
             # shellcheck disable=SC2086
             set -- $DATA

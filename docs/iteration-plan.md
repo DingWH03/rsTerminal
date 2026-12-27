@@ -606,7 +606,7 @@
 - **优先级**：P2
 - **来源**：第三轮检视（v1.2.8）
 - **关联**：监控与标题识别后续
-- **进展**：`title_is_idle_host` 收紧为合法用户名 + hostname/IP 形态并补边界测试；`/proc/net/dev` 口径与磁盘 64 项上限评估仍待处理。
+- **进展**：`title_is_idle_host` 收紧为合法用户名 + hostname/IP 形态并补边界测试；本地与 SSH agent 网络统计优先读取默认路由接口，避免容器 bridge/veth 重复计数；磁盘 64 项上限与状态帧影响仍待评估。
 
 - **现状**：
   - `crates/rsterm-remote/src/local.rs` 的 `parse_proc_net_dev` 与 `crates/rsterm-remote/src/agent.sh` 的 `read_net_totals` 汇总所有非 loopback 接口；容器 bridge/veth/tun/bond 下会重复计数，口径不明确。
