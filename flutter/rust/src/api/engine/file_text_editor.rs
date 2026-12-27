@@ -120,6 +120,7 @@ impl Engine {
                 })
                 .collect(),
             complete: snapshot.complete,
+            truncated: snapshot.truncated,
             error: None,
         }
     }
