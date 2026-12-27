@@ -143,7 +143,7 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let host_policy = HostPolicy::new(allowed_hosts, !loopback);
+    let host_policy = HostPolicy::new(allowed_hosts, false);
     let Some(web_dir) = web_dir.or_else(discover_web_dir) else {
         eprintln!(
             "error: Flutter web assets not found. Build them with `flutter build web -t lib/main_web.dart --release --no-web-resources-cdn` or pass --web-dir DIR."
@@ -163,6 +163,28 @@ fn main() {
     };
     if let Err(err) = rsterm_logging::init_from_env(log_dir, default_level, true) {
         eprintln!("[log] initialization failed: {err}");
+    }
+
+    if rust_lib_rsterm::api::engine::database_needs_unlock() {
+        let Some(password) = std::env::var("RSTERM_DB_PASSWORD")
+            .ok()
+            .filter(|value| !value.is_empty())
+        else {
+            eprintln!(
+                "error: database is encrypted and locked; set RSTERM_DB_PASSWORD or unlock it from the desktop app first"
+            );
+            std::process::exit(2);
+        };
+        let result = rust_lib_rsterm::api::engine::unlock_database(password);
+        if !result.ok {
+            eprintln!(
+                "error: failed to unlock encrypted database: {}",
+                result
+                    .message
+                    .unwrap_or_else(|| "unknown error".to_string())
+            );
+            std::process::exit(2);
+        }
     }
 
     let engine = Arc::new(create_engine());

@@ -58,7 +58,9 @@ pub fn token_matches(candidate: &str, expected: &str) -> bool {
 pub fn cookie_token(request: &Request) -> Option<String> {
     let cookie = request.headers.get("cookie")?;
     for pair in cookie.split(';') {
-        let (name, value) = pair.trim().split_once('=')?;
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
         if name.trim() == AUTH_COOKIE_NAME {
             return Some(value.trim().to_string());
         }
@@ -67,7 +69,12 @@ pub fn cookie_token(request: &Request) -> Option<String> {
 }
 
 pub fn auth_cookie_header(token: &str) -> String {
-    format!("{AUTH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/")
+    auth_cookie_header_with_secure(token, false)
+}
+
+pub fn auth_cookie_header_with_secure(token: &str, secure: bool) -> String {
+    let secure_suffix = if secure { "; Secure" } else { "" };
+    format!("{AUTH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/{secure_suffix}")
 }
 
 pub fn login_authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
@@ -102,7 +109,9 @@ pub fn login_authorized(request: &Request, query: &str, expected: Option<&str>) 
     cookie_token(request).is_some_and(|value| token_matches(&value, token))
 }
 
-pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
+/// Authorize a post-login `/api/*` request. Query-string tokens are reserved
+/// for the initial login compatibility path only.
+pub fn authorized(request: &Request, _query: &str, expected: Option<&str>) -> bool {
     let Some(token) = expected else {
         return true;
     };
@@ -113,12 +122,8 @@ pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> boo
         .headers
         .get("x-rsterm-token")
         .is_some_and(|value| token_matches(value, token));
-    let query_value = parse_query(query).remove("token");
-    let query_ok = query_value
-        .as_deref()
-        .is_some_and(|value| token_matches(value, token));
     let cookie_ok = cookie_token(request).is_some_and(|value| token_matches(&value, token));
-    header_ok | query_ok | cookie_ok
+    header_ok || cookie_ok
 }
 
 fn request_host(value: &str) -> Option<String> {
@@ -501,14 +506,23 @@ mod tests {
         };
         assert!(authorized(&with_header, "", Some("secret")));
         assert!(!authorized(&with_header, "", Some("other")));
-        assert!(authorized(&without_header, "token=secret", Some("secret")));
-        assert!(!authorized(&without_header, "token=nope", Some("secret")));
+        assert!(!authorized(&without_header, "token=secret", Some("secret")));
+        assert!(login_authorized(
+            &without_header,
+            "token=secret",
+            Some("secret")
+        ));
+        assert!(!login_authorized(
+            &without_header,
+            "token=nope",
+            Some("secret")
+        ));
         assert!(!authorized(&without_header, "token=", Some("")));
         assert!(authorized(&without_header, "", None));
         let mut cookie_headers = HashMap::new();
         cookie_headers.insert(
             "cookie".to_string(),
-            format!("theme=dark; {}={}", AUTH_COOKIE_NAME, "secret"),
+            format!("invalid; theme=dark; {}={}", AUTH_COOKIE_NAME, "secret"),
         );
         let with_cookie = Request {
             method: "GET".into(),
@@ -521,6 +535,8 @@ mod tests {
         assert!(!authorized(&with_cookie, "", Some("other")));
         assert!(auth_cookie_header("secret").contains("HttpOnly"));
         assert!(auth_cookie_header("secret").contains("SameSite=Strict"));
+        assert!(!auth_cookie_header("secret").contains("Secure"));
+        assert!(auth_cookie_header_with_secure("secret", true).contains("Secure"));
         let login = Request {
             method: "POST".into(),
             path: "/api/login".into(),
