@@ -48,4 +48,10 @@ if [[ "$BUILDER_VERSION" != "$VERSION" ]]; then
   exit 1
 fi
 
+VERSION_RE="${VERSION//./\\.}"
+if ! grep -Eq "^## (\[)?${VERSION_RE}(\])?([[:space:]]|$)" "$ROOT/CHANGELOG.md"; then
+  echo "error: CHANGELOG.md is missing a section for $VERSION" >&2
+  exit 1
+fi
+
 echo "version check OK: $VERSION (Flutter: $PUBSPEC_VERSION)"

@@ -19,6 +19,9 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: read
+
 env:
   FLUTTER_VERSION: 3.50.3
   CARGO_TERM_COLOR: always
@@ -184,6 +187,19 @@ jobs:
             echo "Android build failed; retrying in ${delay}s..."
             (cd android && ./gradlew --stop >/dev/null 2>&1 || true)
             sleep "${delay}"
+          done
+      - name: Verify btleplug Java classes in APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(flutter/build/app/outputs/flutter-apk/app-*-release.apk)
+          if [[ ${#apks[@]} -eq 0 ]]; then
+            echo "no release APKs found for btleplug check" >&2
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            ./scripts/check-apk-btleplug-java.sh "$apk"
           done
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         if: inputs.upload_artifacts
