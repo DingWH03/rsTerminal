@@ -1,6 +1,8 @@
 //! Conversions between runtime domain types and Flutter-facing DTOs.
 
 use super::*;
+use crate::api::types::PortForwardData;
+use rsterm_data::persist::types::SavedPortForward;
 
 // ───────────────────────────── DTO mapping ─────────────────────────────
 
@@ -50,6 +52,7 @@ pub(super) fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         }
         .into(),
         monitor_remote_files: p.general.monitor_remote_files,
+        check_updates: p.general.check_updates,
         text_open_mode: match p.general.text_open_mode {
             TextOpenMode::Internal => "internal",
             TextOpenMode::External => "external",
@@ -118,6 +121,7 @@ pub(super) fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData)
         InputInteractionMode::Pointer
     };
     p.general.monitor_remote_files = d.monitor_remote_files;
+    p.general.check_updates = d.check_updates;
     p.general.text_open_mode = if d.text_open_mode == "external" {
         TextOpenMode::External
     } else {
@@ -186,6 +190,18 @@ pub(super) fn connection_to_data(c: &SavedConnection) -> ConnectionData {
         ssh_host: c.ssh_host.clone(),
         ssh_port: c.ssh_port.map(|p| p as u32),
         ssh_user: c.ssh_user.clone(),
+        proxy_jump: c.proxy_jump.clone(),
+        port_forwards: c
+            .port_forwards
+            .iter()
+            .map(|forward| PortForwardData {
+                kind: forward.kind.clone(),
+                bind_host: forward.bind_host.clone(),
+                bind_port: forward.bind_port as u32,
+                target_host: forward.target_host.clone(),
+                target_port: forward.target_port as u32,
+            })
+            .collect(),
         ssh_password: None,
         has_ssh_password: c
             .ssh_password
@@ -197,6 +213,16 @@ pub(super) fn connection_to_data(c: &SavedConnection) -> ConnectionData {
         serial_port: c.serial_port.clone(),
         serial_baud: c.serial_baud,
         ble_device: c.ble_device.clone(),
+    }
+}
+
+fn saved_port_forward_from_data(forward: &PortForwardData) -> SavedPortForward {
+    SavedPortForward {
+        kind: forward.kind.trim().to_ascii_lowercase(),
+        bind_host: forward.bind_host.trim().to_string(),
+        bind_port: forward.bind_port.min(u16::MAX as u32) as u16,
+        target_host: forward.target_host.trim().to_string(),
+        target_port: forward.target_port.min(u16::MAX as u32) as u16,
     }
 }
 
@@ -218,6 +244,16 @@ pub(super) fn connection_from_data(d: &ConnectionData) -> SavedConnection {
         ssh_host: d.ssh_host.clone(),
         ssh_port: d.ssh_port.map(|p| p.min(u16::MAX as u32) as u16),
         ssh_user: d.ssh_user.clone(),
+        proxy_jump: d
+            .proxy_jump
+            .clone()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+        port_forwards: d
+            .port_forwards
+            .iter()
+            .map(saved_port_forward_from_data)
+            .collect(),
         ssh_password: d
             .ssh_password
             .clone()

@@ -99,6 +99,7 @@ PrefsData decodePrefsData(Object? raw) {
     uiTheme: (m['uiTheme'] as String? ?? ''),
     inputMode: (m['inputMode'] as String? ?? ''),
     monitorRemoteFiles: (m['monitorRemoteFiles'] as bool? ?? false),
+    checkUpdates: (m['checkUpdates'] as bool? ?? false),
     textOpenMode: (m['textOpenMode'] as String? ?? ''),
     editorFontSize: ((m['editorFontSize'] as num?)?.toDouble() ?? 0.0),
     editorShowSearch: (m['editorShowSearch'] as bool? ?? false),
@@ -129,6 +130,7 @@ Map<String, dynamic> encodePrefsData(PrefsData value) => {
   'uiTheme': value.uiTheme,
   'inputMode': value.inputMode,
   'monitorRemoteFiles': value.monitorRemoteFiles,
+  'checkUpdates': value.checkUpdates,
   'textOpenMode': value.textOpenMode,
   'editorFontSize': value.editorFontSize,
   'editorShowSearch': value.editorShowSearch,
@@ -174,6 +176,12 @@ ConnectionData decodeConnectionData(Object? raw) {
         ? null
         : (((m['sshPort'] as num?)?.toInt() ?? 0)),
     sshUser: m['sshUser'] == null ? null : ((m['sshUser'] as String? ?? '')),
+    proxyJump: m['proxyJump'] == null
+        ? null
+        : ((m['proxyJump'] as String? ?? '')),
+    portForwards: ((m['portForwards'] as List?) ?? const [])
+        .map((e) => decodePortForwardData(e))
+        .toList(growable: false),
     sshPassword: sshPassword,
     hasSshPassword: hasSshPassword,
     authUserId: m['authUserId'] == null
@@ -208,6 +216,10 @@ Map<String, dynamic> encodeConnectionData(ConnectionData value) => {
   'sshHost': value.sshHost == null ? null : (value.sshHost),
   'sshPort': value.sshPort == null ? null : (value.sshPort),
   'sshUser': value.sshUser == null ? null : (value.sshUser),
+  'proxyJump': value.proxyJump == null ? null : (value.proxyJump),
+  'portForwards': value.portForwards
+      .map((e) => encodePortForwardData(e))
+      .toList(growable: false),
   'sshPassword': value.sshPassword == null ? null : (value.sshPassword),
   'hasSshPassword': value.hasSshPassword,
   'authUserId': value.authUserId == null ? null : (value.authUserId),
@@ -218,6 +230,25 @@ Map<String, dynamic> encodeConnectionData(ConnectionData value) => {
   'serialPort': value.serialPort == null ? null : (value.serialPort),
   'serialBaud': value.serialBaud == null ? null : (value.serialBaud),
   'bleDevice': value.bleDevice == null ? null : (value.bleDevice),
+};
+
+PortForwardData decodePortForwardData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return PortForwardData(
+    kind: (m['kind'] as String? ?? ''),
+    bindHost: (m['bindHost'] as String? ?? ''),
+    bindPort: ((m['bindPort'] as num?)?.toInt() ?? 0),
+    targetHost: (m['targetHost'] as String? ?? ''),
+    targetPort: ((m['targetPort'] as num?)?.toInt() ?? 0),
+  );
+}
+
+Map<String, dynamic> encodePortForwardData(PortForwardData value) => {
+  'kind': value.kind,
+  'bindHost': value.bindHost,
+  'bindPort': value.bindPort,
+  'targetHost': value.targetHost,
+  'targetPort': value.targetPort,
 };
 
 EnvVarData decodeEnvVarData(Object? raw) {
@@ -939,6 +970,7 @@ TextHighlightData decodeTextHighlightData(Object? raw) {
         .map((e) => decodeTextHighlightSpanData(e))
         .toList(growable: false),
     complete: (m['complete'] as bool? ?? false),
+    truncated: (m['truncated'] as bool? ?? false),
     error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
   );
 }
@@ -950,6 +982,7 @@ Map<String, dynamic> encodeTextHighlightData(TextHighlightData value) => {
       .map((e) => encodeTextHighlightSpanData(e))
       .toList(growable: false),
   'complete': value.complete,
+  'truncated': value.truncated,
   'error': value.error == null ? null : (value.error),
 };
 

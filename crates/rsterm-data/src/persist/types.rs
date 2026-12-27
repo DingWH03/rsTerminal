@@ -69,6 +69,21 @@ pub fn default_ssh_env_vars() -> HashMap<String, String> {
     ])
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedPortForward {
+    /// `local` (-L), `remote` (-R), or `dynamic` (-D/SOCKS5).
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub bind_host: String,
+    #[serde(default)]
+    pub bind_port: u16,
+    #[serde(default)]
+    pub target_host: String,
+    #[serde(default)]
+    pub target_port: u16,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SavedConnection {
     pub id: String,
@@ -84,6 +99,12 @@ pub struct SavedConnection {
     pub ssh_port: Option<u16>,
     pub ssh_user: Option<String>,
     pub ssh_password: Option<String>,
+    /// Optional `[user@]host[:port]` or saved-connection-name chain (comma separated).
+    #[serde(default)]
+    pub proxy_jump: Option<String>,
+    /// Configured port forwards active while this SSH session is connected.
+    #[serde(default)]
+    pub port_forwards: Vec<SavedPortForward>,
     #[serde(default)]
     pub auth_user_id: Option<String>,
     /// FK → [`TerminalProfile::id`]; `None` → app default profile.
@@ -111,6 +132,8 @@ impl SavedConnection {
             ssh_port: None,
             ssh_user: None,
             ssh_password: None,
+            proxy_jump: None,
+            port_forwards: Vec::new(),
             auth_user_id: None,
             profile_id: None,
             env_vars: default_local_env_vars(),
@@ -133,6 +156,8 @@ impl SavedConnection {
             ssh_port: Some(port),
             ssh_user: Some(user.to_string()),
             ssh_password: None,
+            proxy_jump: None,
+            port_forwards: Vec::new(),
             auth_user_id: None,
             profile_id: None,
             env_vars: default_ssh_env_vars(),
@@ -155,6 +180,8 @@ impl SavedConnection {
             ssh_port: None,
             ssh_user: None,
             ssh_password: None,
+            proxy_jump: None,
+            port_forwards: Vec::new(),
             auth_user_id: None,
             profile_id: None,
             env_vars: HashMap::new(),
@@ -177,6 +204,8 @@ impl SavedConnection {
             ssh_port: None,
             ssh_user: None,
             ssh_password: None,
+            proxy_jump: None,
+            port_forwards: Vec::new(),
             auth_user_id: None,
             profile_id: None,
             env_vars: HashMap::new(),

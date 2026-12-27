@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -205,6 +205,12 @@ class ConnectionData {
   final int? sshPort;
   final String? sshUser;
 
+  /// Optional `[user@]host[:port]` or saved-connection-name chain (comma separated).
+  final String? proxyJump;
+
+  /// Configured port forwards active while this SSH session is connected.
+  final List<PortForwardData> portForwards;
+
   /// New password supplied explicitly by the client when saving/connecting.
   /// Never populated from persistence/bootstrap responses.
   final String? sshPassword;
@@ -229,6 +235,8 @@ class ConnectionData {
     this.sshHost,
     this.sshPort,
     this.sshUser,
+    this.proxyJump,
+    required this.portForwards,
     this.sshPassword,
     required this.hasSshPassword,
     this.authUserId,
@@ -254,6 +262,8 @@ class ConnectionData {
       sshHost.hashCode ^
       sshPort.hashCode ^
       sshUser.hashCode ^
+      proxyJump.hashCode ^
+      portForwards.hashCode ^
       sshPassword.hashCode ^
       hasSshPassword.hashCode ^
       authUserId.hashCode ^
@@ -278,6 +288,8 @@ class ConnectionData {
           sshHost == other.sshHost &&
           sshPort == other.sshPort &&
           sshUser == other.sshUser &&
+          proxyJump == other.proxyJump &&
+          portForwards == other.portForwards &&
           sshPassword == other.sshPassword &&
           hasSshPassword == other.hasSshPassword &&
           authUserId == other.authUserId &&
@@ -1134,6 +1146,45 @@ class OpResult {
           id == other.id;
 }
 
+class PortForwardData {
+  /// `local` (-L), `remote` (-R), or `dynamic` (-D/SOCKS5).
+  final String kind;
+  final String bindHost;
+  final int bindPort;
+  final String targetHost;
+  final int targetPort;
+
+  const PortForwardData({
+    required this.kind,
+    required this.bindHost,
+    required this.bindPort,
+    required this.targetHost,
+    required this.targetPort,
+  });
+
+  static Future<PortForwardData> default_() =>
+      RustLib.instance.api.crateApiTypesPortForwardDataDefault();
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      bindHost.hashCode ^
+      bindPort.hashCode ^
+      targetHost.hashCode ^
+      targetPort.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PortForwardData &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          bindHost == other.bindHost &&
+          bindPort == other.bindPort &&
+          targetHost == other.targetHost &&
+          targetPort == other.targetPort;
+}
+
 class PortInfo {
   final int port;
   final String name;
@@ -1189,6 +1240,9 @@ class PrefsData {
   /// Monitor remote files open in the built-in text editor.
   final bool monitorRemoteFiles;
 
+  /// Check GitHub for a newer stable release on startup.
+  final bool checkUpdates;
+
   /// `internal` | `external` — remembered file opening method.
   final String textOpenMode;
 
@@ -1226,6 +1280,7 @@ class PrefsData {
     required this.uiTheme,
     required this.inputMode,
     required this.monitorRemoteFiles,
+    required this.checkUpdates,
     required this.textOpenMode,
     required this.editorFontSize,
     required this.editorShowSearch,
@@ -1251,6 +1306,7 @@ class PrefsData {
       uiTheme.hashCode ^
       inputMode.hashCode ^
       monitorRemoteFiles.hashCode ^
+      checkUpdates.hashCode ^
       textOpenMode.hashCode ^
       editorFontSize.hashCode ^
       editorShowSearch.hashCode ^
@@ -1275,6 +1331,7 @@ class PrefsData {
           uiTheme == other.uiTheme &&
           inputMode == other.inputMode &&
           monitorRemoteFiles == other.monitorRemoteFiles &&
+          checkUpdates == other.checkUpdates &&
           textOpenMode == other.textOpenMode &&
           editorFontSize == other.editorFontSize &&
           editorShowSearch == other.editorShowSearch &&
@@ -2079,6 +2136,9 @@ class TextHighlightData {
 
   /// True once the background worker has tokenized the whole page.
   final bool complete;
+
+  /// True when background tokenization stopped at the span cap.
+  final bool truncated;
   final String? error;
 
   const TextHighlightData({
@@ -2086,6 +2146,7 @@ class TextHighlightData {
     required this.revision,
     required this.spans,
     required this.complete,
+    required this.truncated,
     this.error,
   });
 
@@ -2098,6 +2159,7 @@ class TextHighlightData {
       revision.hashCode ^
       spans.hashCode ^
       complete.hashCode ^
+      truncated.hashCode ^
       error.hashCode;
 
   @override
@@ -2109,6 +2171,7 @@ class TextHighlightData {
           revision == other.revision &&
           spans == other.spans &&
           complete == other.complete &&
+          truncated == other.truncated &&
           error == other.error;
 }
 

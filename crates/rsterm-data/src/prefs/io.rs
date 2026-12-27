@@ -59,6 +59,7 @@ pub(crate) fn load_prefs() -> Prefs {
                 language: legacy.language,
                 input_mode: default_input_mode(),
                 monitor_remote_files: true,
+                check_updates: true,
                 text_open_mode: Default::default(),
                 editor_font_size: 12.0,
                 editor_show_search: false,

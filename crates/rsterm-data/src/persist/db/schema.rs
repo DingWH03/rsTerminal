@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
@@ -96,6 +96,12 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 6 {
         migrate_v6(conn)?;
+        conn.pragma_update(None, "user_version", 6)?;
+    }
+
+    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 7 {
+        migrate_v7(conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
 
@@ -296,6 +302,19 @@ fn migrate_v4(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn migrate_v7(conn: &Connection) -> rusqlite::Result<()> {
+    if !column_exists(conn, "connections", "proxy_jump")? {
+        conn.execute("ALTER TABLE connections ADD COLUMN proxy_jump TEXT", [])?;
+    }
+    if !column_exists(conn, "connections", "port_forwards")? {
+        conn.execute(
+            "ALTER TABLE connections ADD COLUMN port_forwards TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 fn migrate_v6(conn: &Connection) -> rusqlite::Result<()> {
     if !column_exists(conn, "ssh_keys", "encrypted")? {
         conn.execute(
@@ -357,6 +376,8 @@ mod tests {
         assert!(column_exists(&conn, "terminal_profiles", "id").unwrap());
         assert!(column_exists(&conn, "connections", "profile_id").unwrap());
         assert!(column_exists(&conn, "connections", "env_vars").unwrap());
+        assert!(column_exists(&conn, "connections", "proxy_jump").unwrap());
+        assert!(column_exists(&conn, "connections", "port_forwards").unwrap());
         assert!(!column_exists(&conn, "connections", "profile_name").unwrap());
         assert!(column_exists(&conn, "ssh_keys", "id").unwrap());
         assert!(column_exists(&conn, "ssh_keys", "encrypted").unwrap());
@@ -419,6 +440,24 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         assert!(column_exists(&conn, "connections", "profile_id").unwrap());
+    }
+
+    #[test]
+    fn connection_roundtrips_proxy_jump_and_port_forwards() {
+        let conn = open_migrated();
+        let mut saved = SavedConnection::new_ssh("box", "example.com", 22, "alice");
+        saved.proxy_jump = Some("bastion".into());
+        saved.port_forwards = vec![crate::persist::types::SavedPortForward {
+            kind: "local".into(),
+            bind_host: "127.0.0.1".into(),
+            bind_port: 8080,
+            target_host: "localhost".into(),
+            target_port: 80,
+        }];
+        connections::upsert(&conn, &saved).unwrap();
+        let loaded = connections::get(&conn, &saved.id).unwrap().unwrap();
+        assert_eq!(loaded.proxy_jump.as_deref(), Some("bastion"));
+        assert_eq!(loaded.port_forwards, saved.port_forwards);
     }
 
     #[test]

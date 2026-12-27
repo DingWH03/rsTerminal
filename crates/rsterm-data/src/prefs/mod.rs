@@ -96,6 +96,7 @@ impl<'de> Deserialize<'de> for Prefs {
             language: raw.language.unwrap_or_default(),
             input_mode: default_input_mode(),
             monitor_remote_files: true,
+            check_updates: true,
             text_open_mode: TextOpenMode::Internal,
             editor_font_size: 12.0,
             editor_show_search: false,
@@ -184,6 +185,19 @@ mod tests {
                 .map(String::as_str),
             Some("")
         );
+    }
+
+    #[test]
+    fn check_updates_defaults_to_enabled_and_roundtrips() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.general.check_updates);
+        let mut prefs = Prefs::default();
+        assert!(prefs.general.check_updates);
+        prefs.general.check_updates = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains("\"check_updates\":false"));
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.general.check_updates);
     }
 
     #[test]
