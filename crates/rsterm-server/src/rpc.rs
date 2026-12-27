@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::state::{ServerContext, lock_cache, refresh_cache, wait_for_generation};
+use crate::state::{ServerContext, WaitKey, lock_cache, refresh_cache, wait_for_change};
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
     params
@@ -539,7 +539,7 @@ pub(crate) fn dispatch_rpc(
 struct PollOutcome {
     value: Value,
     changed: bool,
-    generation: u64,
+    wait_key: WaitKey,
 }
 
 /// Return an incremental runtime delta for one browser client cursor.
@@ -547,7 +547,9 @@ struct PollOutcome {
 /// When `waitMs` is provided, keep the HTTP request open (long poll) until
 /// something visible for this cursor changes or the timeout expires.
 pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
-    let wait_ms = p_u64(params, "waitMs").unwrap_or(0).min(30_000);
+    let wait_ms = p_u64(params, "waitMs")
+        .unwrap_or(0)
+        .min(ctx.max_poll_wait_ms);
     if wait_ms == 0 {
         return web_poll_once(ctx, params).map(|outcome| outcome.value);
     }
@@ -562,7 +564,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
             return Ok(outcome.value);
         }
         let remaining = deadline.saturating_duration_since(now);
-        if !wait_for_generation(&ctx.cache, &ctx.poll_wake, outcome.generation, remaining)? {
+        if !wait_for_change(&ctx.cache, &ctx.poll_wake, outcome.wait_key, remaining)? {
             return Ok(outcome.value);
         }
     }
@@ -577,7 +579,6 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     let host_key_prompts = ctx.engine.host_key_prompts();
     let has_open_jobs = !file_open_jobs.is_empty();
     let mut cache = lock_cache(&ctx.cache)?;
-    let generation = cache.generation;
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
     let was_initialized = cursor.initialized;
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
@@ -711,10 +712,11 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     cursor.known_sessions = current_ids;
     cursor.last_seen = Some(Instant::now());
     cache.clients.insert(client_id, cursor);
+    let wait_key = cache.wait_key(editor_only);
     Ok(PollOutcome {
         value: result,
         changed,
-        generation,
+        wait_key,
     })
 }
 

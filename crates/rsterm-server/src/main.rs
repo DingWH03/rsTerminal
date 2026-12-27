@@ -31,7 +31,7 @@ use http::{
 };
 use rpc::dispatch_rpc;
 use state::{
-    ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
+    LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
     sessions_metadata_changed,
 };
 use static_files::{discover_web_dir, resolve_static};
@@ -60,6 +60,14 @@ fn main() {
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(128);
+    let mut max_long_polls = std::env::var("RSTERM_WEB_MAX_LONG_POLLS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(32);
+    let mut max_poll_wait_ms = std::env::var("RSTERM_WEB_MAX_POLL_WAIT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(30_000);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -94,10 +102,33 @@ fn main() {
                     }
                 }
             }
+            "--max-long-polls" => {
+                if let Some(value) = args.next() {
+                    match value.parse::<usize>() {
+                        Ok(parsed) if parsed > 0 => max_long_polls = parsed,
+                        _ => {
+                            eprintln!("error: --max-long-polls must be a positive integer");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
+            "--max-poll-wait-ms" => {
+                if let Some(value) = args.next() {
+                    match value.parse::<u64>() {
+                        Ok(parsed) if parsed > 0 => max_poll_wait_ms = parsed,
+                        _ => {
+                            eprintln!("error: --max-poll-wait-ms must be a positive integer");
+                            std::process::exit(2);
+                        }
+                    }
+                }
+            }
             "--help" | "-h" => {
                 println!(
                     "rsterm-server [--bind 127.0.0.1:7337] [--token TOKEN] [--web-dir DIR]\n\
-                     [--allow-host HOST]... [--max-connections N]\n\
+                     [--allow-host HOST]... [--max-connections N] [--max-long-polls N]\n\
+                     [--max-poll-wait-ms MS]\n\
                      Serves the shared rsTerminal Flutter web client and session backend.\n\
                      Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN)."
                 );
@@ -113,6 +144,8 @@ fn main() {
         eprintln!("error: max connections must be positive");
         std::process::exit(2);
     }
+    let max_long_polls = max_long_polls.min(max_connections).max(1);
+    let max_poll_wait_ms = max_poll_wait_ms.min(300_000);
     if token.as_deref().is_some_and(str::is_empty) {
         eprintln!("error: token must not be empty");
         std::process::exit(2);
@@ -200,7 +233,7 @@ fn main() {
         text_events: Vec::new(),
         next_event_seq: 0,
         clients: HashMap::new(),
-        generation: 0,
+        generations: Default::default(),
     }));
     let poll_wake = Arc::new(Condvar::new());
     if let Err(error) = refresh_cache(&engine, &cache, &poll_wake) {
@@ -231,6 +264,7 @@ fn main() {
                     changed = true;
                     cache.focused = tick_engine.focused_session_id();
                     cache.session_version = cache.session_version.wrapping_add(1);
+                    cache.bump_sessions();
                     let terminal_ids: std::collections::HashSet<String> = cache
                         .sessions
                         .iter()
@@ -241,20 +275,27 @@ fn main() {
                     slow_refresh = true;
                 }
             }
-            if !delta.changed_ids.is_empty() {
-                changed = true;
-            }
             for id in &delta.changed_ids {
                 if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
-                    cache.frames.insert(id.clone(), frame);
+                    let frame_changed = cache
+                        .frames
+                        .get(id)
+                        .is_none_or(|old| old.revision != frame.revision);
+                    if frame_changed {
+                        cache.frames.insert(id.clone(), frame);
+                        cache.bump_frames();
+                        changed = true;
+                    }
                 }
             }
             if cache.has_transfers != delta.has_transfers {
+                cache.has_transfers = delta.has_transfers;
+                cache.bump_transfers();
                 changed = true;
             }
-            cache.has_transfers = delta.has_transfers;
             let has_text_events = !delta.text_edit_events.is_empty();
             if has_text_events {
+                cache.bump_events();
                 changed = true;
             }
             for event in delta.text_edit_events {
@@ -266,10 +307,20 @@ fn main() {
                 let remove = cache.text_events.len() - 256;
                 cache.text_events.drain(0..remove);
             }
-            if (slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)))
-                && refresh_slow_caches(&tick_engine, &mut cache)
-            {
-                changed = true;
+            if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
+                let slow = refresh_slow_caches(&tick_engine, &mut cache);
+                if slow.terminal_files {
+                    cache.bump_terminal_files();
+                    changed = true;
+                }
+                if slow.files_frames {
+                    cache.bump_files_frames();
+                    changed = true;
+                }
+                if slow.monitors {
+                    cache.bump_monitors();
+                    changed = true;
+                }
             }
             let prompt_ids: Vec<String> = tick_engine
                 .host_key_prompts()
@@ -278,6 +329,7 @@ fn main() {
                 .collect();
             if prompt_ids != last_prompt_ids {
                 last_prompt_ids = prompt_ids;
+                cache.bump_prompts();
                 changed = true;
             }
             if tick_count.is_multiple_of(1200) {
@@ -289,7 +341,6 @@ fn main() {
             let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
             tick_count = tick_count.wrapping_add(1);
             if changed {
-                cache.generation = cache.generation.wrapping_add(1);
                 tick_wake.notify_all();
             }
             drop(cache);
@@ -304,6 +355,8 @@ fn main() {
         token,
         host_policy,
         poll_wake,
+        long_polls: LongPollLimiter::new(max_long_polls),
+        max_poll_wait_ms,
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -639,6 +692,23 @@ fn handle_request(
                 .filter(|p| p.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            let _long_poll_guard = if method == "webPoll"
+                && params.get("waitMs").and_then(Value::as_u64).unwrap_or(0) > 0
+            {
+                match ctx.long_polls.try_acquire() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        return write_json(
+                            stream,
+                            503,
+                            &json!({"ok": false, "error": "server busy: too many long polls"}),
+                            options,
+                        );
+                    }
+                }
+            } else {
+                None
+            };
             let body = match dispatch_rpc(ctx, method, &params) {
                 Ok(result) => json!({"ok": true, "result": result}),
                 Err(error) => json!({"ok": false, "error": error}),
