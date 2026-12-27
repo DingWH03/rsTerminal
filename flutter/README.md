@@ -18,6 +18,7 @@ flutter/
 ├── rust/                   # rsterm_bridge crate (FRB API)
 ├── rust_builder/           # cargokit integration for desktop + mobile
 ├── assets/locales/         # en.yml / zh-CN.yml (loaded by lib/src/app/l10n.dart)
+├── assets/licenses/        # bundled LICENSE/THIRD_PARTY_NOTICES for About licenses
 └── flutter_rust_bridge.yaml
 ```
 
@@ -31,8 +32,13 @@ cd flutter
 flutter --no-version-check pub get
 flutter --no-version-check run -d linux
 flutter --no-version-check build linux --release
-flutter --no-version-check build apk --release --split-per-abi
+flutter --no-version-check build apk --debug --split-per-abi
+# Release APK requires signing configuration (fail-closed); see docs/release-process.md:
+# flutter --no-version-check build apk --release --split-per-abi
 ```
+
+Rust uses the rolling latest `stable` toolchain (not version-pinned); keep it
+updated with `rustup update stable`. Flutter CI uses 3.50.3.
 
 The repository-helpers in `packaging/dev/build-flutter.sh` accept
 `FLUTTER_RUST_ENV` to point at the shared container environment instead of a

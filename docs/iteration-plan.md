@@ -86,8 +86,8 @@
 | [R4-6](#r4-6) | P1 | 进行中 | 资源/后台任务 | 资源上限、远程大文件下载限制与 SSH/SFTP 复用 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R3-6/R4-5 |
 | [R4-7](#r4-7) | P1 | 进行中 | Web/运维 | Web slowloris、静态资源流式响应、安全头与部署边界 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R3-5/R3-8 |
 | [R4-8](#r4-8) | P1 | 待办 | 架构/协议 | 依赖倒置清理、headless Engine、协议版本与 codec 门禁 | 独立架构与开源成熟度检视（v1.2.8）；扩展 P1-4/R3-7 |
-| [R4-9](#r4-9) | P1 | 进行中 | CI/发布 | CI 矩阵/工具链固定、发布签名校验、供应链与许可证合规 | 独立架构与开源成熟度检视（v1.2.8）；扩展 CI-1 |
-| [R4-10](#r4-10) | P1 | 待办 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
+| [R4-9](#r4-9) | P1 | 进行中 | CI/发布 | CI 矩阵/发布签名、供应链与许可证合规 | 独立架构与开源成熟度检视（v1.2.8）；扩展 CI-1 |
+| [R4-10](#r4-10) | P1 | 待验收 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
 | [R4-11](#r4-11) | P1 | 进行中 | 测试/可观测性 | 测试矩阵、覆盖率、可观测性与 200 MiB/锁竞争基准 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-9 |
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
 | [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
@@ -481,36 +481,43 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 CI-1
-- **进展**：所有质量/构建/平台 CI workflow 声明最小 `contents: read` 权限；Android 构建后运行 btleplug Java 类检查脚本；`check-version.sh` 增加 CHANGELOG 当前版本章节校验；剩余工具链固定、发布签名/哈希/SBOM、第三方许可证清单与非 Cargo 资产合规待补。
+- **进展（本轮第一批）**：
+  - 所有质量/构建/平台 CI workflow 保持最小 `contents: read`；`check-version.sh` 校验 CHANGELOG，质量任务加入 `check-third-party-notices.sh`。
+  - **Android 发布签名 fail-closed**：移除仓库内公开 keystore/`signing.properties` 并加入 `.gitignore`；`build.gradle.kts` 仅从 `RSTERM_ANDROID_*` 环境变量或未跟踪 `signing.properties` 读取签名，release 构建缺配置直接失败；`Release` workflow 通过 Secrets（`ANDROID_KEYSTORE_BASE64` 等）注入并在缺失时报错；develop/master/RC CI 改为构建明确命名的 `app-*-debug.apk` 冒烟包，`check-release-assets.sh` 默认只允许 release APK，`RSTERM_ALLOW_DEBUG_APK=1` 仅用于 CI 检查。
+  - **工具链策略**：按维护者决定 Rust 使用滚动最新 `stable`（不固定版本/MSRV）；已从计划目标中移除工具链固定要求，CI 显式使用 `stable`，本地通过 `rustup update stable` 升级。
+  - **供应链基础**：新增 `.github/dependabot.yml`（Cargo/pub/GitHub Actions 周更新分组）；AppImage 打包脚本固定 `appimagetool` `1.9.1` 与 `type2-runtime` `20251108` 并校验 SHA256；GPG 未配置时 release 显式 warning + step summary，不再静默跳过。
+  - **许可证合规**：新增 `THIRD_PARTY_NOTICES.md`、`third_party/licenses/*` 字体/许可证文本与 `flutter/assets/licenses/**` 资产（关于页许可证查看器离线可读）；字体、7zSFX、btleplug 与 `LICENSE` 通过 `scripts/copy-notices.sh` 进入 Linux/Windows/Web 发行包；`scripts/check-third-party-notices.sh` 校验副本同步。
+  - **待后续批次**：Windows Authenticode/代码签名证书（当前明确未签名）、GPG 密钥与强制签名策略、Release tag 来源（master 历史）自动校验、SBOM/artifact attestation、Windows 运行时测试、覆盖率/E2E/fuzz 基准流水线。
 
 - **现状**：
-  - CI 质量任务只在 Ubuntu 运行 Rust/Flutter 测试；Windows 仅构建不跑运行时测试，Android 未跑 instrumentation/内容检查；无覆盖率、E2E、fuzz/benchmark 流水线；Rust 工具链未固定（无 `rust-toolchain.toml`）；多数 workflow 未声明最小 `permissions`；`scripts/check-apk-btleplug-java.sh` 未在 workflow 调用。
-  - Release 以 `v*` tag 触发但未验证 tag 来自 `master`/版本一致性之外的来源；Android 无签名回退 debug，Windows 无 Authenticode，GPG 签名在 secret 缺失时静默跳过；`check-release-assets.sh` 主要校验文件名/存在，未校验版本/哈希；AppImage 构建脚本从 GitHub `continuous` 下载打包器，未固定版本/校验和；Linux/Web 打包存在重复或需核实的构建路径。
-  - 合规：`third_party/7zip-sfx/7zS.sfx`（LGPL-2.1）与 `third_party/btleplug-android` 带局部许可证，但发行包/仓库无统一 `THIRD_PARTY_NOTICES`/SBOM，字体 `DejaVuSansMono*.ttf` 与 `RsCjkFallback.ttf` 缺少随附许可证；`cargo deny` 不覆盖非 Cargo 二进制/字体；无 Dependabot/Renovate 或依赖更新策略。
+  - 已解决（上述）；仍未配置 Windows 签名/GPG 私钥（需维护者生成或购买后接入），尚无 SBOM/attestation、tag 祖先校验与 Windows/Android 运行时测试；CI 覆盖率/fuzz/benchmark 仍未接入。
+  - 合规已覆盖仓库内非 Cargo 资产与字体；Rust/Flutter 依赖许可仍由 `cargo deny`/Flutter NOTICES 与依赖更新流程跟踪。
 - **目标**：
-  1. 固定 Rust 工具链；给 workflow 声明最小权限；将 Windows 运行时测试/关键 Flutter 测试、APK 内容检查纳入 CI；增加覆盖率报告（先非阻塞）与关键 fuzz/benchmark（可定时运行）。
-  2. 发布门禁强化：校验 tag 来源/版本/哈希；正式发布禁止 Android debug 签名；配置并验证 Windows 签名（或明确未签名限制）、GPG 签名策略（必须或显式说明）；固定并校验 AppImage 工具下载，清理重复构建；生成 SBOM。
-  3. 补充第三方许可证/字体/7zS/btleplug 说明并纳入发行包；把非 Cargo 资产纳入合规检查；建立依赖更新/安全公告流程。
-- **涉及文件**：`.github/workflows/**`、`rust-toolchain.toml`（新增）、`packaging/**`、`scripts/check-release-assets.sh`、`deny.toml`、`third_party/**`、`flutter/assets/fonts/**`、`flutter/web/fonts/**`、`flutter/android/**`。
-- **验收标准**：workflow 语法/最小权限检查；本地可模拟的脚本测试；签名缺失时明确行为；许可证清单覆盖全部发行资产；版本/哈希/tag 校验脚本测试通过。
+  1. 保持 Rust 滚动最新 stable 与最小权限；将 Windows 运行时测试/关键 Flutter 测试、APK 内容检查纳入 CI；增加覆盖率报告（先非阻塞）与关键 fuzz/benchmark（可定时运行）。
+  2. 发布门禁强化：校验 tag 来自受保护 `master` 历史；配置并验证 Windows 签名、GPG 强制签名策略；保持 AppImage 固定版本校验；生成 SBOM 与 artifact attestation。
+  3. 维护第三方许可证/字体/7zS/btleplug 清单与发行包同步；把非 Cargo 资产纳入合规检查；Dependabot 依赖更新流程持续运行。
+- **涉及文件**：`.github/workflows/**`、`.github/dependabot.yml`、`packaging/**`、`scripts/{check-release-assets,check-third-party-notices,copy-notices}.sh`、`deny.toml`、`third_party/**`、`flutter/assets/{fonts,licenses}/**`、`flutter/web/fonts/**`、`flutter/android/**`、`docs/release-process.md`。
+- **验收标准**：workflow 语法/最小权限检查；本地可模拟的脚本测试；release 缺 Android Secrets 时失败、debug APK 不进入 Release；GPG/Windows 未签名状态明确；许可证清单覆盖全部发行资产；后续 tag/SBOM/覆盖率项按各自验收补充。
 
 <a id="r4-10"></a>
 ### R4-10 开源社区治理与用户文档
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 D-1/文档体系
-
+- **进展（本轮第一批）**：
+  - 新增根目录 `CONTRIBUTING.md`（外部贡献、DCO、环境与检查）、`SECURITY.md`（私密披露、支持版本、范围）、`CODE_OF_CONDUCT.md`（Contributor Covenant 2.1，公开邮箱联系）、`SUPPORT.md`（平台/版本/支持渠道）、`GOVERNANCE.md`（维护者 DingVero/@DingWH03、决策与发布）、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`README.zh-CN.md`；新增 `.github/CODEOWNERS`、Issue 模板（Bug/Feature/安全私密入口）、PR 模板。
+  - 重写 `README.md`：CI/Release/License/Platforms badges、产品定位、功能、平台矩阵（明确 macOS/iOS 不支持）、下载安装入口、隐私/更新检查 opt-in、文档分层、截图（`docs/images/*.png`）、MIT 与第三方声明。
+  - 新增 `docs/user-guide/` 英文完整手册与 `docs/user-guide/zh-CN/` 中文镜像：安装/升级/卸载、快速开始、数据与备份（含实际路径/加密/找回密码限制）、权限、快捷键、排障/诊断、无障碍/翻译；新增 `docs/release-process.md`（含 Android 签名 Secrets 配置步骤、GPG/Windows 当前未签名状态、AppImage 版本固定、notices 打包）。
+  - 更新 `docs/README.md` 索引与语言分工、`docs/development.md`（Rust 滚动 stable、DCO、release 签名）、`flutter/README.md` 与 ADR-0008/use-cases 的默认值说明；关于页新增链接/许可证/诊断复制与导出、运行环境日志路径与加密状态；Android 权限页补充拒绝影响与隐私说明；更新检查改为首次启动询问 opt-in；新增 locale 文案与对应测试。
 - **现状**：
-  - 缺少 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、Issue/PR 模板、`CODEOWNERS`、`SUPPORT.md`、隐私/更新检查说明、安装/升级/卸载指南、系统依赖/工具链要求、平台支持矩阵（README 未覆盖 macOS/iOS 支持边界，但代码含 macOS 分支）、Web 反向代理/TLS/systemd/容器部署说明、快捷键/FAQ/排障、环境变量完整索引。
-  - 无备份/恢复/诊断包导出/重置应用数据文档与 UI；无稳定版/支持周期/CVE 处理政策；无障碍/多语言贡献指南缺失；`en.yml` 缺少 `zh-CN.yml` 中的 `connection_mgmt` key。
-  - 架构/用例/计划存在多处与实现不一致（见 R4-12），会误导使用者与贡献者。
+  - 第一批公开文档、治理文件、用户手册与关于/权限 UI 已实现；维护者已启用 Private Vulnerability Reporting；Android release keystore 与 Secrets 值已生成（待导入 GitHub Secrets 并执行一次真实 Release 验收）；R4-12 的其余历史不一致项继续按实现修复同步。
 - **目标**：
-  1. 补齐最小开源治理文件：`SECURITY.md`（私密披露渠道、响应目标，不含个人敏感联系方式）、`CONTRIBUTING.md`（引用 development/iteration-workflow 不重复）、CoC、Issue/PR 模板（含安全漏洞转私密）、支持/平台支持矩阵/版本支持政策。
-  2. 补齐用户文档：安装/升级/卸载、配置/数据/日志/临时文件/加密恢复位置、隐私与默认启动更新联网说明、备份恢复/诊断导出/重置数据、Web 部署与安全加固、排障 FAQ、无障碍/多语言贡献说明。
-  3. 更新文档体系链接到 `docs/README.md`，按 R4-12 修正不实声明；保持中英文文档/文案同步，避免复制粘贴重复规范。
-- **涉及文件**：仓库根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`SUPPORT.md`、`PRIVACY.md`（或等效章节）、`.github/ISSUE_TEMPLATE/**`、`.github/PULL_REQUEST_TEMPLATE.md`、`.github/CODEOWNERS`、`docs/**`、`flutter/assets/locales/{en,zh-CN}.yml`。
-- **验收标准**：新文档无个人信息/绝对路径、相对链接全部可解析；安全披露/贡献流程与实际 CI/分支模型一致；locale key 集合对齐测试通过；用户能按文档完成构建、部署、备份与升级。
+  1. 维护最小开源治理文件与模板，保持安全披露/贡献流程与实际 CI/分支模型一致；维护者信息与行为准则举报渠道可用。
+  2. 维护用户文档：安装/升级/卸载、数据/日志/加密恢复位置、备份恢复/诊断导出/重置、权限、快捷键/FAQ 排障、Web 部署与安全加固、无障碍/多语言贡献；中英文核心内容同步。
+  3. 保持 `docs/README.md` 索引、README 截图/链接与 CHANGELOG 同步；相对链接可解析、locale key 集合对齐。
+- **涉及文件**：根 `README*.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`SUPPORT.md`、`GOVERNANCE.md`、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`.github/{CODEOWNERS,ISSUE_TEMPLATE/**,PULL_REQUEST_TEMPLATE.md}`、`docs/**`、`flutter/assets/locales/*`、`flutter/lib/src/features/settings/**`。
+- **验收标准**：相对链接全部可解析；locale key 集合对齐测试通过；关于页/权限页/更新提示测试通过；用户能按文档完成构建、部署、备份与升级；维护者完成 GitHub 仓库设置（Private Vulnerability Reporting、Android Secrets）后做一次真实流程验收。
 
 <a id="r4-11"></a>
 ### R4-11 测试矩阵、基准与可观测性
@@ -518,7 +525,7 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 R2-9
-- **进展**：已补 Web 黑盒与 Engine 组件集成测试（12 个用例）及夹具/文档规范（见 `docs/testing.md`）；覆盖率、慢 I/O 注入与锁等待基准、fuzz/benchmark 流水线、Windows/Android 运行时验证仍待补。
+- **进展**：已补 Web 黑盒与 Engine 组件集成测试（12 个用例）及夹具/文档规范（见 `docs/testing.md`）；关于页新增脱敏诊断信息复制/导出（含日志摘录与隐私提示）及单元测试；覆盖率、慢 I/O 注入与锁等待基准、fuzz/benchmark 流水线、Windows/Android 运行时验证仍待补。
 
 - **现状**：Rust 测试集中于终端解析等模块，`rsterm-highlight`/`rsterm-session-core`/`rsterm-platform` 部分覆盖较少；Flutter 无端到端/集成/golden 测试；无覆盖率/基准/模糊测试；日志是文本行，缺结构化字段/请求或会话 ID，缺健康/就绪指标、诊断包导出、认证失败审计与崩溃报告；部分测试依赖真实 `/proc`/挂载环境。
 - **目标**：
@@ -534,7 +541,7 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 D-1
-- **进展**：已补齐 `en.yml` 缺失的 `connection_mgmt` key，并在 Flutter `l10n_test.dart` 增加中英文 locale key 集合一致性断言；其余文档与实现不一致项继续按 R4-1/R4-3/R4-6/R4-8 修复后同步。
+- **进展**：已补齐 `en.yml` 缺失的 `connection_mgmt` key，并在 Flutter `l10n_test.dart` 增加中英文 locale key 集合一致性断言；本轮同步更新了更新检查 opt-in 默认值（ADR-0008/use-cases/README）、Rust 滚动 stable 工具链策略、Android release 签名/GPG 未签名现状与诊断导出文档；其余文档与实现不一致项继续按 R4-1/R4-3/R4-6/R4-8 修复后同步。
 
 - **现状与对应修正项**：
   - `docs/architecture.md`/`docs/use-cases.md` 声称编辑器“原子写盘/冲突检测”，实际 `files_text_save`/`file_editor` 直接 `std::fs::write` 或 `write_bytes` 截断，冲突仅大小+mtime → 实现修复见 R4-3，未修复前文档明确标注限制。
@@ -574,17 +581,16 @@
 - **优先级**：P2
 - **来源**：第三轮检视（v1.2.8）
 - **关联**：扩展 R2-6
-- **进展**：`html_url` 仅接受 `https://github.com/DingWH03/rsTerminal/releases/...`；GitHub 响应改为流式读取并限制 512 KiB；补 URL/超大响应测试；默认 opt-in 策略待维护者评估。
+- **进展**：`html_url` 仅接受 `https://github.com/DingWH03/rsTerminal/releases/...`；GitHub 响应改为流式读取并限制 512 KiB；补 URL/超大响应测试；**已按维护者决定改为首次启动询问 opt-in**：`check_updates`/`update_check_prompted` 默认 `false`（旧配置若已保存 `check_updates=true` 保留选择），RootShell 首次启动弹窗询问启用/保持关闭，设置页切换会标记已询问；隐私说明、用户手册与关于页更新说明同步，补充 consent helper/Preference/编解码测试。
 
 - **现状**：
-  - `flutter/lib/src/app/update_checker.dart` 直接使用 GitHub API 返回的 `html_url`，未限制受信发布页域名/前缀，也没有 HTTP 响应体大小上限。
-  - 启动检查更新开关已实现，但默认开启会联网的隐私含义需在文案/文档明确，并评估是否改为显式 opt-in。
+  - 默认关闭且首次启动询问；用户启用后才在启动后访问 GitHub API；手动检查仍可用；更新请求仅设置 `Accept`/`User-Agent: RsTerminal`，无遥测/账号。待验收：真实桌面/移动端首次启动流程人工确认、仓库发布页行为检查。
 - **目标**：
-  1. `html_url` 只允许受信 GitHub 发布页 HTTPS 域名/路径前缀（项目仓库 releases 页面），拒绝其他链接；响应体设置合理上限或流式读取，异常/超限静默失败。
-  2. 确认并测试关闭开关时启动阶段不发起任何更新请求；设置说明/README/隐私说明明确默认开启会访问 GitHub，手动检查行为保留。
-  3. 由维护者评估默认开启还是 opt-in；无论默认值如何，需有测试锁定行为并在变更时更新文档/CHANGELOG。
-- **涉及文件**：`flutter/lib/src/app/{update_checker.dart,shell.dart,app_controller*.dart}`、locale、文档与相关 Flutter 测试。
-- **验收标准**：新增恶意/非 GitHub URL 拒绝、超大响应截断/失败、开关关闭无请求、URL 解析边界测试；现有 69+ Flutter 测试通过。
+  1. 保持 `html_url` 白名单、流式 512 KiB 上限与信任 URL 测试。
+  2. 保持首次启动 opt-in 提示与显式设置开关；关闭/未同意时启动阶段不发起请求，手动检查行为保留。
+  3. 维护者如需调整默认策略，同步测试、locale 与隐私/用户文档。
+- **涉及文件**：`flutter/lib/src/app/{update_checker.dart,shell.dart,app_controller*.dart,models.dart}`、`crates/rsterm-data/src/prefs/**`、`flutter/rust/src/api/**`、locale、文档与相关测试。
+- **验收标准**：恶意/非 GitHub URL 拒绝、超大响应失败、首次启动提示/关闭不请求、开关与偏好持久化测试通过；PRIVACY/README/用户手册与 CHANGELOG 描述一致。
 
 <a id="r3-10"></a>
 ### R3-10 端口转发路由键、失败可见性与 SOCKS5 边界

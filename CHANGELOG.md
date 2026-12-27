@@ -12,6 +12,11 @@
 - Web 服务端增强：支持 `--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE`、静态资源流式发送与单段 Range/206/416、按数据域唤醒长轮询与并发等待限流，并新增 `docs/web-deployment.md` 部署指南（HTTPS 反向代理、systemd、容器）。
 - Engine 与持久化加固：异步化重操作 FFI、恢复中毒锁、持久化读改写串行化与目录/密钥写操作移出全局状态锁；补齐 Engine/Web 黑盒集成测试与 `docs/testing.md` 测试规范。
 - 补齐英文 `connection_mgmt` 文案并增加中英 locale key 一致性测试；新增 `docs/ui-guidelines.md` 界面组件与交互规范；版本号升级至 1.3.0。
+- 开源就绪与社区文档：重写中英文 README（平台矩阵、下载入口、截图、文档分层），新增 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`SUPPORT.md`、`GOVERNANCE.md`、`PRIVACY.md`、Issue/PR 模板与 `CODEOWNERS`；新增英文用户手册、中文镜像及 `docs/release-process.md`、`THIRD_PARTY_NOTICES.md`。
+- 更新检查改为首次启动询问的显式 opt-in（默认关闭，不启用时启动不请求 GitHub）；设置/关于页/隐私文档同步说明，旧配置中已开启的选择保持兼容。
+- 关于页重构：展示版本/平台、更新检查状态与隐私说明、GitHub/Release/用户手册/隐私/支持/安全/开源许可证入口；新增复制与导出诊断信息（自动脱敏常见密码/令牌，可附加最近日志摘录）及日志路径/数据库加密状态；补充对应测试。
+- Android 权限管理页补充每项权限未授权影响与整体隐私说明；Android release 构建改为 fail-closed 签名（移除仓库内公开 keystore，改用 CI Secrets 或未跟踪本地 `signing.properties`），开发/PR CI 改为明确命名的 debug APK；更新发布流程与安全检查脚本。
+- 供应链与打包：新增 Dependabot（Cargo/pub/Actions）更新配置；AppImage 打包工具固定 `appimagetool 1.9.1` 并校验 SHA256；GPG 未配置时发布流程显式告警而非静默跳过；第三方许可证/字体/7zSFX/btleplug 声明与许可文本随 Linux/Windows/Web 发行包分发并纳入 CI 校验；Rust 开发/CI 使用滚动最新 stable 工具链。
 
 ## 1.2.8
 

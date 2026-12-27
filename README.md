@@ -1,209 +1,147 @@
-# rsTerminal
+# RsTerminal
 
-Multi-protocol terminal emulator with **local PTY, SSH, serial, BLE**, and an
-integrated dual-pane file manager.
+[![Master CI](https://github.com/DingWH03/rsterm/actions/workflows/master-ci.yml/badge.svg?branch=master)](https://github.com/DingWH03/rsterm/actions/workflows/master-ci.yml)
+[![Release](https://img.shields.io/github/v/release/DingWH03/rsterm)](https://github.com/DingWH03/rsterm/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20x64%20%7C%20Windows%20x64%20%7C%20Android%20%7C%20Web-lightgrey)](#platform-support)
 
-The application is now a **Rust core + Flutter front-end**:
+**English** · [简体中文](README.zh-CN.md)
 
-- `crates/` — UI-independent runtime: terminal emulation, connections, SFTP,
-  SQLite persistence, remote metrics.
-- `flutter/` — Material 3 Flutter app using `flutter_rust_bridge` 2.x.
-- `docs/README.md` — documentation index and maintenance rules.
-- `docs/architecture.md` — current code architecture, data flow and security boundaries.
-- `docs/use-cases.md` — actors, use-case diagrams, interaction flows and state models.
-- `docs/development.md` — branch model, commit conventions and quality gates.
-- `docs/testing.md` — test layers, integration test layout, case matrix and stability rules.
-- `docs/ui-guidelines.md` — shared Flutter UI components, navigation motion, top toast and compact layout rules.
-- `docs/web-deployment.md` — HTTPS reverse proxy, systemd and container deployment guidance for the Web server.
-- `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
-- `docs/adr/README.md` — architecture decision records and index.
-- `docs/iteration-plan.md` — active issue registry, priority/status rules and issue template.
-- `docs/iteration-history.md` — completed/transferred task archive and historical records.
-- `docs/feature-roadmap.md` — new feature candidate pool and delivered-feature summary.
+RsTerminal is a fast, local-first multi-protocol terminal emulator and dual-pane
+file manager. It combines a Rust runtime (PTY, SSH/SFTP, serial, BLE, SQLite
+persistence) with a compact Material 3 Flutter UI across desktop, Android, and
+the browser.
 
-The legacy egui front-end has been removed.
+![RsTerminal home](docs/images/home.png)
 
-## Run (Linux desktop)
+## Features
 
-Using the shared Flutter/Rust container environment (from the repository root;
-set `FLUTTER_RUST_ENV` if the environment checkout is not at `$HOME/docker/flutter-rust-env`):
+- **Terminal**: local PTY, SSH, serial, BLE UART; tabs/sessions with a task
+  switcher; IME and keyboard support; scrollback search; 256-color/true-color
+  themes; configurable terminal profiles.
+- **SSH & networking**: host-key verification against `known_hosts` with SHA256
+  fingerprint prompts, SSH agent/keys, `~/.ssh/config` import, multi-hop
+  ProxyJump, and local/remote/SOCKS5 port forwarding (`-L/-R/-D`).
+- **Files & transfers**: dual-pane local/SFTP file manager, drag and drop,
+  permissions/owner editing, conflict strategies, background queue with resume
+  (`.rsterm-part`) and up to 4 parallel transfers.
+- **Built-in editor**: 200 MiB paged editor with virtualized views, wrapping,
+  multi-page search, syntax highlighting, external-change prompts, and a
+  standalone editor window/process on desktop.
+- **Monitoring**: CPU, memory, network rate, uptime, and disks for local and SSH
+  sessions in the sidebar/terminal status bar, with rolling history charts.
+- **Web server**: headless `rsterm-server` serves the same Flutter UI with token/
+  cookie auth, Host/Origin checks, long polling, ETag/Range static assets, and
+  deployment docs.
+- **Privacy by default**: no accounts, telemetry, analytics, or ads. Startup
+  update checks are **opt-in and asked on first launch**; tests and builds run
+  locally without contacting external hosts.
 
-```bash
-./packaging/dev/build-flutter.sh run
-```
+| Terminal | File manager |
+|----------|--------------|
+| ![Terminal](docs/images/terminal.png) | ![File manager](docs/images/file-manager.png) |
 
-Build and launch manually:
+![Settings → About](docs/images/settings-about.png)
 
-```bash
-./packaging/dev/build-flutter.sh linux debug
-./flutter/build/linux/x64/debug/bundle/rsterm
-```
+## Platform support
 
-Release:
+| Platform | Official support | Downloads / notes |
+|----------|------------------|-------------------|
+| **Linux x64** | Yes | AppImage, portable `.tar.gz`, `.deb`, Arch `.pkg.tar.zst`, RPM |
+| **Windows x64** | Yes | Inno Setup installer, portable `.zip`, single-file portable `.exe` (currently unsigned) |
+| **Android** | Yes | Split APKs by ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`); GitHub Releases sideload only |
+| **Web** | Yes | Linux x64 `rsterm-server` bundle/AppImage serving the Flutter Web UI |
+| **macOS / iOS** | No | Not officially built or supported; community experiments welcome but untested |
+| **Linux arm64 / other** | No | No official packages; source builds may work |
 
-```bash
-./packaging/dev/build-flutter.sh linux release
-```
+- **Current support policy**: `1.3.x` receives bug and security fixes; `1.2.x`
+  receives security fixes only for up to 6 months after `1.3.0`; older versions
+  are unsupported. See [SUPPORT.md](SUPPORT.md).
+- **Signing status**: Android release APKs are signed in CI from private
+  secrets; debug CI APKs are named `*-debug.apk`. GPG-signed `SHA256SUMS.asc`
+  and Windows Authenticode are not configured yet and will be absent; see
+  [docs/release-process.md](docs/release-process.md) and
+  [SECURITY.md](SECURITY.md).
 
-## Android
+## Download & install
 
-```bash
-./packaging/dev/build-flutter.sh apk release
-```
+Go to [GitHub Releases](https://github.com/DingWH03/rsterm/releases), download
+the asset for your platform, and verify `SHA256SUMS` when available. Quick
+instructions:
 
-APKs are written under `flutter/build/app/outputs/flutter-apk/`.
+- **Linux x64**: `chmod +x rsTerminal_<version>_linux-x86_64.AppImage && ./rsTerminal_<version>_linux-x86_64.AppImage`
+  (or install the `.deb`/Arch/RPM package).
+- **Windows x64**: run `rsTerminal_<version>_windows-x64-setup.exe` or extract
+  the portable zip.
+- **Android**: install the APK matching your device ABI.
+- **Web**: unpack `rsTerminal-web_<version>_linux-x64.tar.gz` and run
+  `./rsterm-server --bind 127.0.0.1:7337` (use `--token` for non-loopback binds;
+  see [Web deployment](docs/web-deployment.md)).
 
-```bash
-adb install -r flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-```
+Full steps, prerequisites, upgrades, and uninstall notes:
+[Install, upgrade and uninstall](docs/user-guide/install.md) ·
+[简体中文安装说明](docs/user-guide/zh-CN/install.md).
 
-## Windows
+## Documentation
 
-Build the Flutter Windows bundle and package it as an installer and portable
-builds:
+**For users**
 
-```powershell
-cd flutter
-flutter --no-version-check pub get
-flutter --no-version-check build windows --release
-cd ..
-pwsh ./packaging/windows/build-windows.ps1
-```
+- [User Guide (English)](docs/user-guide/README.md) · [简体中文用户手册](docs/user-guide/zh-CN/README.md)
+- [Getting started](docs/user-guide/getting-started.md) · [Data, backup & reset](docs/user-guide/data-and-backup.md)
+- [Permissions](docs/user-guide/permissions.md) · [Shortcuts](docs/user-guide/shortcuts.md) · [Troubleshooting](docs/user-guide/troubleshooting.md)
+- [Privacy and network access](PRIVACY.md) · [Web deployment & security](docs/web-deployment.md) · [Support](SUPPORT.md)
 
-Outputs under `dist/`:
+**For contributors**
 
-- `rsTerminal_<version>_windows-x64-setup.exe` — Inno Setup installer
-- `rsTerminal_<version>_windows-x64-portable.exe` — single-file portable launcher
-- `rsTerminal_<version>_windows-x64-portable.zip` — portable folder archive with `data/` preserved
+- [Contributing guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Governance](GOVERNANCE.md)
+- [Security policy](SECURITY.md) · [Release process & signing](docs/release-process.md)
+- [Development guide](docs/development.md) · [Testing guide](docs/testing.md) · [UI guidelines](docs/ui-guidelines.md)
+- [Documentation index](docs/README.md)
 
-## Web UI (Linux server)
+**Architecture & planning**
 
-The browser client is the same Flutter application compiled to web and served
-by a headless Rust server. Multiple browser tabs share all terminal, file
-manager and editor sessions.
+- [Architecture](docs/architecture.md) · [Use cases](docs/use-cases.md) · [ADRs](docs/adr/README.md)
+- [Feature roadmap](docs/feature-roadmap.md) · [Iteration workflow](docs/iteration-workflow.md) · [Iteration plan](docs/iteration-plan.md)
 
-```bash
-./packaging/web/build-linux-server.sh
-./packaging/web/build-linux-server-appimage.sh
+## Development quick start
 
-# Run from dist/rsTerminal-web-<version>-linux-x86_64/
-./rsterm-server --bind 127.0.0.1:7337
-# Open http://127.0.0.1:7337/ in a browser
-
-# Optional access token (required for non-loopback binds)
-./rsterm-server --bind 127.0.0.1:7337 --token "$(openssl rand -hex 24)"
-# Open http://127.0.0.1:7337/?token=<token>
-```
-
-Outputs under `dist/`:
-
-- `rsTerminal-web-<version>-linux-x86_64/` — unpacked server bundle
-- `rsTerminal-web_<version>_linux-x64.tar.gz` — portable server archive
-- `rsTerminal-web-server_<version>_linux-x86_64.AppImage` — server AppImage
-
-For a local development web build:
-
-```bash
-cd flutter
-flutter --no-version-check build web -t lib/main_web.dart --release --no-wasm-dry-run --no-web-resources-cdn
-../target/release/rsterm-server --web-dir build/web
-```
-
-Web security notes:
-
-- Binding a non-loopback address (`--bind 0.0.0.0:7337`, etc.) requires `--token <secret>` or `RSTERM_WEB_TOKEN`; otherwise the server refuses to start.
-- The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
-- Behind an HTTPS reverse proxy, pass `--secure-cookie` or set `RSTERM_WEB_SECURE_COOKIE=1` so login cookies also carry `Secure`; see [docs/web-deployment.md](docs/web-deployment.md) for Caddy/Nginx, systemd and container examples.
-- `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
-- Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
-- HTTP/1.1 keep-alive is enabled and `webPoll` is a long poll (returns on relevant changes or after 30 seconds by default; configurable via `--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`, max 300 seconds), so idle browser tabs no longer open a new connection every polling tick. Concurrent wait requests are bounded (`--max-long-polls`, default 32; excess returns HTTP 503).
-- Static asset paths reject traversal and symlink escapes; responses stream files from disk with ETag/304 and single byte `Range` support (206/416, `Accept-Ranges: bytes`); JSON serialization failures return HTTP 500 instead of an empty body; `HEAD` responses send headers without a body.
-
-## Logging
-
-Logs are persisted with size/count rotation and age-based cleanup under the
-platform config directory (`logs/rsterm.log`). Debug builds default to `debug`
-level and console output; release builds default to `info` level. Environment
-overrides: `RSTERM_LOG_LEVEL` (`error|warn|info|debug|trace`), `RSTERM_LOG_DIR`,
-`RSTERM_LOG_CONSOLE`, `RSTERM_LOG_MAX_BYTES`, `RSTERM_LOG_MAX_FILES`,
-`RSTERM_LOG_MAX_AGE_DAYS`. Flutter UI, the standalone editor IPC and the web
-server all forward into the same Rust logger.
-
-## AppImage and Arch Linux package
-
-Build the Flutter Linux release bundle first, then package it:
+RsTerminal uses Rust (rolling latest **stable** toolchain, not version-pinned)
+and Flutter **3.50.3** stable. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+platform prerequisites, DCO sign-off, and PR workflow.
 
 ```bash
-./packaging/dev/build-flutter.sh linux release
-./packaging/linux/build-tarball.sh x64
-./packaging/linux/build-appimage.sh x64
-./packaging/linux/build-arch.sh x64 x86_64
-```
-
-Outputs under `dist/`:
-
-- `rsTerminal_<version>_linux-x64.tar.gz` — portable folder archive
-- `rsTerminal_<version>_linux-x86_64.AppImage` — AppImage
-- `rsterm-<version>-1-x86_64.pkg.tar.zst` — Arch Linux package
-
-Arch package install:
-
-```bash
-sudo pacman -U dist/rsterm-<version>-1-x86_64.pkg.tar.zst
-```
-
-## Debian package
-
-Build the Flutter Linux bundle first, then package it:
-
-```bash
-./packaging/dev/build-flutter.sh linux release
-./packaging/linux/build-deb.sh amd64 x64
-```
-
-Output: `dist/rsTerminal_<version>-1_<arch>.deb`
-
-## Version management
-
-The single version source is the root `VERSION` file:
-
-```bash
-./scripts/set-version.sh 1.1.0     # sync Cargo.toml and Flutter pubspecs
-./scripts/check-version.sh         # verify all version files agree
-./scripts/check-version.sh v1.1.0  # also verify a release tag
-```
-
-`flutter/rust/Cargo.toml` inherits `version.workspace = true`; packaging scripts
-read `VERSION` directly.
-
-## Rust core checks
-
-```bash
+# Rust workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-```
 
-Integration tests and their isolation rules are documented in [docs/testing.md](docs/testing.md).
-
-Rust documentation lives alongside the code: crate/module docs use `//!`,
-public APIs and DTOs use `///`, and `rsterm-logging` enables
-`#![warn(missing_docs)]` to keep its public surface documented.
-
-## Flutter checks
-
-```bash
-cd flutter
+# Flutter UI (from flutter/)
 flutter --no-version-check pub get
-flutter analyze
-flutter test
+flutter --no-version-check analyze
+flutter --no-version-check test
 ```
 
-Regenerate FRB bindings only after changing `flutter/rust/src/api/*.rs`
-(requires `cargo install cargo-expand`):
+Container helper (shared Flutter/Rust environment):
 
 ```bash
-cd flutter
-flutter_rust_bridge_codegen generate
+./packaging/dev/build-flutter.sh linux release
 ```
+
+Project layout:
+
+```text
+crates/       Rust runtime crates (terminal, connection, fs, data, server, …)
+flutter/      Flutter UI + flutter_rust_bridge bindings
+packaging/    Platform packaging scripts
+docs/         User, contributor, architecture, testing and release docs
+scripts/      Version, codec, notices and asset verification helpers
+```
+
+Generated bindings (`flutter/lib/src/rust/**`, `frb_generated.*`,
+`web_json_codec.dart`) are regenerated from Rust DTOs; do not edit them by hand.
+
+## License
+
+RsTerminal is released under the [MIT License](LICENSE). Bundled fonts,
+packaging modules, and third-party Android sources are listed with their
+licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
