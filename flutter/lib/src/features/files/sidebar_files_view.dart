@@ -46,13 +46,15 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       const Duration(milliseconds: 700),
       (_) => _pollExternalOpens(),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _hostController = AppScope.of(context);
+    // Load synchronously before the first build so switching tabs does not
+    // briefly show the loading spinner before the post-frame poll.
+    _poll();
   }
 
   @override

@@ -80,10 +80,16 @@ class _SidebarBodySwitcherState extends State<SidebarBodySwitcher>
       AnimationController(vsync: this, duration: kMotionSlow, value: 1)
         ..addStatusListener((status) {
           if (status == AnimationStatus.completed && _previousChild != null) {
-            setState(() => _previousChild = null);
+            setState(() {
+              _previousChild = null;
+              _previousLayerId = null;
+            });
           }
         });
   Widget? _previousChild;
+  int? _previousLayerId;
+  int _layerSeq = 0;
+  int _currentLayerId = 0;
   int _direction = 1;
 
   @override
@@ -95,10 +101,17 @@ class _SidebarBodySwitcherState extends State<SidebarBodySwitcher>
     if (reduceMotion) {
       _controller.value = 1;
       _previousChild = null;
+      _previousLayerId = null;
+      _currentLayerId = ++_layerSeq;
       return;
     }
     _direction = widget.tab.index >= oldWidget.tab.index ? 1 : -1;
+    // Keep the outgoing layer keyed so its element/state stays alive while it
+    // fades out. Recreating the old child would reset async pages (monitor /
+    // files) to their loading placeholder and flash during the transition.
     _previousChild = oldWidget.child;
+    _previousLayerId = _currentLayerId;
+    _currentLayerId = ++_layerSeq;
     _controller.forward(from: 0);
   }
 
@@ -108,45 +121,49 @@ class _SidebarBodySwitcherState extends State<SidebarBodySwitcher>
     super.dispose();
   }
 
+  Widget _buildLayer(
+    BuildContext context,
+    int layerId,
+    Widget child, {
+    required bool entering,
+  }) {
+    return KeyedSubtree(
+      key: ValueKey<int>(layerId),
+      child: AnimatedBuilder(
+        animation: _controller,
+        child: IgnorePointer(ignoring: !entering, child: child),
+        builder: (context, child) {
+          final t = kMotionCurve.transform(_controller.value);
+          final opacity = entering ? t : 1 - t;
+          final dx = entering
+              ? .08 * _direction * (1 - t)
+              : -.08 * _direction * t;
+          return Opacity(
+            opacity: opacity.clamp(0.0, 1.0),
+            child: FractionalTranslation(
+              translation: Offset(dx, 0),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final reduceMotion =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (reduceMotion) return ClipRect(child: widget.child);
     final previous = _previousChild;
+    final previousLayerId = _previousLayerId;
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (previous != null)
-            AnimatedBuilder(
-              animation: _controller,
-              child: IgnorePointer(child: previous),
-              builder: (context, child) {
-                final t = kMotionCurve.transform(_controller.value);
-                return Opacity(
-                  opacity: (1 - t).clamp(0.0, 1.0),
-                  child: FractionalTranslation(
-                    translation: Offset(-.08 * _direction * t, 0),
-                    child: child,
-                  ),
-                );
-              },
-            ),
-          AnimatedBuilder(
-            animation: _controller,
-            child: widget.child,
-            builder: (context, child) {
-              final t = kMotionCurve.transform(_controller.value);
-              return Opacity(
-                opacity: t.clamp(0.0, 1.0),
-                child: FractionalTranslation(
-                  translation: Offset(.08 * _direction * (1 - t), 0),
-                  child: child,
-                ),
-              );
-            },
-          ),
+          if (previous != null && previousLayerId != null)
+            _buildLayer(context, previousLayerId, previous, entering: false),
+          _buildLayer(context, _currentLayerId, widget.child, entering: true),
         ],
       ),
     );

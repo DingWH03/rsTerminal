@@ -1,0 +1,252 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/bridge.dart';
+import 'package:rsterm/src/app/l10n.dart';
+import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/app/shell.dart';
+import 'package:rsterm/src/features/files/sidebar_files_view.dart';
+import 'package:rsterm/src/features/monitor/monitor_view.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+import 'package:rsterm/src/shared/motion.dart';
+
+class _StatefulProbe extends StatefulWidget {
+  const _StatefulProbe({required this.label, required this.onInit});
+
+  final String label;
+  final VoidCallback onInit;
+
+  @override
+  State<_StatefulProbe> createState() => _StatefulProbeState();
+}
+
+class _StatefulProbeState extends State<_StatefulProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text('probe ${widget.label}');
+}
+
+class _SidebarBridge extends Bridge {
+  _SidebarBridge(this.data, {this.monitorData, this.filesData});
+
+  final BootstrapData data;
+  final MonitorData? monitorData;
+  final SessionFilesData? filesData;
+
+  @override
+  Future<BootstrapData> bootstrap() async => data;
+
+  @override
+  int monitorRevision(String id) => 1;
+
+  @override
+  MonitorData monitor(String id) =>
+      monitorData ?? const MonitorData(available: false, history: []);
+
+  @override
+  int terminalFilesRevision(String id) => 1;
+
+  @override
+  SessionFilesData? terminalFiles(String id) => filesData;
+}
+
+BootstrapData _bootstrap() {
+  final profile = newProfile().copyWith(isDefault: true);
+  return BootstrapData(
+    appVersion: '1.3.0',
+    configDir: '/tmp/rsterm',
+    homeDir: '/tmp',
+    defaultShell: '/bin/sh',
+    capabilities: const AppCapabilities(
+      localTerminal: true,
+      ssh: true,
+      serial: false,
+      ble: false,
+      platform: 'linux',
+    ),
+    prefs: PrefsData(
+      language: 'en',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: true,
+      checkUpdates: false,
+      updateCheckPrompted: true,
+      textOpenMode: 'internal',
+      editorFontSize: 12,
+      editorShowSearch: false,
+      editorWordWrap: false,
+      editorSearchWidth: 246,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: false,
+      terminalStatusBar: true,
+      fileDragMode: 'copy',
+      paneAccentColors: Uint32List(0),
+      functionPaneWidth: null,
+      configDir: '/tmp/rsterm',
+      shortcuts: const [],
+    ),
+    profiles: [profile],
+    connections: const [],
+    commands: const [],
+    users: const [],
+    sshKeys: const [],
+    dbEncrypted: false,
+  );
+}
+
+SessionInfo _localSession() => const SessionInfo(
+  id: 's1',
+  kind: 'terminal',
+  label: 'local',
+  connType: 'local',
+  state: 'connected',
+  unread: 0,
+  ports: [],
+  activePort: 0,
+  title: 'Local',
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late L10n l10n;
+  setUpAll(() async {
+    l10n = await L10n.load('en');
+  });
+
+  testWidgets('sidebar switch keeps the outgoing child state during fade', (
+    tester,
+  ) async {
+    var homeInits = 0;
+    var activeInits = 0;
+    Widget app(SidebarTab tab) {
+      return MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(),
+          child: SizedBox(
+            width: 260,
+            height: 240,
+            child: SidebarBodySwitcher(
+              tab: tab,
+              child: KeyedSubtree(
+                key: ValueKey(tab),
+                child: tab == SidebarTab.home
+                    ? _StatefulProbe(label: 'home', onInit: () => homeInits++)
+                    : _StatefulProbe(
+                        label: 'active',
+                        onInit: () => activeInits++,
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(app(SidebarTab.home));
+    expect(homeInits, 1);
+    await tester.pumpWidget(app(SidebarTab.active));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(find.text('probe home'), findsOneWidget);
+    expect(find.text('probe active'), findsOneWidget);
+    expect(homeInits, 1);
+    expect(activeInits, 1);
+    await tester.pump(kMotionSlow);
+    await tester.pump();
+    expect(find.text('probe home'), findsNothing);
+    expect(find.text('probe active'), findsOneWidget);
+    expect(activeInits, 1);
+  });
+
+  testWidgets('monitor view renders initial data before the first frame ends', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(),
+      monitorData: const MonitorData(available: true, history: []),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 600, child: MonitorView()),
+          ),
+        ),
+      ),
+    );
+    expect(find.text(l10n.t('sidebar_monitor_cpu')), findsOneWidget);
+    expect(find.text(l10n.t('sidebar_monitor_waiting_hint')), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'sidebar files renders initial data before the first frame ends',
+    (tester) async {
+      final bridge = _SidebarBridge(
+        _bootstrap(),
+        filesData: SessionFilesData(
+          cwd: '/tmp/demo',
+          entries: [
+            FileEntryData(
+              name: 'README.md',
+              isDir: false,
+              isSymlink: false,
+              size: BigInt.from(42),
+              permissions: 'rw-r--r--',
+              owner: 'user',
+              group: 'group',
+            ),
+          ],
+          error: null,
+          loading: false,
+          waitingCwd: false,
+          storageTotal: BigInt.from(1000000),
+          storageAvail: BigInt.from(500000),
+        ),
+      );
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: bridge.data,
+        l10n: l10n,
+        runtimeTicker: false,
+      )..sessions = [_localSession()];
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 260,
+                height: 600,
+                child: SidebarFilesView(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('/tmp/demo'), findsOneWidget);
+      expect(find.text('README.md'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
