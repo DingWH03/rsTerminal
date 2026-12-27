@@ -1,10 +1,14 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures::stream::{FuturesUnordered, StreamExt};
 use russh::client::{self, Handle};
 use russh_sftp::client::SftpSession;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use russh_sftp::protocol::OpenFlags;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::sftp_endpoint::{SftpDirEntry, SftpProgress, SftpRequest, SftpStatInfo};
 
@@ -453,6 +457,33 @@ fn check_cancel(progress: Option<&dyn SftpProgress>) -> Result<(), String> {
     }
 }
 
+fn local_part_path(local: &Path) -> PathBuf {
+    let parent = local.parent().unwrap_or_else(|| Path::new(""));
+    let name = local
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".into());
+    parent.join(format!(".{name}.rsterm-part"))
+}
+
+fn remote_part_path(remote: &str) -> String {
+    let trimmed = remote.trim_end_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((dir, name)) if !name.is_empty() => {
+            if dir.is_empty() {
+                format!("/.{name}.rsterm-part")
+            } else {
+                format!("{dir}/.{name}.rsterm-part")
+            }
+        }
+        _ => format!(".{trimmed}.rsterm-part"),
+    }
+}
+
+fn resume_offset(existing: u64, total: u64) -> u64 {
+    if existing <= total { existing } else { 0 }
+}
+
 async fn upload_file(
     sftp: &SftpSession,
     local: &Path,
@@ -460,28 +491,37 @@ async fn upload_file(
     progress: Option<&dyn SftpProgress>,
     label: &str,
 ) -> Result<(), String> {
-    use std::fs::File;
-    use std::io::Read;
-
     check_cancel(progress)?;
 
     if local.is_dir() {
         let _ = sftp.create_dir(remote).await;
-        for item in std::fs::read_dir(local).map_err(|e| e.to_string())? {
+        let read = std::fs::read_dir(local).map_err(|e| e.to_string())?;
+        let mut pending = FuturesUnordered::new();
+        for item in read {
             check_cancel(progress)?;
             let item = item.map_err(|e| e.to_string())?;
             let name = item.file_name().to_string_lossy().into_owned();
             let sub_local = local.join(&name);
             let sub_remote = format!("{remote}/{name}");
             let sub_label = format!("Uploading {name}");
-            Box::pin(upload_file(
-                sftp,
-                &sub_local,
-                &sub_remote,
-                progress,
-                &sub_label,
-            ))
-            .await?;
+            pending.push(async move {
+                Box::pin(upload_file(
+                    sftp,
+                    &sub_local,
+                    &sub_remote,
+                    progress,
+                    &sub_label,
+                ))
+                .await
+            });
+            if pending.len() >= 4
+                && let Some(result) = pending.next().await
+            {
+                result?;
+            }
+        }
+        while let Some(result) = pending.next().await {
+            result?;
         }
         return Ok(());
     }
@@ -491,13 +531,40 @@ async fn upload_file(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| label.to_string());
     let total = local.metadata().map(|m| m.len()).unwrap_or(0);
-    if let Some(p) = progress {
+    let part_remote = remote_part_path(remote);
+    let existing = match sftp.metadata(&part_remote).await {
+        Ok(meta) if !meta.is_dir() => meta.len(),
+        _ => 0,
+    };
+    let offset = resume_offset(existing, total);
+    let token = progress.map(|p| {
         p.set_label(label);
-        p.begin_file(&name, total);
+        p.begin_file_token(&name, total)
+    });
+    if let (Some(p), Some(token)) = (progress, token)
+        && offset > 0
+    {
+        p.add_bytes_token(token, offset, label);
     }
     let result: Result<(), String> = async {
-        let mut local_f = File::open(local).map_err(|e| e.to_string())?;
-        let mut remote_f = sftp.create(remote).await.map_err(|e| e.to_string())?;
+        let mut local_f = std::fs::File::open(local).map_err(|e| e.to_string())?;
+        if offset > 0 {
+            local_f
+                .seek(SeekFrom::Start(offset))
+                .map_err(|e| e.to_string())?;
+        }
+        let mut remote_f = if offset > 0 {
+            let mut file = sftp
+                .open_with_flags(&part_remote, OpenFlags::CREATE | OpenFlags::WRITE)
+                .await
+                .map_err(|e| e.to_string())?;
+            file.seek(SeekFrom::Start(offset))
+                .await
+                .map_err(|e| e.to_string())?;
+            file
+        } else {
+            sftp.create(&part_remote).await.map_err(|e| e.to_string())?
+        };
         let mut buf = [0u8; 64 * 1024];
         loop {
             check_cancel(progress)?;
@@ -509,16 +576,24 @@ async fn upload_file(
                 .write_all(&buf[..n])
                 .await
                 .map_err(|e| e.to_string())?;
-            if let Some(p) = progress {
-                p.add_bytes(n as u64, label);
+            if let (Some(p), Some(token)) = (progress, token) {
+                p.add_bytes_token(token, n as u64, label);
             }
         }
-        let _ = remote_f.shutdown().await;
+        remote_f.shutdown().await.map_err(|e| e.to_string())?;
+        drop(remote_f);
+        check_cancel(progress)?;
+        if sftp.metadata(remote).await.is_ok() {
+            let _ = sftp.remove_file(remote).await;
+        }
+        sftp.rename(&part_remote, remote)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
     .await;
-    if let Some(p) = progress {
-        p.finish_file(if result.is_ok() { "done" } else { "failed" });
+    if let (Some(p), Some(token)) = (progress, token) {
+        p.finish_file_token(token, if result.is_ok() { "done" } else { "failed" });
     }
     result
 }
@@ -530,29 +605,37 @@ async fn download_file(
     progress: Option<&dyn SftpProgress>,
     label: &str,
 ) -> Result<(), String> {
-    use std::fs::File;
-    use std::io::Write;
-
     check_cancel(progress)?;
 
     let meta = sftp.metadata(remote).await.map_err(|e| e.to_string())?;
     if meta.is_dir() {
         std::fs::create_dir_all(local).map_err(|e| e.to_string())?;
         let read_dir = sftp.read_dir(remote).await.map_err(|e| e.to_string())?;
+        let mut pending = FuturesUnordered::new();
         for entry in read_dir {
             check_cancel(progress)?;
             let name = entry.file_name();
             let sub_remote = format!("{remote}/{name}");
             let sub_local = local.join(&name);
             let sub_label = format!("Downloading {name}");
-            Box::pin(download_file(
-                sftp,
-                &sub_remote,
-                &sub_local,
-                progress,
-                &sub_label,
-            ))
-            .await?;
+            pending.push(async move {
+                Box::pin(download_file(
+                    sftp,
+                    &sub_remote,
+                    &sub_local,
+                    progress,
+                    &sub_label,
+                ))
+                .await
+            });
+            if pending.len() >= 4
+                && let Some(result) = pending.next().await
+            {
+                result?;
+            }
+        }
+        while let Some(result) = pending.next().await {
+            result?;
         }
         return Ok(());
     }
@@ -561,16 +644,55 @@ async fn download_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| label.to_string());
-    if let Some(p) = progress {
+    let part = local_part_path(local);
+    let token = progress.map(|p| {
         p.set_label(label);
-        p.begin_file(&name, meta.len());
+        p.begin_file_token(&name, meta.len())
+    });
+    // A completed child in a retried directory transfer has its final file
+    // and no partial file; keep it instead of downloading it again.
+    if !part.exists()
+        && local.is_file()
+        && std::fs::metadata(local).map(|m| m.len()).ok() == Some(meta.len())
+    {
+        if let (Some(p), Some(token)) = (progress, token) {
+            p.add_bytes_token(token, meta.len(), label);
+            p.finish_file_token(token, "done");
+        }
+        return Ok(());
+    }
+    let existing = std::fs::metadata(&part)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let offset = resume_offset(existing, meta.len());
+    if let (Some(p), Some(token)) = (progress, token)
+        && offset > 0
+    {
+        p.add_bytes_token(token, offset, label);
     }
     let result: Result<(), String> = async {
         if let Some(parent) = local.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut remote_f = sftp.open(remote).await.map_err(|e| e.to_string())?;
-        let mut local_f = File::create(local).map_err(|e| e.to_string())?;
+        if offset > 0 {
+            remote_f
+                .seek(SeekFrom::Start(offset))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let mut local_f = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|e| e.to_string())?;
+        local_f.set_len(offset).map_err(|e| e.to_string())?;
+        local_f
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
         let mut buf = [0u8; 64 * 1024];
         loop {
             check_cancel(progress)?;
@@ -579,16 +701,28 @@ async fn download_file(
                 break;
             }
             local_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-            if let Some(p) = progress {
-                p.add_bytes(n as u64, label);
+            if let (Some(p), Some(token)) = (progress, token) {
+                p.add_bytes_token(token, n as u64, label);
             }
         }
         let _ = remote_f.shutdown().await;
+        local_f.flush().map_err(|e| e.to_string())?;
+        local_f.sync_all().map_err(|e| e.to_string())?;
+        drop(local_f);
+        check_cancel(progress)?;
+        if local.exists() {
+            if local.is_dir() {
+                std::fs::remove_dir_all(local).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::remove_file(local).map_err(|e| e.to_string())?;
+            }
+        }
+        std::fs::rename(&part, local).map_err(|e| e.to_string())?;
         Ok(())
     }
     .await;
-    if let Some(p) = progress {
-        p.finish_file(if result.is_ok() { "done" } else { "failed" });
+    if let (Some(p), Some(token)) = (progress, token) {
+        p.finish_file_token(token, if result.is_ok() { "done" } else { "failed" });
     }
     result
 }
@@ -640,6 +774,23 @@ async fn remote_path_bytes(sftp: &SftpSession, path: &str) -> Result<u64, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_paths_and_resume_offsets_are_stable() {
+        assert_eq!(
+            local_part_path(Path::new("/tmp/dir/file.bin")),
+            PathBuf::from("/tmp/dir/.file.bin.rsterm-part")
+        );
+        assert_eq!(
+            remote_part_path("/home/user/file.bin"),
+            "/home/user/.file.bin.rsterm-part"
+        );
+        assert_eq!(remote_part_path("/file.bin"), "/.file.bin.rsterm-part");
+        assert_eq!(resume_offset(0, 100), 0);
+        assert_eq!(resume_offset(40, 100), 40);
+        assert_eq!(resume_offset(100, 100), 100);
+        assert_eq!(resume_offset(101, 100), 0);
+    }
 
     #[test]
     fn formats_unix_modes_and_epoch_dates() {

@@ -1,5 +1,6 @@
 //! Background transfer execution: local/SFTP copies, conflict handling and progress.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,10 +12,69 @@ use rsterm_fs::transfer_progress::ByteProgress;
 
 use crate::file_manager::{ConflictPolicy, FileClipboard, FileClipboardMode, PasteTarget};
 
+type ResumeMap = Arc<Mutex<HashMap<String, String>>>;
+
+const PARALLEL_TRANSFERS: usize = 4;
+
+fn push_error(errors: &Mutex<Vec<String>>, error: String) {
+    errors
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(error);
+}
+
+fn take_errors(errors: &Mutex<Vec<String>>) -> Vec<String> {
+    std::mem::take(
+        &mut *errors
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+fn resume_lookup(map: &ResumeMap, key: &str) -> Option<String> {
+    map.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(key)
+        .cloned()
+}
+
+fn resume_remember(map: &ResumeMap, key: &str, destination: &str) {
+    map.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key.to_string(), destination.to_string());
+}
+
+fn for_each_parallel<T: Send>(items: Vec<T>, limit: usize, task: impl Fn(T) + Sync) {
+    if items.is_empty() {
+        return;
+    }
+    let workers = limit.max(1).min(items.len());
+    let queue = Mutex::new(items.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let item = {
+                        let mut guard = queue
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        guard.next()
+                    };
+                    let Some(item) = item else {
+                        break;
+                    };
+                    task(item);
+                }
+            });
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_paste_job(
     cancel: Arc<AtomicBool>,
     snapshot: Arc<Mutex<TransferSnapshot>>,
-    _job_id: u64,
+    job_id: u64,
     job_label: &str,
     target: PasteTarget,
     clip: FileClipboard,
@@ -22,6 +82,7 @@ pub(super) fn run_paste_job(
     remote_cwd: Option<String>,
     remote_client: Option<Arc<SftpClient>>,
     conflict: ConflictPolicy,
+    resume_targets: ResumeMap,
 ) {
     if cancelled(&cancel) {
         finish_cancelled(&snapshot, vec![]);
@@ -38,7 +99,7 @@ pub(super) fn run_paste_job(
 
     let progress = ByteProgress::new(cancel.clone(), snapshot.clone(), total_bytes);
     progress.set_plan(&plan);
-    let mut errors = Vec::new();
+    let errors = Mutex::new(Vec::new());
 
     match target {
         PasteTarget::LocalRight | PasteTarget::LocalLeft => {
@@ -51,40 +112,56 @@ pub(super) fn run_paste_job(
                     finish_error(&snapshot, "No remote connection".into());
                     return;
                 };
-                for remote_path in &clip.paths {
+                let mode = clip.mode;
+                let dest_dir = dest_dir.clone();
+                let items = clip.paths.clone();
+                for_each_parallel(items, PARALLEL_TRANSFERS, |remote_path| {
                     if cancelled(&cancel) {
-                        finish_cancelled(&snapshot, errors);
                         return;
                     }
-                    let name = file_name_from_path(remote_path);
-                    let dest = match resolve_local_dest(None, &dest_dir, &name, clip.mode, conflict)
-                    {
-                        Ok(Some(path)) => path,
-                        Ok(None) => continue,
-                        Err(e) => {
-                            errors.push(e);
-                            continue;
+                    let name = file_name_from_path(&remote_path);
+                    let dest = if let Some(cached) = resume_lookup(&resume_targets, &remote_path) {
+                        PathBuf::from(cached)
+                    } else {
+                        match resolve_local_dest(None, &dest_dir, &name, mode, conflict) {
+                            Ok(Some(path)) => {
+                                resume_remember(
+                                    &resume_targets,
+                                    &remote_path,
+                                    &path.to_string_lossy(),
+                                );
+                                path
+                            }
+                            Ok(None) => return,
+                            Err(e) => {
+                                push_error(&errors, e);
+                                return;
+                            }
                         }
                     };
                     let label = format!("Downloading {name}");
                     match client.download_with_progress(
-                        remote_path,
+                        &remote_path,
                         &dest,
-                        Some(progress.clone()),
+                        Some(Arc::clone(&progress)),
                         &label,
                     ) {
                         Ok(()) => {
-                            if clip.mode == FileClipboardMode::Cut {
-                                remove_remote(&client, remote_path);
+                            if mode == FileClipboardMode::Cut {
+                                remove_remote(&client, &remote_path);
                             }
                         }
-                        Err(e) => errors.push(e),
+                        Err(e) => push_error(&errors, e),
                     }
+                });
+                if cancelled(&cancel) {
+                    finish_cancelled(&snapshot, take_errors(&errors));
+                    return;
                 }
             } else {
                 for src_str in &clip.paths {
                     if cancelled(&cancel) {
-                        finish_cancelled(&snapshot, errors);
+                        finish_cancelled(&snapshot, take_errors(&errors));
                         return;
                     }
                     let src = PathBuf::from(src_str);
@@ -95,7 +172,7 @@ pub(super) fn run_paste_job(
                             Ok(Some(path)) => path,
                             Ok(None) => continue,
                             Err(e) => {
-                                errors.push(e);
+                                push_error(&errors, e);
                                 continue;
                             }
                         };
@@ -109,13 +186,13 @@ pub(super) fn run_paste_job(
                         }
                     };
                     if let Err(e) = r {
-                        errors.push(e);
+                        push_error(&errors, e);
                     }
                 }
             }
             finish_ok(
                 &snapshot,
-                errors,
+                take_errors(&errors),
                 true,
                 matches!(target, PasteTarget::LocalRight),
                 matches!(target, PasteTarget::LocalLeft),
@@ -132,73 +209,92 @@ pub(super) fn run_paste_job(
                 return;
             };
             if clip.from_remote {
-                for from in &clip.paths {
+                let items: Vec<(usize, String)> = clip.paths.iter().cloned().enumerate().collect();
+                let mode = clip.mode;
+                let cwd = cwd.clone();
+                for_each_parallel(items, PARALLEL_TRANSFERS, |(index, from)| {
                     if cancelled(&cancel) {
-                        finish_cancelled(&snapshot, errors);
                         return;
                     }
-                    let name = file_name_from_path(from);
-                    let to = match resolve_remote_dest(
-                        &client,
-                        &cwd,
-                        Some(from),
-                        &name,
-                        clip.mode,
-                        conflict,
-                    ) {
-                        Ok(Some(path)) => path,
-                        Ok(None) => continue,
-                        Err(e) => {
-                            errors.push(e);
-                            continue;
+                    let name = file_name_from_path(&from);
+                    let to = if let Some(cached) = resume_lookup(&resume_targets, &from) {
+                        cached
+                    } else {
+                        match resolve_remote_dest(&client, &cwd, Some(&from), &name, mode, conflict)
+                        {
+                            Ok(Some(path)) => {
+                                resume_remember(&resume_targets, &from, &path);
+                                path
+                            }
+                            Ok(None) => return,
+                            Err(e) => {
+                                push_error(&errors, e);
+                                return;
+                            }
                         }
                     };
-                    let label = format!("Moving {name}");
-                    let r = match clip.mode {
-                        FileClipboardMode::Cut => client.rename(from, &to),
+                    let r = match mode {
+                        FileClipboardMode::Cut => client.rename(&from, &to),
                         FileClipboardMode::Copy => {
                             let tmp_dir = std::env::temp_dir()
-                                .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
+                                .join(format!("rsterm-copy-job-{job_id}-{index}"));
                             let tmp = tmp_dir.join(&name);
+                            let label = format!("Downloading {name}");
                             let r = client
-                                .download_with_progress(from, &tmp, Some(progress.clone()), &label)
+                                .download_with_progress(
+                                    &from,
+                                    &tmp,
+                                    Some(Arc::clone(&progress)),
+                                    &label,
+                                )
                                 .and_then(|_| {
                                     upload_local_path(
                                         &client,
                                         &tmp,
                                         &to,
                                         Some(&progress),
-                                        &label,
+                                        &format!("Uploading {name}"),
                                         &cancel,
                                     )
                                 });
-                            let _ = std::fs::remove_dir_all(&tmp_dir);
-                            if tmp.is_file() {
-                                let _ = std::fs::remove_file(&tmp);
+                            if r.is_ok() {
+                                let _ = std::fs::remove_dir_all(&tmp_dir);
                             }
                             r
                         }
                     };
                     if let Err(e) = r {
-                        errors.push(e);
+                        push_error(&errors, e);
                     }
+                });
+                if cancelled(&cancel) {
+                    finish_cancelled(&snapshot, take_errors(&errors));
+                    return;
                 }
             } else {
-                for src_str in &clip.paths {
+                let mode = clip.mode;
+                let cwd = cwd.clone();
+                let items = clip.paths.clone();
+                for_each_parallel(items, PARALLEL_TRANSFERS, |src_str| {
                     if cancelled(&cancel) {
-                        finish_cancelled(&snapshot, errors);
                         return;
                     }
-                    let src = PathBuf::from(src_str);
-                    let name = file_name_from_path(src_str);
-                    let remote_path = match resolve_remote_dest(
-                        &client, &cwd, None, &name, clip.mode, conflict,
-                    ) {
-                        Ok(Some(path)) => path,
-                        Ok(None) => continue,
-                        Err(e) => {
-                            errors.push(e);
-                            continue;
+                    let src = PathBuf::from(&src_str);
+                    let name = file_name_from_path(&src_str);
+                    let remote_path = if let Some(cached) = resume_lookup(&resume_targets, &src_str)
+                    {
+                        cached
+                    } else {
+                        match resolve_remote_dest(&client, &cwd, None, &name, mode, conflict) {
+                            Ok(Some(path)) => {
+                                resume_remember(&resume_targets, &src_str, &path);
+                                path
+                            }
+                            Ok(None) => return,
+                            Err(e) => {
+                                push_error(&errors, e);
+                                return;
+                            }
                         }
                     };
                     let label = format!("Uploading {name}");
@@ -211,15 +307,19 @@ pub(super) fn run_paste_job(
                         &cancel,
                     ) {
                         Ok(()) => {
-                            if clip.mode == FileClipboardMode::Cut {
+                            if mode == FileClipboardMode::Cut {
                                 let _ = local::remove_path(&src);
                             }
                         }
-                        Err(e) => errors.push(e),
+                        Err(e) => push_error(&errors, e),
                     }
+                });
+                if cancelled(&cancel) {
+                    finish_cancelled(&snapshot, take_errors(&errors));
+                    return;
                 }
             }
-            finish_ok(&snapshot, errors, true, false, false, true);
+            finish_ok(&snapshot, take_errors(&errors), true, false, false, true);
         }
     }
 
@@ -433,35 +533,7 @@ fn upload_local_path(
     if cancelled(cancel) {
         return Err("Transfer stopped".into());
     }
-    if src.is_dir() {
-        if let Err(e) = client.mkdir(remote)
-            && !remote_exists(client, remote)
-        {
-            return Err(e);
-        }
-        let read = std::fs::read_dir(src).map_err(|e| e.to_string())?;
-        for entry in read {
-            if cancelled(cancel) {
-                return Err("Transfer stopped".into());
-            }
-            let entry = entry.map_err(|e| e.to_string())?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let child_src = src.join(&name);
-            let child_remote = join_remote(remote, &name);
-            let child_label = format!("Uploading {name}");
-            upload_local_path(
-                client,
-                &child_src,
-                &child_remote,
-                progress,
-                &child_label,
-                cancel,
-            )?;
-        }
-        Ok(())
-    } else {
-        client.upload_with_progress(src, remote, progress.map(Arc::clone), label)
-    }
+    client.upload_with_progress(src, remote, progress.map(Arc::clone), label)
 }
 
 fn finish_ok(
@@ -535,5 +607,38 @@ fn finish_error(snapshot: &Arc<Mutex<TransferSnapshot>>, msg: String) {
             }
         }
         s.pending_files = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn resume_map_keeps_resolved_destination_across_retries() {
+        let map: ResumeMap = Arc::new(Mutex::new(HashMap::new()));
+        assert_eq!(resume_lookup(&map, "/remote/a.txt"), None);
+        resume_remember(&map, "/remote/a.txt", "/local/a.txt");
+        assert_eq!(
+            resume_lookup(&map, "/remote/a.txt").as_deref(),
+            Some("/local/a.txt")
+        );
+    }
+
+    #[test]
+    fn parallel_helper_visits_every_item_with_bounded_workers() {
+        let seen = AtomicUsize::new(0);
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        for_each_parallel((0..20).collect(), 4, |value| {
+            let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(current, Ordering::SeqCst);
+            seen.fetch_add(value, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            active.fetch_sub(1, Ordering::SeqCst);
+        });
+        assert_eq!(seen.load(Ordering::SeqCst), (0..20).sum::<usize>());
+        assert!(peak.load(Ordering::SeqCst) <= 4);
     }
 }

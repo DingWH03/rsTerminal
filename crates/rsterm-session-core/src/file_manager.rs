@@ -1,6 +1,6 @@
 //! File-manager workspace session state.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -367,6 +367,9 @@ pub struct TransferJob {
     pub remote_cwd: Option<String>,
     pub remote_client: Option<Arc<SftpClient>>,
     pub conflict: ConflictPolicy,
+    /// Source -> resolved destination mapping kept across a retry so completed
+    /// files are not renamed/duplicated and partial files resume in place.
+    pub resume_targets: Arc<Mutex<HashMap<String, String>>>,
 }
 
 pub struct FileTransferState {
