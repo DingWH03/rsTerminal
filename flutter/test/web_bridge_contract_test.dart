@@ -42,4 +42,22 @@ void main() {
         .readAsStringSync();
     expect(contract, contains('abstract class BridgeContract'));
   });
+
+  test('web opens external links in the browser instead of the server', () {
+    final bridge = File('lib/src/app/bridge_web.dart').readAsStringSync();
+    final rpc = File('../crates/rsterm-server/src/rpc.rs').readAsStringSync();
+    expect(bridge, isNot(contains("_rpc('openExternalUrl'")));
+    expect(bridge, contains('web.window.open'));
+    expect(rpc, isNot(contains('"openExternalUrl"')));
+  });
+
+  test('Android entry point handles links and diagnostics sharing', () {
+    final activity = File(
+      'android/app/src/main/kotlin/com/dingvero/rsterminal/MainActivity.kt',
+    ).readAsStringSync();
+    expect(activity, contains('"openExternalUrl"'));
+    expect(activity, contains('"shareDiagnosticsFile"'));
+    expect(activity, contains('FileProvider.getUriForFile'));
+    expect(activity, contains('Intent.ACTION_VIEW'));
+  });
 }

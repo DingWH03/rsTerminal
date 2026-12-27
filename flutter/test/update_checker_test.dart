@@ -5,6 +5,25 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rsterm/src/app/update_checker.dart';
 
+http.Response _releaseResponse({
+  String tag = 'v1.2.8',
+  String url = 'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
+  bool draft = false,
+  bool prerelease = false,
+  int status = 200,
+  String? body,
+}) => http.Response(
+  jsonEncode({
+    'tag_name': tag,
+    'name': tag,
+    'html_url': url,
+    'draft': draft,
+    'prerelease': prerelease,
+    'body': body ?? 'notes',
+  }),
+  status,
+);
+
 void main() {
   test('compares semantic versions numerically', () {
     expect(parseVersion('v1.2.7'), [1, 2, 7]);
@@ -52,73 +71,93 @@ void main() {
   test('returns newer stable GitHub releases', () async {
     final client = MockClient((request) async {
       expect(request.url.toString(), UpdateChecker.latestReleaseApi);
-      return http.Response(
-        jsonEncode({
-          'tag_name': 'v1.2.8',
-          'name': 'v1.2.8',
-          'html_url':
-              'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
-          'draft': false,
-          'prerelease': false,
-          'body': 'notes',
-        }),
-        200,
-      );
+      return _releaseResponse();
     });
 
-    final update = await UpdateChecker.fetchLatest(
+    final result = await UpdateChecker.check(
       currentVersion: '1.2.7',
       client: client,
     );
-    expect(update, isNotNull);
-    expect(update!.version, '1.2.8');
-    expect(update.releaseUrl, contains('/v1.2.8'));
+    expect(result.status, UpdateCheckStatus.available);
+    expect(result.isAvailable, isTrue);
+    expect(result.info!.version, '1.2.8');
+    expect(result.info!.releaseUrl, contains('/v1.2.8'));
   });
 
-  test(
-    'ignores current, older, draft, prerelease and error responses',
-    () async {
-      Future<UpdateInfo?> check(Map<String, dynamic> payload, int status) {
-        final client = MockClient(
-          (_) async => http.Response(jsonEncode(payload), status),
-        );
-        return UpdateChecker.fetchLatest(
+  test('reports up-to-date for current, older, draft and prerelease', () async {
+    Future<UpdateCheckResult> check(
+      http.Response response, {
+      String current = '1.2.7',
+    }) => UpdateChecker.check(
+      currentVersion: current,
+      client: MockClient((_) async => response),
+    );
+
+    expect(
+      (await check(_releaseResponse(tag: 'v1.2.7'))).status,
+      UpdateCheckStatus.upToDate,
+    );
+    expect(
+      (await check(_releaseResponse(tag: 'v1.2.6'))).status,
+      UpdateCheckStatus.upToDate,
+    );
+    expect(
+      (await check(_releaseResponse(draft: true))).status,
+      UpdateCheckStatus.upToDate,
+    );
+    expect(
+      (await check(_releaseResponse(prerelease: true))).status,
+      UpdateCheckStatus.upToDate,
+    );
+  });
+
+  test('reports HTTP, protocol and malformed responses as failures', () async {
+    Future<UpdateCheckResult> checkResponse(http.Response response) =>
+        UpdateChecker.check(
           currentVersion: '1.2.7',
-          client: client,
+          client: MockClient((_) async => response),
         );
-      }
 
-      expect(
-        await check({
-          'tag_name': 'v1.2.7',
-          'html_url': 'https://example.test',
-          'draft': false,
-          'prerelease': false,
-        }, 200),
-        isNull,
-      );
-      expect(
-        await check({
-          'tag_name': 'v1.2.8',
-          'html_url': 'https://example.test',
-          'draft': false,
-          'prerelease': true,
-        }, 200),
-        isNull,
-      );
-      expect(
-        await check({
-          'tag_name': 'v1.2.8',
-          'html_url': 'https://example.test',
-          'draft': false,
-          'prerelease': false,
-        }, 500),
-        isNull,
-      );
-    },
-  );
+    expect(
+      (await checkResponse(_releaseResponse(status: 500))).status,
+      UpdateCheckStatus.failed,
+    );
+    expect(
+      (await checkResponse(_releaseResponse(status: 403))).status,
+      UpdateCheckStatus.failed,
+    );
+    expect(
+      (await checkResponse(
+        _releaseResponse(url: 'https://evil.example/release'),
+      )).status,
+      UpdateCheckStatus.failed,
+    );
+    expect(
+      (await checkResponse(_releaseResponse(tag: 'not-a-version'))).status,
+      UpdateCheckStatus.failed,
+    );
+    expect(
+      (await checkResponse(http.Response('not-json', 200))).status,
+      UpdateCheckStatus.failed,
+    );
+    expect(
+      (await checkResponse(http.Response('[]', 200))).status,
+      UpdateCheckStatus.failed,
+    );
+    final failedNetwork = await UpdateChecker.check(
+      currentVersion: '1.2.7',
+      client: MockClient((_) async => throw StateError('offline')),
+    );
+    expect(failedNetwork.status, UpdateCheckStatus.failed);
+    expect(failedNetwork.message, isNotNull);
+    final invalidCurrent = await UpdateChecker.check(
+      currentVersion: 'dev',
+      client: MockClient((_) async => _releaseResponse()),
+    );
+    expect(invalidCurrent.status, UpdateCheckStatus.failed);
+  });
 
-  test('only trusts GitHub release urls for the project', () async {
+  test('only trusts GitHub release urls for the project', () {
     expect(
       UpdateChecker.isTrustedReleaseUrl(
         'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
@@ -134,41 +173,16 @@ void main() {
     ]) {
       expect(UpdateChecker.isTrustedReleaseUrl(url), isFalse, reason: url);
     }
-    final client = MockClient(
-      (_) async => http.Response(
-        jsonEncode({
-          'tag_name': 'v1.2.8',
-          'html_url': 'https://evil.example/release',
-          'draft': false,
-          'prerelease': false,
-        }),
-        200,
-      ),
-    );
-    expect(
-      await UpdateChecker.fetchLatest(currentVersion: '1.2.7', client: client),
-      isNull,
-    );
   });
 
   test('rejects oversized release responses', () async {
     final pad = 'x' * (UpdateChecker.maxResponseBytes + 1);
-    final client = MockClient(
-      (_) async => http.Response(
-        jsonEncode({
-          'tag_name': 'v1.2.8',
-          'html_url':
-              'https://github.com/DingWH03/rsTerminal/releases/tag/v1.2.8',
-          'draft': false,
-          'prerelease': false,
-          'body': pad,
-        }),
-        200,
-      ),
+    final client = MockClient((_) async => _releaseResponse(body: pad));
+    final result = await UpdateChecker.check(
+      currentVersion: '1.2.7',
+      client: client,
     );
-    expect(
-      await UpdateChecker.fetchLatest(currentVersion: '1.2.7', client: client),
-      isNull,
-    );
+    expect(result.status, UpdateCheckStatus.failed);
+    expect(result.message, contains('too large'));
   });
 }

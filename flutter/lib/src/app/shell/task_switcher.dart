@@ -128,6 +128,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   final Map<String, FileManagerFrame> _fileFrames = {};
   Timer? _refreshTimer;
   bool _active = false;
+  bool _reduceMotion = false;
   _SwitcherPhase _phase = _SwitcherPhase.idle;
   Rect? _animCardRect;
   String? _targetSessionId;
@@ -151,6 +152,12 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     HardwareKeyboard.instance.addHandler(_handleKey);
     _syncPreviews();
     if (widget.open) unawaited(_startOpening());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
   }
 
   @override
@@ -200,6 +207,13 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     );
     _anim.stop();
     _anim.value = 0;
+    if (_reduceMotion) {
+      _anim.value = 0;
+      if (mounted) {
+        setState(() => _phase = _SwitcherPhase.open);
+      }
+      return;
+    }
     // Capture the live workspace before it starts shrinking so the active task
     // card morphs from an exact snapshot (especially important for the file
     // manager, whose real toolbar/layout differs from the static fallback).
@@ -213,6 +227,21 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       setState(() => _animCardRect = previewRect);
     }
     _anim.forward();
+  }
+
+  void _closeImmediately() {
+    final wasOpen = _active;
+    _stopRefreshTimer();
+    _anim.stop();
+    _anim.value = 0;
+    _active = false;
+    _phase = _SwitcherPhase.idle;
+    _animCardRect = null;
+    _targetSessionId = null;
+    _selecting = false;
+    if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
+    if (mounted) setState(() {});
+    widget.onClosed();
   }
 
   Future<void> _revealSession(String? id, {bool animate = true}) async {
@@ -399,6 +428,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         _phase == _SwitcherPhase.expanding) {
       return;
     }
+    if (_reduceMotion) {
+      _closeImmediately();
+      return;
+    }
     _stopRefreshTimer();
     final activeId = widget.controller.activeSessionId;
     final rect = activeId == null ? null : _previewRect(activeId);
@@ -429,6 +462,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         if (!mounted) return;
       }
       if (!_active || _phase != _SwitcherPhase.open) return;
+      if (_reduceMotion) {
+        _closeImmediately();
+        return;
+      }
       setState(() {
         _phase = _SwitcherPhase.expanding;
         _animCardRect = rect;

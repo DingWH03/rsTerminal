@@ -105,8 +105,22 @@ pub fn validate_external_url(url: &str) -> Result<(), String> {
     if rest.trim().is_empty() {
         return Err("URL is empty".to_string());
     }
-    match scheme.to_ascii_lowercase().as_str() {
-        "http" | "https" | "mailto" => Ok(()),
+    let scheme = scheme.to_ascii_lowercase();
+    match scheme.as_str() {
+        "http" | "https" => {
+            let Some(after_slashes) = rest.strip_prefix("//") else {
+                return Err("URL is missing a host".to_string());
+            };
+            let authority = after_slashes
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or_default();
+            if authority.trim().is_empty() {
+                return Err("URL is missing a host".to_string());
+            }
+            Ok(())
+        }
+        "mailto" => Ok(()),
         _ => Err(format!("Unsupported URL scheme: {scheme}")),
     }
 }
@@ -181,6 +195,8 @@ mod tests {
         assert!(validate_external_url("javascript:alert(1)").is_err());
         assert!(validate_external_url("file:///etc/passwd").is_err());
         assert!(validate_external_url("https://example.com/\n").is_err());
+        assert!(validate_external_url("https://").is_err());
+        assert!(validate_external_url("mailto:   ").is_err());
         assert!(validate_external_url("").is_err());
     }
 }
