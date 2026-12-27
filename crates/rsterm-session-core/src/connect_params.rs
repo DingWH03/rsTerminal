@@ -1,11 +1,20 @@
 //! Map persist DTOs → connection-layer params at the app boundary.
 
 use rsterm_connection::ssh_auth::ResolvedSshAuth;
+use rsterm_connection::ssh_config::{SshConfigHost, expand_identity_path, load_user_ssh_config};
 use rsterm_connection::{
     BleConnectParams, JumpHostSpec, LocalConnectParams, PortForwardKind, PortForwardSpec,
     SerialConnectParams, SshConnectParams,
 };
 use rsterm_data::persist::types::{AuthUser, ConnectionType, SavedConnection, SshKey};
+
+fn local_username() -> String {
+    std::env::var("USER")
+        .ok()
+        .or_else(|| std::env::var("USERNAME").ok())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "root".to_string())
+}
 
 pub fn local_params(conn: &SavedConnection) -> LocalConnectParams {
     LocalConnectParams {
@@ -65,6 +74,23 @@ pub fn ssh_jump_hosts(
     users: &[AuthUser],
     ssh_keys: &[SshKey],
 ) -> Result<Vec<JumpHostSpec>, String> {
+    let config_hosts = match load_user_ssh_config() {
+        Ok(hosts) => hosts,
+        Err(error) => {
+            log::warn!("failed to read ~/.ssh/config for ProxyJump: {error}");
+            Vec::new()
+        }
+    };
+    ssh_jump_hosts_with_config(conn, connections, users, ssh_keys, &config_hosts)
+}
+
+fn ssh_jump_hosts_with_config(
+    conn: &SavedConnection,
+    connections: &[SavedConnection],
+    users: &[AuthUser],
+    ssh_keys: &[SshKey],
+    config_hosts: &[SshConfigHost],
+) -> Result<Vec<JumpHostSpec>, String> {
     let Some(raw) = conn
         .proxy_jump
         .as_deref()
@@ -73,20 +99,21 @@ pub fn ssh_jump_hosts(
     else {
         return Ok(Vec::new());
     };
-    let target_user = conn
-        .auth_user_id
-        .as_ref()
-        .and_then(|id| users.iter().find(|u| u.id == *id));
-    let target_key = target_user
-        .and_then(|u| u.ssh_key_id.as_ref())
-        .and_then(|id| ssh_keys.iter().find(|key| key.id == *id));
-    let target_auth = ssh_auth(conn, target_user, target_key);
+    if raw.eq_ignore_ascii_case("none") {
+        return Ok(Vec::new());
+    }
     let mut jumps = Vec::new();
     for token in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        if token.eq_ignore_ascii_case("none") {
+            return Ok(Vec::new());
+        }
         if let Some(saved) = connections.iter().find(|candidate| {
             candidate.conn_type == ConnectionType::Ssh
                 && (candidate.id == token || candidate.name == token)
         }) {
+            if !conn.id.is_empty() && saved.id == conn.id {
+                return Err("ProxyJump cannot reference the connection itself".to_string());
+            }
             let host = saved
                 .ssh_host
                 .clone()
@@ -105,12 +132,64 @@ pub fn ssh_jump_hosts(
             });
             continue;
         }
-        let (user, host, port) = parse_jump_endpoint(token)?;
-        let mut auth = target_auth.clone();
-        if let Some(user) = user {
-            auth.username = user;
+        if let Some(config) = config_hosts
+            .iter()
+            .find(|candidate| candidate.alias.eq_ignore_ascii_case(token))
+        {
+            let host = config
+                .host_name
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| token.to_string());
+            let username = config
+                .user
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(local_username);
+            let private_key_pem = config.identity_file.as_deref().and_then(|raw| {
+                let path = expand_identity_path(raw);
+                match std::fs::read_to_string(&path) {
+                    Ok(pem) => Some(pem),
+                    Err(error) => {
+                        log::warn!(
+                            "SSH config IdentityFile {} for ProxyJump {token} could not be read: {error}",
+                            path.display()
+                        );
+                        None
+                    }
+                }
+            });
+            jumps.push(JumpHostSpec {
+                host,
+                port: config.port.unwrap_or(22),
+                auth: ResolvedSshAuth {
+                    username,
+                    password: None,
+                    allow_default_keys: private_key_pem.is_none(),
+                    private_key_pem,
+                    key_passphrase: None,
+                    allow_env_passwords: false,
+                },
+            });
+            continue;
         }
-        jumps.push(JumpHostSpec { host, port, auth });
+        let (user, host, port) = parse_jump_endpoint(token)?;
+        jumps.push(JumpHostSpec {
+            host,
+            port,
+            auth: ResolvedSshAuth {
+                username: user
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(local_username),
+                password: None,
+                private_key_pem: None,
+                key_passphrase: None,
+                // Bare hops may use the user's default keys/agent, but never
+                // inherit the target connection's password, key or passphrase.
+                allow_default_keys: true,
+                allow_env_passwords: false,
+            },
+        });
     }
     Ok(jumps)
 }
@@ -185,6 +264,7 @@ pub fn ssh_auth(
             private_key_pem: key.map(|key| key.private_key.clone()),
             key_passphrase: key.and_then(|key| key.passphrase.clone()),
             allow_default_keys: false,
+            allow_env_passwords: false,
         }
     } else {
         ResolvedSshAuth::from_legacy(conn.ssh_user.as_deref(), conn.ssh_password.as_deref())
@@ -236,6 +316,7 @@ mod tests {
         assert_eq!(auth.private_key_pem.as_deref(), Some("PRIVATE"));
         assert_eq!(auth.key_passphrase.as_deref(), Some("pass"));
         assert!(!auth.allow_default_keys);
+        assert!(!auth.allow_env_passwords);
 
         let key_only = AuthUser::new("keyonly", "bob", Some(""), Some(&key.id));
         let auth = ssh_auth(&conn, Some(&key_only), Some(&key));
@@ -253,6 +334,7 @@ mod tests {
         let mut bastion = SavedConnection::new_ssh("bastion", "bastion.example", 2200, "bob");
         bastion.ssh_password = Some("jump-secret".into());
         let mut target = SavedConnection::new_ssh("target", "target.example", 22, "root");
+        target.ssh_password = Some("target-secret".into());
         target.proxy_jump = Some("bastion, ops@jump.example:2222".into());
         target.port_forwards = vec![
             rsterm_data::persist::types::SavedPortForward {
@@ -278,7 +360,7 @@ mod tests {
             },
         ];
         let connections = vec![bastion, target.clone()];
-        let jumps = ssh_jump_hosts(&target, &connections, &[], &[]).unwrap();
+        let jumps = ssh_jump_hosts_with_config(&target, &connections, &[], &[], &[]).unwrap();
         assert_eq!(jumps.len(), 2);
         assert_eq!(jumps[0].host, "bastion.example");
         assert_eq!(jumps[0].port, 2200);
@@ -287,6 +369,11 @@ mod tests {
         assert_eq!(jumps[1].host, "jump.example");
         assert_eq!(jumps[1].port, 2222);
         assert_eq!(jumps[1].auth.username, "ops");
+        assert_eq!(jumps[1].auth.password, None);
+        assert_eq!(jumps[1].auth.private_key_pem, None);
+        assert_eq!(jumps[1].auth.key_passphrase, None);
+        assert!(jumps[1].auth.allow_default_keys);
+        assert!(!jumps[1].auth.allow_env_passwords);
 
         let forwards = ssh_forwards(&target);
         assert_eq!(forwards.len(), 2);
@@ -303,7 +390,67 @@ mod tests {
     fn rejects_malformed_proxy_jump_endpoint() {
         let mut target = SavedConnection::new_ssh("target", "target.example", 22, "root");
         target.proxy_jump = Some("user@host:notaport".into());
-        assert!(ssh_jump_hosts(&target, &[], &[], &[]).is_err());
+        assert!(ssh_jump_hosts_with_config(&target, &[], &[], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn proxy_jump_none_disables_chain() {
+        let mut target = SavedConnection::new_ssh("target", "target.example", 22, "root");
+        target.proxy_jump = Some("none".into());
+        assert!(
+            ssh_jump_hosts_with_config(&target, &[], &[], &[], &[])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn proxy_jump_config_alias_uses_its_own_config_and_not_target_auth() {
+        let mut target = SavedConnection::new_ssh("target", "target.example", 22, "root");
+        target.ssh_password = Some("target-secret".into());
+        target.proxy_jump = Some("corp-jump".into());
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-proxy-jump-config-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let key_path = root.join("id_test");
+        std::fs::write(&key_path, "PRIVATE-KEY-MATERIAL").unwrap();
+        let config = SshConfigHost {
+            alias: "corp-jump".into(),
+            host_name: Some("jump.internal".into()),
+            user: Some("ops".into()),
+            port: Some(2222),
+            identity_file: Some(key_path.to_string_lossy().into_owned()),
+            proxy_jump: None,
+        };
+        let jumps = ssh_jump_hosts_with_config(&target, &[], &[], &[], &[config]).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(jumps.len(), 1);
+        let jump = &jumps[0];
+        assert_eq!(jump.host, "jump.internal");
+        assert_eq!(jump.port, 2222);
+        assert_eq!(jump.auth.username, "ops");
+        assert_eq!(jump.auth.password, None);
+        assert_eq!(
+            jump.auth.private_key_pem.as_deref(),
+            Some("PRIVATE-KEY-MATERIAL")
+        );
+        assert_eq!(jump.auth.key_passphrase, None);
+        assert!(!jump.auth.allow_default_keys);
+        assert!(!jump.auth.allow_env_passwords);
+    }
+
+    #[test]
+    fn rejects_self_referencing_proxy_jump() {
+        let mut target = SavedConnection::new_ssh("target", "target.example", 22, "root");
+        target.proxy_jump = Some(target.id.clone());
+        let connections = vec![target.clone()];
+        assert!(ssh_jump_hosts_with_config(&target, &connections, &[], &[], &[]).is_err());
     }
 
     #[test]

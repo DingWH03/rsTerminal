@@ -86,7 +86,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
   late final TextEditingController _sshHost;
   late final TextEditingController _sshPort;
   late final TextEditingController _sshUser;
-  late final TextEditingController _proxyJump;
+  late final List<String> _proxyJumps;
   late final TextEditingController _sshPassword;
   late final TextEditingController _serialBaud;
   late final TextEditingController _serialPort;
@@ -122,7 +122,18 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     _sshHost = TextEditingController(text: _draft.sshHost ?? '');
     _sshPort = TextEditingController(text: '${_draft.sshPort ?? 22}');
     _sshUser = TextEditingController(text: _draft.sshUser ?? '');
-    _proxyJump = TextEditingController(text: _draft.proxyJump ?? '');
+    _proxyJumps = [];
+    for (final token
+        in (_draft.proxyJump ?? '')
+            .split(',')
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)) {
+      final resolved = _jumpConnection(token);
+      final normalized = resolved?.id ?? token;
+      if (!_proxyJumps.contains(normalized)) {
+        _proxyJumps.add(normalized);
+      }
+    }
     _sshPassword = TextEditingController(text: _draft.sshPassword ?? '');
     _serialBaud = TextEditingController(text: '${_draft.serialBaud ?? 115200}');
     _serialPort = TextEditingController(text: _draft.serialPort ?? '');
@@ -248,7 +259,6 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     _sshHost.dispose();
     _sshPort.dispose();
     _sshUser.dispose();
-    _proxyJump.dispose();
     _sshPassword.dispose();
     _serialBaud.dispose();
     _serialPort.dispose();
@@ -466,7 +476,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     LabeledField(
       label: l10n.t('dialog_proxy_jump'),
       hint: l10n.t('dialog_proxy_jump_hint'),
-      child: TextField(controller: _proxyJump),
+      child: _proxyJumpEditor(l10n),
     ),
     LabeledField(
       label: l10n.t('dialog_password'),
@@ -547,6 +557,130 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       ),
     ),
   ];
+
+  ConnectionData? _jumpConnection(String token) {
+    for (final connection in widget.controller.connections) {
+      if (connection.connType == 'ssh' &&
+          (connection.id == token || connection.name == token)) {
+        return connection;
+      }
+    }
+    return null;
+  }
+
+  bool _jumpReferenceLeadsTo(
+    String token,
+    String targetConnectionId,
+    Set<String> visited,
+  ) {
+    final connection = _jumpConnection(token);
+    if (connection == null) return false;
+    if (connection.id == targetConnectionId) return true;
+    if (!visited.add(connection.id)) return false;
+    for (final next
+        in (connection.proxyJump ?? '')
+            .split(',')
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)) {
+      if (_jumpReferenceLeadsTo(next, targetConnectionId, visited)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _wouldCreateProxyCycle(String candidateId) {
+    final currentId = widget.existing?.id ?? _draft.id;
+    if (currentId.isEmpty) return false;
+    return _jumpReferenceLeadsTo(candidateId, currentId, <String>{});
+  }
+
+  Widget _proxyJumpEditor(dynamic l10n) {
+    final currentId = widget.existing?.id ?? _draft.id;
+    final selected = _proxyJumps.toSet();
+    final candidates = widget.controller.connections.where((connection) {
+      if (connection.connType != 'ssh') return false;
+      if (connection.id.isEmpty || connection.id == currentId) return false;
+      if (selected.contains(connection.id)) return false;
+      return !_wouldCreateProxyCycle(connection.id);
+    }).toList();
+    final hasLegacy = _proxyJumps.any(
+      (token) => _jumpConnection(token) == null,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < _proxyJumps.length; index++)
+          Row(
+            children: [
+              SizedBox(width: 22, child: Text('${index + 1}.')),
+              Icon(
+                _jumpConnection(_proxyJumps[index]) == null
+                    ? Icons.warning_amber_rounded
+                    : Icons.alt_route,
+                size: 16,
+                color: _jumpConnection(_proxyJumps[index]) == null
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _jumpConnection(_proxyJumps[index]) == null
+                      ? _proxyJumps[index]
+                      : '${_jumpConnection(_proxyJumps[index])!.name} '
+                            '(${_jumpConnection(_proxyJumps[index])!.sshHost ?? ''}:'
+                            '${_jumpConnection(_proxyJumps[index])!.sshPort ?? 22})',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.t('delete'),
+                onPressed: () => setState(() => _proxyJumps.removeAt(index)),
+                icon: const Icon(Icons.remove_circle_outline, size: 18),
+              ),
+            ],
+          ),
+        DropdownButtonFormField<String?>(
+          key: ValueKey('proxy-jump-add-${_proxyJumps.length}'),
+          initialValue: null,
+          decoration: const InputDecoration(),
+          items: [
+            DropdownMenuItem(
+              value: null,
+              child: Text(l10n.t('dialog_proxy_jump_add')),
+            ),
+            for (final connection in candidates)
+              DropdownMenuItem(
+                value: connection.id,
+                child: Text(
+                  '${connection.name} '
+                  '(${connection.sshHost ?? ''}:${connection.sshPort ?? 22})',
+                ),
+              ),
+          ],
+          onChanged: candidates.isEmpty
+              ? null
+              : (value) {
+                  if (value != null && !_proxyJumps.contains(value)) {
+                    setState(() => _proxyJumps.add(value));
+                  }
+                },
+        ),
+        if (hasLegacy)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              l10n.t('dialog_proxy_jump_legacy'),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 12,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _forwardEditor(dynamic l10n) {
     return Column(
@@ -791,7 +925,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       sshHost: _sshHost.text.trim().isEmpty ? null : _sshHost.text.trim(),
       sshPort: port,
       sshUser: _sshUser.text.trim().isEmpty ? null : _sshUser.text.trim(),
-      proxyJump: _proxyJump.text.trim(),
+      proxyJump: _proxyJumps.isEmpty ? '' : _proxyJumps.join(','),
       portForwards: forwards,
       sshPassword: includePassword && _sshPassword.text.isNotEmpty
           ? _sshPassword.text
@@ -812,6 +946,25 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
       if (forSave && data.authUserId == null && (data.sshUser ?? '').isEmpty) {
         setState(() => _error = l10n.t('dialog_user'));
         return false;
+      }
+      final currentId = widget.existing?.id ?? data.id;
+      final seen = <String>{};
+      for (final token in _proxyJumps) {
+        final jump = _jumpConnection(token);
+        if (jump == null) continue;
+        if (currentId.isNotEmpty && jump.id == currentId) {
+          setState(() => _error = l10n.t('dialog_proxy_jump_self'));
+          return false;
+        }
+        if (!seen.add(jump.id)) {
+          setState(() => _error = l10n.t('dialog_proxy_jump_duplicate'));
+          return false;
+        }
+        if (currentId.isNotEmpty &&
+            _jumpReferenceLeadsTo(jump.id, currentId, <String>{})) {
+          setState(() => _error = l10n.t('dialog_proxy_jump_cycle'));
+          return false;
+        }
       }
     }
     if (forSave &&

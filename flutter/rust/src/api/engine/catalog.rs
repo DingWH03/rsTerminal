@@ -158,6 +158,43 @@ impl Engine {
         if new_connections.is_empty() {
             return err_result("No new SSH hosts found in ~/.ssh/config");
         }
+        // Prefer saved-connection references for ProxyJump so credentials stay
+        // isolated per hop and the editor can display a stable selector.
+        let mut connection_ids = std::collections::HashMap::new();
+        for connection in st.connections.iter().chain(new_connections.iter()) {
+            connection_ids.insert(connection.id.to_ascii_lowercase(), connection.id.clone());
+            if !connection.name.trim().is_empty() {
+                connection_ids.insert(
+                    connection.name.trim().to_ascii_lowercase(),
+                    connection.id.clone(),
+                );
+            }
+        }
+        for connection in &mut new_connections {
+            let Some(raw) = connection.proxy_jump.as_deref().map(str::trim) else {
+                continue;
+            };
+            if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
+                connection.proxy_jump = None;
+                continue;
+            }
+            let tokens: Vec<String> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|token| !token.is_empty())
+                .map(|token| {
+                    connection_ids
+                        .get(&token.to_ascii_lowercase())
+                        .cloned()
+                        .unwrap_or_else(|| token.to_string())
+                })
+                .collect();
+            connection.proxy_jump = if tokens.is_empty() {
+                None
+            } else {
+                Some(tokens.join(","))
+            };
+        }
         let imported = new_connections.len();
         if let Err(e) = st.persist.batch(|batch| {
             for key in &new_keys {
