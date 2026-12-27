@@ -15,6 +15,21 @@ void main() {
     expect(compareVersions([1, 2, 6], [1, 2, 7]), lessThan(0));
   });
 
+  test('startup check respects the preference and runs once', () {
+    expect(
+      shouldAutoCheckForUpdates(enabled: true, alreadyStarted: false),
+      isTrue,
+    );
+    expect(
+      shouldAutoCheckForUpdates(enabled: false, alreadyStarted: false),
+      isFalse,
+    );
+    expect(
+      shouldAutoCheckForUpdates(enabled: true, alreadyStarted: true),
+      isFalse,
+    );
+  });
+
   test('returns newer stable GitHub releases', () async {
     final client = MockClient((request) async {
       expect(request.url.toString(), UpdateChecker.latestReleaseApi);

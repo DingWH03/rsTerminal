@@ -37,6 +37,12 @@ int compareVersions(List<int> a, List<int> b) {
   return 0;
 }
 
+/// Decides whether the startup update check should run.
+bool shouldAutoCheckForUpdates({
+  required bool enabled,
+  required bool alreadyStarted,
+}) => enabled && !alreadyStarted;
+
 /// Checks the project's latest stable GitHub release.
 class UpdateChecker {
   static const String latestReleaseApi =

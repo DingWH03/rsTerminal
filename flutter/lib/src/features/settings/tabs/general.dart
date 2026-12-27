@@ -73,6 +73,17 @@ class _GeneralSettings extends StatelessWidget {
                 value: controller.prefs.monitorRemoteFiles,
                 onChanged: (v) => controller.setMonitorRemoteFiles(v),
               ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(l10n.t('settings_check_updates_on_startup')),
+                subtitle: Text(
+                  l10n.t('settings_check_updates_on_startup_desc'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                value: controller.prefs.checkUpdates,
+                onChanged: (v) => controller.setCheckUpdates(v),
+              ),
               const SizedBox(height: 6),
               LabeledField(
                 label: l10n.t('settings_text_open_mode'),
