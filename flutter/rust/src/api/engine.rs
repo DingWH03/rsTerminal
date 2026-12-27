@@ -72,6 +72,19 @@ fn ensure_platform() {
     });
 }
 
+pub(super) fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 /// One open session tracked by the engine.
 enum SessionEntry {
     Terminal(Box<ActiveSession>),

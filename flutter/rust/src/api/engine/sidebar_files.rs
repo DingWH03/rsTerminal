@@ -231,19 +231,23 @@ impl Engine {
                         term.core.external_opens.retain(|o| o.id != open.id);
                     }
                 }
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return file_open_error(&pane, &name, &e.to_string());
+                let (remote_size, remote_modified) = match remote_file_meta(&client, &remote_path) {
+                    Ok(meta) => meta,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
+                if let Err(e) = check_external_open_size(remote_size) {
+                    return file_open_error(&pane, &name, &e);
                 }
+                let temp_dir = match create_private_temp_dir("rsterm-open-") {
+                    Ok(dir) => dir,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
                 let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
                 let local_path = temp_dir.join(base);
                 if let Err(e) = client.download(&remote_path, &local_path) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, &e);
                 }
-                let (remote_size, remote_modified) =
-                    remote_file_meta(&client, &remote_path).unwrap_or((0, String::new()));
                 let local_baseline = local_file_sig(&local_path).ok();
                 if let Err(e) = rsterm_platform::open::open_file(&local_path, with_chooser) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -419,14 +423,15 @@ impl Engine {
                         ..Default::default()
                     };
                 };
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return FileDragData {
-                        error: Some(e.to_string()),
-                        ..Default::default()
-                    };
-                }
+                let temp_dir = match create_private_temp_dir("rsterm-drag-") {
+                    Ok(dir) => dir,
+                    Err(error) => {
+                        return FileDragData {
+                            error: Some(error),
+                            ..Default::default()
+                        };
+                    }
+                };
                 let mut paths = Vec::new();
                 for name in &names {
                     let remote_path = join_remote(&cwd, name);
@@ -645,18 +650,20 @@ impl Engine {
                             let result = if cut {
                                 client.rename(&src, &dest)
                             } else {
-                                let temp_dir = std::env::temp_dir()
-                                    .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
-                                let local_copy = temp_dir.join(name);
-                                let result = if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                                    Err(e.to_string())
-                                } else if let Err(e) = client.download(&src, &local_copy) {
-                                    Err(e)
-                                } else {
-                                    client.upload(&local_copy, &dest)
-                                };
-                                let _ = std::fs::remove_dir_all(&temp_dir);
-                                result
+                                match create_private_temp_dir("rsterm-copy-") {
+                                    Ok(temp_dir) => {
+                                        let local_copy = temp_dir.join(name);
+                                        let result =
+                                            if let Err(e) = client.download(&src, &local_copy) {
+                                                Err(e)
+                                            } else {
+                                                client.upload(&local_copy, &dest)
+                                            };
+                                        let _ = std::fs::remove_dir_all(&temp_dir);
+                                        result
+                                    }
+                                    Err(e) => Err(e),
+                                }
                             };
                             if let Err(e) = result {
                                 errors.push(e);

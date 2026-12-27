@@ -495,11 +495,17 @@ pub(super) fn run_remote_open_job(
             }
         }
     }
-    let temp_dir = std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
-    if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-        job.fail(e.to_string());
+    if let Err(error) = check_external_open_size(size) {
+        job.fail(error);
         return;
     }
+    let temp_dir = match create_private_temp_dir("rsterm-open-") {
+        Ok(dir) => dir,
+        Err(error) => {
+            job.fail(error);
+            return;
+        }
+    };
     let base = remote_path
         .rsplit(['/', '\\'])
         .next()

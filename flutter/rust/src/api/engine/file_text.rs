@@ -3,11 +3,21 @@
 use super::*;
 
 pub(super) const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
+pub(super) const MAX_EXTERNAL_OPEN_BYTES: u64 = 512 * 1024 * 1024;
 pub(super) const TEXT_PROBE_BYTES: u64 = 64 * 1024;
 pub(super) const TEXT_PAGE_BYTES: usize = 512 * 1024;
 pub(super) const MAX_PAGE_LINE_BYTES: usize = 16 * 1024;
 #[cfg(test)]
 pub(super) const MAX_SEARCH_MATCHES: usize = 1000;
+
+pub(super) fn check_external_open_size(size: u64) -> Result<(), String> {
+    if size > MAX_EXTERNAL_OPEN_BYTES {
+        return Err(format!(
+            "File is too large to open externally ({size} bytes; limit {MAX_EXTERNAL_OPEN_BYTES} bytes)"
+        ));
+    }
+    Ok(())
+}
 
 pub(super) fn split_text_pages(content: String) -> Vec<String> {
     if content.is_empty() {
@@ -617,5 +627,18 @@ pub(super) fn save_error(message: &str) -> FileSaveResultData {
         conflict: false,
         message: Some(message.to_string()),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_open_size_limit_accepts_boundary_and_rejects_larger() {
+        assert!(check_external_open_size(0).is_ok());
+        assert!(check_external_open_size(MAX_EXTERNAL_OPEN_BYTES).is_ok());
+        let error = check_external_open_size(MAX_EXTERNAL_OPEN_BYTES + 1).unwrap_err();
+        assert!(error.contains("too large"));
     }
 }

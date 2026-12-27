@@ -259,14 +259,15 @@ impl Engine {
                 }
             }
             DragSource::Remote(client, cwd) => {
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return FileDragData {
-                        error: Some(e.to_string()),
-                        ..Default::default()
-                    };
-                }
+                let temp_dir = match create_private_temp_dir("rsterm-drag-") {
+                    Ok(dir) => dir,
+                    Err(error) => {
+                        return FileDragData {
+                            error: Some(error),
+                            ..Default::default()
+                        };
+                    }
+                };
                 let mut paths = Vec::new();
                 for name in &names {
                     let remote_path = join_remote(&cwd, name);
