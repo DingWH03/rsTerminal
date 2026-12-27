@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-12-27
-- 相关文档：`docs/README.md`、`docs/development.md`、`docs/iteration-workflow.md`、`docs/iteration-plan.md`、`CHANGELOG.md`
+- 相关文档：`docs/README.md`、`docs/development.md`、`docs/iteration-workflow.md`、`docs/iteration-plan.md`、`docs/iteration-history.md`、`docs/feature-roadmap.md`、`CHANGELOG.md`
 
 ## 背景
 
@@ -14,7 +14,7 @@
    - `docs/README.md` 作为文档入口与维护规则。
    - `architecture.md` 记录当前实现结构与安全/性能约束；`use-cases.md` 记录参与者、用例、时序与状态图。
    - `development.md` 管理分支模型、Commit 类型、CI 门禁；`iteration-workflow.md` 固化每轮评估→拍板→实现→验证→提交→打包→汇报流程。
-   - `adr/` 收录重大设计取舍及模板/索引；`iteration-plan.md` 保留任务路线与完成状态；`ble-terminal-profiles.md` 保留 BLE 细节。
+   - `adr/` 收录重大设计取舍及模板/索引；`iteration-plan.md` 只维护活跃问题登记（优先级/状态/编号/模板/总表/详情），`iteration-history.md` 归档已完成与转移记录，`feature-roadmap.md` 收录新功能候选；`ble-terminal-profiles.md` 保留 BLE 细节。
 2. **迭代协作规范**（详见 `iteration-workflow.md`）：
    - 评估轮只分析不改代码；用户拍板后实现。
    - 用户说“先别提交/看完文档再提交”时，改动保持未提交；不自行 push/tag。

@@ -14,7 +14,9 @@ The application is now a **Rust core + Flutter front-end**:
 - `docs/development.md` — branch model, commit conventions and quality gates.
 - `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
 - `docs/adr/README.md` — architecture decision records and index.
-- `docs/iteration-plan.md` — prioritized improvement plan and decisions.
+- `docs/iteration-plan.md` — active issue registry, priority/status rules and issue template.
+- `docs/iteration-history.md` — completed/transferred task archive and historical records.
+- `docs/feature-roadmap.md` — new feature candidate pool and delivered-feature summary.
 
 The legacy egui front-end has been removed.
 

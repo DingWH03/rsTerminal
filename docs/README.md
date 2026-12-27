@@ -9,7 +9,8 @@
 | 了解产品能力与主要场景 | [use-cases.md](use-cases.md) → [architecture.md](architecture.md) |
 | 参与开发、分支管理与提交 | [development.md](development.md) → [iteration-workflow.md](iteration-workflow.md) |
 | 理解关键设计取舍 | [adr/README.md](adr/README.md) |
-| 查看后续任务与优先级 | [iteration-plan.md](iteration-plan.md) |
+| 查看活跃问题或登记新问题 | [iteration-plan.md](iteration-plan.md) |
+| 查看已完成历史 / 新功能路线 | [iteration-history.md](iteration-history.md) / [feature-roadmap.md](feature-roadmap.md) |
 | BLE 终端协议细节 | [ble-terminal-profiles.md](ble-terminal-profiles.md) |
 
 ## 文档清单
@@ -18,7 +19,9 @@
 - [use-cases.md](use-cases.md)：参与者、用例图、核心交互时序图、会话与高亮状态图、异常/验收场景。
 - [development.md](development.md)：分支模型（Develop → RC → Master → Release）、Commit 规范、质量门禁与 CI 对照。
 - [iteration-workflow.md](iteration-workflow.md)：每一轮需求评估、实现、验证、提交、打包与汇报的完整协作规范。
-- [iteration-plan.md](iteration-plan.md)：按优先级拆分的改进计划、第二轮检视项、已完成状态与后续新功能路线。
+- [iteration-plan.md](iteration-plan.md)：活跃问题唯一登记入口，包含优先级/状态/编号规则、新问题模板、问题总表、推荐执行顺序与详细验收。
+- [iteration-history.md](iteration-history.md)：已完成或已转移任务的历史归档、提交线索与旧轮次详细记录。
+- [feature-roadmap.md](feature-roadmap.md)：新功能候选池、已交付功能摘要与产品路线想法（不混入活跃缺陷表）。
 - [adr/README.md](adr/README.md)：架构决策记录（ADR）索引、模板与状态约定；具体决策见 `adr/NNNN-*.md`。
 - [ble-terminal-profiles.md](ble-terminal-profiles.md)：BLE 终端 profile 与连接配置说明。
 - [../README.md](../README.md)：项目概览、构建运行、Web 服务安全提示与打包入口。
@@ -35,3 +38,4 @@
 6. **不写死个人绝对路径与环境**：文档中的路径使用仓库相对路径；容器/缓存路径通过环境变量或脚本说明。
 7. **中文为主，标识符保持原文**：说明使用中文，crate、API、命令与文件名保持代码原样；中英文 locale 文案必须同步更新。
 8. **文档变更也需评审**：用户明确要求先审阅文档时，文档修改保持未提交状态，待确认后再提交。
+9. **问题与路线分流**：缺陷/架构风险/工程治理任务登记到 `iteration-plan.md`（新编号用 `ISSUE-NNN`，历史编号不复用）；验收通过后归档到 `iteration-history.md`；新功能想法放入 `feature-roadmap.md`，不混入活跃问题表。
