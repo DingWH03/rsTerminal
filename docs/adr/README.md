@@ -1,0 +1,39 @@
+# 架构决策记录（ADR）
+
+本目录记录 rsTerminal 中影响长期演进的关键决策。每条 ADR 说明背景、决策、后果与被放弃的方案，便于后来者理解“为什么这样设计”，也作为回滚与演进评估的基线。
+
+## 索引
+
+| 编号 | 标题 | 状态 | 关键主题 |
+|------|------|------|----------|
+| [0001](0001-rust-core-flutter-ui.md) | Rust 核心与 Flutter/Web/独立编辑器边界 | Accepted | 分层、FRB、JSON-RPC、IPC |
+| [0002](0002-ssh-host-key-and-known-hosts.md) | SSH 主机密钥校验与 known_hosts 加固 | Accepted | TOFU、指纹确认、文件权限/锁 |
+| [0003](0003-web-auth-keepalive-long-poll.md) | Web 认证边界、HTTP keep-alive 与长轮询 | Accepted | token/Cookie、Host/Origin、webPoll |
+| [0004](0004-large-file-virtual-editor.md) | 大文件分页虚拟编辑器与 Rust 高亮引擎 | Accepted | 512 KiB 分页、虚拟窗口、异步 token |
+| [0005](0005-sftp-resume-parallel-transfer.md) | SFTP 断点续传与并行传输队列 | Accepted | `.rsterm-part`、重试映射、并发 |
+| [0006](0006-ssh-proxyjump-port-forwarding.md) | SSH ProxyJump 与端口转发 | Accepted | 多级跳板、-L/-R/-D、schema v7 |
+| [0007](0007-host-monitor-sampling-layout.md) | 主机监视采样与侧边栏布局 | Accepted | 60 秒历史、网络、磁盘 60 秒刷新 |
+| [0008](0008-persistence-schema-and-secrets.md) | 数据库迁移、配置兼容与凭据边界 | Accepted | schema 迁移、DTO 脱敏、偏好默认值 |
+| [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Accepted | 方案拍板、提交/打包门禁、文档结构 |
+
+## ADR 状态约定
+
+- `Proposed`：已提出，尚未确认或实现。
+- `Accepted`：已作为当前实现基线；后续变更需新增 ADR 或在原 ADR 标记被取代。
+- `Superseded by NNNN`：被后续 ADR 取代，保留历史原因。
+- `Deprecated`：不再采用但代码中可能仍有过渡实现。
+
+## 新增 ADR 流程
+
+1. 复制 [template.md](template.md) 为 `NNNN-<short-kebab-title>.md`，编号递增。
+2. 填写背景、决策、影响、备选方案和验证方式；状态先写 `Proposed`。
+3. 更新本索引；实现落地且用户确认后改为 `Accepted`。
+4. 若新决策取代旧决策，更新旧 ADR 的状态并在两者中交叉链接。
+5. ADR 属于文档变更；用户要求先审阅时保持未提交。
+
+## 文档关系
+
+- 架构现状：[../architecture.md](../architecture.md)
+- 用例与交互：[../use-cases.md](../use-cases.md)
+- 每轮迭代流程：[../iteration-workflow.md](../iteration-workflow.md)
+- 分支与提交类型：[../development.md](../development.md)

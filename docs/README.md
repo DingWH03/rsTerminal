@@ -1,0 +1,37 @@
+# rsTerminal 文档索引
+
+本目录是 rsTerminal 的工程文档入口。文档随代码同步维护；涉及架构、流程或安全边界的改动，应在同一轮迭代中更新对应文档，而不是事后补记。
+
+## 推荐阅读路径
+
+| 目标 | 先读 |
+|------|------|
+| 了解产品能力与主要场景 | [use-cases.md](use-cases.md) → [architecture.md](architecture.md) |
+| 参与开发、分支管理与提交 | [development.md](development.md) → [iteration-workflow.md](iteration-workflow.md) |
+| 理解关键设计取舍 | [adr/README.md](adr/README.md) |
+| 查看后续任务与优先级 | [iteration-plan.md](iteration-plan.md) |
+| BLE 终端协议细节 | [ble-terminal-profiles.md](ble-terminal-profiles.md) |
+
+## 文档清单
+
+- [architecture.md](architecture.md)：系统分层、Rust/Flutter/Web/独立编辑器运行架构、模块边界、数据流、大文本编辑器与安全约束。
+- [use-cases.md](use-cases.md)：参与者、用例图、核心交互时序图、会话与高亮状态图、异常/验收场景。
+- [development.md](development.md)：分支模型（Develop → RC → Master → Release）、Commit 规范、质量门禁与 CI 对照。
+- [iteration-workflow.md](iteration-workflow.md)：每一轮需求评估、实现、验证、提交、打包与汇报的完整协作规范。
+- [iteration-plan.md](iteration-plan.md)：按优先级拆分的改进计划、第二轮检视项、已完成状态与后续新功能路线。
+- [adr/README.md](adr/README.md)：架构决策记录（ADR）索引、模板与状态约定；具体决策见 `adr/NNNN-*.md`。
+- [ble-terminal-profiles.md](ble-terminal-profiles.md)：BLE 终端 profile 与连接配置说明。
+- [../README.md](../README.md)：项目概览、构建运行、Web 服务安全提示与打包入口。
+- [../CHANGELOG.md](../CHANGELOG.md)：按版本记录用户可见变更。
+- [../VERSION](../VERSION)：当前版本号唯一来源。
+
+## 文档维护规则
+
+1. **行为与文档同步**：功能、协议、默认值、配置文件或用户交互发生变化时，更新相关文档；用户可见变更必须同步 `CHANGELOG.md`。
+2. **架构决策进入 ADR**：涉及跨模块边界、存储格式、安全默认值、并发/性能策略等难以回退的决策，新增 `docs/adr/NNNN-*.md`，并更新 `docs/adr/README.md` 索引。
+3. **用例与架构保持分层**：`use-cases.md` 写角色、业务场景和交互流程；`architecture.md` 写模块职责、数据流和实现约束；不要把实现细节堆进用例文档。
+4. **迭代流程以规范为准**：评估、实现、验证、提交粒度、打包门禁和用户确认规则统一写在 `iteration-workflow.md`，其他文档只引用不重复。
+5. **图表使用 Mermaid**：流程图、时序图、状态图尽量使用 GitHub/GitLab 可直接渲染的 `mermaid` 代码块，避免依赖个人绘图工具。
+6. **不写死个人绝对路径与环境**：文档中的路径使用仓库相对路径；容器/缓存路径通过环境变量或脚本说明。
+7. **中文为主，标识符保持原文**：说明使用中文，crate、API、命令与文件名保持代码原样；中英文 locale 文案必须同步更新。
+8. **文档变更也需评审**：用户明确要求先审阅文档时，文档修改保持未提交状态，待确认后再提交。

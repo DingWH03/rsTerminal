@@ -8,8 +8,12 @@ The application is now a **Rust core + Flutter front-end**:
 - `crates/` — UI-independent runtime: terminal emulation, connections, SFTP,
   SQLite persistence, remote metrics.
 - `flutter/` — Material 3 Flutter app using `flutter_rust_bridge` 2.x.
+- `docs/README.md` — documentation index and maintenance rules.
 - `docs/architecture.md` — current code architecture, data flow and security boundaries.
+- `docs/use-cases.md` — actors, use-case diagrams, interaction flows and state models.
 - `docs/development.md` — branch model, commit conventions and quality gates.
+- `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
+- `docs/adr/README.md` — architecture decision records and index.
 - `docs/iteration-plan.md` — prioritized improvement plan and decisions.
 
 The legacy egui front-end has been removed.

@@ -2,6 +2,8 @@
 
 本文档用于交给 AI 逐项迭代，内容来自对当前仓库的代码检视。每个任务都带有目标、涉及文件、验收标准与验证方式，建议按 P0 → P1 → P2 → 新功能 的顺序推进，一任务一提交，保持可回滚。
 
+> 迭代协作、提交/打包门禁与文档维护规范见 [iteration-workflow.md](iteration-workflow.md)；文档索引见 [README.md](README.md)。
+
 ## 执行状态
 
 - [x] P0-1 SSH 主机密钥策略（`cb69726`）：首次连接确认 SHA256 指纹后写入 `known_hosts`，未知主机默认拒绝，已知主机密钥变更直接拒绝；终端与 SFTP 统一校验
@@ -174,7 +176,7 @@
 
 - **现状**：
   - `README.md` 引用了不存在的 `docs/architecture-flutter-migration.md`、`docs/parity-plan.md`。
-  - `README.md` 与 `packaging/dev/build-flutter.sh` 硬编码 `/home/dwh/...`。
+  - `README.md` 与 `packaging/dev/build-flutter.sh` 硬编码个人绝对路径。
   - `flutter/README.md` 提到不存在的 `../../locales` 与 `/work` 挂载假设。
 - **目标**：
   1. 补齐缺失的架构文档（可精简），或移除失效引用。

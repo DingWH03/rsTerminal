@@ -1,6 +1,16 @@
 # rsTerminal 架构说明
 
-本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，每轮迭代协作规范见 [iteration-workflow.md](iteration-workflow.md)，角色与用例见 [use-cases.md](use-cases.md)，关键设计决策见 [adr/README.md](adr/README.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+
+## 目录
+
+- [1. 总体分层](#1-总体分层)
+- [1.1 核心数据流](#11-核心数据流)
+- [2. Rust 运行时](#2-rust-运行时)
+- [3. Flutter 应用结构](#3-flutter-应用结构)
+- [4. Web 服务端](#4-web-服务端)
+- [5. 构建、测试与发布](#5-构建测试与发布)
+- [6. 演进约束](#6-演进约束)
 
 ## 1. 总体分层
 
@@ -35,6 +45,26 @@
 - Flutter 持有界面状态（布局、滚动、焦点、未提交的编辑器缓冲），业务变更通过 Engine API 提交并轮询投影。
 - 本地桌面、移动端通过 `flutter_rust_bridge` 调用同一 Engine；Web 服务端通过 `rsterm-server` 的 JSON-RPC 暴露同一 Engine 方法。
 - 独立编辑器是独立进程，通过本机 JSON Lines IPC 与主进程通信，不直接共享内存。
+
+### 1.1 核心数据流
+
+```mermaid
+flowchart LR
+    U["用户输入/操作"] --> UI["Flutter UI"]
+    UI -->|"BridgeContract / Editor IPC"| API["Engine API / DTO"]
+    API --> CORE["Session Core / Terminal / Files / Editor / Monitor"]
+    CORE --> CONN["Connection: PTY / SSH / SFTP / Serial / BLE"]
+    CORE --> HL["rsterm-highlight 后台线程池"]
+    CORE --> DATA["SQLite / prefs.json / 密钥"]
+    CONN --> HOST["本地或远端主机"]
+    HL -->|"UTF-16 token span"| UI
+    CORE -->|"RuntimeDelta / TerminalFrame / 文件与监视投影"| UI
+    DATA -->|"bootstrap / 配置投影"| API
+```
+
+- 原生调用链：Flutter → FRB 生成绑定 → `rust_lib_rsterm::Engine` → 领域 crates。
+- Web 调用链：浏览器 → HTTP JSON-RPC / `webPoll` 长轮询 → `rsterm-server` 投影缓存 → 同一 Engine。
+- 独立编辑器：编辑器进程 → JSON Lines IPC → `EditorIpcServer` → 同一 Engine；不直接访问数据库或远端主机。
 
 ## 2. Rust 运行时
 
@@ -141,7 +171,7 @@ rsterm-highlight crate
 - `lib/src/app/`：
   - `app_controller*.dart`：控制器按职责拆分为偏好、会话、编辑器、文件等扩展；只保存 UI 派生状态。`update_checker.dart` 查询 GitHub 最新稳定发布版本，启动后以非侵入式提示展示，关于页可手动检查并打开发布页，不自动下载。
   - `bridge_io.dart` / `bridge_web.dart`：分别实现共享抽象 `BridgeContract`，由 analyzer 校验两端方法签名一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 `flutter/rust/src/api/types.rs` 生成，CI 使用 `--check` 防止漂移。
-  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。
+  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。会话标题由 Rust `tab_label()` 生成：串口/BLE 固定连接名；本地/SSH 优先前台命令或应用设置的非主机 OSC 标题，空闲 shell 的 `user@host[:path]` 主机标题（即使远端 hostname 与连接配置不同）识别后回退显示保存的连接名称。
   - `theme.dart` / `platform_info_*.dart`：跨平台主题与平台能力；Web 使用内置 `RsCjkFallback` 字体回退。
   - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart` / `editor_title_bar.dart`：独立编辑器进程与 Web `/editor` 页面。
 - `lib/src/features/`：

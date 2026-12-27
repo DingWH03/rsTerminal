@@ -1,6 +1,6 @@
 # rsTerminal 开发规范
 
-架构与模块边界见 [architecture.md](architecture.md)。
+架构与模块边界见 [architecture.md](architecture.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；文档索引见 [README.md](README.md)。
 
 本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。
 
@@ -179,3 +179,16 @@ cargo test --workspace
 | 发版 | 对齐 `Cargo.toml` 与 Tag | Release（校验、打包、SHA256、Release） |
 
 更细的工作流定义见 `.github/workflows/` 下的 `develop-ci.yml`、`rc-ci.yml`、`master-ci.yml`、`release.yml`、`security.yml`。
+
+
+## 7. 迭代协作规范入口
+
+每轮迭代必须遵循 [iteration-workflow.md](iteration-workflow.md)，核心约定摘要：
+
+- **先评估/拍板再实现**：用户只要求评估时只读分析，不改代码；用户拍板后才改代码。
+- **尊重用户测试节奏**：用户要求“先别提交/我慢慢测试”时保持未提交；用户要求先审阅文档时文档也保持未提交。
+- **实现与文档同步**：API/DTO 改动同步 FRB 与 Web codec；数据库改迁移；中英文 locale 同步；更新 `CHANGELOG.md`（条目必须在 `VERSION` 对应版本下）、`docs/architecture.md`，重大决策新增 `docs/adr/`。
+- **验证后才提交**：完成 Rust/Flutter/Web/版本检查门禁；不能验证的平台项如实说明。
+- **分特性提交**：Conventional Commits；不混无关改动；使用精确 `git add`，避免把用户未提交文档带入提交；不自行 push/tag。
+- **按需打包**：用户明确要求才打包；区分“仅打包 AppImage”和标准全量产物；文档-only 改动不重打。
+- **规范维护**：迭代流程与文档目录规则更新时同步更新 `docs/README.md` 与本规范。
