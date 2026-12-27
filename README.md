@@ -34,8 +34,9 @@ the browser.
   cookie auth, Host/Origin checks, long polling, ETag/Range static assets, and
   deployment docs.
 - **Privacy by default**: no accounts, telemetry, analytics, or ads. Startup
-  update checks are **opt-in and asked on first launch**; tests and builds run
-  locally without contacting external hosts.
+  update checks are **opt-in and asked on first launch**; tests do not contact
+  external hosts. Initial dependency downloads and optional AppImage packaging
+  fetch dependencies/pinned tools, which are cached for offline reuse.
 
 | Terminal | File manager |
 |----------|--------------|

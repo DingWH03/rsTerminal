@@ -6,8 +6,10 @@
 2. Check [SUPPORT.md](../../SUPPORT.md) for platform/version policy.
 3. Collect diagnostics from **Settings → About → Diagnostics → Copy diagnostics**
    or **Export diagnostic file**, then review/remove sensitive paths or
-   hostnames before sharing.
-4. Check logs at `<config>/logs/rsterm.log` (see
+   hostnames before sharing. On Android export opens the system share sheet. In
+   the Web UI diagnostics do not include server log excerpts.
+4. Check logs at `<config>/logs/rsterm.log` (or `$RSTERM_LOG_DIR/rsterm.log`
+   when `RSTERM_LOG_DIR` is set; see
    [data-and-backup.md](data-and-backup.md) for paths).
 5. For bugs, open an issue with the bug template and include steps, expected vs
    actual, version/platform, and redacted diagnostics. Never include passwords,
@@ -100,9 +102,11 @@
 
 ## Updates and build/CI
 
-- **"Could not check for updates"**: offline/blocked GitHub or rate limit. Update
-  checks are optional and never required for normal use; manual retry works in
-  About. Startup checks are off unless you enabled them.
+- **"Could not check for updates"**: offline/blocked GitHub, rate limit, or an
+  invalid/oversized release response. Such failures are reported explicitly
+  instead of claiming the app is up to date. Update checks are optional and
+  never required for normal use; manual retry works in About. Startup checks
+  are off unless you enabled them.
 - **Android release build fails: signing not configured**: expected fail-closed
   behavior. Configure `flutter/android/signing.properties` (ignored by git) or
   the four `RSTERM_ANDROID_*` environment variables / CI Secrets; see
@@ -114,7 +118,8 @@
 
 ## Diagnostics privacy
 
-Exported diagnostics automatically redact common secret patterns
-(password/token/authorization/private key assignments), but logs can contain
-local paths, usernames, hostnames, or terminal titles. Always review before
-sharing.
+Exported diagnostics automatically redact common secret patterns (prefixed
+env vars such as `SSH_PASSWORD`, quoted/multi-word assignment values, PEM
+private key blocks, authorization headers and CLI `--token`/`--api-key` flags),
+but logs can contain local paths, usernames, hostnames, or terminal titles.
+Always review before sharing. Web browser diagnostics omit server log excerpts.

@@ -28,7 +28,9 @@
   - `RSTERM_ANDROID_KEY_PASSWORD`
 - 或未纳入版本控制的 `flutter/android/signing.properties`（键名 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；`storeFile` 可为绝对路径或相对 `flutter/android/` 的路径）。
 
-缺少签名配置时，`flutter build apk --release` 会直接失败，不会回退到 debug 签名或公开 keystore。
+缺少签名配置时，`flutter build apk --release` 会直接失败，不会回退到 debug 签名或公开 keystore；`assemble`、`build` 等聚合任务一旦展开出 release 打包任务也会在 task graph 阶段失败。
+
+> `v1.3.0` 起 Android 发布使用新的独立签名密钥；旧版本签名不沿用，也不再为旧版本提供覆盖升级路径。旧版本用户如需安装 `1.3.x`，请先备份应用内数据并卸载重装（卸载会删除应用私有数据）。
 
 ### 2.1 本地生成并保存 keystore（一次性）
 
@@ -72,7 +74,7 @@ chmod 600 flutter/android/signing.properties
 | Android CI debug APK | debug 签名 | 仅 CI 冒烟/类检查，不发布 |
 | GPG (`SHA256SUMS.asc`) | 可选 | 未配置 `GPG_PRIVATE_KEY` 时显式 warning 且写入 step summary，不会生成 `.asc`；待密钥就绪后应改为 release 强制要求 |
 | Windows Authenticode | 未签名 | 当前无代码签名证书；安装器与便携版均为 unsigned，后续接入证书/云签名 |
-| AppImage 工具链 | 固定版本 + SHA256 | `packaging/linux/build-appimage.sh` 与 `packaging/web/build-linux-server-appimage.sh` 固定 `appimagetool` 1.9.1、`type2-runtime` `20251108` 并校验 SHA256 |
+| AppImage 工具链 | 固定版本 + SHA256 | `packaging/linux/build-appimage.sh` 与 `packaging/web/build-linux-server-appimage.sh` 固定 `appimagetool` 1.9.1、`type2-runtime` `20251108` 并校验 SHA256；缓存位于 `${XDG_CACHE_HOME:-$HOME/.cache}/rsterm`，可用 `APPIMAGETOOL`/`APPIMAGE_RUNTIME` 覆盖路径，首次缺失时联网下载，之后可离线复用 |
 | Rust 工具链 | 滚动最新 stable | 不固定版本；CI 使用 `dtolnay/rust-toolchain` 的 `stable`，本地 `rustup update stable` |
 | 第三方声明 | 已纳入打包 | 根目录 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与许可证文本通过 `scripts/copy-notices.sh` 进入发行包；CI 运行 `scripts/check-third-party-notices.sh` |
 | SBOM / artifact attestation | 待办 | 计划在后续批次补充 CycloneDX/SPDX 与 GitHub attestation |
@@ -80,7 +82,7 @@ chmod 600 flutter/android/signing.properties
 ## 4. 发布前检查清单
 
 ```bash
-./scripts/check-version.sh v1.3.0
+./scripts/check-version.sh v1.3.1
 ./scripts/check-third-party-notices.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings

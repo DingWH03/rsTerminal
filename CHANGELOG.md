@@ -2,6 +2,14 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.1
+
+- 升级依赖：`russh 0.67`、`btleplug 0.13.7`、`aes-gcm 0.11`、`windows-sys 0.101`、Flutter/Dart 包与 GitHub Actions；同步 btleplug Android Java 源码与 JNI 0.22，修复升级兼容问题。
+- 修复 Android/Web 外部链接打开；手动检查更新失败时明确报错；Android 诊断导出改为系统分享。
+- 加固诊断脱敏及导出文件权限/唯一命名，日志路径支持 `RSTERM_LOG_DIR`，Web 诊断注明不含服务端日志。
+- 修复 Android 权限设置跳转回退与 release 签名聚合任务检查；补齐 7-Zip 许可证资产；任务切换器遵循系统减少动画。
+- 更新离线构建、依赖安全扫描、Android 签名迁移与诊断相关文档。
+
 ## 1.3.0
 
 - 重构 UI 组件与视觉规范：建立共享的 `AppDialogFrame`/`AppSection`/`AppSettingRow`/`AppSwitchRow`/`AppDisclosureSection`/`AppEntityTile`/`AppToast` 等控件，统一对话框、表单、分组、列表与设置项风格，并补齐窄屏布局测试。

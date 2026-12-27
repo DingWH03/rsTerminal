@@ -29,7 +29,7 @@ RsTerminal 只在使用相关功能时申请所需权限，没有遥测、分析
 - **网络**：只连接你配置的 SSH/SFTP/转发主机；启用更新检查时只访问 GitHub。
 - **串口**：Linux 通常需要加入 `dialout`/`uucp` 组或 udev 规则；Windows 使用 COM 口。
 - **BLE**：依赖系统蓝牙栈（Linux BlueZ/DBus、Windows 蓝牙、Android 权限）。
-- **外部链接/打开文件**：仅由用户操作触发；终端 OSC 链接打开前会警告确认。
+- **外部链接/打开文件**：仅由用户操作触发；终端 OSC 链接打开前会警告确认。Android 仅允许 `http`/`https`/`mailto` 链接并通过系统浏览器 Intent 打开；Web 界面在浏览器新标签页/窗口打开，不在服务端启动程序。
 
 ## macOS / iOS
 

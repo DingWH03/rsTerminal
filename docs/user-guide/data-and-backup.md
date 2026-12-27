@@ -92,10 +92,18 @@ key file is unavailable, you must enter the password.
 
 ## Logs and diagnostics
 
-- Logs live in `<config>/logs/rsterm.log`; configure via `RSTERM_LOG_DIR`,
+- Logs live in `<config>/logs/rsterm.log` (or `$RSTERM_LOG_DIR/rsterm.log`
+  when `RSTERM_LOG_DIR` is set); configure via `RSTERM_LOG_DIR`,
   `RSTERM_LOG_LEVEL`, `RSTERM_LOG_CONSOLE`, `RSTERM_LOG_MAX_BYTES`,
-  `RSTERM_LOG_MAX_FILES`, `RSTERM_LOG_MAX_AGE_DAYS`.
+  `RSTERM_LOG_MAX_FILES`, `RSTERM_LOG_MAX_AGE_DAYS`. About → Runtime and
+  diagnostics show the resolved path.
 - **Settings → About → Diagnostics** can copy a report or export a `.txt` file
-  under `<config>/diagnostics/`. It includes version/platform/paths/preference
-  flags and a recent log excerpt; common secrets are redacted automatically,
-  but review before posting publicly (hostnames/usernames/paths may remain).
+  under `<config>/diagnostics/` (on Unix the directory is 0700 and the file
+  0600; repeated exports get unique names). It includes version/platform/paths/
+  preference flags and a recent log excerpt with prefixed env secrets, quoted/
+  multi-word values, PEM private keys and CLI token flags redacted; review
+  before posting publicly (hostnames/usernames/paths may remain).
+- On Android, exporting opens the system share sheet so the file can be sent to
+  an app you choose instead of being left in inaccessible app-private storage.
+- In the Web UI, browser diagnostics include no server log excerpt; check the
+  server log directory on the server host (`RSTERM_LOG_DIR` or config `logs/`).
