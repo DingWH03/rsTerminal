@@ -23,7 +23,13 @@ class _Sidebar extends StatelessWidget {
           Expanded(
             child: ScrollConfiguration(
               behavior: const AppDragScrollBehavior(),
-              child: _sidebarBody(context, controller, tab, onTabChanged),
+              child: SidebarBodySwitcher(
+                tab: tab,
+                child: KeyedSubtree(
+                  key: ValueKey(tab),
+                  child: _sidebarBody(context, controller, tab, onTabChanged),
+                ),
+              ),
             ),
           ),
         ],
@@ -54,6 +60,99 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
+class SidebarBodySwitcher extends StatefulWidget {
+  const SidebarBodySwitcher({
+    super.key,
+    required this.tab,
+    required this.child,
+  });
+
+  final SidebarTab tab;
+  final Widget child;
+
+  @override
+  State<SidebarBodySwitcher> createState() => _SidebarBodySwitcherState();
+}
+
+class _SidebarBodySwitcherState extends State<SidebarBodySwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller =
+      AnimationController(vsync: this, duration: kMotionSlow, value: 1)
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed && _previousChild != null) {
+            setState(() => _previousChild = null);
+          }
+        });
+  Widget? _previousChild;
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(covariant SidebarBodySwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tab == oldWidget.tab) return;
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (reduceMotion) {
+      _controller.value = 1;
+      _previousChild = null;
+      return;
+    }
+    _direction = widget.tab.index >= oldWidget.tab.index ? 1 : -1;
+    _previousChild = oldWidget.child;
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (reduceMotion) return ClipRect(child: widget.child);
+    final previous = _previousChild;
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (previous != null)
+            AnimatedBuilder(
+              animation: _controller,
+              child: IgnorePointer(child: previous),
+              builder: (context, child) {
+                final t = kMotionCurve.transform(_controller.value);
+                return Opacity(
+                  opacity: (1 - t).clamp(0.0, 1.0),
+                  child: FractionalTranslation(
+                    translation: Offset(-.08 * _direction * t, 0),
+                    child: child,
+                  ),
+                );
+              },
+            ),
+          AnimatedBuilder(
+            animation: _controller,
+            child: widget.child,
+            builder: (context, child) {
+              final t = kMotionCurve.transform(_controller.value);
+              return Opacity(
+                opacity: t.clamp(0.0, 1.0),
+                child: FractionalTranslation(
+                  translation: Offset(.08 * _direction * (1 - t), 0),
+                  child: child,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SidebarTabs extends StatelessWidget {
   const _SidebarTabs({required this.tab, required this.onChanged});
 
@@ -63,43 +162,21 @@ class _SidebarTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppScope.l10n(context);
-    final items = [
-      (
-        SidebarTab.home,
-        AppIcons.home,
-        AppIcons.homeActive,
-        l10n.t('sidebar_home'),
-      ),
-      (
-        SidebarTab.active,
-        AppIcons.sessions,
-        AppIcons.sessionsActive,
-        l10n.t('sidebar_tab_active'),
-      ),
+    final items = <(SidebarTab, AppNavGlyph, String)>[
+      (SidebarTab.home, AppNavGlyph.home, l10n.t('sidebar_home')),
+      (SidebarTab.active, AppNavGlyph.sessions, l10n.t('sidebar_tab_active')),
       (
         SidebarTab.connections,
-        AppIcons.connections,
-        AppIcons.connectionsActive,
+        AppNavGlyph.connections,
         l10n.t('sidebar_tab_connections'),
       ),
       (
         SidebarTab.commands,
-        AppIcons.commands,
-        AppIcons.commandsActive,
+        AppNavGlyph.commands,
         l10n.t('sidebar_tab_commands'),
       ),
-      (
-        SidebarTab.files,
-        AppIcons.files,
-        AppIcons.filesActive,
-        l10n.t('sidebar_tab_files'),
-      ),
-      (
-        SidebarTab.monitor,
-        AppIcons.monitor,
-        AppIcons.monitorActive,
-        l10n.t('sidebar_tab_monitor'),
-      ),
+      (SidebarTab.files, AppNavGlyph.files, l10n.t('sidebar_tab_files')),
+      (SidebarTab.monitor, AppNavGlyph.monitor, l10n.t('sidebar_tab_monitor')),
     ];
     final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
@@ -107,7 +184,7 @@ class _SidebarTabs extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       child: Row(
         children: [
-          for (final (value, icon, activeIcon, label) in items)
+          for (final (value, glyph, label) in items)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1),
               child: Tooltip(
@@ -136,12 +213,15 @@ class _SidebarTabs extends StatelessWidget {
                               : scheme.secondaryContainer.withValues(alpha: 0),
                           borderRadius: BorderRadius.circular(AppRadii.pill),
                         ),
-                        child: Icon(
-                          tab == value ? activeIcon : icon,
-                          size: AppSizes.sidebarTabIcon,
-                          color: tab == value
-                              ? scheme.onSecondaryContainer
-                              : scheme.onSurfaceVariant,
+                        child: Center(
+                          child: AppNavGlyphIcon(
+                            glyph: glyph,
+                            active: tab == value,
+                            size: AppSizes.sidebarTabIcon,
+                            color: tab == value
+                                ? scheme.onSecondaryContainer
+                                : scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),

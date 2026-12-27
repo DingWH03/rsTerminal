@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_tokens.dart';
 import '../../rust/api/types.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/editor_ipc.dart';
 import '../../app/platform_info.dart';
 import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
@@ -142,13 +144,21 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       ),
     );
     final content = Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: _body(context, controller, _tab, widget.host),
     );
 
+    final scheme = Theme.of(context).colorScheme;
     if (screen.width < 640) {
       return Dialog(
         insetPadding: const EdgeInsets.all(8),
+        backgroundColor: scheme.surface,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.large),
+          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .7)),
+        ),
         child: SizedBox(
           width: screen.width - 16,
           height: math.min(720, screen.height - 16),
@@ -190,6 +200,13 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.large),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .7)),
+      ),
       child: SizedBox(
         width: math.min(820, screen.width - 24),
         height: math.min(620, screen.height - 24),

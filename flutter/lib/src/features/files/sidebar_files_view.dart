@@ -95,8 +95,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
 
   void _showError(String message) {
     if (!mounted || message.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(context, message, kind: AppToastKind.error);
   }
 
   Future<void> _openFile(
@@ -205,8 +204,11 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       }
       _poll();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.t('saved_to_remote'))));
+        showAppToast(
+          context,
+          l10n.t('saved_to_remote'),
+          kind: AppToastKind.success,
+        );
       }
     } catch (e) {
       if (mounted) _showError('$e');

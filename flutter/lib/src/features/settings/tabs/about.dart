@@ -10,7 +10,7 @@ class _AboutSettings extends StatelessWidget {
     final caps = controller.capabilities;
     return ListView(
       children: [
-        SectionCard(
+        AppSection(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -49,46 +49,46 @@ class _AboutSettings extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        SectionCard(
+        AppSection(
           title: l10n.t('about_runtime'),
+          icon: Icons.memory_outlined,
           child: Column(
             children: [
-              _kv(l10n.t('about_platform'), caps.platform),
-              _kv(l10n.t('about_config'), controller.configDir),
-              _kv(l10n.t('about_home'), controller.homeDir),
-              _kv(l10n.t('about_shell'), controller.defaultShell),
-              _kv(
-                l10n.t('about_local_terminal'),
-                l10n.t(caps.localTerminal ? 'yes' : 'no'),
+              AppInfoRow(label: l10n.t('about_platform'), value: caps.platform),
+              AppInfoRow(
+                label: l10n.t('about_config'),
+                value: controller.configDir,
               ),
-              _kv(l10n.t('about_ssh'), l10n.t(caps.ssh ? 'yes' : 'no')),
-              _kv(l10n.t('about_serial'), l10n.t(caps.serial ? 'yes' : 'no')),
-              _kv(l10n.t('about_ble'), l10n.t(caps.ble ? 'yes' : 'no')),
+              AppInfoRow(
+                label: l10n.t('about_home'),
+                value: controller.homeDir,
+              ),
+              AppInfoRow(
+                label: l10n.t('about_shell'),
+                value: controller.defaultShell,
+              ),
+              AppInfoRow(
+                label: l10n.t('about_local_terminal'),
+                value: l10n.t(caps.localTerminal ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_ssh'),
+                value: l10n.t(caps.ssh ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_serial'),
+                value: l10n.t(caps.serial ? 'yes' : 'no'),
+              ),
+              AppInfoRow(
+                label: l10n.t('about_ble'),
+                value: l10n.t(caps.ble ? 'yes' : 'no'),
+              ),
             ],
           ),
         ),
       ],
     );
   }
-
-  Widget _kv(String key, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 7),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 120,
-          child: Text(
-            key,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-          ),
-        ),
-        Expanded(
-          child: SelectableText(value, style: const TextStyle(fontSize: 11.5)),
-        ),
-      ],
-    ),
-  );
 }
 
 class _UpdateCheckButton extends StatefulWidget {
@@ -117,38 +117,22 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
     setState(() => _checking = false);
     final l10n = widget.controller.l10n;
     if (failed) {
-      ScaffoldMessenger.maybeOf(
+      showAppToast(
         context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_failed'))));
+        l10n.t('about_update_failed'),
+        kind: AppToastKind.error,
+      );
       return;
     }
     if (info == null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.t('about_update_latest'))));
+      showAppToast(context, l10n.t('about_update_latest'));
       return;
     }
     final openRelease = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.t('update_available_title')),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                l10n.t('update_available_message', {'version': info!.version}),
-              ),
-              const SizedBox(height: 8),
-              SelectableText(
-                info.releaseUrl,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ],
-          ),
-        ),
+      builder: (dialogContext) => AppDialogFrame(
+        title: l10n.t('update_available_title'),
+        maxWidth: 440,
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -159,6 +143,20 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
             child: Text(l10n.t('update_view')),
           ),
         ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.t('update_available_message', {'version': info!.version}),
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              info.releaseUrl,
+              style: const TextStyle(fontSize: 11.5),
+            ),
+          ],
+        ),
       ),
     );
     if (openRelease == true && mounted) {

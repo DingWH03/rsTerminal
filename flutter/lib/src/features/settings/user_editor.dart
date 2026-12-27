@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import 'ssh_key_manager.dart';
 
@@ -107,118 +108,11 @@ class _UserEditorState extends State<_UserEditor> {
     final selectedKeyId = _validSelectedKeyId();
     final selectedKey = widget.controller.sshKeyById(selectedKeyId);
     final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(
-        widget.existing == null
-            ? l10n.t('auth_user_new_title')
-            : l10n.t('auth_user_edit_title'),
-      ),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t('auth_user_name'),
-                child: TextField(controller: _name, autofocus: true),
-              ),
-              LabeledField(
-                label: l10n.t('auth_user_username'),
-                child: TextField(controller: _username),
-              ),
-              LabeledField(
-                label: l10n.t('auth_user_password'),
-                hint: (widget.existing?.hasPassword ?? false)
-                    ? l10n.t('credential_saved_keep_empty_hint')
-                    : l10n.t('auth_user_password_optional_hint'),
-                child: TextField(
-                  controller: _password,
-                  obscureText: _obscurePassword,
-                  decoration: InputDecoration(
-                    suffixIcon: IconButton(
-                      tooltip: l10n.t('auth_user_toggle_password'),
-                      onPressed: () =>
-                          setState(() => _obscurePassword = !_obscurePassword),
-                      icon: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        size: 18,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              LabeledField(
-                label: l10n.t('auth_user_method_key'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    DropdownButtonFormField<String?>(
-                      key: ValueKey('ssh-key-${selectedKeyId ?? 'none'}'),
-                      initialValue: selectedKeyId,
-                      decoration: const InputDecoration(),
-                      items: [
-                        DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text(l10n.t('auth_user_key_none')),
-                        ),
-                        for (final key in keys)
-                          DropdownMenuItem<String?>(
-                            value: key.id,
-                            child: Text(
-                              '${key.name} · ${key.algorithm.toUpperCase()}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) => setState(() => _sshKeyId = value),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            selectedKey == null
-                                ? l10n.t('auth_user_key_none_hint')
-                                : selectedKey.fingerprint,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontFamily: selectedKey == null
-                                  ? null
-                                  : 'RsTerminalMono',
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () async {
-                            await showSshKeyManagerDialog(context);
-                            if (mounted) setState(() {});
-                          },
-                          icon: const Icon(Icons.key_outlined, size: 15),
-                          label: Text(l10n.t('auth_user_manage_keys')),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: scheme.error, fontSize: 12),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return AppDialogFrame(
+      title: widget.existing == null
+          ? l10n.t('auth_user_new_title')
+          : l10n.t('auth_user_edit_title'),
+      maxWidth: 520,
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -235,6 +129,104 @@ class _UserEditorState extends State<_UserEditor> {
               : Text(l10n.t('save')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t('auth_user_name'),
+            child: TextField(controller: _name, autofocus: true),
+          ),
+          LabeledField(
+            label: l10n.t('auth_user_username'),
+            child: TextField(controller: _username),
+          ),
+          LabeledField(
+            label: l10n.t('auth_user_password'),
+            hint: (widget.existing?.hasPassword ?? false)
+                ? l10n.t('credential_saved_keep_empty_hint')
+                : l10n.t('auth_user_password_optional_hint'),
+            child: TextField(
+              controller: _password,
+              obscureText: _obscurePassword,
+              decoration: InputDecoration(
+                suffixIcon: IconButton(
+                  tooltip: l10n.t('auth_user_toggle_password'),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          LabeledField(
+            label: l10n.t('auth_user_method_key'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<String?>(
+                  key: ValueKey('ssh-key-${selectedKeyId ?? 'none'}'),
+                  initialValue: selectedKeyId,
+                  decoration: const InputDecoration(),
+                  items: [
+                    DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text(l10n.t('auth_user_key_none')),
+                    ),
+                    for (final key in keys)
+                      DropdownMenuItem<String?>(
+                        value: key.id,
+                        child: Text(
+                          '${key.name} · ${key.algorithm.toUpperCase()}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _sshKeyId = value),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        selectedKey == null
+                            ? l10n.t('auth_user_key_none_hint')
+                            : selectedKey.fingerprint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontFamily: selectedKey == null
+                              ? null
+                              : 'RsTerminalMono',
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        await showSshKeyManagerDialog(context);
+                        if (mounted) setState(() {});
+                      },
+                      icon: const Icon(Icons.key_outlined, size: 15),
+                      label: Text(l10n.t('auth_user_manage_keys')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

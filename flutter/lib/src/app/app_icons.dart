@@ -10,8 +10,8 @@ class AppIcons {
   static IconData get home => Icons.home_outlined;
   static IconData get homeActive => Icons.home_rounded;
 
-  static IconData get sessions => Icons.terminal_outlined;
-  static IconData get sessionsActive => Icons.terminal_rounded;
+  static IconData get sessions => Icons.tab_outlined;
+  static IconData get sessionsActive => Icons.tab_rounded;
 
   static IconData get connections => Icons.hub_outlined;
   static IconData get connectionsActive => Icons.hub_rounded;

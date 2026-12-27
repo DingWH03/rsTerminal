@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
 import '../../app/platform_services.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 
 class PermissionsPage extends StatefulWidget {
@@ -124,81 +125,71 @@ class _PermissionsPageState extends State<PermissionsPage>
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
-                for (final item in items)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        leading: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: scheme.secondaryContainer,
-                            borderRadius: BorderRadius.circular(9),
+                AppSection(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    children: [
+                      for (final item in items)
+                        AppEntityTile(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 7,
                           ),
-                          child: Icon(
-                            item.icon,
-                            size: 19,
-                            color: scheme.onSecondaryContainer,
+                          leading: AppIconBadge(
+                            icon: item.icon,
+                            color: scheme.primary,
+                            size: 30,
+                            iconSize: 17,
                           ),
-                        ),
-                        title: Text(
-                          item.title,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: Text(
-                            item.reason,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: scheme.onSurfaceVariant,
+                          title: item.title,
+                          subtitleWidget: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              item.reason,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.35,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
-                        ),
-                        trailing: _busyType == item.type
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                          trailing: _busyType == item.type
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    StatusPill(
+                                      label: _loading
+                                          ? l10n.t('loading')
+                                          : (_statuses[item.type] == true
+                                                ? l10n.t('permissions_granted')
+                                                : l10n.t(
+                                                    'permissions_not_granted',
+                                                  )),
+                                      color: _statuses[item.type] == true
+                                          ? AppColors.of(context).success
+                                          : scheme.error,
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ],
                                 ),
-                              )
-                            : Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  StatusPill(
-                                    label: _loading
-                                        ? l10n.t('loading')
-                                        : (_statuses[item.type] == true
-                                              ? l10n.t('permissions_granted')
-                                              : l10n.t(
-                                                  'permissions_not_granted',
-                                                )),
-                                    color: _statuses[item.type] == true
-                                        ? AppColors.of(context).success
-                                        : scheme.error,
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: 18,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ],
-                              ),
-                        onTap: _loading || _busyType != null
-                            ? null
-                            : () => _request(item.type),
-                      ),
-                    ),
+                          onTap: _loading || _busyType != null
+                              ? null
+                              : () => _request(item.type),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
     );

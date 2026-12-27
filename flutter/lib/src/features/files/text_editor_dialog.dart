@@ -10,6 +10,7 @@ import '../../app/l10n.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/widgets.dart' show formatBytes;
+import '../../shared/app_toast.dart';
 import 'editor_search_utils.dart';
 import 'editor_state.dart';
 import 'syntax/highlighting_text_controller.dart';

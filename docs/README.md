@@ -9,6 +9,7 @@
 | 了解产品能力与主要场景 | [use-cases.md](use-cases.md) → [architecture.md](architecture.md) |
 | 参与开发、分支管理与提交 | [development.md](development.md) → [iteration-workflow.md](iteration-workflow.md) |
 | 编写或运行测试、查看集成测试用例矩阵 | [testing.md](testing.md) |
+| 查看 Flutter UI 组件与交互规范 | [ui-guidelines.md](ui-guidelines.md) |
 | 部署 Web 服务、配置 HTTPS 反向代理/systemd/容器 | [web-deployment.md](web-deployment.md) |
 | 理解关键设计取舍 | [adr/README.md](adr/README.md) |
 | 查看活跃问题或登记新问题 | [iteration-plan.md](iteration-plan.md) |
@@ -21,6 +22,7 @@
 - [use-cases.md](use-cases.md)：参与者、用例图、核心交互时序图、会话与高亮状态图、异常/验收场景。
 - [development.md](development.md)：分支模型（Develop → RC → Master → Release）、Commit 规范、质量门禁与 CI 对照。
 - [testing.md](testing.md)：测试分层、集成测试目录与夹具、用例矩阵、隔离/稳定性约定、运行方式与新增用例清单。
+- [ui-guidelines.md](ui-guidelines.md)：Flutter 共享 UI 组件、侧边栏自绘图标与动效、顶部 Toast 提示及页面重构规范。
 - [web-deployment.md](web-deployment.md)：Web 服务安全边界、HTTPS 反向代理（Caddy/Nginx）、systemd 与容器部署示例、Cookie 与长轮询配置。
 - [iteration-workflow.md](iteration-workflow.md)：每一轮需求评估、实现、验证、提交、打包与汇报的完整协作规范。
 - [iteration-plan.md](iteration-plan.md)：活跃问题唯一登记入口，包含优先级/状态/编号规则、新问题模板、问题总表、推荐执行顺序与详细验收。

@@ -295,6 +295,8 @@ open_terminal_hint: "Open a terminal session to get started"
 
 # ---- Connection Dialog ----
 dialog_edit_connection: "Edit Connection"
+connection_section_basic: "Basic"
+connection_section_parameters: "Connection"
 dialog_new_connection: "New Connection"
 dialog_name: "Name:"
 dialog_type: "Type:"
@@ -364,6 +366,9 @@ settings_profile_not_found: "Default profile not found"
 settings_no_variables: "No variables"
 
 # ---- Settings Tabs ----
+settings_section_language_input: "Language & input"
+settings_section_behavior: "Behavior"
+settings_section_data_security: "Data & security"
 settings_tab_general: "General"
 settings_tab_shortcuts: "Shortcuts"
 shortcut_section: "Keyboard Shortcuts"

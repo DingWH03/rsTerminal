@@ -13,6 +13,7 @@ The application is now a **Rust core + Flutter front-end**:
 - `docs/use-cases.md` — actors, use-case diagrams, interaction flows and state models.
 - `docs/development.md` — branch model, commit conventions and quality gates.
 - `docs/testing.md` — test layers, integration test layout, case matrix and stability rules.
+- `docs/ui-guidelines.md` — shared Flutter UI components, navigation motion, top toast and compact layout rules.
 - `docs/web-deployment.md` — HTTPS reverse proxy, systemd and container deployment guidance for the Web server.
 - `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
 - `docs/adr/README.md` — architecture decision records and index.

@@ -26,6 +26,7 @@ import '../shared/motion.dart';
 import '../shared/window_title_bar.dart';
 import 'app.dart';
 import 'app_icons.dart';
+import 'app_nav_icons.dart';
 import 'app_tokens.dart';
 import 'app_shortcuts.dart';
 import 'editor_chrome.dart';
@@ -126,17 +127,14 @@ class _RootShellState extends State<RootShell> {
     if (_notifiedUpdateVersion == info.version) return;
     _notifiedUpdateVersion = info.version;
     final l10n = controller.l10n;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          l10n.t('update_available_message', {'version': info.version}),
-        ),
-        duration: const Duration(seconds: 12),
-        action: SnackBarAction(
-          label: l10n.t('update_view'),
-          onPressed: () =>
-              unawaited(controller.bridge.openExternalUrl(info.releaseUrl)),
-        ),
+    showAppToast(
+      context,
+      l10n.t('update_available_message', {'version': info.version}),
+      duration: const Duration(seconds: 6),
+      action: AppToastAction(
+        label: l10n.t('update_view'),
+        onPressed: () =>
+            unawaited(controller.bridge.openExternalUrl(info.releaseUrl)),
       ),
     );
   }
@@ -285,8 +283,7 @@ class _RootShellState extends State<RootShell> {
     _lastError = error;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      showAppToast(context, error, kind: AppToastKind.error);
       _controller?.clearError();
       _lastError = null;
     });

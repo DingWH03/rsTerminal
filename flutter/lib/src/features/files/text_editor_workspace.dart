@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../shared/app_toast.dart';
 import '../../rust/api/types.dart';
 import 'editor_state.dart';
 import 'editor_tab_bar.dart';
@@ -113,8 +114,11 @@ class _TextEditorWorkspaceState extends State<TextEditorWorkspace> {
     if (choice != 'load') return;
     final ok = await handle.reloadFromDisk?.call() ?? false;
     if (!ok && mounted) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(l10n.t('file_open_failed'))));
+      showAppToast(
+        context,
+        l10n.t('file_open_failed'),
+        kind: AppToastKind.error,
+      );
     }
   }
 

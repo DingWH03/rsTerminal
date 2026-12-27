@@ -551,8 +551,11 @@ extension _FilesPageActions on _FilesPageState {
       _poll();
       _refreshExpanded(item.pane);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l10n.t('saved_to_remote'))));
+        showAppToast(
+          context,
+          l10n.t('saved_to_remote'),
+          kind: AppToastKind.success,
+        );
       }
     } catch (e) {
       if (mounted) _error('$e');

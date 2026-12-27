@@ -294,6 +294,8 @@ open_terminal_hint: "打开一个终端会话开始使用"
 
 # ---- 连接对话框 ----
 dialog_edit_connection: "编辑连接"
+connection_section_basic: "基础信息"
+connection_section_parameters: "连接参数"
 dialog_new_connection: "新建连接"
 dialog_name: "名称:"
 dialog_type: "类型:"
@@ -363,6 +365,9 @@ settings_profile_not_found: "未找到默认配置文件"
 settings_no_variables: "暂无变量"
 
 # ---- 设置标签页 ----
+settings_section_language_input: "语言与输入"
+settings_section_behavior: "行为"
+settings_section_data_security: "数据与安全"
 settings_tab_general: "通用"
 settings_tab_shortcuts: "快捷键"
 shortcut_section: "快捷键"
