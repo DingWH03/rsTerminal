@@ -125,9 +125,12 @@ for testing only.
   minimum SDK follows the Flutter project configuration (Android 6+ / API 23+
   is a practical baseline; newer Android versions are recommended for scoped
   storage and Bluetooth permission behavior).
-- Upgrade: install the newer APK over the existing app. If the signing key ever
-  changes, you must uninstall/reinstall and lose app data — back up first if
-  needed. (Test builds are separate from release builds.)
+- Upgrade: install the newer APK over the existing app. Starting with `v1.3.0`
+  Android releases use a new release signing key, so old `1.2.x` installations
+  have no in-place upgrade path: back up what you need, uninstall the old app,
+  and install the new APK (uninstalling removes app-private data). Future
+  `1.3.x` updates signed with the same key can be installed over the existing
+  app. (Test builds are separate from release builds.)
 - Uninstall: long-press app icon → App info → Uninstall, or system Settings.
   Uninstalling removes app-private data including saved connections and keys.
 - Permissions: see [permissions.md](permissions.md). The app manages notification,

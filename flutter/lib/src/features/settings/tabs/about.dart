@@ -17,9 +17,7 @@ class _AboutSettings extends StatelessWidget {
     final caps = controller.capabilities;
     final scheme = Theme.of(context).colorScheme;
     final version = controller.appVersion.trim();
-    final logsPath = controller.configDir.trim().isEmpty
-        ? ''
-        : '${controller.configDir}${controller.configDir.endsWith(appPathSeparator) ? '' : appPathSeparator}logs';
+    final logsPath = diagnosticsLogDirectory(controller.configDir);
     return ListView(
       children: [
         AppSection(
@@ -355,6 +353,16 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
       final path = await exportDiagnostics(widget.controller);
       if (!mounted) return;
       final l10n = widget.controller.l10n;
+      if (NativePlatform.instance.isAndroid) {
+        await NativePlatform.instance.shareDiagnosticsFile(path);
+        if (!mounted) return;
+        showAppToast(
+          context,
+          l10n.t('about_diagnostics_shared'),
+          kind: AppToastKind.success,
+        );
+        return;
+      }
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AppDialogFrame(
@@ -450,17 +458,16 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
   Future<void> _check() async {
     if (_checking) return;
     setState(() => _checking = true);
-    UpdateInfo? info;
-    var failed = false;
+    UpdateCheckResult result;
     try {
-      info = await widget.controller.checkForUpdates(throwOnError: true);
+      result = await widget.controller.checkForUpdates();
     } catch (_) {
-      failed = true;
+      result = const UpdateCheckResult.failed('Update check failed');
     }
     if (!mounted) return;
     setState(() => _checking = false);
     final l10n = widget.controller.l10n;
-    if (failed) {
+    if (result.isFailed) {
       showAppToast(
         context,
         l10n.t('about_update_failed'),
@@ -468,10 +475,11 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
       );
       return;
     }
-    if (info == null) {
+    if (!result.isAvailable) {
       showAppToast(context, l10n.t('about_update_latest'));
       return;
     }
+    final info = result.info!;
     final openRelease = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AppDialogFrame(
@@ -491,9 +499,7 @@ class _UpdateCheckButtonState extends State<_UpdateCheckButton> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              l10n.t('update_available_message', {'version': info!.version}),
-            ),
+            Text(l10n.t('update_available_message', {'version': info.version})),
             const SizedBox(height: 8),
             SelectableText(
               info.releaseUrl,

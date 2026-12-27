@@ -312,7 +312,7 @@ dependencies = [
  "dashmap 6.2.1",
  "dbus",
  "futures",
- "jni 0.22.5",
+ "jni",
  "log",
  "objc2",
  "objc2-core-bluetooth",
@@ -379,12 +379,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cesu8"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -441,16 +435,6 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
-
-[[package]]
-name = "combine"
-version = "4.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
-dependencies = [
- "bytes",
- "memchr",
-]
 
 [[package]]
 name = "console_error_panic_hook"
@@ -1260,20 +1244,6 @@ dependencies = [
 
 [[package]]
 name = "jni"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6df18c2e3db7e453d3c6ac5b3e9d5182664d28788126d39b91f2d1e22b017ec"
-dependencies = [
- "cesu8",
- "combine",
- "jni-sys 0.3.1",
- "log",
- "thiserror 1.0.69",
- "walkdir",
-]
-
-[[package]]
-name = "jni"
 version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
@@ -1281,7 +1251,7 @@ dependencies = [
  "android_system_properties",
  "cfg-if",
  "jni-macros",
- "jni-sys 0.4.1",
+ "jni-sys",
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
@@ -1299,15 +1269,6 @@ dependencies = [
  "rustc_version",
  "simd_cesu8",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "jni-sys"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
-dependencies = [
- "jni-sys 0.4.1",
 ]
 
 [[package]]
@@ -2072,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-config"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "rsterm-connection",
  "serde",
@@ -2081,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-connection"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "btleplug",
  "directories",
@@ -2102,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-data"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2119,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-fs"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "directories",
  "libc",
@@ -2133,24 +2094,24 @@ dependencies = [
 
 [[package]]
 name = "rsterm-highlight"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "rsterm-logging"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "rsterm-platform"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "btleplug",
- "jni 0.19.0",
+ "jni",
  "libc",
  "log",
  "serialport",
@@ -2160,7 +2121,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-remote"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "libc",
  "serde",
@@ -2170,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-server"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "log",
  "rsterm-logging",
@@ -2181,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-session-core"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "log",
  "regex",
@@ -2197,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "rsterm-terminal"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "unicode-width",
 ]
@@ -2333,10 +2294,10 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_rsterm"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "flutter_rust_bridge",
- "jni 0.19.0",
+ "jni",
  "log",
  "regex",
  "rsterm-config",
@@ -2382,15 +2343,6 @@ checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
  "cfg-if",
  "cipher",
-]
-
-[[package]]
-name = "same-file"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
-dependencies = [
- "winapi-util",
 ]
 
 [[package]]
@@ -2964,16 +2916,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "walkdir"
-version = "2.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
-dependencies = [
- "same-file",
- "winapi-util",
-]
-
-[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3069,15 +3011,6 @@ name = "winapi-i686-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
-
-[[package]]
-name = "winapi-util"
-version = "0.1.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
-dependencies = [
- "windows-sys 0.52.0",
-]
 
 [[package]]
 name = "winapi-x86_64-pc-windows-gnu"

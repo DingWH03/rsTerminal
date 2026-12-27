@@ -64,6 +64,9 @@ made at startup when disabled.
 - **Local terminal/editor/file manager**: accesses files on the local machine
   with your user permissions. Opening a terminal link or external URL launches
   the system handler only after user action (OSC links show a warning first).
+  In the Web UI, links open a new browser tab/window instead of running a
+  handler on the server; on Android they use the system browser Intent and
+  only allow `http`, `https` and `mailto` schemes.
 - **Web server (`rsterm-server`)**: serves the Flutter UI and JSON-RPC API over
   your configured bind address. Authentication tokens/Cookies are described in
   [docs/web-deployment.md](docs/web-deployment.md). Connections to the server
@@ -79,9 +82,18 @@ made at startup when disabled.
   tokens, and private key material.
 - **Diagnostics** (copy/export from Settings → About) include app version,
   platform, paths, capability flags, preference flags, and a recent log excerpt
-  with common secret patterns redacted. Logs may still contain hostnames,
-  usernames, or local paths; review diagnostics before sharing them publicly.
-- Set `RSTERM_LOG_LEVEL` / `RSTERM_LOG_DIR` to control logging if needed.
+  (native builds) with common secret patterns redacted, including prefixed
+  environment variables, quoted/multi-word values, PEM private key blocks and
+  CLI token flags. Logs may still contain hostnames, usernames, or local paths;
+  review diagnostics before sharing them publicly.
+- Exported diagnostics files are restricted to the current user on Unix
+  (directory 0700, file 0600) and never overwrite an existing export; Android
+  exports open the system share sheet so you choose where to send the file.
+- Web browser diagnostics contain app/environment information from the browser
+  and server bootstrap, but **do not** include a server log excerpt; inspect the
+  server log directory on the server host if needed.
+- Set `RSTERM_LOG_LEVEL` / `RSTERM_LOG_DIR` to control logging if needed. When
+  `RSTERM_LOG_DIR` is set, diagnostics read and display that log directory.
 
 ## Children's privacy
 

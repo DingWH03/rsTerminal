@@ -45,16 +45,22 @@ class NativePlatform {
 
   Future<Map<String, bool>> requestPermission(String type) async {
     if (!isAndroid) return const {};
-    try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>(
-        'requestPermission',
-        {'type': type},
-      );
-      if (raw == null) return const {};
-      return {for (final entry in raw.entries) entry.key: entry.value == true};
-    } catch (_) {
-      return const {};
-    }
+    final raw = await _channel.invokeMapMethod<String, dynamic>(
+      'requestPermission',
+      {'type': type},
+    );
+    if (raw == null) return const {};
+    return {for (final entry in raw.entries) entry.key: entry.value == true};
+  }
+
+  Future<void> openExternalUrl(String url) async {
+    if (!isAndroid) throw UnsupportedError('Only available on Android');
+    await _channel.invokeMethod<void>('openExternalUrl', {'url': url});
+  }
+
+  Future<void> shareDiagnosticsFile(String path) async {
+    if (!isAndroid) throw UnsupportedError('Only available on Android');
+    await _channel.invokeMethod<void>('shareDiagnosticsFile', {'path': path});
   }
 
   Future<void> syncBackground({

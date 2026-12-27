@@ -192,8 +192,9 @@ class _RootShellState extends State<RootShell> {
     if (!mounted) return;
     final controller = _controller;
     if (controller == null) return;
-    final info = await controller.checkForUpdates();
-    if (!mounted || info == null) return;
+    final result = await controller.checkForUpdates();
+    if (!mounted || !result.isAvailable) return;
+    final info = result.info!;
     if (_notifiedUpdateVersion == info.version) return;
     _notifiedUpdateVersion = info.version;
     final l10n = controller.l10n;

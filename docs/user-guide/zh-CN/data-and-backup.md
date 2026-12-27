@@ -64,5 +64,7 @@ RsTerminal 所有数据都保存在本地，没有云同步。实际配置目录
 
 ## 日志与诊断
 
-- 日志位于 `<配置目录>/logs/rsterm.log`，可用 `RSTERM_LOG_DIR`、`RSTERM_LOG_LEVEL`、`RSTERM_LOG_CONSOLE`、`RSTERM_LOG_MAX_BYTES`、`RSTERM_LOG_MAX_FILES`、`RSTERM_LOG_MAX_AGE_DAYS` 调整。
-- “设置 → 关于 → 诊断”可复制诊断信息或导出 `.txt` 到 `<配置目录>/diagnostics/`。内容包含版本、平台、路径、偏好开关与最近日志摘录；常见密码/令牌模式会自动脱敏，但日志可能仍包含主机名、用户名或本地路径，公开分享前请检查。
+- 日志位于 `<配置目录>/logs/rsterm.log`（设置 `RSTERM_LOG_DIR` 时为 `$RSTERM_LOG_DIR/rsterm.log`），可用 `RSTERM_LOG_DIR`、`RSTERM_LOG_LEVEL`、`RSTERM_LOG_CONSOLE`、`RSTERM_LOG_MAX_BYTES`、`RSTERM_LOG_MAX_FILES`、`RSTERM_LOG_MAX_AGE_DAYS` 调整；“关于 → 运行环境”和诊断信息会显示实际路径。
+- “设置 → 关于 → 诊断”可复制诊断信息或导出 `.txt` 到 `<配置目录>/diagnostics/`（Unix 下目录权限 0700、文件 0600，重复导出自动使用唯一文件名）。内容包含版本、平台、路径、偏好开关与最近日志摘录；带前缀环境变量、引号/多词值、PEM 私钥块与命令行 token 参数等常见密钥会自动脱敏，但日志仍可能包含主机名、用户名或本地路径，公开分享前请检查。
+- Android 导出后会打开系统分享面板，可将文件发送到所选应用，而不是只留在普通用户无法访问的私有目录。
+- Web 界面的浏览器诊断不包含服务端日志摘录；如需排查请到服务器主机查看日志目录（`RSTERM_LOG_DIR` 或配置目录下 `logs/`）。

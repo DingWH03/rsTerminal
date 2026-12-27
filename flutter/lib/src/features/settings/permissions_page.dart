@@ -53,12 +53,22 @@ class _PermissionsPageState extends State<PermissionsPage>
   Future<void> _request(String type) async {
     if (_busyType != null) return;
     setState(() => _busyType = type);
-    final statuses = await NativePlatform.instance.requestPermission(type);
-    if (!mounted) return;
-    setState(() {
-      if (statuses.isNotEmpty) _statuses = statuses;
-      _busyType = null;
-    });
+    try {
+      final statuses = await NativePlatform.instance.requestPermission(type);
+      if (!mounted) return;
+      setState(() {
+        if (statuses.isNotEmpty) _statuses = statuses;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      showAppToast(
+        context,
+        AppScope.l10n(context).t('permissions_open_settings_failed'),
+        kind: AppToastKind.error,
+      );
+    } finally {
+      if (mounted) setState(() => _busyType = null);
+    }
   }
 
   @override

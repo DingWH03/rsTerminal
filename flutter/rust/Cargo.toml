@@ -31,7 +31,7 @@ rsterm-terminal = { path = "../../crates/rsterm-terminal" }
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.19"
+jni = "0.22"
 
 [dev-dependencies]
 serde_json = "1"

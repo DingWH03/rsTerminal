@@ -2,20 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'diagnostics_format.dart' show redactDiagnosticSecrets;
-import 'platform_info.dart';
+import 'diagnostics_path.dart';
 
 /// Reads the newest part of the active log file and redacts common secrets.
 Future<String?> readDiagnosticsLogTail(
   String configDir, {
   int maxLines = 160,
   int maxBytes = 16384,
+  String? logDirOverride,
 }) async {
-  if (configDir.trim().isEmpty) return null;
-  final sep = appPathSeparator;
-  final file = File(
-    '${configDir.trim()}${configDir.trim().endsWith(sep) ? '' : sep}'
-    'logs${sep}rsterm.log',
-  );
+  final path = diagnosticsLogFile(configDir, logDirOverride: logDirOverride);
+  if (path.isEmpty) return null;
+  final file = File(path);
   try {
     if (!await file.exists()) return null;
     final length = await file.length();

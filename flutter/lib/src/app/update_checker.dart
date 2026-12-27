@@ -16,6 +16,32 @@ class UpdateInfo {
   final String notes;
 }
 
+enum UpdateCheckStatus { upToDate, available, failed }
+
+/// Result of a manual or startup update check.
+///
+/// Network/protocol failures are represented explicitly so callers never
+/// mistake an HTTP/parse error for "already up to date".
+class UpdateCheckResult {
+  const UpdateCheckResult._(this.status, {this.info, this.message});
+
+  const UpdateCheckResult.upToDate() : this._(UpdateCheckStatus.upToDate);
+
+  const UpdateCheckResult.available(UpdateInfo info)
+    : this._(UpdateCheckStatus.available, info: info);
+
+  const UpdateCheckResult.failed(String message)
+    : this._(UpdateCheckStatus.failed, message: message);
+
+  final UpdateCheckStatus status;
+  final UpdateInfo? info;
+  final String? message;
+
+  bool get isAvailable => status == UpdateCheckStatus.available && info != null;
+  bool get isUpToDate => status == UpdateCheckStatus.upToDate;
+  bool get isFailed => status == UpdateCheckStatus.failed;
+}
+
 /// Lightweight semantic version helpers for update checks.
 List<int>? parseVersion(String value) {
   final trimmed = value.trim().replaceFirst(RegExp(r'^[vV]'), '');
@@ -75,14 +101,15 @@ class UpdateChecker {
         path.length > '/dingwh03/rsterminal/releases/'.length;
   }
 
-  static Future<UpdateInfo?> fetchLatest({
+  static Future<UpdateCheckResult> check({
     required String currentVersion,
     http.Client? client,
     Duration timeout = const Duration(seconds: 8),
-    bool throwOnError = false,
   }) async {
     final current = parseVersion(currentVersion);
-    if (current == null) return null;
+    if (current == null) {
+      return const UpdateCheckResult.failed('Invalid current version');
+    }
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
     try {
@@ -94,35 +121,47 @@ class UpdateChecker {
       final response = await httpClient.send(request).timeout(timeout);
       if (response.statusCode != 200) {
         await response.stream.drain<void>();
-        return null;
+        return UpdateCheckResult.failed('HTTP ${response.statusCode}');
       }
       final bytes = <int>[];
       await for (final chunk in response.stream.timeout(timeout)) {
-        if (bytes.length + chunk.length > maxResponseBytes) return null;
+        if (bytes.length + chunk.length > maxResponseBytes) {
+          return const UpdateCheckResult.failed(
+            'Release response is too large',
+          );
+        }
         bytes.addAll(chunk);
       }
       final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map) return null;
+      if (decoded is! Map) {
+        return const UpdateCheckResult.failed('Invalid release response');
+      }
       if (decoded['draft'] == true || decoded['prerelease'] == true) {
-        return null;
+        return const UpdateCheckResult.upToDate();
       }
       final tag = (decoded['tag_name'] as String? ?? '').trim();
       final latest = parseVersion(tag);
       final url = (decoded['html_url'] as String? ?? '').trim();
-      if (latest == null || url.isEmpty || !isTrustedReleaseUrl(url)) {
-        return null;
+      if (latest == null) {
+        return const UpdateCheckResult.failed('Invalid release version');
       }
-      if (compareVersions(latest, current) <= 0) return null;
+      if (url.isEmpty || !isTrustedReleaseUrl(url)) {
+        return const UpdateCheckResult.failed('Invalid release URL');
+      }
+      if (compareVersions(latest, current) <= 0) {
+        return const UpdateCheckResult.upToDate();
+      }
       final normalized = tag.replaceFirst(RegExp(r'^[vV]'), '');
-      return UpdateInfo(
-        version: normalized,
-        releaseUrl: url,
-        title: (decoded['name'] as String? ?? tag).trim(),
-        notes: decoded['body'] as String? ?? '',
+      return UpdateCheckResult.available(
+        UpdateInfo(
+          version: normalized,
+          releaseUrl: url,
+          title: (decoded['name'] as String? ?? tag).trim(),
+          notes: decoded['body'] as String? ?? '',
+        ),
       );
-    } catch (_) {
-      if (throwOnError) rethrow;
-      return null;
+    } catch (e) {
+      return UpdateCheckResult.failed(e.toString());
     } finally {
       if (ownsClient) httpClient.close();
     }
