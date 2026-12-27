@@ -454,6 +454,20 @@ extension _TextEditorLayout on _TextEditorDocumentState {
                 ? () => unawaited(_goToPage(_pageCount - 1))
                 : null,
           ),
+          if (_highlightTruncated) ...[
+            const SizedBox(width: 6),
+            Tooltip(
+              message: l10n.t('text_editor_highlight_truncated_hint'),
+              child: Text(
+                l10n.t('text_editor_highlight_truncated'),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: scheme.tertiary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(width: 6),
           Expanded(
             child: ValueListenableBuilder<bool>(

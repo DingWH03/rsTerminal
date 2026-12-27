@@ -89,6 +89,7 @@ impl FileTransferState {
             remote_cwd,
             remote_client,
             conflict,
+            resume_targets: Arc::new(Mutex::new(std::collections::HashMap::new())),
         };
         self.tasks.push(TransferTaskEntry {
             id,
@@ -140,6 +141,7 @@ impl FileTransferState {
         let conflict = job.conflict;
         let job_id = job.id;
         let label = job.label.clone();
+        let resume_targets = Arc::clone(&job.resume_targets);
         self.current = Some(job);
 
         let handle = thread::spawn(move || {
@@ -154,6 +156,7 @@ impl FileTransferState {
                 remote_cwd,
                 remote_client,
                 conflict,
+                resume_targets,
             );
         });
         self.join = Some(handle);
@@ -437,6 +440,7 @@ mod tests {
             None,
             None,
             ConflictPolicy::Rename,
+            Arc::new(Mutex::new(std::collections::HashMap::new())),
         );
         let snap = snapshot.lock().unwrap();
         assert!(snap.cancelled);

@@ -12,6 +12,7 @@ void main() {
       uiTheme: 'dark',
       inputMode: 'pointer',
       monitorRemoteFiles: true,
+      checkUpdates: true,
       textOpenMode: 'internal',
       editorFontSize: 13.5,
       editorShowSearch: true,
@@ -29,6 +30,7 @@ void main() {
     );
     final json = encodePrefsData(prefs);
     expect(json['editorWordWrap'], isTrue);
+    expect(json['checkUpdates'], isTrue);
     expect(json['paneAccentColors'], [0xff112233, 0xff445566]);
     expect(json.containsKey('editor_word_wrap'), isFalse);
     final decoded = decodePrefsData(json);
@@ -37,6 +39,7 @@ void main() {
     expect(decoded.editorFontSize, 13.5);
     expect(decoded.editorShowSearch, isTrue);
     expect(decoded.editorWordWrap, isTrue);
+    expect(decoded.checkUpdates, isTrue);
     expect(decoded.editorSearchWidth, 280);
     expect(decoded.terminalStatusBar, isFalse);
     expect(decoded.fileDragMode, 'move');
@@ -91,12 +94,14 @@ void main() {
       revision: BigInt.from(7),
       spans: const [TextHighlightSpanData(start: 1, end: 4, kind: 'keyword')],
       complete: false,
+      truncated: true,
       error: null,
     );
     final decoded = decodeTextHighlightData(encodeTextHighlightData(highlight));
     expect(decoded.pageIndex, 2);
     expect(decoded.revision, BigInt.from(7));
     expect(decoded.complete, isFalse);
+    expect(decoded.truncated, isTrue);
     expect(decoded.spans.single.start, 1);
     expect(decoded.spans.single.end, 4);
     expect(decoded.spans.single.kind, 'keyword');
@@ -144,6 +149,16 @@ void main() {
         sshHost: 'example.com',
         sshPort: 22,
         sshUser: 'alice',
+        proxyJump: 'bastion',
+        portForwards: const [
+          PortForwardData(
+            kind: 'local',
+            bindHost: '127.0.0.1',
+            bindPort: 8080,
+            targetHost: 'localhost',
+            targetPort: 80,
+          ),
+        ],
         sshPassword: null,
         hasSshPassword: true,
         envVars: const [],
@@ -151,6 +166,8 @@ void main() {
       final connectionJson = encodeConnectionData(connection);
       expect(connectionJson['sshPassword'], isNull);
       expect(connectionJson['hasSshPassword'], isTrue);
+      expect(connectionJson['proxyJump'], 'bastion');
+      expect(connectionJson['portForwards'], hasLength(1));
       expect(decodeConnectionData(connectionJson).hasSshPassword, isTrue);
 
       final legacyConnection = decodeConnectionData(
@@ -205,6 +222,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 50);
+    expect(checked, 51);
   });
 }

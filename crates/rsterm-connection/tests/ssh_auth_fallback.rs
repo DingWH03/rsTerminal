@@ -114,6 +114,7 @@ async fn falls_back_to_password_when_configured_key_is_rejected() {
         private_key_pem: Some(key.private_key),
         key_passphrase: None,
         allow_default_keys: false,
+        allow_env_passwords: false,
     };
     let state = SshAuthState::new(auth.has_private_key());
     let outcome = authenticate_handle(&mut handle, &auth).await.unwrap();
@@ -139,6 +140,7 @@ async fn prefers_key_when_configuration_has_key_and_password() {
         private_key_pem: Some(key.private_key),
         key_passphrase: None,
         allow_default_keys: false,
+        allow_env_passwords: false,
     };
     let state = SshAuthState::new(auth.has_private_key());
     let outcome = authenticate_handle(&mut handle, &auth).await.unwrap();
@@ -164,6 +166,7 @@ async fn wrong_key_passphrase_still_falls_back_to_password() {
         private_key_pem: Some(key.private_key),
         key_passphrase: Some("wrong".into()),
         allow_default_keys: false,
+        allow_env_passwords: false,
     };
     let state = SshAuthState::new(auth.has_private_key());
     let outcome = authenticate_handle(&mut handle, &auth).await.unwrap();

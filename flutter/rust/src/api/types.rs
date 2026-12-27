@@ -52,6 +52,8 @@ pub struct PrefsData {
     pub input_mode: String,
     /// Monitor remote files open in the built-in text editor.
     pub monitor_remote_files: bool,
+    /// Check GitHub for a newer stable release on startup.
+    pub check_updates: bool,
     /// `internal` | `external` — remembered file opening method.
     pub text_open_mode: String,
     /// Built-in editor font size in logical pixels.
@@ -91,6 +93,10 @@ pub struct ConnectionData {
     pub ssh_host: Option<String>,
     pub ssh_port: Option<u32>,
     pub ssh_user: Option<String>,
+    /// Optional `[user@]host[:port]` or saved-connection-name chain (comma separated).
+    pub proxy_jump: Option<String>,
+    /// Configured port forwards active while this SSH session is connected.
+    pub port_forwards: Vec<PortForwardData>,
     /// New password supplied explicitly by the client when saving/connecting.
     /// Never populated from persistence/bootstrap responses.
     pub ssh_password: Option<String>,
@@ -102,6 +108,17 @@ pub struct ConnectionData {
     pub serial_port: Option<String>,
     pub serial_baud: Option<u32>,
     pub ble_device: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortForwardData {
+    /// `local` (-L), `remote` (-R), or `dynamic` (-D/SOCKS5).
+    pub kind: String,
+    pub bind_host: String,
+    pub bind_port: u32,
+    pub target_host: String,
+    pub target_port: u32,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -513,6 +530,8 @@ pub struct TextHighlightData {
     pub spans: Vec<TextHighlightSpanData>,
     /// True once the background worker has tokenized the whole page.
     pub complete: bool,
+    /// True when background tokenization stopped at the span cap.
+    pub truncated: bool,
     pub error: Option<String>,
 }
 
@@ -687,6 +706,8 @@ pub struct MetricsPoint {
     pub load1: f64,
     pub mem_used_ratio: f64,
     pub disk_used_ratio: f64,
+    pub net_rx_bps: f64,
+    pub net_tx_bps: f64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -714,6 +735,8 @@ pub struct RemoteStatusData {
     pub disk_avail: u64,
     /// All meaningful mounts, ordered with the primary/root filesystem first.
     pub disks: Vec<DiskStatusData>,
+    pub net_rx_bps: u64,
+    pub net_tx_bps: u64,
     pub uptime_secs: Option<u64>,
 }
 
@@ -783,6 +806,7 @@ mod tests {
     fn dto_json_uses_camel_case_fields() {
         let prefs = PrefsData {
             editor_word_wrap: true,
+            check_updates: true,
             editor_search_width: 246.0,
             terminal_status_bar: true,
             ..PrefsData::default()

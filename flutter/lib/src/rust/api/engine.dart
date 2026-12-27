@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ensure_platform`
+// These functions are ignored because they are not marked as `pub`: `create_private_temp_dir`, `ensure_platform`, `persist_handle`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingHostKeyPrompt`, `SessionEntry`, `State`
 
 /// Platform config directory used for local IPC discovery files.
@@ -62,25 +62,25 @@ abstract class Engine implements RustOpaqueInterface {
   });
 
   /// Clear both the saved and in-memory passphrase for a key.
-  OpResult clearSshKeyPassphrase({required String id});
+  Future<OpResult> clearSshKeyPassphrase({required String id});
 
-  OpResult closeSession({required String id});
+  Future<OpResult> closeSession({required String id});
 
   Future<OpResult> connect({required String connectionId});
 
   /// Connect using ad-hoc parameters without saving a connection.
   Future<OpResult> connectTemporary({required ConnectionData data});
 
-  OpResult deleteCommand({required String id});
+  Future<OpResult> deleteCommand({required String id});
 
-  OpResult deleteConnection({required String id});
+  Future<OpResult> deleteConnection({required String id});
 
-  OpResult deleteProfile({required String id});
+  Future<OpResult> deleteProfile({required String id});
 
   /// Delete a stored key. Keys referenced by any user cannot be deleted.
-  OpResult deleteSshKey({required String id});
+  Future<OpResult> deleteSshKey({required String id});
 
-  OpResult deleteUser({required String id});
+  Future<OpResult> deleteUser({required String id});
 
   Future<OpResult> disableDatabaseEncryption({required String password});
 
@@ -140,13 +140,13 @@ abstract class Engine implements RustOpaqueInterface {
     required bool force,
   });
 
-  OpResult filesCreateDir({
+  Future<OpResult> filesCreateDir({
     required String id,
     required String pane,
     required String name,
   });
 
-  OpResult filesDelete({
+  Future<OpResult> filesDelete({
     required String id,
     required String pane,
     required List<String> names,
@@ -172,7 +172,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
-  EntryInfoData? filesInfo({
+  Future<EntryInfoData?> filesInfo({
     required String id,
     required String pane,
     required String name,
@@ -233,7 +233,7 @@ abstract class Engine implements RustOpaqueInterface {
 
   OpResult filesRefresh({required String id});
 
-  OpResult filesRename({
+  Future<OpResult> filesRename({
     required String id,
     required String pane,
     required String oldName,
@@ -283,7 +283,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String filter,
   });
 
-  OpResult filesSetOwner({
+  Future<OpResult> filesSetOwner({
     required String id,
     required String pane,
     required String name,
@@ -291,7 +291,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String group,
   });
 
-  OpResult filesSetPermissions({
+  Future<OpResult> filesSetPermissions({
     required String id,
     required String pane,
     required String name,
@@ -438,7 +438,7 @@ abstract class Engine implements RustOpaqueInterface {
   /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
   Future<ImportedThemeData> readTerminalTheme({required String path});
 
-  OpResult renameSshKey({required String id, required String name});
+  Future<OpResult> renameSshKey({required String id, required String name});
 
   void resize({required String id, required int rows, required int cols});
 
@@ -448,15 +448,15 @@ abstract class Engine implements RustOpaqueInterface {
     required bool accept,
   });
 
-  OpResult saveCommand({required CommandData data});
+  Future<OpResult> saveCommand({required CommandData data});
 
-  OpResult saveConnection({required ConnectionData data});
+  Future<OpResult> saveConnection({required ConnectionData data});
 
-  OpResult savePrefs({required PrefsData prefs});
+  Future<OpResult> savePrefs({required PrefsData prefs});
 
-  OpResult saveProfile({required ProfileData data});
+  Future<OpResult> saveProfile({required ProfileData data});
 
-  OpResult saveUser({required UserData data});
+  Future<OpResult> saveUser({required UserData data});
 
   Future<List<String>> scanBle();
 
@@ -491,16 +491,19 @@ abstract class Engine implements RustOpaqueInterface {
 
   /// Set or clear the stored SSH password for an existing connection.
   /// Passing an empty string clears the stored password.
-  OpResult setConnectionPassword({
+  Future<OpResult> setConnectionPassword({
     required String id,
     required String password,
   });
 
-  OpResult setDefaultProfile({required String id});
+  Future<OpResult> setDefaultProfile({required String id});
 
   /// Set or clear the stored password for an existing user.
   /// Passing an empty string clears the stored password.
-  OpResult setUserPassword({required String id, required String password});
+  Future<OpResult> setUserPassword({
+    required String id,
+    required String password,
+  });
 
   void switchPort({required String id, required int port});
 
@@ -584,7 +587,7 @@ abstract class Engine implements RustOpaqueInterface {
   /// Advance every session and report changes. Flutter calls this on a timer.
   Future<RuntimeDelta> tick();
 
-  OpResult toggleConnectionFavorite({required String id});
+  Future<OpResult> toggleConnectionFavorite({required String id});
 
   /// Validate and cache a key passphrase in memory. When `save` is true the
   /// passphrase is also persisted in the local database.

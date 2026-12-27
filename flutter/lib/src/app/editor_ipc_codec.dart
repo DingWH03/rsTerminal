@@ -11,6 +11,7 @@ Map<String, dynamic> prefsToJson(PrefsData p) => {
   'uiTheme': p.uiTheme,
   'inputMode': p.inputMode,
   'monitorRemoteFiles': p.monitorRemoteFiles,
+  'checkUpdates': p.checkUpdates,
   'textOpenMode': p.textOpenMode,
   'editorFontSize': p.editorFontSize,
   'editorShowSearch': p.editorShowSearch,
@@ -38,6 +39,7 @@ PrefsData prefsFromJson(Map<dynamic, dynamic> m) {
     uiTheme: m['uiTheme'] as String? ?? 'system',
     inputMode: m['inputMode'] as String? ?? 'pointer',
     monitorRemoteFiles: m['monitorRemoteFiles'] as bool? ?? true,
+    checkUpdates: m['checkUpdates'] as bool? ?? true,
     textOpenMode: m['textOpenMode'] as String? ?? 'internal',
     editorFontSize: (m['editorFontSize'] as num?)?.toDouble() ?? 12.0,
     editorShowSearch: m['editorShowSearch'] as bool? ?? false,
@@ -166,6 +168,7 @@ Map<String, dynamic> textHighlightToJson(TextHighlightData h) => {
     for (final s in h.spans) {'start': s.start, 'end': s.end, 'kind': s.kind},
   ],
   'complete': h.complete,
+  'truncated': h.truncated,
   'error': h.error,
 };
 
@@ -182,6 +185,7 @@ TextHighlightData textHighlightFromJson(Map<dynamic, dynamic> m) =>
           ),
       ],
       complete: m['complete'] as bool? ?? false,
+      truncated: m['truncated'] as bool? ?? false,
       error: m['error'] as String?,
     );
 

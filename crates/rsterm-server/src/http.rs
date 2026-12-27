@@ -5,8 +5,10 @@
 //! extra runtime dependencies.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream};
+use std::time::{Duration, Instant};
 
 pub const MAX_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_RPC_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -16,6 +18,7 @@ pub const AUTH_COOKIE_NAME: &str = "rsterm_token";
 pub struct Request {
     pub method: String,
     pub path: String,
+    pub http11: bool,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
@@ -31,6 +34,12 @@ impl From<std::io::Error> for RequestError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ResponseOptions {
+    pub include_body: bool,
+    pub keep_alive: bool,
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -51,7 +60,9 @@ pub fn token_matches(candidate: &str, expected: &str) -> bool {
 pub fn cookie_token(request: &Request) -> Option<String> {
     let cookie = request.headers.get("cookie")?;
     for pair in cookie.split(';') {
-        let (name, value) = pair.trim().split_once('=')?;
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
         if name.trim() == AUTH_COOKIE_NAME {
             return Some(value.trim().to_string());
         }
@@ -59,8 +70,9 @@ pub fn cookie_token(request: &Request) -> Option<String> {
     None
 }
 
-pub fn auth_cookie_header(token: &str) -> String {
-    format!("{AUTH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/")
+pub fn auth_cookie_header_with_secure(token: &str, secure: bool) -> String {
+    let secure_suffix = if secure { "; Secure" } else { "" };
+    format!("{AUTH_COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/{secure_suffix}")
 }
 
 pub fn login_authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
@@ -95,7 +107,9 @@ pub fn login_authorized(request: &Request, query: &str, expected: Option<&str>) 
     cookie_token(request).is_some_and(|value| token_matches(&value, token))
 }
 
-pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> bool {
+/// Authorize a post-login `/api/*` request. Query-string tokens are reserved
+/// for the initial login compatibility path only.
+pub fn authorized(request: &Request, _query: &str, expected: Option<&str>) -> bool {
     let Some(token) = expected else {
         return true;
     };
@@ -106,12 +120,8 @@ pub fn authorized(request: &Request, query: &str, expected: Option<&str>) -> boo
         .headers
         .get("x-rsterm-token")
         .is_some_and(|value| token_matches(value, token));
-    let query_value = parse_query(query).remove("token");
-    let query_ok = query_value
-        .as_deref()
-        .is_some_and(|value| token_matches(value, token));
     let cookie_ok = cookie_token(request).is_some_and(|value| token_matches(&value, token));
-    header_ok | query_ok | cookie_ok
+    header_ok || cookie_ok
 }
 
 fn request_host(value: &str) -> Option<String> {
@@ -216,31 +226,55 @@ pub fn normalize_host_input(value: &str) -> Option<String> {
     request_host(value)
 }
 
+#[cfg(test)]
 pub fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, RequestError> {
-    let mut data = Vec::new();
+    let mut pending = Vec::new();
+    read_request_buffered(stream, &mut pending)
+}
+
+/// Read one HTTP request while preserving pipelined bytes in `pending` for the
+/// next keep-alive request on the same connection.
+pub fn read_request_buffered(
+    stream: &mut TcpStream,
+    pending: &mut Vec<u8>,
+) -> Result<Option<Request>, RequestError> {
+    let started = Instant::now();
+    let deadline = Duration::from_secs(30);
+    let mut data = std::mem::take(pending);
     let mut buf = [0u8; 4096];
     let header_end = loop {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        data.extend_from_slice(&buf[..n]);
         if let Some(pos) = find_header_end(&data) {
             break pos;
         }
         if data.len() > MAX_HEADER_BYTES {
             return Err(RequestError::BadRequest("request headers too large"));
         }
+        let n = stream.read(&mut buf)?;
+        if n == 0 {
+            if data.is_empty() {
+                return Ok(None);
+            }
+            return Err(RequestError::BadRequest("incomplete request headers"));
+        }
+        if started.elapsed() >= deadline {
+            return Err(RequestError::BadRequest("request headers timed out"));
+        }
+        data.extend_from_slice(&buf[..n]);
     };
+    if header_end + 4 > MAX_HEADER_BYTES {
+        return Err(RequestError::BadRequest("request headers too large"));
+    }
     let header_text = String::from_utf8_lossy(&data[..header_end]).to_string();
     let mut lines = header_text.split("\r\n");
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
+    let version = parts.next().unwrap_or("");
     if method.is_empty() || !path.starts_with('/') {
         return Err(RequestError::BadRequest("invalid request line"));
     }
+    let http11 = version.starts_with("HTTP/1.1");
     let mut headers = HashMap::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
@@ -271,24 +305,27 @@ pub fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, RequestEr
         return Err(RequestError::PayloadTooLarge);
     }
     let body_start = header_end + 4;
-    let mut body = data[body_start..].to_vec();
-    if body.len() > MAX_HEADER_BYTES + content_length {
-        body.truncate(content_length);
-    }
-    while body.len() < content_length {
+    let body_end = body_start + content_length;
+    while data.len() < body_end {
         let n = stream.read(&mut buf)?;
         if n == 0 {
-            break;
+            return Err(RequestError::BadRequest("incomplete request body"));
         }
-        body.extend_from_slice(&buf[..n]);
-        if body.len() > max_body {
-            return Err(RequestError::PayloadTooLarge);
+        if started.elapsed() >= deadline {
+            return Err(RequestError::BadRequest("request body timed out"));
+        }
+        data.extend_from_slice(&buf[..n]);
+        if data.len() > body_end && data.len() - body_end > MAX_HEADER_BYTES + MAX_OTHER_BODY_BYTES
+        {
+            return Err(RequestError::BadRequest("pipelined request data too large"));
         }
     }
-    body.truncate(content_length);
+    let body = data[body_start..body_end].to_vec();
+    *pending = data[body_end..].to_vec();
     Ok(Some(Request {
         method,
         path,
+        http11,
         headers,
         body,
     }))
@@ -354,24 +391,143 @@ pub fn write_response_with_headers(
     body: &[u8],
     extra_headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
+    write_response_with_headers_mode(stream, status, content_type, body, extra_headers, true)
+}
+
+/// Write a response; `include_body` is false for `HEAD` responses, which keep
+/// the matching `Content-Length` but must not send body bytes.
+pub fn write_response_with_headers_mode(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+    include_body: bool,
+) -> std::io::Result<()> {
+    write_response_with_headers_opts(
+        stream,
+        status,
+        content_type,
+        body,
+        extra_headers,
+        ResponseOptions {
+            include_body,
+            keep_alive: false,
+        },
+    )
+}
+
+pub fn write_response_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    write_response_with_headers_opts(stream, status, content_type, body, &[], options)
+}
+
+pub fn write_response_with_headers_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    let header = response_head(
+        status,
+        content_type,
+        body.len() as u64,
+        extra_headers,
+        options,
+    );
+    stream.write_all(header.as_bytes())?;
+    if options.include_body && !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()
+}
+
+/// Write a response whose body is streamed from an already positioned file.
+/// `length` is both the advertised `Content-Length` and the exact byte count
+/// copied from `file`; memory use stays constant regardless of asset size.
+pub fn write_file_response_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    file: &mut File,
+    length: u64,
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    let header = response_head(status, content_type, length, extra_headers, options);
+    stream.write_all(header.as_bytes())?;
+    if options.include_body && length > 0 {
+        let mut remaining = length;
+        let mut buf = [0u8; 64 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let read = file.read(&mut buf[..want])?;
+            if read == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "static file ended before advertised range length",
+                ));
+            }
+            stream.write_all(&buf[..read])?;
+            remaining -= read as u64;
+        }
+    }
+    stream.flush()
+}
+
+fn response_head(
+    status: u16,
+    content_type: &str,
+    content_length: u64,
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> String {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
+        206 => "Partial Content",
         304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "OK",
     };
     let mut headers = String::new();
-    let has_cache_control = extra_headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("cache-control"));
-    if !has_cache_control {
+    let has_header = |wanted: &str| {
+        extra_headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+    };
+    if !has_header("cache-control") {
         headers.push_str("Cache-Control: no-store\r\n");
+    }
+    if !has_header("x-content-type-options") {
+        headers.push_str("X-Content-Type-Options: nosniff\r\n");
+    }
+    if !has_header("referrer-policy") {
+        headers.push_str("Referrer-Policy: no-referrer\r\n");
+    }
+    if !has_header("x-frame-options") {
+        headers.push_str("X-Frame-Options: DENY\r\n");
+    }
+    if !has_header("permissions-policy") {
+        headers.push_str("Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n");
+    }
+    if content_type.starts_with("text/html") && !has_header("content-security-policy") {
+        headers.push_str(
+            "Content-Security-Policy: default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:\r\n",
+        );
     }
     for (name, value) in extra_headers {
         headers.push_str(name);
@@ -379,15 +535,14 @@ pub fn write_response_with_headers(
         headers.push_str(value);
         headers.push_str("\r\n");
     }
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    if !body.is_empty() {
-        stream.write_all(body)?;
-    }
-    stream.flush()
+    let connection = if options.keep_alive {
+        "keep-alive"
+    } else {
+        "close"
+    };
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{headers}Connection: {connection}\r\n\r\n"
+    )
 }
 
 #[cfg(test)]
@@ -413,39 +568,54 @@ mod tests {
         let with_header = Request {
             method: "GET".into(),
             path: "/".into(),
+            http11: true,
             headers,
             body: Vec::new(),
         };
         let without_header = Request {
             method: "GET".into(),
             path: "/".into(),
+            http11: true,
             headers: HashMap::new(),
             body: Vec::new(),
         };
         assert!(authorized(&with_header, "", Some("secret")));
         assert!(!authorized(&with_header, "", Some("other")));
-        assert!(authorized(&without_header, "token=secret", Some("secret")));
-        assert!(!authorized(&without_header, "token=nope", Some("secret")));
+        assert!(!authorized(&without_header, "token=secret", Some("secret")));
+        assert!(login_authorized(
+            &without_header,
+            "token=secret",
+            Some("secret")
+        ));
+        assert!(!login_authorized(
+            &without_header,
+            "token=nope",
+            Some("secret")
+        ));
         assert!(!authorized(&without_header, "token=", Some("")));
         assert!(authorized(&without_header, "", None));
         let mut cookie_headers = HashMap::new();
         cookie_headers.insert(
             "cookie".to_string(),
-            format!("theme=dark; {}={}", AUTH_COOKIE_NAME, "secret"),
+            format!("invalid; theme=dark; {}={}", AUTH_COOKIE_NAME, "secret"),
         );
         let with_cookie = Request {
             method: "GET".into(),
             path: "/api/state".into(),
+            http11: true,
             headers: cookie_headers,
             body: Vec::new(),
         };
         assert!(authorized(&with_cookie, "", Some("secret")));
         assert!(!authorized(&with_cookie, "", Some("other")));
-        assert!(auth_cookie_header("secret").contains("HttpOnly"));
-        assert!(auth_cookie_header("secret").contains("SameSite=Strict"));
+        assert!(auth_cookie_header_with_secure("secret", false).contains("HttpOnly"));
+        assert!(auth_cookie_header_with_secure("secret", false).contains("SameSite=Strict"));
+        assert!(!auth_cookie_header_with_secure("secret", false).contains("Secure"));
+        assert!(auth_cookie_header_with_secure("secret", true).contains("Secure"));
         let login = Request {
             method: "POST".into(),
             path: "/api/login".into(),
+            http11: true,
             headers: HashMap::new(),
             body: br#"{"token":"secret"}"#.to_vec(),
         };
@@ -454,6 +624,7 @@ mod tests {
         let empty_login = Request {
             method: "POST".into(),
             path: "/api/login".into(),
+            http11: true,
             headers: HashMap::new(),
             body: b"{}".to_vec(),
         };
@@ -474,6 +645,7 @@ mod tests {
             Request {
                 method: "POST".into(),
                 path: "/api/rpc".into(),
+                http11: true,
                 headers,
                 body: Vec::new(),
             }
@@ -541,5 +713,172 @@ mod tests {
         assert_eq!(request.body, b"hello");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.ends_with("\r\n\r\nok"));
+    }
+    #[test]
+    fn head_response_keeps_content_length_without_body() {
+        use std::io::Read;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response_with_headers_mode(
+                &mut stream,
+                200,
+                "text/plain",
+                b"hello world",
+                &[("ETag", "\"abc\"")],
+                false,
+            )
+            .unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("Content-Length: 11\r\n"));
+        assert!(text.contains("ETag: \"abc\"\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+        assert!(!text.contains("hello world"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response(&mut stream, 404, "text/plain", b"not found").unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(text.ends_with("not found"));
+    }
+
+    #[test]
+    fn keep_alive_connection_serves_sequential_requests() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            let first = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            write_response_opts(
+                &mut stream,
+                200,
+                "text/plain",
+                b"one",
+                ResponseOptions {
+                    include_body: true,
+                    keep_alive: true,
+                },
+            )
+            .unwrap();
+            let second = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            write_response_opts(
+                &mut stream,
+                200,
+                "text/plain",
+                b"two",
+                ResponseOptions {
+                    include_body: true,
+                    keep_alive: false,
+                },
+            )
+            .unwrap();
+            (first, second)
+        });
+        fn read_response(stream: &mut TcpStream) -> String {
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 512];
+            let header_end = loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = find_header_end(&raw) {
+                    break pos;
+                }
+            };
+            let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let body_start = header_end + 4;
+            while raw.len() < body_start + content_length {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+            }
+            String::from_utf8_lossy(&raw).to_string()
+        }
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let first = read_response(&mut client);
+        assert!(first.contains("Connection: keep-alive\r\n"), "{first}");
+        assert!(first.ends_with("\r\n\r\none"), "{first}");
+        client
+            .write_all(b"GET /two HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let second = read_response(&mut client);
+        assert!(second.contains("Connection: close\r\n"), "{second}");
+        assert!(second.ends_with("\r\n\r\ntwo"), "{second}");
+        let (first, second) = server.join().unwrap();
+        assert_eq!(first.path, "/one");
+        assert_eq!(second.path, "/two");
+    }
+
+    #[test]
+    fn buffered_reader_preserves_pipelined_request() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            let first = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            let second = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            (first.path, second.path)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let (a, b) = server.join().unwrap();
+        assert_eq!(a, "/a");
+        assert_eq!(b, "/b");
+    }
+
+    #[test]
+    fn responses_include_security_headers_and_html_csp() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response(&mut stream, 200, "text/html; charset=utf-8", b"<html>").unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("X-Content-Type-Options: nosniff\r\n"));
+        assert!(text.contains("Referrer-Policy: no-referrer\r\n"));
+        assert!(text.contains("X-Frame-Options: DENY\r\n"));
+        assert!(text.contains("Content-Security-Policy:"));
     }
 }

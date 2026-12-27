@@ -7,7 +7,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files(&self, id: String) -> Option<SessionFilesData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let term = find_terminal(&st.sessions, &id)?;
         Some(SessionFilesData {
             cwd: term.core.files.effective_cwd().map(str::to_string),
@@ -35,7 +35,7 @@ impl Engine {
     ) -> FileOpenData {
         let pane = "terminal".to_string();
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return file_open_error(&pane, &name, "session not found");
             };
@@ -134,7 +134,7 @@ impl Engine {
                     return file_open_error(&pane, &name, &e);
                 }
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Terminal(term) if term.core.id == id => term
                             .core
@@ -161,7 +161,7 @@ impl Engine {
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
                 let baseline = local_file_sig(&path).ok();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
                     term.core.external_opens.push(ExternalOpenState {
                         id: open_id.clone(),
@@ -195,7 +195,7 @@ impl Engine {
             }
             FileSource::Remote(client, remote_path) => {
                 let existing = {
-                    let st = self.state.lock().unwrap();
+                    let st = self.state.lock_recover();
                     st.sessions.iter().find_map(|s| match s {
                         SessionEntry::Terminal(term) if term.core.id == id => term
                             .core
@@ -226,31 +226,35 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    let mut st = self.state.lock().unwrap();
+                    let mut st = self.state.lock_recover();
                     if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
                         term.core.external_opens.retain(|o| o.id != open.id);
                     }
                 }
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-open-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return file_open_error(&pane, &name, &e.to_string());
+                let (remote_size, remote_modified) = match remote_file_meta(&client, &remote_path) {
+                    Ok(meta) => meta,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
+                if let Err(e) = check_external_open_size(remote_size) {
+                    return file_open_error(&pane, &name, &e);
                 }
+                let temp_dir = match create_private_temp_dir("rsterm-open-") {
+                    Ok(dir) => dir,
+                    Err(e) => return file_open_error(&pane, &name, &e),
+                };
                 let base = name.rsplit(['/', '\\']).next().unwrap_or(&name);
                 let local_path = temp_dir.join(base);
                 if let Err(e) = client.download(&remote_path, &local_path) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, &e);
                 }
-                let (remote_size, remote_modified) =
-                    remote_file_meta(&client, &remote_path).unwrap_or((0, String::new()));
                 let local_baseline = local_file_sig(&local_path).ok();
                 if let Err(e) = rsterm_platform::open::open_file(&local_path, with_chooser) {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, &e);
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.lock_recover();
                 let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, "session not found");
@@ -292,7 +296,7 @@ impl Engine {
         if let Err(e) = rsterm_fs::validate_entry_name(&name) {
             return err_result(e);
         }
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return err_result("session not found");
         };
@@ -303,7 +307,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_up(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return err_result("session not found");
         };
@@ -314,7 +318,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_info(&self, id: String, name: String) -> Option<EntryInfoData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let term = find_terminal(&st.sessions, &id)?;
         let source = resolve_terminal_file_source(term, &name).ok()?;
         let info = match source {
@@ -327,7 +331,7 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_set_permissions(&self, id: String, name: String, mode: u32) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -355,7 +359,7 @@ impl Engine {
     /// folders do not block the properties dialog or engine lock.
     pub fn terminal_files_dir_size(&self, id: String, name: String) -> u64 {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return 0;
             };
@@ -382,7 +386,7 @@ impl Engine {
             };
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return FileDragData {
                     error: Some("session not found".into()),
@@ -419,14 +423,15 @@ impl Engine {
                         ..Default::default()
                     };
                 };
-                let temp_dir =
-                    std::env::temp_dir().join(format!("rsterm-drag-{}", uuid::Uuid::new_v4()));
-                if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                    return FileDragData {
-                        error: Some(e.to_string()),
-                        ..Default::default()
-                    };
-                }
+                let temp_dir = match create_private_temp_dir("rsterm-drag-") {
+                    Ok(dir) => dir,
+                    Err(error) => {
+                        return FileDragData {
+                            error: Some(error),
+                            ..Default::default()
+                        };
+                    }
+                };
                 let mut paths = Vec::new();
                 for name in &names {
                     let remote_path = join_remote(&cwd, name);
@@ -466,7 +471,7 @@ impl Engine {
             return err_result("No files to import");
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -572,7 +577,7 @@ impl Engine {
             return err_result(e);
         }
         let info = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };
@@ -645,18 +650,20 @@ impl Engine {
                             let result = if cut {
                                 client.rename(&src, &dest)
                             } else {
-                                let temp_dir = std::env::temp_dir()
-                                    .join(format!("rsterm-copy-{}", uuid::Uuid::new_v4()));
-                                let local_copy = temp_dir.join(name);
-                                let result = if let Err(e) = std::fs::create_dir_all(&temp_dir) {
-                                    Err(e.to_string())
-                                } else if let Err(e) = client.download(&src, &local_copy) {
-                                    Err(e)
-                                } else {
-                                    client.upload(&local_copy, &dest)
-                                };
-                                let _ = std::fs::remove_dir_all(&temp_dir);
-                                result
+                                match create_private_temp_dir("rsterm-copy-") {
+                                    Ok(temp_dir) => {
+                                        let local_copy = temp_dir.join(name);
+                                        let result =
+                                            if let Err(e) = client.download(&src, &local_copy) {
+                                                Err(e)
+                                            } else {
+                                                client.upload(&local_copy, &dest)
+                                            };
+                                        let _ = std::fs::remove_dir_all(&temp_dir);
+                                        result
+                                    }
+                                    Err(e) => Err(e),
+                                }
                             };
                             if let Err(e) = result {
                                 errors.push(e);
@@ -686,7 +693,7 @@ impl Engine {
         group: String,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(term) = find_terminal(&st.sessions, &id) else {
                 return err_result("session not found");
             };

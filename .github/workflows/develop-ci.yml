@@ -8,6 +8,9 @@ on:
     branches: [develop]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   quality:
     uses: ./.github/workflows/reusable-quality.yml

@@ -32,6 +32,15 @@ pub struct CpuInfo {
     pub usage_percent: Option<f64>,
 }
 
+/// Network throughput rates in bytes per second.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkInfo {
+    #[serde(default)]
+    pub rx_bps: u64,
+    #[serde(default)]
+    pub tx_bps: u64,
+}
+
 /// Schema v1 host status (agent NDJSON `type=status` payload body).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RemoteStatus {
@@ -51,6 +60,8 @@ pub struct RemoteStatus {
     pub disk: Vec<DiskInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<CpuInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<NetworkInfo>,
     /// Host uptime in seconds (`/proc/uptime`), when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime_secs: Option<u64>,
@@ -89,6 +100,9 @@ pub struct MetricsSample {
     pub mem_used_ratio: f32,
     /// Disk used / total, 0..=1.
     pub disk_used_ratio: f32,
+    /// Network receive/transmit bytes per second.
+    pub net_rx_bps: f32,
+    pub net_tx_bps: f32,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disk_avail: u64,
@@ -116,11 +130,18 @@ impl MetricsSample {
             })
             .unwrap_or((0.0, 0, 0));
         let load1 = st.cpu.as_ref().map(|c| c.load1 as f32).unwrap_or(0.0);
+        let (net_rx_bps, net_tx_bps) = st
+            .net
+            .as_ref()
+            .map(|n| (n.rx_bps as f32, n.tx_bps as f32))
+            .unwrap_or((0.0, 0.0));
         Some(Self {
             ts_ms: st.ts_ms,
             load1,
             mem_used_ratio,
             disk_used_ratio,
+            net_rx_bps,
+            net_tx_bps,
             mem_used: mem.used,
             mem_total: mem.total,
             disk_avail,
@@ -224,6 +245,9 @@ impl SessionMetrics {
         }
         if patch.cpu.is_some() {
             status.cpu = patch.cpu;
+        }
+        if patch.net.is_some() {
+            status.net = patch.net;
         }
         if patch.uptime_secs.is_some() {
             status.uptime_secs = patch.uptime_secs;
@@ -330,6 +354,7 @@ impl SessionMetrics {
                 disk: Vec::new(),
                 cpu: None,
                 uptime_secs: None,
+                net: None,
                 ext: serde_json::Value::Null,
             });
             g.source = MetricsSource::Osc;
@@ -468,6 +493,7 @@ mod tests {
             disk: Vec::new(),
             cpu: None,
             uptime_secs: None,
+            net: None,
             ext: serde_json::Value::Null,
         });
         assert!(m.effective_cwd(None).is_none());
@@ -496,6 +522,7 @@ mod tests {
             disk: Vec::new(),
             cpu: None,
             uptime_secs: None,
+            net: None,
             ext: serde_json::Value::Null,
         });
         assert_eq!(m.effective_cwd(None).as_deref(), Some("/from-agent"));
@@ -533,6 +560,10 @@ mod tests {
                     usage_percent: None,
                 }),
                 uptime_secs: None,
+                net: Some(NetworkInfo {
+                    rx_bps: 100,
+                    tx_bps: 50,
+                }),
                 ext: serde_json::Value::Null,
             },
             true,
@@ -557,6 +588,7 @@ mod tests {
                     usage_percent: None,
                 }),
                 uptime_secs: None,
+                net: None,
                 ext: serde_json::Value::Null,
             },
             false,
@@ -566,9 +598,18 @@ mod tests {
         assert_eq!(st.disk.len(), 1);
         assert_eq!(st.mem.unwrap().avail, 400);
         assert!((st.cpu.unwrap().load1 - 0.2).abs() < f64::EPSILON);
+        assert_eq!(
+            st.net,
+            Some(NetworkInfo {
+                rx_bps: 100,
+                tx_bps: 50,
+            })
+        );
         assert_eq!(m.history_len(), 2);
         let hist = m.history();
         assert!((hist[1].load1 - 0.2).abs() < f32::EPSILON);
+        assert!((hist[1].net_rx_bps - 100.0).abs() < f32::EPSILON);
+        assert!((hist[1].net_tx_bps - 50.0).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -597,6 +638,7 @@ mod tests {
                     usage_percent: None,
                 }),
                 uptime_secs: None,
+                net: None,
                 ext: serde_json::Value::Null,
             });
         }
@@ -626,6 +668,7 @@ mod tests {
                     usage_percent: None,
                 }),
                 uptime_secs: None,
+                net: None,
                 ext: serde_json::Value::Null,
             });
         }

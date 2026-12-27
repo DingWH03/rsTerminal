@@ -106,7 +106,10 @@ class _RootShellState extends State<RootShell> {
       _controller!.addListener(_onControllerChanged);
       _sidebarWidth ??= controller.prefs.functionPaneWidth;
       _registerGlobalShortcuts();
-      if (!_autoUpdateCheckStarted) {
+      if (shouldAutoCheckForUpdates(
+        enabled: controller.prefs.checkUpdates,
+        alreadyStarted: _autoUpdateCheckStarted,
+      )) {
         _autoUpdateCheckStarted = true;
         unawaited(_checkUpdatesAfterStartup());
       }

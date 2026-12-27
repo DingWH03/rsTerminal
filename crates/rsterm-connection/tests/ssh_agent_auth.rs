@@ -138,6 +138,7 @@ async fn authenticates_with_keys_stored_in_ssh_agent() {
         private_key_pem: None,
         key_passphrase: None,
         allow_default_keys: false,
+        allow_env_passwords: false,
     };
     let state = SshAuthState::new(auth.has_private_key());
     let outcome = authenticate_handle(&mut handle, &auth).await.unwrap();

@@ -157,8 +157,85 @@ pub fn truncate_label(s: &str, max_chars: usize) -> String {
 /// True when OSC title is just host info (idle shell), not a running program name.
 pub fn title_is_idle_host(title: &str, user_at_host: &str) -> bool {
     let title = title.trim();
-    title.is_empty()
+    if title.is_empty()
         || title == user_at_host
         || title.starts_with(&format!("{user_at_host}:"))
         || title.starts_with(&format!("{user_at_host} "))
+    {
+        return true;
+    }
+    // Remote shells often emit titles like `alice@remote-host: ~` or
+    // `alice@remote-host:/path`. The remote hostname may differ from the
+    // connection's configured host/alias, so recognize a strict user@host
+    // pattern rather than accepting arbitrary text containing '@'.
+    let prefix = title.split_whitespace().next().unwrap_or("");
+    let Some((user, rest)) = prefix.split_once('@') else {
+        return false;
+    };
+    if user.is_empty()
+        || user.len() > 64
+        || !user
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    {
+        return false;
+    }
+    let host = if let Some(bracketed) = rest.strip_prefix('[') {
+        let Some(end) = bracketed.find(']') else {
+            return false;
+        };
+        let host = &bracketed[..end];
+        let tail = &bracketed[end + 1..];
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return false;
+        }
+        host
+    } else {
+        rest.split(':').next().unwrap_or("")
+    };
+    is_valid_idle_host(host)
+}
+
+fn is_valid_idle_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_remote_shell_host_titles_even_when_hostname_differs() {
+        assert!(title_is_idle_host("alice@remote: ~", "bob@192.168.1.10"));
+        assert!(title_is_idle_host(
+            "alice@remote:/srv/app",
+            "bob@192.168.1.10"
+        ));
+        assert!(title_is_idle_host("alice@remote: ~/projects", ""));
+        assert!(title_is_idle_host("alice@remote", "bob@host"));
+        assert!(title_is_idle_host("bob@host: ~", "bob@host"));
+        assert!(!title_is_idle_host("vim main.rs", "bob@host"));
+        assert!(!title_is_idle_host("htop", "bob@host"));
+        assert!(!title_is_idle_host("tmux: alice@remote", "bob@host"));
+        assert!(title_is_idle_host("alice@[2001:db8::1]: ~", "bob@host"));
+        assert!(title_is_idle_host("alice@192.168.1.2: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@remote/path", "bob@host"));
+        assert!(!title_is_idle_host("alice@-bad: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@bad!: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@two..dots: ~", "bob@host"));
+    }
 }

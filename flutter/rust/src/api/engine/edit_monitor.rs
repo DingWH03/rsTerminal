@@ -91,7 +91,7 @@ pub(super) fn poll_text_edit_monitors(
         let mut spawn_remote = false;
         let mut check_local = false;
         {
-            let mut m = monitor.lock().unwrap();
+            let mut m = monitor.lock_recover();
             if m.muted {
                 continue;
             }
@@ -134,7 +134,7 @@ pub(super) fn poll_text_edit_monitors(
                 let path = edit.path;
                 std::thread::spawn(move || {
                     let result = remote_file_meta(&client, &path);
-                    let mut m = monitor.lock().unwrap();
+                    let mut m = monitor.lock_recover();
                     m.checking = false;
                     apply_monitor_result(&mut m, result, true);
                 });
@@ -143,7 +143,7 @@ pub(super) fn poll_text_edit_monitors(
             }
         } else if check_local {
             let result = local_file_meta(Path::new(&edit.path));
-            let mut m = monitor.lock().unwrap();
+            let mut m = monitor.lock_recover();
             apply_monitor_result(&mut m, result, false);
         }
     }

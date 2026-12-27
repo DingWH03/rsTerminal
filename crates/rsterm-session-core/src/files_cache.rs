@@ -402,8 +402,17 @@ fn ensure_session_sftp(
         return;
     };
     let port = conn.ssh_port.unwrap_or(22);
+    let jumps = match connect_params::ssh_jump_hosts(conn, connections, auth_users, ssh_keys) {
+        Ok(jumps) => jumps,
+        Err(error) => {
+            session.core.files.error = Some(error);
+            session.core.files.loading = false;
+            session.core.files.generation = session.core.files.generation.wrapping_add(1);
+            return;
+        }
+    };
     let repaint = session.core.handle.repaint.clone();
-    match SftpClient::connect(host, port, auth, Some(repaint)) {
+    match SftpClient::connect(host, port, auth, jumps, Some(repaint)) {
         Ok(client) => {
             session.core.session_sftp = Some(Arc::new(client));
             session.core.files.invalidate_pending();

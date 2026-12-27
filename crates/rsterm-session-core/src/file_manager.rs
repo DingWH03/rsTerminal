@@ -1,6 +1,6 @@
 //! File-manager workspace session state.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -367,6 +367,9 @@ pub struct TransferJob {
     pub remote_cwd: Option<String>,
     pub remote_client: Option<Arc<SftpClient>>,
     pub conflict: ConflictPolicy,
+    /// Source -> resolved destination mapping kept across a retry so completed
+    /// files are not renamed/duplicated and partial files resume in place.
+    pub resume_targets: Arc<Mutex<HashMap<String, String>>>,
 }
 
 pub struct FileTransferState {
@@ -667,9 +670,10 @@ impl FileManagerSession {
         host: &str,
         port: u16,
         auth: rsterm_connection::ssh_auth::ResolvedSshAuth,
+        jump_hosts: Vec<rsterm_connection::JumpHostSpec>,
         saved_conn_id: String,
     ) -> Result<Self, String> {
-        let client = SftpClient::connect(host, port, auth, None)?;
+        let client = SftpClient::connect(host, port, auth, jump_hosts, None)?;
         let title = format!("Remote: {host}");
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),

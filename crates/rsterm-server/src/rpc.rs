@@ -5,14 +5,14 @@
 //! helpers keep the JSON boundary permissive about numeric/string encodings.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::state::{ServerContext, lock_cache, refresh_cache};
+use crate::state::{ServerContext, WaitKey, lock_cache, refresh_cache, wait_for_change};
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
     params
@@ -531,20 +531,56 @@ pub(crate) fn dispatch_rpc(
             | "filesRefresh"
             | "savePrefs"
     ) {
-        refresh_cache(&ctx.engine, &ctx.cache)?;
+        refresh_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
     }
     Ok(result)
 }
 
+struct PollOutcome {
+    value: Value,
+    changed: bool,
+    wait_key: WaitKey,
+}
+
 /// Return an incremental runtime delta for one browser client cursor.
+///
+/// When `waitMs` is provided, keep the HTTP request open (long poll) until
+/// something visible for this cursor changes or the timeout expires.
 pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
+    let wait_ms = p_u64(params, "waitMs")
+        .unwrap_or(0)
+        .min(ctx.max_poll_wait_ms);
+    if wait_ms == 0 {
+        return web_poll_once(ctx, params).map(|outcome| outcome.value);
+    }
+    let deadline = Instant::now() + Duration::from_millis(wait_ms);
+    loop {
+        let outcome = web_poll_once(ctx, params)?;
+        if outcome.changed {
+            return Ok(outcome.value);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(outcome.value);
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        if !wait_for_change(&ctx.cache, &ctx.poll_wake, outcome.wait_key, remaining)? {
+            return Ok(outcome.value);
+        }
+    }
+}
+
+fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, String> {
     let client_id = p_opt_str(params, "clientId").unwrap_or_else(|| "default".into());
     let editor_only = p_bool(params, "editorOnly", false);
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
     let file_open_jobs = ctx.engine.open_jobs();
+    let host_key_prompts = ctx.engine.host_key_prompts();
+    let has_open_jobs = !file_open_jobs.is_empty();
     let mut cache = lock_cache(&ctx.cache)?;
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
+    let was_initialized = cursor.initialized;
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
     let session_changed = !cursor.initialized || cursor.session_version != cache.session_version;
     let mut closed_ids: Vec<String> = cursor
@@ -630,6 +666,24 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
     if let Some((last, _)) = cache.text_events.last() {
         cursor.event_seq = *last;
     }
+    let new_host_prompt = host_key_prompts
+        .iter()
+        .any(|prompt| !cursor.host_key_prompt_ids.contains(&prompt.id));
+    cursor.host_key_prompt_ids = host_key_prompts
+        .iter()
+        .map(|prompt| prompt.id.clone())
+        .collect();
+    let changed = !was_initialized
+        || session_changed
+        || !closed_ids.is_empty()
+        || !changed_ids.is_empty()
+        || !frame_values.is_empty()
+        || !terminal_files_values.is_empty()
+        || !files_frame_values.is_empty()
+        || !monitor_values.is_empty()
+        || !events.is_empty()
+        || has_open_jobs
+        || new_host_prompt;
     let sessions_changed = session_changed;
     let delta = RuntimeDelta {
         sessions: if sessions_changed {
@@ -644,7 +698,7 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
         command_completions: Vec::new(),
         file_open_jobs,
         text_edit_events: events,
-        host_key_prompts: ctx.engine.host_key_prompts(),
+        host_key_prompts,
     };
     let mut result = to_value(delta)?;
     if let Some(obj) = result.as_object_mut() {
@@ -658,7 +712,12 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, Str
     cursor.known_sessions = current_ids;
     cursor.last_seen = Some(Instant::now());
     cache.clients.insert(client_id, cursor);
-    Ok(result)
+    let wait_key = cache.wait_key(editor_only);
+    Ok(PollOutcome {
+        value: result,
+        changed,
+        wait_key,
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 part of 'text_editor_dialog.dart';
 
+// ignore_for_file: invalid_use_of_protected_member
+
 /// Backend syntax-highlight synchronization and display application.
 ///
 /// Rust tokenizes each page on a worker thread; Flutter only keeps an
@@ -37,6 +39,7 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     _highlightSpans = const [];
     _highlightRevision = null;
     _highlightComplete = false;
+    _highlightTruncated = false;
     _applySyntaxTokensToController();
   }
 
@@ -88,11 +91,14 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     }
     final fullText = _fullText;
     if (fullText.isEmpty) {
+      final truncatedChanged = _highlightTruncated;
+      _highlightTruncated = false;
       if (_highlightSpans.isNotEmpty) {
         _highlightSpans = const [];
         _applySyntaxTokensToController();
       }
       _highlightComplete = true;
+      if (truncatedChanged && mounted) setState(() {});
       return;
     }
     final pageIndex = _pageIndex;
@@ -127,8 +133,11 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
       }
       _highlightRevision = res.revision;
       _highlightComplete = res.complete;
+      final truncatedChanged = _highlightTruncated != res.truncated;
+      _highlightTruncated = res.truncated;
       _replaceHighlightRange(start, end, res.spans);
       _applySyntaxTokensToController();
+      if (truncatedChanged && mounted) setState(() {});
       if (!res.complete) _scheduleHighlightPoll();
     } catch (_) {
       // Ignore transient transport failures; the next scroll/edit retriggers.

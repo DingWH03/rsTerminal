@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::fs;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::FileEntry;
 use super::transfer_progress::ByteProgress;
@@ -60,6 +62,105 @@ pub fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
     copy_file_with_progress(src, dst, None, "")
 }
 
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_sibling(path: &Path, marker: &str) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    parent.join(format!(
+        ".{name}.{}.{}.{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, Ordering::Relaxed),
+        marker
+    ))
+}
+
+fn replace_file(tmp: &Path, dst: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let result = if dst.exists() {
+        let backup = unique_sibling(dst, "bak");
+        match fs::rename(dst, &backup) {
+            Ok(()) => match fs::rename(tmp, dst) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    let _ = fs::rename(&backup, dst);
+                    Err(error.to_string())
+                }
+            },
+            Err(error) => Err(error.to_string()),
+        }
+    } else {
+        fs::rename(tmp, dst).map_err(|e| e.to_string())
+    };
+    #[cfg(not(windows))]
+    let result = fs::rename(tmp, dst).map_err(|e| e.to_string());
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    } else if let Some(parent) = dst.parent()
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
+    }
+    result
+}
+
+/// Write a local file atomically via a unique sibling temporary file and rename.
+pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut tmp = unique_sibling(path, "tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file = loop {
+        match options.open(&tmp) {
+            Ok(file) => break file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                tmp = unique_sibling(path, "tmp");
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let result = (|| -> Result<(), String> {
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    drop(file);
+    if let Ok(existing) = fs::metadata(path) {
+        let _ = fs::set_permissions(&tmp, existing.permissions());
+    }
+    replace_file(&tmp, path)
+}
+
+#[derive(Default)]
+struct CopyGuard {
+    visited: HashSet<PathBuf>,
+}
+
+fn check_directory_cycle(guard: &mut CopyGuard, path: &Path) -> Result<(), String> {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if !guard.visited.insert(canonical) {
+        return Err(format!(
+            "Directory cycle or repeated symlink target detected at {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 pub fn copy_file_with_progress(
     src: &Path,
     dst: &Path,
@@ -72,7 +173,8 @@ pub fn copy_file_with_progress(
         return Err("Transfer stopped".into());
     }
     if src.is_dir() {
-        copy_dir_recursive_progress(src, dst, progress)?;
+        let mut guard = CopyGuard::default();
+        copy_dir_recursive_progress(src, dst, progress, &mut guard)?;
     } else {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -99,22 +201,38 @@ fn copy_file_bytes_progress(
     }
     let result = (|| {
         let mut src_f = File::open(src).map_err(|e| e.to_string())?;
-        let mut dst_f = File::create(dst).map_err(|e| e.to_string())?;
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            if progress.is_some_and(|p| p.is_cancelled()) {
-                return Err("Transfer stopped".into());
+        let tmp = unique_sibling(dst, "part");
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut dst_f = options.open(&tmp).map_err(|e| e.to_string())?;
+        let copy_result = (|| -> Result<(), String> {
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                if progress.is_some_and(|p| p.is_cancelled()) {
+                    return Err("Transfer stopped".into());
+                }
+                let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+                if let Some(p) = progress {
+                    p.add_bytes(n as u64, label);
+                }
             }
-            let n = src_f.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            dst_f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-            if let Some(p) = progress {
-                p.add_bytes(n as u64, label);
-            }
+            dst_f.flush().map_err(|e| e.to_string())?;
+            dst_f.sync_all().map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        drop(dst_f);
+        if let Err(error) = copy_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
         }
-        Ok(())
+        if let Ok(meta) = fs::metadata(src) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        replace_file(&tmp, dst)
     })();
     if let Some(p) = progress {
         p.finish_file(if result.is_ok() { "done" } else { "failed" });
@@ -126,7 +244,9 @@ fn copy_dir_recursive_progress(
     src: &Path,
     dst: &Path,
     progress: Option<&Arc<ByteProgress>>,
+    guard: &mut CopyGuard,
 ) -> Result<(), String> {
+    check_directory_cycle(guard, src)?;
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for item in fs::read_dir(src).map_err(|e| e.to_string())? {
         if progress.is_some_and(|p| p.is_cancelled()) {
@@ -137,8 +257,9 @@ fn copy_dir_recursive_progress(
         let from = src.join(&name);
         let to = dst.join(&name);
         let label = format!("Copying {}", name.to_string_lossy());
-        if item.metadata().map_err(|e| e.to_string())?.is_dir() {
-            copy_dir_recursive_progress(&from, &to, progress)?;
+        let meta = fs::metadata(&from).map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            copy_dir_recursive_progress(&from, &to, progress, guard)?;
         } else {
             copy_file_bytes_progress(&from, &to, progress, &label)?;
         }
@@ -235,5 +356,79 @@ mod tests {
                 .is_some_and(|p| p.starts_with('l'))
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn write_file_atomic_replaces_existing_and_cleans_temp() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-local-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("target.txt");
+        write_file_atomic(&path, b"first").unwrap();
+        write_file_atomic(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["target.txt".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_rejects_symlink_directory_cycles() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-local-cycle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("file.txt"), b"data").unwrap();
+        symlink(&src, src.join("loop")).unwrap();
+        let error = copy_file_with_progress(&src, &dst, None, "").unwrap_err();
+        assert!(
+            error.contains("cycle") || error.contains("repeated"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recursive_copy_has_no_artificial_depth_limit() {
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-local-deep-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut src = root.join("src");
+        for index in 0..70 {
+            src = src.join(format!("d{index}"));
+        }
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("leaf.txt"), b"deep").unwrap();
+        let dst = root.join("dst");
+        copy_file_with_progress(&root.join("src"), &dst, None, "").unwrap();
+        let mut leaf = dst;
+        for index in 0..70 {
+            leaf = leaf.join(format!("d{index}"));
+        }
+        assert_eq!(std::fs::read(leaf.join("leaf.txt")).unwrap(), b"deep");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

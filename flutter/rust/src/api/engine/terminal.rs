@@ -7,7 +7,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let profile = {
             let term = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Terminal(t) if t.core.id == id => Some(t),
@@ -25,7 +25,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_revision(&self, id: String) -> u64 {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.sessions
             .iter()
             .find_map(|s| match s {
@@ -37,7 +37,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_bytes(&self, id: String, bytes: Vec<u8>) {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         if let Some(term) = find_terminal(&st.sessions, &id) {
             term.send_active(bytes);
         }
@@ -45,7 +45,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_text(&self, id: String, text: String) {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         if let Some(term) = find_terminal(&st.sessions, &id) {
             term.send_active(text.into_bytes());
         }
@@ -53,7 +53,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn paste(&self, id: String, text: String) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             let _ = term.paste_text(&text);
         }
@@ -61,7 +61,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let resized = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             let rows = rows.max(1) as usize;
             let cols = cols.max(1) as usize;
@@ -94,7 +94,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn scroll(&self, id: String, offset: u32) -> u32 {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
             return 0;
         };
@@ -113,7 +113,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn switch_port(&self, id: String, port: u32) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let switched = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             if term.core.active_port != port as u8 {
                 term.switch_to_port(port as u8);
@@ -139,7 +139,7 @@ impl Engine {
         end_line: u32,
         end_col: u32,
     ) -> String {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return String::new();
         };
@@ -173,7 +173,7 @@ impl Engine {
         query: String,
         case_sensitive: bool,
     ) -> Vec<TextSearchMatchData> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return Vec::new();
         };
@@ -198,7 +198,7 @@ impl Engine {
         release: bool,
         motion: bool,
     ) {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return;
         };
@@ -213,7 +213,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_wheel(&self, id: String, delta: i32) {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(term) = find_terminal(&st.sessions, &id) else {
             return;
         };

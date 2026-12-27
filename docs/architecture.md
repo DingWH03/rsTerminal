@@ -1,6 +1,16 @@
 # rsTerminal 架构说明
 
-本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，每轮迭代协作规范见 [iteration-workflow.md](iteration-workflow.md)，角色与用例见 [use-cases.md](use-cases.md)，关键设计决策见 [adr/README.md](adr/README.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+
+## 目录
+
+- [1. 总体分层](#1-总体分层)
+- [1.1 核心数据流](#11-核心数据流)
+- [2. Rust 运行时](#2-rust-运行时)
+- [3. Flutter 应用结构](#3-flutter-应用结构)
+- [4. Web 服务端](#4-web-服务端)
+- [5. 构建、测试与发布](#5-构建测试与发布)
+- [6. 演进约束](#6-演进约束)
 
 ## 1. 总体分层
 
@@ -36,6 +46,26 @@
 - 本地桌面、移动端通过 `flutter_rust_bridge` 调用同一 Engine；Web 服务端通过 `rsterm-server` 的 JSON-RPC 暴露同一 Engine 方法。
 - 独立编辑器是独立进程，通过本机 JSON Lines IPC 与主进程通信，不直接共享内存。
 
+### 1.1 核心数据流
+
+```mermaid
+flowchart LR
+    U["用户输入/操作"] --> UI["Flutter UI"]
+    UI -->|"BridgeContract / Editor IPC"| API["Engine API / DTO"]
+    API --> CORE["Session Core / Terminal / Files / Editor / Monitor"]
+    CORE --> CONN["Connection: PTY / SSH / SFTP / Serial / BLE"]
+    CORE --> HL["rsterm-highlight 后台线程池"]
+    CORE --> DATA["SQLite / prefs.json / 密钥"]
+    CONN --> HOST["本地或远端主机"]
+    HL -->|"UTF-16 token span"| UI
+    CORE -->|"RuntimeDelta / TerminalFrame / 文件与监视投影"| UI
+    DATA -->|"bootstrap / 配置投影"| API
+```
+
+- 原生调用链：Flutter → FRB 生成绑定 → `rust_lib_rsterm::Engine` → 领域 crates。
+- Web 调用链：浏览器 → HTTP JSON-RPC / `webPoll` 长轮询 → `rsterm-server` 投影缓存 → 同一 Engine。
+- 独立编辑器：编辑器进程 → JSON Lines IPC → `EditorIpcServer` → 同一 Engine；不直接访问数据库或远端主机。
+
 ## 2. Rust 运行时
 
 ### 2.1 Engine 与会话
@@ -52,22 +82,24 @@ Flutter 通过 `tick()` 定时驱动会话：连接线程产生的 `ConnIn` 事�
 
 Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/连接）、`terminal`（输入/帧）、`open_files` / `open_jobs`（异步打开）、`file_editor` / `file_text_editor` / `file_text`（文件打开、页式编辑/搜索）、`file_operations` / `file_panes`（文件管理）、`sidebar_files`、`monitor`（远端指标）、`dto`（DTO 映射）等。
 
+锁与异步边界：Engine 锁统一使用可恢复的 `lock_recover`（含中毒恢复测试）；数据库/SFTP 变更、会话关闭临时目录清理和本地指标采样在全局状态锁外执行，目录/密钥等持久化读改写通过专用 `persistence_gate` 串行化；数据库与文件操作类 FFI 方法使用异步生成绑定，避免阻塞 Flutter UI isolate。Engine 集成测试使用独立临时 SQLite 实例并行运行。
+
 ### 2.2 终端与连接传输
 
-- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
+- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；每个页面只保留一个最新任务槽位，连续编辑/翻页会直接替换旧任务文本；达到 span 上限时返回 `truncated` 标记。界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
 - `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入在 Flutter 侧先向用户确认。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY。
-  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥；ProxyJump 目前仅解析提示，不执行跳转。
+  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误；写入时创建 `.ssh`（0700）与 `known_hosts`（0600），持有文件锁并同步追加。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥。SSH 连接现在会实际建立 ProxyJump 跳板链（支持逗号分隔多级跳板，跳板可为已保存连接名或 `[user@]host[:port]`），并通过同一连接执行本地转发（`-L`）、远程转发（`-R`）与本地 SOCKS5 动态转发（`-D`）；转发配置随连接持久化并在连接编辑器中管理。
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
-  - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。主机指标侧，本地采样与远端 agent 统一按真实块设备/文件系统收集磁盘（覆盖 LVM `/dev/mapper`、`/dev/dm-*`、LUKS、分区等，排除伪文件系统与重复设备），性能曲线只保留最近 60 秒滚动历史；监视页只渲染这一分钟历史曲线与当前磁盘占用。
+  - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。主机指标侧，本地采样与远端 agent 统一按真实块设备/文件系统收集磁盘（覆盖 LVM `/dev/mapper`、`/dev/dm-*`、LUKS、分区等，排除伪文件系统与重复设备，最多 64 个挂载点），磁盘数据每 60 秒采样一次，CPU/内存/网络速率约每秒采样；性能曲线只保留最近 60 秒滚动历史，监视页只渲染这一分钟历史曲线、网络双曲线与扁平磁盘列表，底部监视栏同步显示网络与可滚动的全部磁盘占用。
 - Flutter 终端 `TerminalSurface` 使用自定义 `CustomPainter` 绘制屏幕格；终端输入通过 `send_bytes` / `send_text` 发送。桌面 Windows/Linux/macOS 与 Web 通过 `TextInputClient` 接入系统输入法，Android 使用同一 IME 通道弹出软键盘；Windows 等桌面平台显示未提交预输入浮层：可定位终端光标时跟随光标单元格，否则回退到终端中央；同步发送终端表面的尺寸与根变换矩阵，并把 IME 组合/光标矩形更新到相同锚点（预输入开始时强制刷新），让 Linux GTK 与 Windows IME 候选窗跟随光标而不是停在左上角；预输入浮层按光标位置排列：光标在终端上半区时紧贴光标下方显示，原生 IME 候选窗按浮层下沿锚定到外侧；光标在下半区时在光标上方预留较小候选区，候选窗同样按浮层下沿锚定，落在浮层与光标之间（从上到下为浮层、候选窗、光标）。水平方向随光标移动并在左右边缘内自动回退，避免终端顶部/底部及边缘处互相遮挡。滚轮在鼠标上报模式下按指针所在单元格发送 SGR 滚轮事件，备用屏幕方向与常规滚动统一由 `terminal_surface_gestures.dart` 处理。快捷键由 `app_shortcuts.dart` 按全局/终端/文件/编辑器作用域统一分发，自动重复事件会被消费而不重复触发；终端硬件按键、虚拟键盘输入与 IME 输入由 `terminal_input.dart` 的 `TerminalInputController` 统一路由（平台差异、AltGr/修饰键判断、隐藏输入缓冲同步与重置），按键编码支持 AltGr、数字键盘、Shift 字符和带修饰键的导航/功能键，虚拟键盘的特殊键与文本同样经过该路由并应用粘滞修饰键。屏幕模型按显示列处理 BS/CUB/CUF，宽字符删除与行擦除会同步清理其两列，避免 CJK 宽字符光标错位。zsh 行编辑兼容逻辑（延迟 CR、连续 CRLF 合并等）仅用于 POSIX 风格 shell；本地 Windows 的 cmd/PowerShell 关闭这些启发式，按标准 VT CR/LF 语义解析 ConPTY 输出以保证 Tab 补全重绘位置正确。
 
 ### 2.3 文件管理器与文本编辑器
 
 - 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。
-- 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。
+- 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。上传/下载通过同目录 `.rsterm-part` 临时文件记录已写字节，重试时按文件偏移续写并在完成后原子重命名为目标文件；重试沿用作业务保存的源→目标映射。多文件任务及目录子项支持最多 4 路并发，SFTP 工作线程并发调度请求，进度快照使用并发安全的文件进度 token。
 - 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
 - 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理。
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
@@ -141,7 +173,7 @@ rsterm-highlight crate
 - `lib/src/app/`：
   - `app_controller*.dart`：控制器按职责拆分为偏好、会话、编辑器、文件等扩展；只保存 UI 派生状态。`update_checker.dart` 查询 GitHub 最新稳定发布版本，启动后以非侵入式提示展示，关于页可手动检查并打开发布页，不自动下载。
   - `bridge_io.dart` / `bridge_web.dart`：分别实现共享抽象 `BridgeContract`，由 analyzer 校验两端方法签名一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 `flutter/rust/src/api/types.rs` 生成，CI 使用 `--check` 防止漂移。
-  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。
+  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。会话标题由 Rust `tab_label()` 生成：串口/BLE 固定连接名；本地/SSH 优先前台命令或应用设置的非主机 OSC 标题，空闲 shell 的 `user@host[:path]` 主机标题（即使远端 hostname 与连接配置不同）识别后回退显示保存的连接名称。
   - `theme.dart` / `platform_info_*.dart`：跨平台主题与平台能力；Web 使用内置 `RsCjkFallback` 字体回退。
   - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart` / `editor_title_bar.dart`：独立编辑器进程与 Web `/editor` 页面。
 - `lib/src/features/`：
@@ -157,17 +189,18 @@ rsterm-highlight crate
 - `main.rs`：解析 CLI/环境变量，校验绑定与认证策略，启动 Engine 与后台 tick 缓存线程（有会话时 16 ms，空闲时退避到 120 ms），限制并发连接并处理连接；未捕获 panic 通过日志 panic hook 记录。
 - 认证与边界：
   - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
-  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
+  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，HTTPS 反向代理部署可用 `--secure-cookie` / `RSTERM_WEB_SECURE_COOKIE=1` 追加 `Secure`；Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
   - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
-  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。
+  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读超时 30 秒（支持 keep-alive 空闲复用）、写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。HTTP/1.1 keep-alive 复用连接；`webPoll` 支持 `waitMs` 长轮询，默认最多等待 30 秒（`--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`，上限 300 秒），按客户端可见数据域 generation 与条件变量在变化时立即唤醒；并发等待默认上限 32（`--max-long-polls` / `RSTERM_WEB_MAX_LONG_POLLS`），超限返回 HTTP 503。
   - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
-- `state.rs`：维护会话、终端帧、文件帧、监控和编辑器事件的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复，浏览器轮询只读缓存。
-- `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
-- `http.rs` / `static_files.rs`：最小 HTTP 解析与响应写入、Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
+- `state.rs`：维护会话、终端帧、文件帧、监控、传输、文本事件和主机密钥提示的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复。各数据域独立维护 generation，长轮询按客户端可见域（`editorOnly` 忽略终端帧/终端文件/文件帧/监视/传输域）构造等待键并唤醒，避免无关变化惊群；客户端游标记录各自已见帧/列表/事件/提示，互不干扰，常态客户端超过 300 秒未活动会被清理。
+- `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；`webPoll` 可带 `waitMs` 长轮询超时，保持原有增量 delta 契约；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
+- `http.rs` / `static_files.rs`：支持 keep-alive 顺序请求、保留流水线剩余字节、`HEAD` 仅返回头部但保留正确 `Content-Length`；Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304、单段 `Range`（206/416、`Accept-Ranges: bytes`）与正确 MIME，文件内容按 64 KiB 块流式发送而不整文件读入内存；HTTPS 反向代理/systemd/容器部署方法见 [web-deployment.md](web-deployment.md)。
 
 ## 5. 构建、测试与发布
 
 - Rust 检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`。
+- 集成测试：Web 黑盒用例位于 `crates/rsterm-server/tests/web_server/`（真实子进程 + 临时回环端口），Engine 组件用例位于 `flutter/rust/src/api/engine/integration_tests/`（独立临时 SQLite）；用例矩阵、夹具、隔离与稳定性规则见 [testing.md](testing.md)。
 - Flutter 检查：`flutter analyze`、`flutter test`；桥接方法或 DTO 变化后重新生成 FRB、运行 `scripts/generate_web_codec.py` 并执行 `web_bridge_contract_test`。
 - 打包脚本位于 `packaging/`：桌面/移动 Flutter 构建、Linux tarball/AppImage/Arch/deb、Windows 安装包与便携包、Web 服务端 tar/AppImage。版本号来自根 `VERSION`，发布流程由 `.github/workflows/` 的 Develop → RC → Master → Release 与 Security 流水线约束，外部 Actions 固定 commit SHA，质量流水线启用 Rust 缓存、`cargo deny`（`deny.toml`）与 Web codec 生成检查；发布产物由 `scripts/check-release-assets.sh` 白名单校验。
 

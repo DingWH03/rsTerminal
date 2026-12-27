@@ -10,8 +10,8 @@ impl Engine {
         connection_id: Option<String>,
         initial_path: Option<String>,
     ) -> OpResult {
-        let (config, user, ssh_key) = {
-            let st = self.state.lock().unwrap();
+        let (config, user, ssh_key, jump_hosts) = {
+            let st = self.state.lock_recover();
             if let Some(id) = connection_id {
                 let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
                     return err_result("connection not found");
@@ -24,9 +24,18 @@ impl Engine {
                     .as_ref()
                     .and_then(|u| u.ssh_key_id.as_ref())
                     .and_then(|key_id| st.ssh_keys.iter().find(|k| k.id == *key_id).cloned());
-                (Some(config), user, ssh_key)
+                let jumps = match connect_params::ssh_jump_hosts(
+                    &config,
+                    &st.connections,
+                    &st.users,
+                    &st.ssh_keys,
+                ) {
+                    Ok(jumps) => jumps,
+                    Err(error) => return err_result(error),
+                };
+                (Some(config), user, ssh_key, jumps)
             } else {
-                (None, None, None)
+                (None, None, None, Vec::new())
             }
         };
 
@@ -36,7 +45,8 @@ impl Engine {
                 let port = config.ssh_port.unwrap_or(22);
                 let saved_name = config.name.trim().to_string();
                 let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
-                match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
+                match FileManagerSession::open_ssh(&host, port, auth, jump_hosts, config.id.clone())
+                {
                     Ok(mut fm) => {
                         if !saved_name.is_empty() {
                             fm.name = saved_name;
@@ -90,7 +100,7 @@ impl Engine {
             }
         }
 
-        let show_hidden = self.state.lock().unwrap().prefs.file_manager.show_hidden;
+        let show_hidden = self.state.lock_recover().prefs.file_manager.show_hidden;
         if let Some(remote) = fm.remote.as_mut() {
             remote.show_hidden = show_hidden;
         }
@@ -99,7 +109,7 @@ impl Engine {
         }
         fm.right.show_hidden = show_hidden;
         let id = fm.id.clone();
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         st.sessions.push(SessionEntry::Files(Box::new(fm)));
         st.focused = Some(id.clone());
         st.sessions_dirty = true;
@@ -112,7 +122,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_frame(&self, id: String) -> Option<FileManagerFrame> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let fm = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -122,7 +132,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_revision(&self, id: String) -> u64 {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         st.sessions
             .iter()
             .find_map(|s| match s {
@@ -134,7 +144,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -176,7 +186,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_refresh(&self, id: String) -> OpResult {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recover();
         let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
             return err_result("file session not found");
         };
@@ -195,7 +205,7 @@ impl Engine {
     /// Suggestions for the active path bar. Returns full paths (directories
     /// get a trailing separator) capped at 20 entries.
     pub fn files_autocomplete(&self, id: String, pane: String, input: String) -> Vec<String> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(fm) = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -278,7 +288,7 @@ impl Engine {
             None,
         }
         let (source, cancel) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter_mut().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,
@@ -322,7 +332,7 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_search_cancel(&self, id: String) -> OpResult {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recover();
         let Some(fm) = st.sessions.iter().find_map(|s| match s {
             SessionEntry::Files(f) if f.id == id => Some(f),
             _ => None,
@@ -347,7 +357,7 @@ impl Engine {
             Local,
         }
         let (source, sort_key, sort_asc, filter) = {
-            let st = self.state.lock().unwrap();
+            let st = self.state.lock_recover();
             let Some(fm) = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Files(f) if f.id == id => Some(f),
                 _ => None,

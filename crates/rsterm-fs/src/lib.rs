@@ -73,6 +73,54 @@ pub fn normalize_local_path(path: &Path) -> PathBuf {
 /// Rejects empty paths, NUL bytes, absolute paths, and `.` / `..` components
 /// so remote/UI callers cannot escape the current directory through entry
 /// names. Symlink resolution remains an explicit filesystem policy.
+fn validate_component(component: &str) -> Result<(), String> {
+    if component
+        .chars()
+        .any(|ch| ch == ':' || ch <= '\u{1f}' || ch == '\u{7f}')
+    {
+        return Err("Path component contains invalid character".into());
+    }
+    if component.ends_with(' ') || component.ends_with('.') {
+        return Err("Path component cannot end with a space or dot".into());
+    }
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or(component)
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "CLOCK$"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        return Err("Reserved device name is not allowed".into());
+    }
+    Ok(())
+}
+
 pub fn validate_relative_path(path: &str) -> Result<&str, String> {
     if path.is_empty() {
         return Err("Path cannot be empty".into());
@@ -80,7 +128,7 @@ pub fn validate_relative_path(path: &str) -> Result<&str, String> {
     if path.contains('\0') {
         return Err("Path contains invalid character".into());
     }
-    if path.starts_with('/') || path.starts_with('\\') {
+    if path.starts_with('/') || path.starts_with('\\') || path.starts_with(':') {
         return Err("Absolute path is not allowed".into());
     }
     if Path::new(path).is_absolute() {
@@ -94,6 +142,7 @@ pub fn validate_relative_path(path: &str) -> Result<&str, String> {
         if component == "." || component == ".." {
             return Err("Path traversal is not allowed".into());
         }
+        validate_component(component)?;
         has_component = true;
     }
     if !has_component {
@@ -127,5 +176,12 @@ mod tests {
         assert!(validate_entry_name("dir/file.txt").is_err());
         assert!(validate_entry_name("..").is_err());
         assert!(validate_entry_name("name\0").is_err());
+        assert!(validate_entry_name("CON").is_err());
+        assert!(validate_entry_name("con.txt").is_err());
+        assert!(validate_entry_name("file:stream").is_err());
+        assert!(validate_entry_name("trailing.").is_err());
+        assert!(validate_entry_name("trailing ").is_err());
+        assert!(validate_relative_path("C:relative/path").is_err());
+        assert!(validate_relative_path("dir/ok/file.txt").is_ok());
     }
 }
