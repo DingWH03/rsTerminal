@@ -145,34 +145,12 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     replace_file(&tmp, path)
 }
 
-const MAX_COPY_DEPTH: usize = 64;
-const MAX_COPY_ENTRIES: usize = 100_000;
-const MAX_COPY_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-
 #[derive(Default)]
 struct CopyGuard {
     visited: HashSet<PathBuf>,
-    entries: usize,
-    bytes: u64,
 }
 
-fn copy_guard_check(
-    guard: &mut CopyGuard,
-    path: &Path,
-    size: u64,
-    depth: usize,
-) -> Result<(), String> {
-    if depth > MAX_COPY_DEPTH {
-        return Err("Directory copy exceeded maximum depth".into());
-    }
-    guard.entries = guard.entries.saturating_add(1);
-    guard.bytes = guard.bytes.saturating_add(size);
-    if guard.entries > MAX_COPY_ENTRIES {
-        return Err("Directory copy exceeded maximum entry count".into());
-    }
-    if guard.bytes > MAX_COPY_BYTES {
-        return Err("Directory copy exceeded maximum total size".into());
-    }
+fn check_directory_cycle(guard: &mut CopyGuard, path: &Path) -> Result<(), String> {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !guard.visited.insert(canonical) {
         return Err(format!(
@@ -196,7 +174,7 @@ pub fn copy_file_with_progress(
     }
     if src.is_dir() {
         let mut guard = CopyGuard::default();
-        copy_dir_recursive_progress(src, dst, progress, 0, &mut guard)?;
+        copy_dir_recursive_progress(src, dst, progress, &mut guard)?;
     } else {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -266,10 +244,9 @@ fn copy_dir_recursive_progress(
     src: &Path,
     dst: &Path,
     progress: Option<&Arc<ByteProgress>>,
-    depth: usize,
     guard: &mut CopyGuard,
 ) -> Result<(), String> {
-    copy_guard_check(guard, src, 0, depth)?;
+    check_directory_cycle(guard, src)?;
     fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for item in fs::read_dir(src).map_err(|e| e.to_string())? {
         if progress.is_some_and(|p| p.is_cancelled()) {
@@ -282,9 +259,8 @@ fn copy_dir_recursive_progress(
         let label = format!("Copying {}", name.to_string_lossy());
         let meta = fs::metadata(&from).map_err(|e| e.to_string())?;
         if meta.is_dir() {
-            copy_dir_recursive_progress(&from, &to, progress, depth + 1, guard)?;
+            copy_dir_recursive_progress(&from, &to, progress, guard)?;
         } else {
-            copy_guard_check(guard, &from, meta.len(), depth + 1)?;
             copy_file_bytes_progress(&from, &to, progress, &label)?;
         }
     }
@@ -427,6 +403,32 @@ mod tests {
             error.contains("cycle") || error.contains("repeated"),
             "{error}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recursive_copy_has_no_artificial_depth_limit() {
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-local-deep-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut src = root.join("src");
+        for index in 0..70 {
+            src = src.join(format!("d{index}"));
+        }
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("leaf.txt"), b"deep").unwrap();
+        let dst = root.join("dst");
+        copy_file_with_progress(&root.join("src"), &dst, None, "").unwrap();
+        let mut leaf = dst;
+        for index in 0..70 {
+            leaf = leaf.join(format!("d{index}"));
+        }
+        assert_eq!(std::fs::read(leaf.join("leaf.txt")).unwrap(), b"deep");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

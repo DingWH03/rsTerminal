@@ -368,18 +368,14 @@ fn collect_transfer_plan(
 }
 
 fn collect_local_plan(path: &Path, out: &mut Vec<(String, u64)>) -> Result<(), String> {
-    collect_local_plan_inner(path, out, &mut HashSet::new(), 0)
+    collect_local_plan_inner(path, out, &mut HashSet::new())
 }
 
 fn collect_local_plan_inner(
     path: &Path,
     out: &mut Vec<(String, u64)>,
     visited: &mut HashSet<std::path::PathBuf>,
-    depth: usize,
 ) -> Result<(), String> {
-    if depth > 64 {
-        return Err("Directory copy exceeded maximum depth".into());
-    }
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.is_dir() {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -391,7 +387,7 @@ fn collect_local_plan_inner(
         }
         for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
-            collect_local_plan_inner(&entry.path(), out, visited, depth + 1)?;
+            collect_local_plan_inner(&entry.path(), out, visited)?;
         }
     } else {
         let name = path
