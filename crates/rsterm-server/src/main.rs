@@ -527,6 +527,22 @@ fn handle_request(
         }
     }
     match (request.method.as_str(), path.as_str()) {
+        ("GET", "/healthz") | ("HEAD", "/healthz") => {
+            let body = br#"{"ok":true}"#;
+            let headers = [("Content-Type", "application/json")];
+            let response = ResponseOptions {
+                include_body: request.method == "GET",
+                keep_alive: options.keep_alive,
+            };
+            write_response_with_headers_opts(
+                stream,
+                200,
+                "application/json",
+                body,
+                &headers,
+                response,
+            )
+        }
         ("POST", "/api/login") => {
             if !http::login_authorized(request, query, ctx.token.as_deref()) {
                 return write_response_opts(

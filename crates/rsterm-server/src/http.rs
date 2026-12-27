@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream};
+use std::time::{Duration, Instant};
 
 pub const MAX_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_RPC_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -240,6 +241,8 @@ pub fn read_request_buffered(
     stream: &mut TcpStream,
     pending: &mut Vec<u8>,
 ) -> Result<Option<Request>, RequestError> {
+    let started = Instant::now();
+    let deadline = Duration::from_secs(30);
     let mut data = std::mem::take(pending);
     let mut buf = [0u8; 4096];
     let header_end = loop {
@@ -255,6 +258,9 @@ pub fn read_request_buffered(
                 return Ok(None);
             }
             return Err(RequestError::BadRequest("incomplete request headers"));
+        }
+        if started.elapsed() >= deadline {
+            return Err(RequestError::BadRequest("request headers timed out"));
         }
         data.extend_from_slice(&buf[..n]);
     };
@@ -307,6 +313,9 @@ pub fn read_request_buffered(
         let n = stream.read(&mut buf)?;
         if n == 0 {
             return Err(RequestError::BadRequest("incomplete request body"));
+        }
+        if started.elapsed() >= deadline {
+            return Err(RequestError::BadRequest("request body timed out"));
         }
         data.extend_from_slice(&buf[..n]);
         if data.len() > body_end && data.len() - body_end > MAX_HEADER_BYTES + MAX_OTHER_BODY_BYTES
@@ -442,11 +451,30 @@ pub fn write_response_with_headers_opts(
         _ => "OK",
     };
     let mut headers = String::new();
-    let has_cache_control = extra_headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("cache-control"));
-    if !has_cache_control {
+    let has_header = |wanted: &str| {
+        extra_headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+    };
+    if !has_header("cache-control") {
         headers.push_str("Cache-Control: no-store\r\n");
+    }
+    if !has_header("x-content-type-options") {
+        headers.push_str("X-Content-Type-Options: nosniff\r\n");
+    }
+    if !has_header("referrer-policy") {
+        headers.push_str("Referrer-Policy: no-referrer\r\n");
+    }
+    if !has_header("x-frame-options") {
+        headers.push_str("X-Frame-Options: DENY\r\n");
+    }
+    if !has_header("permissions-policy") {
+        headers.push_str("Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n");
+    }
+    if content_type.starts_with("text/html") && !has_header("content-security-policy") {
+        headers.push_str(
+            "Content-Security-Policy: default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:\r\n",
+        );
     }
     for (name, value) in extra_headers {
         headers.push_str(name);
@@ -786,5 +814,24 @@ mod tests {
         let (a, b) = server.join().unwrap();
         assert_eq!(a, "/a");
         assert_eq!(b, "/b");
+    }
+
+    #[test]
+    fn responses_include_security_headers_and_html_csp() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response(&mut stream, 200, "text/html; charset=utf-8", b"<html>").unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("X-Content-Type-Options: nosniff\r\n"));
+        assert!(text.contains("Referrer-Policy: no-referrer\r\n"));
+        assert!(text.contains("X-Frame-Options: DENY\r\n"));
+        assert!(text.contains("Content-Security-Policy:"));
     }
 }
