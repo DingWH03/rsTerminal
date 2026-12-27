@@ -6,7 +6,7 @@ impl Engine {
     // ───────────────────────── sessions ─────────────────────────
 
     pub fn connect(&self, connection_id: String) -> OpResult {
-        let (config, profile, auth_user, ssh_key) = {
+        let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
             let st = self.state.lock().unwrap();
             let Some(config) = st
                 .connections
@@ -25,9 +25,25 @@ impl Engine {
                 .as_ref()
                 .and_then(|user| user.ssh_key_id.as_ref())
                 .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
-            (config, profile, auth_user, ssh_key)
+            (
+                config,
+                profile,
+                auth_user,
+                ssh_key,
+                st.connections.clone(),
+                st.users.clone(),
+                st.ssh_keys.clone(),
+            )
         };
-        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+        match open_terminal(
+            &config,
+            &profile,
+            auth_user.as_ref(),
+            ssh_key.as_ref(),
+            &connections,
+            &users,
+            &ssh_keys,
+        ) {
             Ok(opened) => {
                 let active = build_active_session(opened, &config, &profile);
                 let id = active.core.id.clone();
@@ -47,7 +63,7 @@ impl Engine {
 
     /// Connect using ad-hoc parameters without saving a connection.
     pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
-        let (config, profile, auth_user, ssh_key) = {
+        let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
             let st = self.state.lock().unwrap();
             let mut config = connection_from_data(&data);
             if config.conn_type == ConnectionType::Ssh
@@ -96,9 +112,25 @@ impl Engine {
                 .as_ref()
                 .and_then(|user| user.ssh_key_id.as_ref())
                 .and_then(|id| st.ssh_keys.iter().find(|key| key.id == *id).cloned());
-            (config, profile, auth_user, ssh_key)
+            (
+                config,
+                profile,
+                auth_user,
+                ssh_key,
+                st.connections.clone(),
+                st.users.clone(),
+                st.ssh_keys.clone(),
+            )
         };
-        match open_terminal(&config, &profile, auth_user.as_ref(), ssh_key.as_ref()) {
+        match open_terminal(
+            &config,
+            &profile,
+            auth_user.as_ref(),
+            ssh_key.as_ref(),
+            &connections,
+            &users,
+            &ssh_keys,
+        ) {
             Ok(opened) => {
                 let mut active = build_active_session(opened, &config, &profile);
                 active.core.saved_conn_id = None;
@@ -147,7 +179,7 @@ impl Engine {
         if let Some(dir) = working_dir {
             config.working_dir = Some(dir);
         }
-        match open_terminal(&config, &profile, None, None) {
+        match open_terminal(&config, &profile, None, None, &[], &[], &[]) {
             Ok(opened) => {
                 let mut active = build_active_session(opened, &config, &profile);
                 if config.id.is_empty() {

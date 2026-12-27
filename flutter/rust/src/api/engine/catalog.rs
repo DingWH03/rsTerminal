@@ -111,13 +111,7 @@ impl Engine {
                 .unwrap_or_else(|| "root".to_string());
             let mut conn =
                 SavedConnection::new_ssh(&host.alias, &target, host.port.unwrap_or(22), &username);
-            if let Some(proxy) = host.proxy_jump.as_deref() {
-                log::warn!(
-                    "SSH config host {} specifies ProxyJump {}; ProxyJump is not yet supported, importing direct connection",
-                    host.alias,
-                    proxy
-                );
-            }
+            conn.proxy_jump = host.proxy_jump.clone();
             let mut key_id = None;
             if let Some(identity) = host.identity_file.as_deref() {
                 let path = rsterm_connection::ssh_config::expand_identity_path(identity);

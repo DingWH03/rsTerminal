@@ -170,6 +170,9 @@ pub(super) fn open_terminal(
     profile: &TerminalProfile,
     user: Option<&AuthUser>,
     ssh_key: Option<&SshKey>,
+    connections: &[SavedConnection],
+    users: &[AuthUser],
+    ssh_keys: &[SshKey],
 ) -> Result<OpenedTerminal, String> {
     let _ = profile;
     let rows = 24u16;
@@ -186,7 +189,7 @@ pub(super) fn open_terminal(
             })
         }
         ConnectionType::Ssh => {
-            let params = connect_params::ssh_params(config)?;
+            let params = connect_params::ssh_params(config, connections, users, ssh_keys)?;
             let install_key_public_key = ssh_key.map(|key| key.public_key.clone());
             let auth = connect_params::ssh_auth(config, user, ssh_key);
             let outcome = ssh::connect_ssh_session(&params, auth, rows, cols)?;
@@ -331,7 +334,7 @@ pub(super) fn reconnect_terminal(
     let _ = profile;
     let result = match config.conn_type {
         ConnectionType::Ssh => {
-            let params = match connect_params::ssh_params(config) {
+            let params = match connect_params::ssh_params(config, connections, users, ssh_keys) {
                 Ok(p) => p,
                 Err(_) => return false,
             };

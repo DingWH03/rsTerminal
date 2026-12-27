@@ -670,9 +670,10 @@ impl FileManagerSession {
         host: &str,
         port: u16,
         auth: rsterm_connection::ssh_auth::ResolvedSshAuth,
+        jump_hosts: Vec<rsterm_connection::JumpHostSpec>,
         saved_conn_id: String,
     ) -> Result<Self, String> {
-        let client = SftpClient::connect(host, port, auth, None)?;
+        let client = SftpClient::connect(host, port, auth, jump_hosts, None)?;
         let title = format!("Remote: {host}");
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),

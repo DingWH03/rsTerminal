@@ -10,7 +10,7 @@ impl Engine {
         connection_id: Option<String>,
         initial_path: Option<String>,
     ) -> OpResult {
-        let (config, user, ssh_key) = {
+        let (config, user, ssh_key, jump_hosts) = {
             let st = self.state.lock().unwrap();
             if let Some(id) = connection_id {
                 let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
@@ -24,9 +24,18 @@ impl Engine {
                     .as_ref()
                     .and_then(|u| u.ssh_key_id.as_ref())
                     .and_then(|key_id| st.ssh_keys.iter().find(|k| k.id == *key_id).cloned());
-                (Some(config), user, ssh_key)
+                let jumps = match connect_params::ssh_jump_hosts(
+                    &config,
+                    &st.connections,
+                    &st.users,
+                    &st.ssh_keys,
+                ) {
+                    Ok(jumps) => jumps,
+                    Err(error) => return err_result(error),
+                };
+                (Some(config), user, ssh_key, jumps)
             } else {
-                (None, None, None)
+                (None, None, None, Vec::new())
             }
         };
 
@@ -36,7 +45,8 @@ impl Engine {
                 let port = config.ssh_port.unwrap_or(22);
                 let saved_name = config.name.trim().to_string();
                 let auth = connect_params::ssh_auth(&config, user.as_ref(), ssh_key.as_ref());
-                match FileManagerSession::open_ssh(&host, port, auth, config.id.clone()) {
+                match FileManagerSession::open_ssh(&host, port, auth, jump_hosts, config.id.clone())
+                {
                     Ok(mut fm) => {
                         if !saved_name.is_empty() {
                             fm.name = saved_name;
