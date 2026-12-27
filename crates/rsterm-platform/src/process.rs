@@ -166,18 +166,52 @@ pub fn title_is_idle_host(title: &str, user_at_host: &str) -> bool {
     }
     // Remote shells often emit titles like `alice@remote-host: ~` or
     // `alice@remote-host:/path`. The remote hostname may differ from the
-    // connection's configured host/alias, so recognize the generic pattern.
-    let prefix = title
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("");
-    let Some((user, host)) = prefix.split_once('@') else {
+    // connection's configured host/alias, so recognize a strict user@host
+    // pattern rather than accepting arbitrary text containing '@'.
+    let prefix = title.split_whitespace().next().unwrap_or("");
+    let Some((user, rest)) = prefix.split_once('@') else {
         return false;
     };
-    !user.is_empty() && !host.is_empty() && !host.contains('@')
+    if user.is_empty()
+        || user.len() > 64
+        || !user
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    {
+        return false;
+    }
+    let host = if let Some(bracketed) = rest.strip_prefix('[') {
+        let Some(end) = bracketed.find(']') else {
+            return false;
+        };
+        let host = &bracketed[..end];
+        let tail = &bracketed[end + 1..];
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return false;
+        }
+        host
+    } else {
+        rest.split(':').next().unwrap_or("")
+    };
+    is_valid_idle_host(host)
+}
+
+fn is_valid_idle_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    })
 }
 
 #[cfg(test)]
@@ -197,5 +231,11 @@ mod tests {
         assert!(!title_is_idle_host("vim main.rs", "bob@host"));
         assert!(!title_is_idle_host("htop", "bob@host"));
         assert!(!title_is_idle_host("tmux: alice@remote", "bob@host"));
+        assert!(title_is_idle_host("alice@[2001:db8::1]: ~", "bob@host"));
+        assert!(title_is_idle_host("alice@192.168.1.2: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@remote/path", "bob@host"));
+        assert!(!title_is_idle_host("alice@-bad: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@bad!: ~", "bob@host"));
+        assert!(!title_is_idle_host("alice@two..dots: ~", "bob@host"));
     }
 }
