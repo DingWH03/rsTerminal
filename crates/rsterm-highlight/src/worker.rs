@@ -44,40 +44,74 @@ struct HighlightJob {
     cancel: Arc<AtomicBool>,
 }
 
+struct WorkSlotState {
+    pending: Option<HighlightJob>,
+    queued: bool,
+}
+
 /// One latest-job slot per page. Replacing the pending job drops older text
 /// immediately, so fast edits/page flips cannot grow the work queue without
 /// bound.
+///
+/// `pending` and `queued` share one lock so a worker finishing `take()` can
+/// never clear `queued` after a new replacement was silently merged into the
+/// slot (which would lose the wakeup).
 struct WorkSlot {
-    pending: Mutex<Option<HighlightJob>>,
-    queued: AtomicBool,
+    state: Mutex<WorkSlotState>,
 }
 
 impl WorkSlot {
     fn new() -> Self {
         Self {
-            pending: Mutex::new(None),
-            queued: AtomicBool::new(false),
+            state: Mutex::new(WorkSlotState {
+                pending: None,
+                queued: false,
+            }),
         }
     }
 
     fn replace(&self, job: HighlightJob) -> bool {
-        match self.pending.lock() {
-            Ok(mut pending) => *pending = Some(job),
-            Err(_) => return false,
+        match self.state.lock() {
+            Ok(mut state) => {
+                state.pending = Some(job);
+                if state.queued {
+                    false
+                } else {
+                    state.queued = true;
+                    true
+                }
+            }
+            Err(_) => false,
         }
-        !self.queued.swap(true, Ordering::AcqRel)
     }
 
     fn clear(&self) {
-        if let Ok(mut pending) = self.pending.lock() {
-            *pending = None;
+        if let Ok(mut state) = self.state.lock() {
+            state.pending = None;
         }
     }
 
     fn take(&self) -> Option<HighlightJob> {
-        let job = self.pending.lock().ok().and_then(|mut p| p.take());
-        self.queued.store(false, Ordering::Release);
-        job
+        match self.state.lock() {
+            Ok(mut state) => {
+                state.queued = false;
+                state.pending.take()
+            }
+            Err(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn take_with_hook(&self, hook: impl FnOnce()) -> Option<HighlightJob> {
+        match self.state.lock() {
+            Ok(mut state) => {
+                state.queued = false;
+                let job = state.pending.take();
+                hook();
+                job
+            }
+            Err(_) => None,
+        }
     }
 }
 
@@ -405,9 +439,9 @@ mod tests {
         assert!(
             handle
                 .slot
-                .pending
+                .state
                 .lock()
-                .map(|p| p.is_none())
+                .map(|state| state.pending.is_none())
                 .unwrap_or(false)
         );
     }
@@ -431,6 +465,67 @@ mod tests {
         assert!(cache.complete);
         assert!(cache.truncated);
         assert_eq!(cache.spans.len(), 3);
+    }
+
+    fn test_job(text: &str) -> HighlightJob {
+        HighlightJob {
+            text: text.to_string(),
+            provider: None,
+            cache: Arc::new(Mutex::new(HighlightCache::default())),
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[test]
+    fn replace_during_take_is_requeued_without_lost_wakeup() {
+        use std::sync::mpsc;
+
+        let slot = Arc::new(WorkSlot::new());
+        assert!(slot.replace(test_job("first")));
+        let (take_started_tx, take_started_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let worker_slot = Arc::clone(&slot);
+        let worker = std::thread::spawn(move || {
+            worker_slot.take_with_hook(|| {
+                take_started_tx.send(()).unwrap();
+                proceed_rx.recv().unwrap();
+            })
+        });
+        take_started_rx.recv().unwrap();
+        let producer_slot = Arc::clone(&slot);
+        let producer = std::thread::spawn(move || producer_slot.replace(test_job("second")));
+        // The producer's replace blocks on the same lock while take holds it.
+        std::thread::sleep(Duration::from_millis(20));
+        proceed_tx.send(()).unwrap();
+        assert!(worker.join().unwrap().is_some());
+        assert!(producer.join().unwrap());
+        let latest = slot.take().expect("replacement job must be queued");
+        assert_eq!(latest.text, "second");
+        assert!(
+            slot.state
+                .lock()
+                .map(|state| !state.queued && state.pending.is_none())
+                .unwrap_or(false)
+        );
+    }
+
+    #[test]
+    fn cancelled_worker_publishes_no_complete_or_spans() {
+        let cache = Arc::new(Mutex::new(HighlightCache::default()));
+        let cancel = Arc::new(AtomicBool::new(true));
+        highlight_worker(
+            HighlightJob {
+                text: "fn main() {}".into(),
+                provider: global_registry().for_file("lib.rs"),
+                cache: Arc::clone(&cache),
+                cancel,
+            },
+            250_000,
+        );
+        let cache = cache.lock().unwrap();
+        assert!(!cache.complete);
+        assert!(!cache.truncated);
+        assert!(cache.spans.is_empty());
     }
 
     #[test]
