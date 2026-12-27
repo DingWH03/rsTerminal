@@ -67,6 +67,14 @@ impl Persist {
         Self::open_at(config_dir())
     }
 
+    /// Open or create the database inside an explicit config directory.
+    ///
+    /// Useful for embedders and tests that must avoid the user's real config
+    /// directory. The same cross-process exclusive lock still applies.
+    pub fn open_in_dir(dir: impl Into<PathBuf>) -> Self {
+        Self::open_at(Some(dir.into()))
+    }
+
     fn open_at(dir: Option<PathBuf>) -> Self {
         if let Some(dir) = &dir {
             let _ = std::fs::create_dir_all(dir);

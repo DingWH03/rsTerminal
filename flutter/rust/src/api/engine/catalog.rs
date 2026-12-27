@@ -9,6 +9,8 @@ impl Engine {
     // ───────────────────────── preferences ─────────────────────────
 
     pub fn save_prefs(&self, prefs: PrefsData) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut next = self.state.lock_recover().prefs.clone();
         apply_prefs_data(&mut next, &prefs);
         rsterm_data::prefs::save_prefs(&next);
@@ -25,6 +27,8 @@ impl Engine {
     // ───────────────────────── database encryption ─────────────────────────
 
     pub fn enable_database_encryption(&self, password: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         match persist.enable_encryption(&password) {
             Ok(()) => ok_result(),
@@ -37,6 +41,8 @@ impl Engine {
         current_password: String,
         new_password: String,
     ) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         match persist.change_encryption_password(&current_password, &new_password) {
             Ok(()) => ok_result(),
@@ -45,6 +51,8 @@ impl Engine {
     }
 
     pub fn disable_database_encryption(&self, password: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         match persist.disable_encryption(&password) {
             Ok(()) => ok_result(),
@@ -55,6 +63,8 @@ impl Engine {
     // ───────────────────────── connections CRUD ─────────────────────────
 
     pub fn save_connection(&self, data: ConnectionData) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut conn = connection_from_data(&data);
         if conn.id.trim().is_empty() {
             conn.id = uuid::Uuid::new_v4().to_string();
@@ -94,6 +104,8 @@ impl Engine {
             Ok(hosts) => hosts,
             Err(e) => return err_result(e),
         };
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut st = self.state.lock_recover();
         let mut new_connections = Vec::new();
         let mut new_users = Vec::new();
@@ -225,6 +237,8 @@ impl Engine {
     /// Set or clear the stored SSH password for an existing connection.
     /// Passing an empty string clears the stored password.
     pub fn set_connection_password(&self, id: String, password: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut conn = {
             let st = self.state.lock_recover();
             let Some(conn) = st.connections.iter().find(|c| c.id == id).cloned() else {
@@ -249,6 +263,8 @@ impl Engine {
     }
 
     pub fn delete_connection(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.delete_connection(&id) {
             return err_result(e);
@@ -259,6 +275,8 @@ impl Engine {
     }
 
     pub fn toggle_connection_favorite(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let conn = {
             let st = self.state.lock_recover();
             let Some(mut conn) = st.connections.iter().find(|c| c.id == id).cloned() else {
@@ -344,6 +362,8 @@ impl Engine {
     // ───────────────────────── profiles CRUD ─────────────────────────
 
     pub fn save_profile(&self, data: ProfileData) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut profile = profile_from_data(&data);
         if profile.id.trim().is_empty() {
             profile.id = uuid::Uuid::new_v4().to_string();
@@ -367,6 +387,8 @@ impl Engine {
     }
 
     pub fn delete_profile(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.delete_profile(&id) {
             return err_result(e.to_string());
@@ -379,6 +401,8 @@ impl Engine {
     }
 
     pub fn set_default_profile(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.set_default_profile(&id) {
             return err_result(e);
@@ -393,6 +417,8 @@ impl Engine {
     // ───────────────────────── users CRUD ─────────────────────────
 
     pub fn save_user(&self, data: UserData) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut user = user_from_data(&data);
         if user.name.trim().is_empty() || user.username.trim().is_empty() {
             return err_result("User name and username are required");
@@ -434,6 +460,8 @@ impl Engine {
     /// Set or clear the stored password for an existing user.
     /// Passing an empty string clears the stored password.
     pub fn set_user_password(&self, id: String, password: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut user = {
             let st = self.state.lock_recover();
             let Some(user) = st.users.iter().find(|u| u.id == id).cloned() else {
@@ -461,6 +489,8 @@ impl Engine {
     }
 
     pub fn delete_user(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.delete_auth_user(&id) {
             return err_result(e.to_string());
@@ -474,6 +504,8 @@ impl Engine {
     // ───────────────────────── commands CRUD ─────────────────────────
 
     pub fn save_command(&self, data: CommandData) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut cmd = command_from_data(&data);
         if cmd.id.trim().is_empty() {
             cmd.id = uuid::Uuid::new_v4().to_string();
@@ -500,6 +532,8 @@ impl Engine {
     }
 
     pub fn delete_command(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.delete_command(&id) {
             return err_result(e);

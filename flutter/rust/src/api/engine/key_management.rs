@@ -38,6 +38,8 @@ impl Engine {
             &material.fingerprint,
         );
         let id = key.id.clone();
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
@@ -98,6 +100,8 @@ impl Engine {
             &material.fingerprint,
         );
         let id = key.id.clone();
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
@@ -130,6 +134,8 @@ impl Engine {
     /// Validate and cache a key passphrase in memory. When `save` is true the
     /// passphrase is also persisted in the local database.
     pub fn unlock_ssh_key(&self, id: String, passphrase: String, save: bool) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut key = {
             let st = self.state.lock_recover();
             let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
@@ -159,6 +165,8 @@ impl Engine {
 
     /// Clear both the saved and in-memory passphrase for a key.
     pub fn clear_ssh_key_passphrase(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let mut stored = {
             let st = self.state.lock_recover();
             let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
@@ -181,6 +189,8 @@ impl Engine {
     }
 
     pub fn rename_ssh_key(&self, id: String, name: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let name = name.trim().to_string();
         if name.is_empty() {
             return err_result("Key name is required");
@@ -208,6 +218,8 @@ impl Engine {
 
     /// Delete a stored key. Keys referenced by any user cannot be deleted.
     pub fn delete_ssh_key(&self, id: String) -> OpResult {
+        let gate = self.persistence_gate();
+        let _gate = gate.lock_recover();
         let persist = self.persist_handle();
         if let Err(e) = persist.delete_ssh_key(&id) {
             return err_result(e.to_string());

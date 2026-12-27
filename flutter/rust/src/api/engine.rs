@@ -111,6 +111,9 @@ struct State {
     sessions_dirty: bool,
     command_finish_seen: HashMap<String, u64>,
     host_key_prompts: Vec<PendingHostKeyPrompt>,
+    /// Serializes persisted read-modify-write catalog/key mutations without
+    /// holding the main state lock across database or filesystem I/O.
+    persistence_gate: Arc<Mutex<()>>,
 }
 
 struct PendingHostKeyPrompt {
@@ -219,6 +222,7 @@ pub fn create_engine() -> Engine {
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
             host_key_prompts: Vec::new(),
+            persistence_gate: Arc::new(Mutex::new(())),
         }))
     });
     let prompt_state = Arc::clone(&state);
@@ -258,6 +262,12 @@ pub fn create_engine() -> Engine {
 impl Engine {
     pub(super) fn persist_handle(&self) -> Arc<Persist> {
         Arc::clone(&self.state.lock_recover().persist)
+    }
+
+    /// Serialize persisted read-modify-write operations while keeping the
+    /// global runtime state available to reads, terminal ticks and frames.
+    pub(super) fn persistence_gate(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.state.lock_recover().persistence_gate)
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -305,6 +315,8 @@ mod file_operations;
 mod file_panes;
 mod file_text;
 mod file_text_editor;
+#[cfg(test)]
+mod integration_tests;
 mod key_management;
 mod monitor;
 mod open_files;
