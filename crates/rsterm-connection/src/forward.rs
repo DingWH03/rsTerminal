@@ -86,6 +86,12 @@ where
     let listener = TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("dynamic forward bind {addr} failed: {e}"))?;
+    let bind_host = bind_host_or_default(&spec.bind_host);
+    if !matches!(bind_host, "127.0.0.1" | "::1" | "localhost") {
+        log::warn!(
+            "SOCKS5 dynamic forward is listening on non-loopback address {addr} without authentication"
+        );
+    }
     Ok(tokio::spawn(async move {
         loop {
             match listener.accept().await {
@@ -115,6 +121,10 @@ async fn read_exact_timeout(stream: &mut TcpStream, buf: &mut [u8]) -> Result<()
     Ok(())
 }
 
+fn supports_no_auth(methods: &[u8]) -> bool {
+    methods.contains(&0)
+}
+
 async fn serve_socks5<H>(mut client: TcpStream, handle: Arc<Handle<H>>) -> Result<(), String>
 where
     H: Handler + Send + Sync + 'static,
@@ -127,6 +137,10 @@ where
     let mut methods = vec![0u8; header[1] as usize];
     if !methods.is_empty() {
         read_exact_timeout(&mut client, &mut methods).await?;
+    }
+    if !supports_no_auth(&methods) {
+        let _ = client.write_all(&[5, 0xff]).await;
+        return Err("SOCKS5 client did not offer no-authentication method".into());
     }
     // No authentication required; select username/password-free mode.
     client.write_all(&[5, 0]).await.map_err(|e| e.to_string())?;
@@ -203,5 +217,13 @@ mod tests {
         assert_eq!(bind_host_or_default(""), "127.0.0.1");
         assert_eq!(bind_host_or_default("  "), "127.0.0.1");
         assert_eq!(bind_host_or_default("0.0.0.0"), "0.0.0.0");
+    }
+
+    #[test]
+    fn socks5_requires_client_to_offer_no_auth() {
+        assert!(supports_no_auth(&[0]));
+        assert!(supports_no_auth(&[2, 0]));
+        assert!(!supports_no_auth(&[2]));
+        assert!(!supports_no_auth(&[]));
     }
 }

@@ -38,7 +38,43 @@ pub struct SshConnectOutcome {
     pub auth_state: SshAuthState,
 }
 
-type ReverseRoutes = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+type ReverseRoutes = Arc<Mutex<HashMap<(String, u32), (String, u16)>>>;
+
+/// Reap completed SFTP tasks so long-lived shared sessions do not retain one
+/// finished `JoinSet` entry per request. Shutdown still drains with `join_next`.
+fn reap_finished_sftp_tasks(tasks: &mut tokio::task::JoinSet<()>) {
+    while let Some(result) = tasks.try_join_next() {
+        if let Err(error) = result {
+            log::debug!("SFTP task ended with error: {error}");
+        }
+    }
+}
+
+fn normalize_reverse_host(host: &str) -> String {
+    let host = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if host.is_empty() || host == "localhost" {
+        "127.0.0.1".to_string()
+    } else {
+        host
+    }
+}
+
+fn lookup_reverse_route(
+    routes: &HashMap<(String, u32), (String, u16)>,
+    connected_address: &str,
+    connected_port: u32,
+) -> Option<(String, u16)> {
+    let address = normalize_reverse_host(connected_address);
+    if let Some(target) = routes.get(&(address, connected_port)) {
+        return Some(target.clone());
+    }
+    routes
+        .iter()
+        .find(|((host, port), _)| {
+            *port == connected_port && matches!(host.as_str(), "0.0.0.0" | "::")
+        })
+        .map(|(_, target)| target.clone())
+}
 
 struct SshClient {
     host: String,
@@ -69,7 +105,7 @@ impl client::Handler for SshClient {
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: Channel<Msg>,
-        _connected_address: &str,
+        connected_address: &str,
         connected_port: u32,
         _originator_address: &str,
         _originator_port: u32,
@@ -82,7 +118,7 @@ impl client::Handler for SshClient {
         let target = routes
             .lock()
             .ok()
-            .and_then(|routes| routes.get(&connected_port).cloned());
+            .and_then(|routes| lookup_reverse_route(&routes, connected_address, connected_port));
         let Some((target_host, target_port)) = target else {
             return Ok(());
         };
@@ -307,8 +343,10 @@ async fn start_port_forwards(
                             continue;
                         }
                         if let Ok(mut routes) = reverse_routes.lock() {
-                            routes
-                                .insert(actual_port, (spec.target_host.clone(), spec.target_port));
+                            routes.insert(
+                                (normalize_reverse_host(bind_host), actual_port),
+                                (spec.target_host.clone(), spec.target_port),
+                            );
                         }
                         log::info!(
                             "remote forward {}:{} -> {}:{}",
@@ -666,6 +704,7 @@ async fn run_ssh_session(
     let mut sftp_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     let mut agent_exit: Option<u32> = None;
     loop {
+        reap_finished_sftp_tasks(&mut sftp_tasks);
         tokio::select! {
             msg = channel.wait() => {
                 match msg {
@@ -986,5 +1025,41 @@ async fn wait_channel_success(ch: &mut Channel<client::Msg>, what: &str) -> Resu
                 log::debug!("{what}: ignoring {other:?} while waiting for SUCCESS");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reverse_routes_keep_distinct_bind_addresses_on_same_port() {
+        let mut routes = HashMap::new();
+        routes.insert(("127.0.0.1".to_string(), 9000), ("local-a".to_string(), 80));
+        routes.insert(
+            ("192.168.1.5".to_string(), 9000),
+            ("local-b".to_string(), 81),
+        );
+        assert_eq!(
+            lookup_reverse_route(&routes, "127.0.0.1", 9000),
+            Some(("local-a".to_string(), 80))
+        );
+        assert_eq!(
+            lookup_reverse_route(&routes, "192.168.1.5", 9000),
+            Some(("local-b".to_string(), 81))
+        );
+        assert_eq!(lookup_reverse_route(&routes, "10.0.0.1", 9000), None);
+    }
+
+    #[tokio::test]
+    async fn sftp_task_reaper_drains_completed_tasks() {
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..64 {
+            tasks.spawn(async {});
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!tasks.is_empty());
+        reap_finished_sftp_tasks(&mut tasks);
+        assert!(tasks.is_empty());
     }
 }
