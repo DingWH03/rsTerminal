@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 log = "0.4"
 serialport = "4"
-btleplug = "0.12"
+btleplug = "0.13"
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
