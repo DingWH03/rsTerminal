@@ -10,7 +10,7 @@ rsterm-platform = { workspace = true }
 rsterm-remote = { workspace = true }
 log = "0.4"
 directories = "6"
-russh = "0.66"
+russh = "0.67"
 russh-sftp = "4.0"
 serialport = "4"
 tokio = { version = "1", features = ["full"] }
