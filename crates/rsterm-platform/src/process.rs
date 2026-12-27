@@ -157,8 +157,45 @@ pub fn truncate_label(s: &str, max_chars: usize) -> String {
 /// True when OSC title is just host info (idle shell), not a running program name.
 pub fn title_is_idle_host(title: &str, user_at_host: &str) -> bool {
     let title = title.trim();
-    title.is_empty()
+    if title.is_empty()
         || title == user_at_host
         || title.starts_with(&format!("{user_at_host}:"))
         || title.starts_with(&format!("{user_at_host} "))
+    {
+        return true;
+    }
+    // Remote shells often emit titles like `alice@remote-host: ~` or
+    // `alice@remote-host:/path`. The remote hostname may differ from the
+    // connection's configured host/alias, so recognize the generic pattern.
+    let prefix = title
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let Some((user, host)) = prefix.split_once('@') else {
+        return false;
+    };
+    !user.is_empty() && !host.is_empty() && !host.contains('@')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_remote_shell_host_titles_even_when_hostname_differs() {
+        assert!(title_is_idle_host("alice@remote: ~", "bob@192.168.1.10"));
+        assert!(title_is_idle_host(
+            "alice@remote:/srv/app",
+            "bob@192.168.1.10"
+        ));
+        assert!(title_is_idle_host("alice@remote: ~/projects", ""));
+        assert!(title_is_idle_host("alice@remote", "bob@host"));
+        assert!(title_is_idle_host("bob@host: ~", "bob@host"));
+        assert!(!title_is_idle_host("vim main.rs", "bob@host"));
+        assert!(!title_is_idle_host("htop", "bob@host"));
+        assert!(!title_is_idle_host("tmux: alice@remote", "bob@host"));
+    }
 }
