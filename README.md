@@ -106,7 +106,8 @@ Web security notes:
 - The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
 - `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
 - Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
-- Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body.
+- HTTP/1.1 keep-alive is enabled and `webPoll` is a long poll (returns on changes or after 25 seconds), so idle browser tabs no longer open a new connection every polling tick.
+- Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body; `HEAD` responses send headers without a body.
 
 ## Logging
 

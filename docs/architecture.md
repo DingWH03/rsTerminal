@@ -54,11 +54,11 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 ### 2.2 终端与连接传输
 
-- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
+- `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者，共享工作线程池按可用 CPU 线程并发分词，按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；每个页面只保留一个最新任务槽位，连续编辑/翻页会直接替换旧任务文本；达到 span 上限时返回 `truncated` 标记。界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。
 - `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入在 Flutter 侧先向用户确认。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY。
-  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥；ProxyJump 目前仅解析提示，不执行跳转。
+  - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误；写入时创建 `.ssh`（0700）与 `known_hosts`（0600），持有文件锁并同步追加。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥。SSH 连接现在会实际建立 ProxyJump 跳板链（支持逗号分隔多级跳板，跳板可为已保存连接名或 `[user@]host[:port]`），并通过同一连接执行本地转发（`-L`）、远程转发（`-R`）与本地 SOCKS5 动态转发（`-D`）；转发配置随连接持久化并在连接编辑器中管理。
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传。
   - `serial`、`ble`：串口与 BLE UART，统一映射到端口/数据事件。
   - `shell_integration.rs` 生成 bash/zsh 临时集成脚本（避免污染历史与 PTY 回显），远程状态由 `rsterm-remote` 的 POSIX agent 提供。主机指标侧，本地采样与远端 agent 统一按真实块设备/文件系统收集磁盘（覆盖 LVM `/dev/mapper`、`/dev/dm-*`、LUKS、分区等，排除伪文件系统与重复设备，最多 64 个挂载点），磁盘数据每 60 秒采样一次，CPU/内存/网络速率约每秒采样；性能曲线只保留最近 60 秒滚动历史，监视页只渲染这一分钟历史曲线、网络双曲线与扁平磁盘列表，底部监视栏同步显示网络与可滚动的全部磁盘占用。
@@ -67,7 +67,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 ### 2.3 文件管理器与文本编辑器
 
 - 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。
-- 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。
+- 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。上传/下载通过同目录 `.rsterm-part` 临时文件记录已写字节，重试时按文件偏移续写并在完成后原子重命名为目标文件；重试沿用作业务保存的源→目标映射。多文件任务及目录子项支持最多 4 路并发，SFTP 工作线程并发调度请求，进度快照使用并发安全的文件进度 token。
 - 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
 - 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理。
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
@@ -159,11 +159,11 @@ rsterm-highlight crate
   - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
   - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
   - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
-  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。
+  - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读超时 30 秒（支持 keep-alive 空闲复用）、写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。HTTP/1.1 keep-alive 复用连接；`webPoll` 支持 `waitMs` 长轮询，基于缓存 generation 与条件变量在数据变化时立即唤醒，否则最多等待 25 秒。
   - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
-- `state.rs`：维护会话、终端帧、文件帧、监控和编辑器事件的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复，浏览器轮询只读缓存。
-- `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
-- `http.rs` / `static_files.rs`：最小 HTTP 解析与响应写入、Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
+- `state.rs`：维护会话、终端帧、文件帧、监控和编辑器事件的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复。每次实际投影变化递增 `generation` 并唤醒长轮询等待者，客户端游标记录各自已见帧/列表/事件/主机密钥提示，互不干扰。
+- `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；`webPoll` 可带 `waitMs` 长轮询超时，保持原有增量 delta 契约；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
+- `http.rs` / `static_files.rs`：支持 keep-alive 顺序请求、保留流水线剩余字节、`HEAD` 仅返回头部但保留正确 `Content-Length`；Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
 
 ## 5. 构建、测试与发布
 
