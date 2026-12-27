@@ -2,6 +2,17 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.0
+
+- 重构 UI 组件与视觉规范：建立共享的 `AppDialogFrame`/`AppSection`/`AppSettingRow`/`AppSwitchRow`/`AppDisclosureSection`/`AppEntityTile`/`AppToast` 等控件，统一对话框、表单、分组、列表与设置项风格，并补齐窄屏布局测试。
+- 侧边栏改为统一 24×24 网格的自绘矢量图标族，修复活动会话图标辨识度与各图标视觉尺寸不一致问题；切换侧边栏标签增加与任务切换器一致的快速淡入/位移动画。
+- 新建/编辑连接对话框重构为“基础信息 / 连接参数 / 高级选项”分组，环境变量与端口转发默认折叠，SSH 字段采用响应式双列布局，保留所有 ProxyJump 与凭据逻辑。
+- 设置页各标签页与子对话框（用户、终端 Profile、SSH Key 管理、数据库加密、快捷键、关于、Android 权限）统一使用共享分组/设置行/表单/错误提示组件；保留原有导航布局与紧凑密度。
+- 用屏幕顶部居中的半透明毛玻璃 Toast 替代 Material SnackBar，避免“已复制”等提示遮挡终端/文件区域，并支持操作按钮与自动淡出。
+- Web 服务端增强：支持 `--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE`、静态资源流式发送与单段 Range/206/416、按数据域唤醒长轮询与并发等待限流，并新增 `docs/web-deployment.md` 部署指南（HTTPS 反向代理、systemd、容器）。
+- Engine 与持久化加固：异步化重操作 FFI、恢复中毒锁、持久化读改写串行化与目录/密钥写操作移出全局状态锁；补齐 Engine/Web 黑盒集成测试与 `docs/testing.md` 测试规范。
+- 补齐英文 `connection_mgmt` 文案并增加中英 locale key 一致性测试；新增 `docs/ui-guidelines.md` 界面组件与交互规范；版本号升级至 1.3.0。
+
 ## 1.2.8
 
 - 侧边监视栏新增网络负载显示（下载/上传实时速率与双曲线趋势），终端底部监视栏同步显示网络速率；CPU、内存与网络按每秒刷新，紧凑化监视卡片与磁盘行布局。
