@@ -205,6 +205,7 @@ home_no_connections_hint: "Create a saved connection, or use Connect to start a 
 new_connection: "New Connection"
 
 # ---- Sidebar ----
+connection_mgmt: "Connection Management"
 sidebar_home: "Home"
 sidebar_connections: "Connections"
 sidebar_no_sessions: "No active sessions"

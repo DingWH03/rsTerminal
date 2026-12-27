@@ -1,8 +1,25 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/app/l10n.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('English and Chinese catalogues define the same keys', () async {
+    Future<Set<String>> keys(String asset) async {
+      final raw = await rootBundle.loadString(asset);
+      return RegExp(r'^([A-Za-z0-9_]+):', multiLine: true)
+          .allMatches(raw)
+          .map((match) => match.group(1)!)
+          .toSet();
+    }
+
+    final en = await keys('assets/locales/en.yml');
+    final zh = await keys('assets/locales/zh-CN.yml');
+    expect(en.difference(zh), isEmpty, reason: 'missing in zh-CN.yml');
+    expect(zh.difference(en), isEmpty, reason: 'missing in en.yml');
+    expect(en.length, greaterThan(100));
+  });
 
   test('reuses the Rust locale catalogues', () async {
     final en = await L10n.load('en');
@@ -56,5 +73,7 @@ void main() {
     expect(en.t('about_runtime'), 'Runtime');
     expect(zh.t('about_runtime'), '运行环境');
     expect(zh.t('color'), '颜色');
+    expect(en.t('connection_mgmt'), 'Connection Management');
+    expect(zh.t('connection_mgmt'), '连接管理');
   });
 }

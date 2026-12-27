@@ -534,6 +534,7 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 D-1
+- **进展**：已补齐 `en.yml` 缺失的 `connection_mgmt` key，并在 Flutter `l10n_test.dart` 增加中英文 locale key 集合一致性断言；其余文档与实现不一致项继续按 R4-1/R4-3/R4-6/R4-8 修复后同步。
 
 - **现状与对应修正项**：
   - `docs/architecture.md`/`docs/use-cases.md` 声称编辑器“原子写盘/冲突检测”，实际 `files_text_save`/`file_editor` 直接 `std::fs::write` 或 `write_bytes` 截断，冲突仅大小+mtime → 实现修复见 R4-3，未修复前文档明确标注限制。
