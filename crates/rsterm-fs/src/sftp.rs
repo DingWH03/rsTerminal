@@ -587,13 +587,12 @@ async fn connect_sftp(
     auth: &ResolvedSshAuth,
     jump_hosts: &[JumpHostSpec],
 ) -> Result<(SftpSession, Vec<Arc<Handle<SftpSshClient>>>), String> {
-    let ssh_config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(15)),
-        keepalive_max: 3,
-        inactivity_timeout: Some(Duration::from_secs(180)),
-        nodelay: true,
-        ..Default::default()
-    });
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(Duration::from_secs(15));
+    config.keepalive_max = 3;
+    config.inactivity_timeout = Some(Duration::from_secs(180));
+    config.nodelay = true;
+    let ssh_config = Arc::new(config);
     let mut handles = Vec::new();
     if jump_hosts.is_empty() {
         let tcp = timeout(

@@ -16,7 +16,7 @@ source form or in release packages, together with their licenses.
 | Component | Location | License | License text |
 |-----------|----------|---------|--------------|
 | 7-Zip Extra 9.20 SFX module (`7zS.sfx`) | `third_party/7zip-sfx/7zS.sfx` | GNU LGPL 2.1 or later | [third_party/7zip-sfx/License.txt](third_party/7zip-sfx/License.txt), [third_party/licenses/LGPL-2.1-or-later.txt](third_party/licenses/LGPL-2.1-or-later.txt) |
-| btleplug Android Java sources (v0.12.0) | `third_party/btleplug-android/` | BSD-3-Clause; forked Rumble parts under MIT/Apache-2.0 | [third_party/btleplug-android/LICENSE.md](third_party/btleplug-android/LICENSE.md) |
+| btleplug Android Java sources (v0.13.7) | `third_party/btleplug-android/` | BSD-3-Clause; forked Rumble parts under MIT/Apache-2.0 | [third_party/btleplug-android/LICENSE.md](third_party/btleplug-android/LICENSE.md) |
 
 The 7-Zip SFX module source is available from
 <https://www.7-zip.org/a/7z920_extra.7z> (verified in

@@ -59,12 +59,12 @@ impl Handler for HandlerImpl {
 }
 
 async fn spawn_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let config = Arc::new(russh::server::Config {
-        auth_rejection_time: Duration::from_millis(1),
-        auth_rejection_time_initial: Some(Duration::from_millis(0)),
-        keys: vec![russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()],
-        ..Default::default()
-    });
+    let mut server_config = russh::server::Config::default();
+    server_config.auth_rejection_time = Duration::from_millis(1);
+    server_config.auth_rejection_time_initial = Some(Duration::from_millis(0));
+    server_config.keys =
+        vec![russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()];
+    let config = Arc::new(server_config);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -127,10 +127,9 @@ async fn authenticates_with_keys_stored_in_ssh_agent() {
     }
 
     let (addr, server) = spawn_server().await;
-    let config = Arc::new(russh::client::Config {
-        inactivity_timeout: Some(Duration::from_secs(5)),
-        ..Default::default()
-    });
+    let mut client_config = russh::client::Config::default();
+    client_config.inactivity_timeout = Some(Duration::from_secs(5));
+    let config = Arc::new(client_config);
     let mut handle = russh::client::connect(config, addr, Client).await.unwrap();
     let auth = ResolvedSshAuth {
         username: "test".into(),

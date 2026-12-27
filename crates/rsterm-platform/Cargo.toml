@@ -18,4 +18,4 @@ libc = "0.2"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.19"
+jni = "0.22"
