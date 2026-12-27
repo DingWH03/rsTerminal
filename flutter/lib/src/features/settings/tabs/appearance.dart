@@ -9,40 +9,38 @@ class _AppearanceSettings extends StatelessWidget {
     final l10n = controller.l10n;
     return ListView(
       children: [
-        SectionCard(
+        AppSection(
           title: l10n.t('settings_appearance_theme'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t('ui_theme'),
-                child: DropdownButtonFormField<String>(
-                  initialValue: controller.prefs.uiTheme,
-                  items: [
-                    DropdownMenuItem(
-                      value: 'system',
-                      child: Text(l10n.t('ui_theme_system')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'light',
-                      child: Text(l10n.t('ui_theme_light')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'dark',
-                      child: Text(l10n.t('ui_theme_dark')),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) controller.setUiTheme(v);
-                  },
+          icon: Icons.palette_outlined,
+          child: LabeledField(
+            label: l10n.t('ui_theme'),
+            child: DropdownButtonFormField<String>(
+              initialValue: controller.prefs.uiTheme,
+              items: [
+                DropdownMenuItem(
+                  value: 'system',
+                  child: Text(l10n.t('ui_theme_system')),
                 ),
-              ),
-            ],
+                DropdownMenuItem(
+                  value: 'light',
+                  child: Text(l10n.t('ui_theme_light')),
+                ),
+                DropdownMenuItem(
+                  value: 'dark',
+                  child: Text(l10n.t('ui_theme_dark')),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) controller.setUiTheme(v);
+              },
+            ),
           ),
         ),
-        const SizedBox(height: 10),
-        SectionCard(
+        appSectionGap,
+        AppSection(
           title: l10n.t('settings_appearance_layout'),
+          icon: Icons.view_quilt_outlined,
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -72,6 +70,7 @@ class _AppearanceSettings extends StatelessWidget {
               LabeledField(
                 label: l10n.t('fm_pref_layout'),
                 child: SegmentedButton<String>(
+                  expandedInsets: EdgeInsets.zero,
                   segments: [
                     ButtonSegment(
                       value: 'single',
@@ -90,6 +89,7 @@ class _AppearanceSettings extends StatelessWidget {
               LabeledField(
                 label: l10n.t('fm_pref_drag'),
                 child: SegmentedButton<String>(
+                  expandedInsets: EdgeInsets.zero,
                   segments: [
                     ButtonSegment(
                       value: 'copy',
@@ -105,20 +105,15 @@ class _AppearanceSettings extends StatelessWidget {
                       controller.setFileDragMode(v.first),
                 ),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.t('fm_show_hidden')),
+              const Divider(height: 8),
+              AppSwitchRow(
+                title: l10n.t('fm_show_hidden'),
                 value: controller.prefs.fileShowHidden,
                 onChanged: controller.setShowHidden,
               ),
-              const Divider(height: 16),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.t('settings_terminal_monitor_bar')),
-                subtitle: Text(
-                  l10n.t('settings_terminal_monitor_bar_hint'),
-                  style: const TextStyle(fontSize: 11),
-                ),
+              AppSwitchRow(
+                title: l10n.t('settings_terminal_monitor_bar'),
+                subtitle: l10n.t('settings_terminal_monitor_bar_hint'),
                 value: controller.prefs.terminalStatusBar,
                 onChanged: controller.setTerminalStatusBar,
               ),

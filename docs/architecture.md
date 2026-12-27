@@ -202,6 +202,7 @@ rsterm-highlight crate
 - Rust 检查：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo check --workspace --all-targets`、`cargo test --workspace`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`。
 - 集成测试：Web 黑盒用例位于 `crates/rsterm-server/tests/web_server/`（真实子进程 + 临时回环端口），Engine 组件用例位于 `flutter/rust/src/api/engine/integration_tests/`（独立临时 SQLite）；用例矩阵、夹具、隔离与稳定性规则见 [testing.md](testing.md)。
 - Flutter 检查：`flutter analyze`、`flutter test`；桥接方法或 DTO 变化后重新生成 FRB、运行 `scripts/generate_web_codec.py` 并执行 `web_bridge_contract_test`。
+- UI 规范：共享组件、自绘侧边栏图标、页面切换动效与顶部 Toast 约定见 [ui-guidelines.md](ui-guidelines.md)。
 - 打包脚本位于 `packaging/`：桌面/移动 Flutter 构建、Linux tarball/AppImage/Arch/deb、Windows 安装包与便携包、Web 服务端 tar/AppImage。版本号来自根 `VERSION`，发布流程由 `.github/workflows/` 的 Develop → RC → Master → Release 与 Security 流水线约束，外部 Actions 固定 commit SHA，质量流水线启用 Rust 缓存、`cargo deny`（`deny.toml`）与 Web codec 生成检查；发布产物由 `scripts/check-release-assets.sh` 白名单校验。
 
 ## 6. 演进约束

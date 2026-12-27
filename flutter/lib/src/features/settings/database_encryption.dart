@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_tokens.dart';
 
 import '../../app/app_controller.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 
 class DatabaseEncryptionSection extends StatelessWidget {
@@ -15,34 +16,31 @@ class DatabaseEncryptionSection extends StatelessWidget {
     final l10n = controller.l10n;
     final enabled = controller.databaseEncrypted;
     final scheme = Theme.of(context).colorScheme;
-    return SectionCard(
-      title: l10n.t('settings_db_encryption_title'),
-      subtitle: l10n.t('settings_db_encryption_desc'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                enabled ? Icons.lock_outline : Icons.lock_open_outlined,
-                size: 18,
-                color: enabled ? scheme.primary : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              StatusPill(
-                label: l10n.t(
-                  enabled
-                      ? 'settings_db_encryption_on'
-                      : 'settings_db_encryption_off',
-                ),
-                color: enabled
-                    ? AppColors.of(context).success
-                    : scheme.onSurfaceVariant,
-              ),
-            ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingRow(
+          title: l10n.t('settings_db_encryption_title'),
+          subtitle: l10n.t('settings_db_encryption_desc'),
+          leading: AppIconBadge(
+            icon: enabled ? Icons.lock_outline : Icons.lock_open_outlined,
+            color: enabled ? scheme.primary : scheme.onSurfaceVariant,
           ),
-          const SizedBox(height: 10),
-          Wrap(
+          trailing: StatusPill(
+            label: l10n.t(
+              enabled
+                  ? 'settings_db_encryption_on'
+                  : 'settings_db_encryption_off',
+            ),
+            color: enabled
+                ? AppColors.of(context).success
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
@@ -50,27 +48,27 @@ class DatabaseEncryptionSection extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () =>
                       _showDialog(context, _DbEncryptionDialogMode.enable),
-                  icon: const Icon(Icons.lock_outline, size: 16),
+                  icon: const Icon(Icons.lock_outline, size: 15),
                   label: Text(l10n.t('settings_db_set_password')),
                 )
               else ...[
                 OutlinedButton.icon(
                   onPressed: () =>
                       _showDialog(context, _DbEncryptionDialogMode.change),
-                  icon: const Icon(Icons.password_outlined, size: 16),
+                  icon: const Icon(Icons.password_outlined, size: 15),
                   label: Text(l10n.t('settings_db_change_password')),
                 ),
                 OutlinedButton.icon(
                   onPressed: () =>
                       _showDialog(context, _DbEncryptionDialogMode.disable),
-                  icon: const Icon(Icons.lock_open_outlined, size: 16),
+                  icon: const Icon(Icons.lock_open_outlined, size: 15),
                   label: Text(l10n.t('settings_db_disable')),
                 ),
               ],
             ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -142,7 +140,6 @@ class _DatabaseEncryptionDialogState extends State<_DatabaseEncryptionDialog> {
         return;
       }
     }
-    final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() {
       _busy = true;
       _error = null;
@@ -165,7 +162,7 @@ class _DatabaseEncryptionDialogState extends State<_DatabaseEncryptionDialog> {
     }
     if (!mounted) return;
     if (ok) {
-      messenger?.showSnackBar(SnackBar(content: Text(l10n.t(successKey))));
+      showAppToast(context, l10n.t(successKey), kind: AppToastKind.success);
       Navigator.of(context).pop();
     } else {
       setState(() {
@@ -180,64 +177,9 @@ class _DatabaseEncryptionDialogState extends State<_DatabaseEncryptionDialog> {
     final l10n = widget.controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final mode = widget.mode;
-    return AlertDialog(
-      title: Text(l10n.t(_titleKey)),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (mode == _DbEncryptionDialogMode.disable)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    l10n.t('settings_db_disable_message'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              if (mode != _DbEncryptionDialogMode.enable)
-                LabeledField(
-                  label: l10n.t('settings_db_current_password'),
-                  child: TextField(
-                    controller: _current,
-                    autofocus: true,
-                    obscureText: true,
-                    enabled: !_busy,
-                  ),
-                ),
-              if (mode != _DbEncryptionDialogMode.disable) ...[
-                LabeledField(
-                  label: l10n.t('settings_db_new_password'),
-                  child: TextField(
-                    controller: _new,
-                    autofocus: mode == _DbEncryptionDialogMode.enable,
-                    obscureText: true,
-                    enabled: !_busy,
-                  ),
-                ),
-                LabeledField(
-                  label: l10n.t('settings_db_confirm_password'),
-                  child: TextField(
-                    controller: _confirm,
-                    obscureText: true,
-                    enabled: !_busy,
-                    onSubmitted: (_) {
-                      if (!_busy) _submit();
-                    },
-                  ),
-                ),
-              ],
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: scheme.error, fontSize: 12),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return AppDialogFrame(
+      title: l10n.t(_titleKey),
+      maxWidth: 450,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -266,6 +208,56 @@ class _DatabaseEncryptionDialogState extends State<_DatabaseEncryptionDialog> {
                 ),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (mode == _DbEncryptionDialogMode.disable)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                l10n.t('settings_db_disable_message'),
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          if (mode != _DbEncryptionDialogMode.enable)
+            LabeledField(
+              label: l10n.t('settings_db_current_password'),
+              child: TextField(
+                controller: _current,
+                autofocus: true,
+                obscureText: true,
+                enabled: !_busy,
+              ),
+            ),
+          if (mode != _DbEncryptionDialogMode.disable) ...[
+            LabeledField(
+              label: l10n.t('settings_db_new_password'),
+              child: TextField(
+                controller: _new,
+                autofocus: mode == _DbEncryptionDialogMode.enable,
+                obscureText: true,
+                enabled: !_busy,
+              ),
+            ),
+            LabeledField(
+              label: l10n.t('settings_db_confirm_password'),
+              child: TextField(
+                controller: _confirm,
+                obscureText: true,
+                enabled: !_busy,
+                onSubmitted: (_) {
+                  if (!_busy) _submit();
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

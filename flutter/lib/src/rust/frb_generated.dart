@@ -8048,28 +8048,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PrefsData dco_decode_prefs_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 19)
-      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
+    if (arr.length != 20)
+      throw Exception('unexpected arr length: expect 20 but see ${arr.length}');
     return PrefsData(
       language: dco_decode_String(arr[0]),
       uiTheme: dco_decode_String(arr[1]),
       inputMode: dco_decode_String(arr[2]),
       monitorRemoteFiles: dco_decode_bool(arr[3]),
       checkUpdates: dco_decode_bool(arr[4]),
-      textOpenMode: dco_decode_String(arr[5]),
-      editorFontSize: dco_decode_f_64(arr[6]),
-      editorShowSearch: dco_decode_bool(arr[7]),
-      editorWordWrap: dco_decode_bool(arr[8]),
-      editorSearchWidth: dco_decode_f_64(arr[9]),
-      fileViewMode: dco_decode_String(arr[10]),
-      filePaneLayout: dco_decode_String(arr[11]),
-      fileShowHidden: dco_decode_bool(arr[12]),
-      terminalStatusBar: dco_decode_bool(arr[13]),
-      fileDragMode: dco_decode_String(arr[14]),
-      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[15]),
-      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[16]),
-      configDir: dco_decode_String(arr[17]),
-      shortcuts: dco_decode_list_shortcut_data(arr[18]),
+      updateCheckPrompted: dco_decode_bool(arr[5]),
+      textOpenMode: dco_decode_String(arr[6]),
+      editorFontSize: dco_decode_f_64(arr[7]),
+      editorShowSearch: dco_decode_bool(arr[8]),
+      editorWordWrap: dco_decode_bool(arr[9]),
+      editorSearchWidth: dco_decode_f_64(arr[10]),
+      fileViewMode: dco_decode_String(arr[11]),
+      filePaneLayout: dco_decode_String(arr[12]),
+      fileShowHidden: dco_decode_bool(arr[13]),
+      terminalStatusBar: dco_decode_bool(arr[14]),
+      fileDragMode: dco_decode_String(arr[15]),
+      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[16]),
+      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[17]),
+      configDir: dco_decode_String(arr[18]),
+      shortcuts: dco_decode_list_shortcut_data(arr[19]),
     );
   }
 
@@ -9851,6 +9852,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_inputMode = sse_decode_String(deserializer);
     var var_monitorRemoteFiles = sse_decode_bool(deserializer);
     var var_checkUpdates = sse_decode_bool(deserializer);
+    var var_updateCheckPrompted = sse_decode_bool(deserializer);
     var var_textOpenMode = sse_decode_String(deserializer);
     var var_editorFontSize = sse_decode_f_64(deserializer);
     var var_editorShowSearch = sse_decode_bool(deserializer);
@@ -9871,6 +9873,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       inputMode: var_inputMode,
       monitorRemoteFiles: var_monitorRemoteFiles,
       checkUpdates: var_checkUpdates,
+      updateCheckPrompted: var_updateCheckPrompted,
       textOpenMode: var_textOpenMode,
       editorFontSize: var_editorFontSize,
       editorShowSearch: var_editorShowSearch,
@@ -11590,6 +11593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.inputMode, serializer);
     sse_encode_bool(self.monitorRemoteFiles, serializer);
     sse_encode_bool(self.checkUpdates, serializer);
+    sse_encode_bool(self.updateCheckPrompted, serializer);
     sse_encode_String(self.textOpenMode, serializer);
     sse_encode_f_64(self.editorFontSize, serializer);
     sse_encode_bool(self.editorShowSearch, serializer);

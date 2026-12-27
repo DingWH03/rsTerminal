@@ -21,11 +21,13 @@ import '../features/terminal/terminal_page.dart';
 import '../shared/anchored_menu.dart';
 import '../shared/disconnected_overlay.dart';
 import '../shared/scroll_behavior.dart';
+import '../shared/ui.dart';
 import '../shared/widgets.dart';
 import '../shared/motion.dart';
 import '../shared/window_title_bar.dart';
 import 'app.dart';
 import 'app_icons.dart';
+import 'app_nav_icons.dart';
 import 'app_tokens.dart';
 import 'app_shortcuts.dart';
 import 'editor_chrome.dart';
@@ -69,6 +71,7 @@ class _RootShellState extends State<RootShell> {
   String? _lastError;
   String? _notifiedUpdateVersion;
   bool _autoUpdateCheckStarted = false;
+  bool _updateConsentPromptShown = false;
 
   @override
   void initState() {
@@ -106,13 +109,81 @@ class _RootShellState extends State<RootShell> {
       _controller!.addListener(_onControllerChanged);
       _sidebarWidth ??= controller.prefs.functionPaneWidth;
       _registerGlobalShortcuts();
-      if (shouldAutoCheckForUpdates(
+      if (shouldPromptForUpdateConsent(
+        enabled: controller.prefs.checkUpdates,
+        prompted: controller.prefs.updateCheckPrompted,
+      )) {
+        if (!_updateConsentPromptShown) {
+          _updateConsentPromptShown = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _controller != controller) return;
+            unawaited(_promptUpdateCheckConsent(controller));
+          });
+        }
+      } else if (shouldAutoCheckForUpdates(
         enabled: controller.prefs.checkUpdates,
         alreadyStarted: _autoUpdateCheckStarted,
       )) {
         _autoUpdateCheckStarted = true;
         unawaited(_checkUpdatesAfterStartup());
       }
+    }
+  }
+
+  Future<void> _promptUpdateCheckConsent(AppController controller) async {
+    final l10n = controller.l10n;
+    final enable = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AppDialogFrame(
+        title: l10n.t('update_consent_title'),
+        leading: const Icon(Icons.system_update_alt, size: 18),
+        maxWidth: 460,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.t('update_consent_off')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.t('update_consent_enable')),
+          ),
+        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n.t('update_consent_body'),
+              style: const TextStyle(fontSize: 12.5, height: 1.4),
+            ),
+            const SizedBox(height: 10),
+            AppMessageBanner(
+              message: l10n.t('update_consent_privacy'),
+              error: false,
+              icon: Icons.privacy_tip_outlined,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              l10n.t('update_consent_settings_hint'),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || _controller != controller) return;
+    await controller.resolveUpdateCheckPrompt(enable == true);
+    if (!mounted || _controller != controller) return;
+    if (shouldAutoCheckForUpdates(
+      enabled: controller.prefs.checkUpdates,
+      alreadyStarted: _autoUpdateCheckStarted,
+    )) {
+      _autoUpdateCheckStarted = true;
+      unawaited(_checkUpdatesAfterStartup());
     }
   }
 
@@ -126,17 +197,14 @@ class _RootShellState extends State<RootShell> {
     if (_notifiedUpdateVersion == info.version) return;
     _notifiedUpdateVersion = info.version;
     final l10n = controller.l10n;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          l10n.t('update_available_message', {'version': info.version}),
-        ),
-        duration: const Duration(seconds: 12),
-        action: SnackBarAction(
-          label: l10n.t('update_view'),
-          onPressed: () =>
-              unawaited(controller.bridge.openExternalUrl(info.releaseUrl)),
-        ),
+    showAppToast(
+      context,
+      l10n.t('update_available_message', {'version': info.version}),
+      duration: const Duration(seconds: 6),
+      action: AppToastAction(
+        label: l10n.t('update_view'),
+        onPressed: () =>
+            unawaited(controller.bridge.openExternalUrl(info.releaseUrl)),
       ),
     );
   }
@@ -285,8 +353,7 @@ class _RootShellState extends State<RootShell> {
     _lastError = error;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      showAppToast(context, error, kind: AppToastKind.error);
       _controller?.clearError();
       _lastError = null;
     });

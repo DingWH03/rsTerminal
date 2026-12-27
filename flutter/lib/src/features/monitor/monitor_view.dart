@@ -27,7 +27,14 @@ class _MonitorViewState extends State<MonitorView> {
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Load synchronously before the first build so switching tabs does not
+    // briefly show the "waiting" placeholder before the post-frame poll.
+    _poll();
   }
 
   @override

@@ -11,9 +11,11 @@ import 'src/app/editor_page.dart';
 import 'src/app/editor_route.dart';
 import 'src/app/standalone_editor_page.dart';
 import 'src/app/l10n.dart';
+import 'src/app/licenses.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerBundledLicenses();
   await _loadBundledCjkFont();
   runApp(const _WebBootGate());
 }

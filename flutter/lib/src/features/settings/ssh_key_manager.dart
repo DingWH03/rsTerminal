@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 
 /// Key management panel embedded in the Users settings tab and in the key
@@ -118,8 +119,10 @@ class _SshKeyCard extends StatelessWidget {
   Future<void> _copyPublicKey(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: sshKey.publicKey));
     if (!context.mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(controller.l10n.t('ssh_key_public_copied'))),
+    showAppToast(
+      context,
+      controller.l10n.t('ssh_key_public_copied'),
+      kind: AppToastKind.success,
     );
   }
 
@@ -151,125 +154,82 @@ class _SshKeyCard extends StatelessWidget {
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final entries = _menuEntries(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(8),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onSecondaryTapDown: (details) => unawaited(
-            showAnchoredMenuActionsAt(
-              context,
-              globalPosition: details.globalPosition,
-              menuWidth: 190,
-              entries: _menuEntries(context),
+    return AppEntityTile(
+      padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+      onSecondaryTapDown: (details) => unawaited(
+        showAnchoredMenuActionsAt(
+          context,
+          globalPosition: details.globalPosition,
+          menuWidth: 190,
+          entries: entries,
+        ),
+      ),
+      leading: AppIconBadge(
+        icon: Icons.vpn_key_outlined,
+        color: scheme.primary,
+      ),
+      titleWidget: Row(
+        children: [
+          Flexible(
+            child: Text(
+              sshKey.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+              ),
             ),
           ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 7, 2, 7),
-            child: Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: .12),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Icon(
-                    Icons.vpn_key_outlined,
-                    size: 16,
-                    color: scheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              sshKey.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (sshKey.encrypted) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: sshKey.passphraseSaved
-                                    ? scheme.tertiaryContainer
-                                    : scheme.errorContainer,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                l10n.t(
-                                  sshKey.passphraseSaved
-                                      ? 'ssh_key_passphrase_saved_badge'
-                                      : 'ssh_key_passphrase_unsaved_badge',
-                                ),
-                                style: TextStyle(
-                                  fontSize: 9.5,
-                                  color: sshKey.passphraseSaved
-                                      ? scheme.onTertiaryContainer
-                                      : scheme.onErrorContainer,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        '${sshKey.algorithm.toUpperCase()} · ${sshKey.fingerprint}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontFamily: 'RsTerminalMono',
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        sshKey.publicKey,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontFamily: 'RsTerminalMono',
-                          color: scheme.onSurfaceVariant.withValues(alpha: .85),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                AnchoredMenuButton(
-                  tooltip: l10n.t('edit'),
-                  menuWidth: 190,
-                  entries: entries,
-                  child: const SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: Center(child: Icon(Icons.more_vert, size: 16)),
-                  ),
-                ),
-              ],
+          if (sshKey.encrypted) ...[
+            const SizedBox(width: 5),
+            StatusPill(
+              label: l10n.t(
+                sshKey.passphraseSaved
+                    ? 'ssh_key_passphrase_saved_badge'
+                    : 'ssh_key_passphrase_unsaved_badge',
+              ),
+              color: sshKey.passphraseSaved ? scheme.tertiary : scheme.error,
+            ),
+          ],
+        ],
+      ),
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${sshKey.algorithm.toUpperCase()} · ${sshKey.fingerprint}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontFamily: 'RsTerminalMono',
+              color: scheme.onSurfaceVariant,
             ),
           ),
+          const SizedBox(height: 1),
+          Text(
+            sshKey.publicKey,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              fontFamily: 'RsTerminalMono',
+              color: scheme.onSurfaceVariant.withValues(alpha: .85),
+            ),
+          ),
+        ],
+      ),
+      trailing: AnchoredMenuButton(
+        tooltip: l10n.t('edit'),
+        menuWidth: 190,
+        entries: entries,
+        child: const SizedBox(
+          width: 28,
+          height: 28,
+          child: Center(child: Icon(Icons.more_vert, size: 16)),
         ),
       ),
     );
@@ -282,24 +242,22 @@ Future<void> showSshKeyManagerDialog(BuildContext context) async {
     context: context,
     builder: (context) {
       final l10n = controller.l10n;
-      return AlertDialog(
-        title: Row(
-          children: [
-            Expanded(child: Text(l10n.t('settings_ssh_keys_manage'))),
-            IconButton(
-              onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(Icons.close),
-            ),
-          ],
+      return AppDialogFrame(
+        title: l10n.t('settings_ssh_keys_manage'),
+        leading: AppIconBadge(
+          icon: Icons.key_outlined,
+          color: Theme.of(context).colorScheme.primary,
         ),
-        content: SizedBox(
-          width: 620,
-          height: 460,
-          child: AnimatedBuilder(
-            animation: controller,
-            builder: (context, _) => SingleChildScrollView(
-              child: SshKeyListPanel(controller: controller),
-            ),
+        maxWidth: 650,
+        fixedHeight: (MediaQuery.sizeOf(context).height - 48).clamp(
+          320.0,
+          520.0,
+        ),
+        scrollable: false,
+        child: AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) => SingleChildScrollView(
+            child: SshKeyListPanel(controller: controller),
           ),
         ),
       );
@@ -386,89 +344,10 @@ class _GenerateSshKeyDialogState extends State<_GenerateSshKeyDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('ssh_key_generate_title')),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t('ssh_key_name'),
-                hint: l10n.t('ssh_key_name_hint'),
-                child: TextField(controller: _name, autofocus: true),
-              ),
-              LabeledField(
-                label: l10n.t('ssh_key_algorithm'),
-                child: DropdownButtonFormField<String>(
-                  initialValue: _algorithm,
-                  decoration: const InputDecoration(),
-                  items: [
-                    DropdownMenuItem(
-                      value: 'ed25519',
-                      child: Text(l10n.t('ssh_key_algorithm_ed25519')),
-                    ),
-                    DropdownMenuItem(
-                      value: 'rsa',
-                      child: Text(l10n.t('ssh_key_algorithm_rsa')),
-                    ),
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (value) =>
-                            setState(() => _algorithm = value ?? 'ed25519'),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _usePassphrase,
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() => _usePassphrase = value),
-                title: Text(l10n.t('ssh_key_passphrase_toggle')),
-                subtitle: Text(
-                  l10n.t('ssh_key_passphrase_stored_hint'),
-                  style: const TextStyle(fontSize: 10.5),
-                ),
-              ),
-              if (_usePassphrase) ...[
-                LabeledField(
-                  label: l10n.t('ssh_key_passphrase'),
-                  child: TextField(controller: _passphrase, obscureText: true),
-                ),
-                LabeledField(
-                  label: l10n.t('ssh_key_passphrase_confirm'),
-                  child: TextField(controller: _confirm, obscureText: true),
-                ),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: _savePassphrase,
-                  onChanged: _busy
-                      ? null
-                      : (value) =>
-                            setState(() => _savePassphrase = value ?? false),
-                  title: Text(
-                    l10n.t('ssh_key_save_passphrase'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-              ],
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: scheme.error, fontSize: 12),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+
+    return AppDialogFrame(
+      title: l10n.t('ssh_key_generate_title'),
+      maxWidth: 450,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -485,6 +364,68 @@ class _GenerateSshKeyDialogState extends State<_GenerateSshKeyDialog> {
               : Text(l10n.t('create')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t('ssh_key_name'),
+            hint: l10n.t('ssh_key_name_hint'),
+            child: TextField(controller: _name, autofocus: true),
+          ),
+          LabeledField(
+            label: l10n.t('ssh_key_algorithm'),
+            child: DropdownButtonFormField<String>(
+              initialValue: _algorithm,
+              decoration: const InputDecoration(),
+              items: [
+                DropdownMenuItem(
+                  value: 'ed25519',
+                  child: Text(l10n.t('ssh_key_algorithm_ed25519')),
+                ),
+                DropdownMenuItem(
+                  value: 'rsa',
+                  child: Text(l10n.t('ssh_key_algorithm_rsa')),
+                ),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _algorithm = value ?? 'ed25519'),
+            ),
+          ),
+          AppSwitchRow(
+            title: l10n.t('ssh_key_passphrase_toggle'),
+            subtitle: l10n.t('ssh_key_passphrase_stored_hint'),
+            value: _usePassphrase,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => _usePassphrase = value),
+            padding: EdgeInsets.zero,
+          ),
+          if (_usePassphrase) ...[
+            LabeledField(
+              label: l10n.t('ssh_key_passphrase'),
+              child: TextField(controller: _passphrase, obscureText: true),
+            ),
+            LabeledField(
+              label: l10n.t('ssh_key_passphrase_confirm'),
+              child: TextField(controller: _confirm, obscureText: true),
+            ),
+            AppCheckboxRow(
+              title: l10n.t('ssh_key_save_passphrase'),
+              value: _savePassphrase,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _savePassphrase = value),
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -554,66 +495,10 @@ class _ImportSshKeyDialogState extends State<_ImportSshKeyDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('ssh_key_import_title')),
-      content: SizedBox(
-        width: 500,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t('ssh_key_name'),
-                hint: l10n.t('ssh_key_import_name_optional'),
-                child: TextField(controller: _name, autofocus: true),
-              ),
-              LabeledField(
-                label: l10n.t('ssh_key_import_path'),
-                hint: l10n.t('ssh_key_import_pair_hint'),
-                child: TextField(
-                  controller: _path,
-                  style: const TextStyle(
-                    fontFamily: 'RsTerminalMono',
-                    fontSize: 12,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: l10n.t('ssh_key_import_path_hint'),
-                  ),
-                ),
-              ),
-              LabeledField(
-                label: l10n.t('ssh_key_passphrase'),
-                hint: l10n.t('ssh_key_import_passphrase_hint'),
-                child: TextField(controller: _passphrase, obscureText: true),
-              ),
 
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _savePassphrase,
-                onChanged: _busy
-                    ? null
-                    : (value) =>
-                          setState(() => _savePassphrase = value ?? false),
-                title: Text(
-                  l10n.t('ssh_key_save_passphrase'),
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: scheme.error, fontSize: 12),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return AppDialogFrame(
+      title: l10n.t('ssh_key_import_title'),
+      maxWidth: 510,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -630,6 +515,48 @@ class _ImportSshKeyDialogState extends State<_ImportSshKeyDialog> {
               : Text(l10n.t('import')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t('ssh_key_name'),
+            hint: l10n.t('ssh_key_import_name_optional'),
+            child: TextField(controller: _name, autofocus: true),
+          ),
+          LabeledField(
+            label: l10n.t('ssh_key_import_path'),
+            hint: l10n.t('ssh_key_import_pair_hint'),
+            child: TextField(
+              controller: _path,
+              style: const TextStyle(
+                fontFamily: 'RsTerminalMono',
+                fontSize: 12,
+              ),
+              decoration: InputDecoration(
+                hintText: l10n.t('ssh_key_import_path_hint'),
+              ),
+            ),
+          ),
+          LabeledField(
+            label: l10n.t('ssh_key_passphrase'),
+            hint: l10n.t('ssh_key_import_passphrase_hint'),
+            child: TextField(controller: _passphrase, obscureText: true),
+          ),
+          AppCheckboxRow(
+            title: l10n.t('ssh_key_save_passphrase'),
+            value: _savePassphrase,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => _savePassphrase = value),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -704,134 +631,9 @@ class _ImportSystemSshKeyDialogState extends State<_ImportSystemSshKeyDialog> {
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
     final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('ssh_key_import_system_title')),
-      content: SizedBox(
-        width: 540,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: 230,
-                child: FutureBuilder<List<SystemSshKeyData>>(
-                  future: _future,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      );
-                    }
-                    final items = snapshot.data ?? const <SystemSshKeyData>[];
-                    if (items.isEmpty) {
-                      return Center(
-                        child: Text(
-                          l10n.t('ssh_key_import_system_empty'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      );
-                    }
-                    return ListView.builder(
-                      itemCount: items.length,
-                      itemBuilder: (context, index) {
-                        final item = items[index];
-                        final selected = _selected?.path == item.path;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 4),
-                          color: selected
-                              ? scheme.secondaryContainer
-                              : scheme.surfaceContainerHigh,
-                          child: ListTile(
-                            dense: true,
-                            selected: selected,
-                            leading: Icon(
-                              selected
-                                  ? Icons.radio_button_checked
-                                  : Icons.radio_button_unchecked,
-                              size: 18,
-                            ),
-                            title: Text(
-                              item.name,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: Text(
-                              [
-                                item.path,
-                                if (item.fingerprint != null)
-                                  item.fingerprint!
-                                else
-                                  l10n.t('ssh_key_import_system_no_public'),
-                              ].join('\n'),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontFamily: 'RsTerminalMono',
-                              ),
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => setState(() {
-                                    _selected = item;
-                                    _name.text = item.name;
-                                    _error = null;
-                                  }),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-              LabeledField(
-                label: l10n.t('ssh_key_name'),
-                hint: l10n.t('ssh_key_import_name_optional'),
-                child: TextField(controller: _name),
-              ),
-              LabeledField(
-                label: l10n.t('ssh_key_passphrase'),
-                hint: l10n.t('ssh_key_import_passphrase_hint'),
-                child: TextField(controller: _passphrase, obscureText: true),
-              ),
-
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
-                value: _savePassphrase,
-                onChanged: _busy
-                    ? null
-                    : (value) =>
-                          setState(() => _savePassphrase = value ?? false),
-                title: Text(
-                  l10n.t('ssh_key_save_passphrase'),
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: scheme.error, fontSize: 12),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+    return AppDialogFrame(
+      title: l10n.t('ssh_key_import_system_title'),
+      maxWidth: 560,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -848,6 +650,112 @@ class _ImportSystemSshKeyDialogState extends State<_ImportSystemSshKeyDialog> {
               : Text(l10n.t('import')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          SizedBox(
+            height: 220,
+            child: FutureBuilder<List<SystemSshKeyData>>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  );
+                }
+                final items = snapshot.data ?? const <SystemSshKeyData>[];
+                if (items.isEmpty) {
+                  return Center(
+                    child: Text(
+                      l10n.t('ssh_key_import_system_empty'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    final selected = _selected?.path == item.path;
+                    return AppEntityTile(
+                      selected: selected,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 6,
+                      ),
+                      leading: Icon(
+                        selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 18,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      title: item.name,
+                      subtitleWidget: Text(
+                        [
+                          item.path,
+                          if (item.fingerprint != null)
+                            item.fingerprint!
+                          else
+                            l10n.t('ssh_key_import_system_no_public'),
+                        ].join('\n'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontFamily: 'RsTerminalMono',
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      onTap: _busy
+                          ? null
+                          : () => setState(() {
+                              _selected = item;
+                              _name.text = item.name;
+                              _error = null;
+                            }),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          LabeledField(
+            label: l10n.t('ssh_key_name'),
+            hint: l10n.t('ssh_key_import_name_optional'),
+            child: TextField(controller: _name),
+          ),
+          LabeledField(
+            label: l10n.t('ssh_key_passphrase'),
+            hint: l10n.t('ssh_key_import_passphrase_hint'),
+            child: TextField(controller: _passphrase, obscureText: true),
+          ),
+          AppCheckboxRow(
+            title: l10n.t('ssh_key_save_passphrase'),
+            value: _savePassphrase,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => _savePassphrase = value),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -917,33 +825,10 @@ class _RenameSshKeyDialogState extends State<_RenameSshKeyDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('ssh_key_rename_title')),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LabeledField(
-              label: l10n.t('ssh_key_rename_hint'),
-              child: TextField(
-                controller: _name,
-                autofocus: true,
-                onSubmitted: (_) {
-                  if (!_busy) _submit();
-                },
-              ),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-          ],
-        ),
-      ),
+
+    return AppDialogFrame(
+      title: l10n.t('ssh_key_rename_title'),
+      maxWidth: 420,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -954,6 +839,26 @@ class _RenameSshKeyDialogState extends State<_RenameSshKeyDialog> {
           child: Text(l10n.t('save')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t('ssh_key_rename_hint'),
+            child: TextField(
+              controller: _name,
+              autofocus: true,
+              onSubmitted: (_) {
+                if (!_busy) _submit();
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1068,56 +973,14 @@ class _ExportSshKeyDialogState extends State<_ExportSshKeyDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(
-        l10n.t(
-          widget.toSystem
-              ? 'ssh_key_export_system_title'
-              : 'ssh_key_export_file_title',
-        ),
+
+    return AppDialogFrame(
+      title: l10n.t(
+        widget.toSystem
+            ? 'ssh_key_export_system_title'
+            : 'ssh_key_export_file_title',
       ),
-      content: SizedBox(
-        width: 500,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t(
-                  widget.toSystem
-                      ? 'ssh_key_export_filename'
-                      : 'ssh_key_export_path',
-                ),
-                hint: l10n.t('ssh_key_export_hint'),
-                child: TextField(
-                  controller: _target,
-                  autofocus: true,
-                  style: const TextStyle(
-                    fontFamily: 'RsTerminalMono',
-                    fontSize: 12,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: l10n.t(
-                      widget.toSystem
-                          ? 'ssh_key_export_filename_hint'
-                          : 'ssh_key_export_path_hint',
-                    ),
-                  ),
-                ),
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: scheme.error, fontSize: 12),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      maxWidth: 510,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -1134,6 +997,39 @@ class _ExportSshKeyDialogState extends State<_ExportSshKeyDialog> {
               : Text(l10n.t('export')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t(
+              widget.toSystem
+                  ? 'ssh_key_export_filename'
+                  : 'ssh_key_export_path',
+            ),
+            hint: l10n.t('ssh_key_export_hint'),
+            child: TextField(
+              controller: _target,
+              autofocus: true,
+              style: const TextStyle(
+                fontFamily: 'RsTerminalMono',
+                fontSize: 12,
+              ),
+              decoration: InputDecoration(
+                hintText: l10n.t(
+                  widget.toSystem
+                      ? 'ssh_key_export_filename_hint'
+                      : 'ssh_key_export_path_hint',
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1222,55 +1118,10 @@ class _SshKeyPassphraseDialogState extends State<_SshKeyPassphraseDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('ssh_key_passphrase_prompt_title')),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              l10n.t('ssh_key_passphrase_prompt_hint', {
-                'name': widget.sshKey.name,
-              }),
-              style: const TextStyle(fontSize: 12),
-            ),
-            const SizedBox(height: 10),
-            LabeledField(
-              label: l10n.t('ssh_key_passphrase'),
-              child: TextField(
-                controller: _passphrase,
-                autofocus: true,
-                obscureText: true,
-                enabled: !_busy,
-                onSubmitted: (_) {
-                  if (!_busy) _unlock();
-                },
-              ),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: _save,
-              onChanged: _busy
-                  ? null
-                  : (value) => setState(() => _save = value ?? false),
-              title: Text(
-                l10n.t('ssh_key_save_passphrase'),
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-          ],
-        ),
-      ),
+
+    return AppDialogFrame(
+      title: l10n.t('ssh_key_passphrase_prompt_title'),
+      maxWidth: 450,
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(false),
@@ -1292,6 +1143,41 @@ class _SshKeyPassphraseDialogState extends State<_SshKeyPassphraseDialog> {
               : Text(l10n.t('ok')),
         ),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.t('ssh_key_passphrase_prompt_hint', {
+              'name': widget.sshKey.name,
+            }),
+            style: const TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 8),
+          ],
+          LabeledField(
+            label: l10n.t('ssh_key_passphrase'),
+            child: TextField(
+              controller: _passphrase,
+              autofocus: true,
+              obscureText: true,
+              enabled: !_busy,
+              onSubmitted: (_) {
+                if (!_busy) _unlock();
+              },
+            ),
+          ),
+          AppCheckboxRow(
+            title: l10n.t('ssh_key_save_passphrase'),
+            value: _save,
+            onChanged: _busy ? null : (value) => setState(() => _save = value),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ),
     );
   }
 }

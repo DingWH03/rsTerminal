@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest an improvement or new capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow is difficult or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or UI you would like. Keep platform/security implications in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional workarounds or other approaches.
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Primary platform(s)
+      multiple: true
+      options:
+        - Linux
+        - Windows
+        - Android
+        - Web
+        - Cross-platform
+        - Documentation / contributor experience
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be willing to help implement or test this.
+          required: false

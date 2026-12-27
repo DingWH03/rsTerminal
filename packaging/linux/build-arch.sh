@@ -39,6 +39,7 @@ install -m 0644 "$ROOT/packaging/common/rsTerminal-editor.desktop" \
   "$STAGE/usr/share/applications/rsTerminal-editor.desktop"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
+"$ROOT/scripts/copy-notices.sh" "$STAGE/usr/share/licenses/rsterm"
 
 SIZE="$(du -sb --apparent-size "$STAGE/usr" | awk '{print $1}')"
 BUILDDATE="$(date +%s)"

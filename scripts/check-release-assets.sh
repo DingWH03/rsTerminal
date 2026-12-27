@@ -5,6 +5,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${1:-$ROOT/dist}"
+ALLOW_DEBUG_APK="${RSTERM_ALLOW_DEBUG_APK:-0}"
+if [[ "$ALLOW_DEBUG_APK" == "1" ]]; then
+  APK_SUFFIX="debug"
+  APK_LABEL="debug-signed CI APK"
+else
+  APK_SUFFIX="release"
+  APK_LABEL="signed release APK"
+fi
 
 if [[ ! -d "$DIR" ]]; then
   echo "error: release directory not found: $DIR" >&2
@@ -32,6 +40,12 @@ for path in "$DIR"/*; do
     rsTerminal_*_windows-x64-portable.exe) ;;
     rsTerminal_*_windows-x64-portable.zip) ;;
     app-*-release.apk) ;;
+    app-*-debug.apk)
+      if [[ "$ALLOW_DEBUG_APK" != "1" ]]; then
+        echo "error: debug APK is not allowed in release assets: $name" >&2
+        status=1
+      fi
+      ;;
     SHA256SUMS|SHA256SUMS.asc) ;;
     *)
       echo "error: unexpected release asset: $name" >&2
@@ -59,9 +73,9 @@ for pattern in \
   'rsTerminal_*_windows-x64-setup.exe' \
   'rsTerminal_*_windows-x64-portable.exe' \
   'rsTerminal_*_windows-x64-portable.zip' \
-  'app-arm64-v8a-release.apk' \
-  'app-armeabi-v7a-release.apk' \
-  'app-x86_64-release.apk'; do
+  "app-arm64-v8a-${APK_SUFFIX}.apk" \
+  "app-armeabi-v7a-${APK_SUFFIX}.apk" \
+  "app-x86_64-${APK_SUFFIX}.apk"; do
   require "$pattern"
 done
 
@@ -70,4 +84,4 @@ if (( status != 0 )); then
   exit 1
 fi
 
-echo "release assets check OK: $DIR"
+echo "release assets check OK ($APK_LABEL): $DIR"

@@ -64,7 +64,11 @@ extension AppControllerPrefsExtension on AppController {
   Future<void> setMonitorRemoteFiles(bool value) =>
       savePrefs(_copyPrefs(monitorRemoteFiles: value));
   Future<void> setCheckUpdates(bool value) =>
-      savePrefs(_copyPrefs(checkUpdates: value));
+      savePrefs(_copyPrefs(checkUpdates: value, updateCheckPrompted: true));
+
+  /// Saves the user's choice from the first-run update-check prompt.
+  Future<void> resolveUpdateCheckPrompt(bool enabled) =>
+      savePrefs(_copyPrefs(checkUpdates: enabled, updateCheckPrompted: true));
   Future<void> setTextOpenMode(String mode) =>
       savePrefs(_copyPrefs(textOpenMode: mode));
   Future<void> setFunctionPaneWidth(double width) =>
@@ -95,6 +99,7 @@ extension AppControllerPrefsExtension on AppController {
     String? inputMode,
     bool? monitorRemoteFiles,
     bool? checkUpdates,
+    bool? updateCheckPrompted,
     String? textOpenMode,
     double? editorFontSize,
     bool? editorShowSearch,
@@ -115,6 +120,7 @@ extension AppControllerPrefsExtension on AppController {
       inputMode: inputMode ?? prefs.inputMode,
       monitorRemoteFiles: monitorRemoteFiles ?? prefs.monitorRemoteFiles,
       checkUpdates: checkUpdates ?? prefs.checkUpdates,
+      updateCheckPrompted: updateCheckPrompted ?? prefs.updateCheckPrompted,
       textOpenMode: textOpenMode ?? prefs.textOpenMode,
       editorFontSize: editorFontSize ?? prefs.editorFontSize,
       editorShowSearch: editorShowSearch ?? prefs.editorShowSearch,

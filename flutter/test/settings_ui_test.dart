@@ -1,0 +1,191 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/bridge.dart';
+import 'package:rsterm/src/app/l10n.dart';
+import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/features/settings/settings_page.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+class _SettingsBridge extends Bridge {
+  _SettingsBridge(this.data);
+
+  final BootstrapData data;
+
+  @override
+  Future<BootstrapData> bootstrap() async => data;
+}
+
+BootstrapData _bootstrap() {
+  final profile = newProfile().copyWith(isDefault: true);
+  return BootstrapData(
+    appVersion: '1.2.8',
+    configDir: '/tmp/rsterm',
+    homeDir: '/tmp',
+    defaultShell: '/bin/sh',
+    capabilities: const AppCapabilities(
+      localTerminal: true,
+      ssh: true,
+      serial: false,
+      ble: false,
+      platform: 'linux',
+    ),
+    prefs: PrefsData(
+      language: 'en',
+      uiTheme: 'dark',
+      inputMode: 'pointer',
+      monitorRemoteFiles: true,
+      checkUpdates: true,
+      updateCheckPrompted: true,
+      textOpenMode: 'internal',
+      editorFontSize: 12,
+      editorShowSearch: false,
+      editorWordWrap: false,
+      editorSearchWidth: 246,
+      fileViewMode: 'details',
+      filePaneLayout: 'dual',
+      fileShowHidden: false,
+      terminalStatusBar: true,
+      fileDragMode: 'copy',
+      paneAccentColors: Uint32List(0),
+      functionPaneWidth: null,
+      configDir: '/tmp/rsterm',
+      shortcuts: [],
+    ),
+    profiles: [profile],
+    connections: const [],
+    commands: const [],
+    users: const [],
+    sshKeys: const [],
+    dbEncrypted: false,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late L10n l10n;
+  setUpAll(() async {
+    l10n = await L10n.load('en');
+  });
+
+  testWidgets(
+    'settings tabs share the compact section layout without overflow',
+    (tester) async {
+      final bridge = _SettingsBridge(_bootstrap());
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: bridge.data,
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+      await tester.binding.setSurfaceSize(const Size(1000, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: FilledButton(
+                    onPressed: () => openSettings(context),
+                    child: const Text('settings'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('settings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.t('settings_section_language_input')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(l10n.t('settings_tab_appearance')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('settings_appearance_theme')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(l10n.t('settings_tab_terminal')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('settings_section_profiles')), findsOneWidget);
+
+      await tester.tap(find.text(l10n.t('settings_tab_users')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('settings_ssh_keys_title')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text(l10n.t('menu_about')).first);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('about_links_title')), findsOneWidget);
+      expect(find.text(l10n.t('about_update_section')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.scrollUntilVisible(
+        find.text(l10n.t('about_runtime')),
+        160,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.t('about_runtime')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('settings compact width fits without overflow', (tester) async {
+    final bridge = _SettingsBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    tester.view.physicalSize = const Size(390, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  onPressed: () => openSettings(context),
+                  child: const Text('settings'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('settings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(l10n.t('settings_section_language_input')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text(l10n.t('settings_tab_appearance')).first);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('settings_appearance_theme')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text(l10n.t('menu_about')).first);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('about_links_title')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

@@ -6,6 +6,7 @@ import '../../app/app.dart';
 import '../../app/models.dart';
 import '../../app/platform_services.dart';
 import '../../rust/api/types.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 
 const _defaultSshPrompt =
@@ -195,12 +196,10 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
         if (statuses['bluetooth'] != true) {
           if (mounted) {
             setState(() => _busy = false);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  widget.controller.l10n.t('ble_permission_required'),
-                ),
-              ),
+            showAppToast(
+              context,
+              widget.controller.l10n.t('ble_permission_required'),
+              kind: AppToastKind.warning,
             );
           }
           return;
@@ -213,9 +212,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
         _bleDevices = devices;
       });
       if (devices.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(widget.controller.l10n.t('scanning'))),
-        );
+        showAppToast(context, widget.controller.l10n.t('scanning'));
         return;
       }
       final picked = await showModalBottomSheet<String>(
@@ -285,102 +282,20 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     final title = widget.existing == null
         ? l10n.t('dialog_new_connection')
         : l10n.t('dialog_edit_connection');
-
-    return AlertDialog(
-      insetPadding: const EdgeInsets.all(12),
-      title: Row(
-        children: [
-          Expanded(child: Text(title)),
-          IconButton(
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
-          ),
-        ],
+    final type = _draft.connType;
+    final envCount = _env.length;
+    final forwardCount = _forwards.length;
+    final screen = MediaQuery.sizeOf(context);
+    return AppDialogFrame(
+      title: title,
+      leading: AppIconBadge(
+        icon: connectionIcon(type),
+        color: connectionColor(context, type),
+        size: 28,
+        iconSize: 16,
       ),
-      content: SizedBox(
-        width: math.min(560, MediaQuery.sizeOf(context).width - 88),
-        height: math.min(540, MediaQuery.sizeOf(context).height - 200),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LabeledField(
-                label: l10n.t('dialog_name'),
-                hint: widget.existing == null
-                    ? l10n.t('dialog_name_temporary_hint')
-                    : null,
-                child: TextField(
-                  controller: _name,
-                  autofocus: true,
-                  decoration: const InputDecoration(),
-                ),
-              ),
-              LabeledField(
-                label: l10n.t('dialog_type'),
-                child: SegmentedButton<String>(
-                  segments: [
-                    for (final t in types)
-                      ButtonSegment(
-                        value: t,
-                        icon: Icon(connectionIcon(t), size: 16),
-                        label: Text(_typeLabel(l10n, t)),
-                      ),
-                  ],
-                  selected: {_draft.connType},
-                  onSelectionChanged: (values) {
-                    final type = values.first;
-                    setState(() {
-                      _draft = _draft.copyWith(
-                        connType: type,
-                        envVars: _draft.envVars.isEmpty
-                            ? _defaultEnv(type)
-                            : _collectEnv(),
-                      );
-                    });
-                    if (type == 'serial' && _serialPorts.isEmpty) {
-                      _loadSerial();
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-              if (_draft.connType == 'local') ..._localFields(l10n),
-              if (_draft.connType == 'ssh') ..._sshFields(l10n),
-              if (_draft.connType == 'serial') ..._serialFields(l10n),
-              if (_draft.connType == 'ble') ..._bleFields(l10n),
-              LabeledField(
-                label: l10n.t('dialog_profile'),
-                child: DropdownButtonFormField<String?>(
-                  initialValue: _draft.profileId,
-                  decoration: const InputDecoration(),
-                  items: [
-                    DropdownMenuItem(
-                      value: null,
-                      child: Text(l10n.t('dialog_profile_default')),
-                    ),
-                    for (final p in widget.controller.profiles)
-                      DropdownMenuItem(value: p.id, child: Text(p.name)),
-                  ],
-                  onChanged: (v) =>
-                      setState(() => _draft = _draft.copyWith(profileId: v)),
-                ),
-              ),
-              if (_draft.connType == 'local' || _draft.connType == 'ssh')
-                _envEditor(l10n),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      maxWidth: 620,
+      maxHeight: math.min(680, screen.height - 48),
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -399,6 +314,151 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
           child: Text(l10n.t('save')),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error != null) ...[
+            AppMessageBanner(message: _error!),
+            const SizedBox(height: 10),
+          ],
+          AppSection(
+            title: l10n.t('connection_section_basic'),
+            icon: Icons.tune,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                LabeledField(
+                  label: l10n.t('dialog_name'),
+                  hint: widget.existing == null
+                      ? l10n.t('dialog_name_temporary_hint')
+                      : null,
+                  child: TextField(
+                    controller: _name,
+                    autofocus: true,
+                    decoration: const InputDecoration(),
+                  ),
+                ),
+                LabeledField(
+                  label: l10n.t('dialog_type'),
+                  child: SegmentedButton<String>(
+                    segments: [
+                      for (final t in types)
+                        ButtonSegment(
+                          value: t,
+                          icon: Icon(connectionIcon(t), size: 15),
+                          label: Text(_typeLabel(l10n, t)),
+                        ),
+                    ],
+                    selected: {_draft.connType},
+                    onSelectionChanged: (values) {
+                      final type = values.first;
+                      setState(() {
+                        _draft = _draft.copyWith(
+                          connType: type,
+                          envVars: _draft.envVars.isEmpty
+                              ? _defaultEnv(type)
+                              : _collectEnv(),
+                        );
+                      });
+                      if (type == 'serial' && _serialPorts.isEmpty) {
+                        _loadSerial();
+                      }
+                    },
+                  ),
+                ),
+                LabeledField(
+                  label: l10n.t('dialog_profile'),
+                  child: _profileDropdown(l10n),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          AppSection(
+            title: l10n.t('connection_section_parameters'),
+            icon: connectionIcon(type),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (type == 'local') ..._localFields(l10n),
+                if (type == 'ssh') ..._sshFields(l10n),
+                if (type == 'serial') ..._serialFields(l10n),
+                if (type == 'ble') ..._bleFields(l10n),
+              ],
+            ),
+          ),
+          if (type == 'local' || type == 'ssh') ...[
+            const SizedBox(height: 10),
+            AppDisclosureSection(
+              title: l10n.t('dialog_env_vars'),
+              icon: Icons.code_outlined,
+              badge: '$envCount',
+              child: _envEditor(l10n),
+            ),
+            if (type == 'ssh') ...[
+              const SizedBox(height: 6),
+              AppDisclosureSection(
+                title: l10n.t('dialog_port_forwards'),
+                icon: Icons.alt_route_outlined,
+                badge: '$forwardCount',
+                child: _forwardEditor(l10n),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _profileDropdown(dynamic l10n) {
+    final profiles = widget.controller.profiles;
+    if (profiles.isEmpty) {
+      return DropdownButtonFormField<String?>(
+        initialValue: null,
+        decoration: const InputDecoration(),
+        items: [
+          DropdownMenuItem(
+            value: null,
+            child: Text(l10n.t('dialog_profile_default')),
+          ),
+        ],
+        onChanged: null,
+      );
+    }
+    final defaultProfile = profiles.where((p) => p.isDefault).firstOrNull;
+    final selected = profiles.any((p) => p.id == _draft.profileId)
+        ? _draft.profileId
+        : (defaultProfile?.id ?? profiles.first.id);
+    return DropdownButtonFormField<String?>(
+      key: ValueKey('profile-$selected'),
+      initialValue: selected,
+      decoration: const InputDecoration(),
+      items: [
+        for (final p in profiles)
+          DropdownMenuItem(value: p.id, child: Text(p.name)),
+      ],
+      onChanged: (v) => setState(() => _draft = _draft.copyWith(profileId: v)),
+    );
+  }
+
+  Widget _fieldPair(Widget first, Widget second) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 430) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [first, second],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: 10),
+            Expanded(child: second),
+          ],
+        );
+      },
     );
   }
 
@@ -421,62 +481,51 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
   ];
 
   List<Widget> _sshFields(dynamic l10n) => [
-    LabeledField(
-      label: l10n.t('dialog_host'),
-      child: TextField(controller: _sshHost),
-    ),
-    Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: LabeledField(
-            label: l10n.t('dialog_port'),
-            child: TextField(
-              controller: _sshPort,
-              keyboardType: TextInputType.number,
-            ),
-          ),
+    _fieldPair(
+      LabeledField(
+        label: l10n.t('dialog_host'),
+        child: TextField(controller: _sshHost),
+      ),
+      LabeledField(
+        label: l10n.t('dialog_port'),
+        child: TextField(
+          controller: _sshPort,
+          keyboardType: TextInputType.number,
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: LabeledField(
-            label: l10n.t('dialog_auth_user'),
-            child: DropdownButtonFormField<String?>(
-              initialValue: _draft.authUserId,
-              decoration: const InputDecoration(),
-              items: [
-                DropdownMenuItem(
-                  value: null,
-                  child: Text(l10n.t('dialog_auth_user_none')),
-                ),
-                for (final u in widget.controller.users)
-                  DropdownMenuItem(
-                    value: u.id,
-                    child: Text('${u.name} (${u.username})'),
-                  ),
-              ],
-              onChanged: (v) {
-                setState(() {
-                  _draft = _draft.copyWith(authUserId: v);
-                  final user = widget.controller.userById(v);
-                  if (user != null) {
-                    _sshUser.text = user.username;
-                  }
-                });
-              },
+      ),
+    ),
+    _fieldPair(
+      LabeledField(
+        label: l10n.t('dialog_auth_user'),
+        child: DropdownButtonFormField<String?>(
+          initialValue: _draft.authUserId,
+          decoration: const InputDecoration(),
+          items: [
+            DropdownMenuItem(
+              value: null,
+              child: Text(l10n.t('dialog_auth_user_none')),
             ),
-          ),
+            for (final u in widget.controller.users)
+              DropdownMenuItem(
+                value: u.id,
+                child: Text('${u.name} (${u.username})'),
+              ),
+          ],
+          onChanged: (v) {
+            setState(() {
+              _draft = _draft.copyWith(authUserId: v);
+              final user = widget.controller.userById(v);
+              if (user != null) {
+                _sshUser.text = user.username;
+              }
+            });
+          },
         ),
-      ],
-    ),
-    LabeledField(
-      label: l10n.t('dialog_user'),
-      child: TextField(controller: _sshUser),
-    ),
-    LabeledField(
-      label: l10n.t('dialog_proxy_jump'),
-      hint: l10n.t('dialog_proxy_jump_hint'),
-      child: _proxyJumpEditor(l10n),
+      ),
+      LabeledField(
+        label: l10n.t('dialog_user'),
+        child: TextField(controller: _sshUser),
+      ),
     ),
     LabeledField(
       label: l10n.t('dialog_password'),
@@ -485,7 +534,11 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
           : l10n.t('dialog_ssh_password_hint'),
       child: TextField(controller: _sshPassword, obscureText: true),
     ),
-    _forwardEditor(l10n),
+    LabeledField(
+      label: l10n.t('dialog_proxy_jump'),
+      hint: l10n.t('dialog_proxy_jump_hint'),
+      child: _proxyJumpEditor(l10n),
+    ),
   ];
 
   List<Widget> _serialFields(dynamic l10n) => [
@@ -686,34 +739,25 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.t('dialog_port_forwards'),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => setState(() {
-                _forwards.add(
-                  _ForwardRow(
-                    const PortForwardData(
-                      kind: 'local',
-                      bindHost: '127.0.0.1',
-                      bindPort: 0,
-                      targetHost: '',
-                      targetPort: 0,
-                    ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => setState(() {
+              _forwards.add(
+                _ForwardRow(
+                  const PortForwardData(
+                    kind: 'local',
+                    bindHost: '127.0.0.1',
+                    bindPort: 0,
+                    targetHost: '',
+                    targetPort: 0,
                   ),
-                );
-              }),
-              icon: const Icon(Icons.add, size: 16),
-              label: Text(l10n.t('dialog_forward_add')),
-            ),
-          ],
+                ),
+              );
+            }),
+            icon: const Icon(Icons.add, size: 15),
+            label: Text(l10n.t('dialog_forward_add')),
+          ),
         ),
         for (var i = 0; i < _forwards.length; i++)
           Padding(
@@ -817,22 +861,13 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.t('dialog_env_vars'),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: () => setState(() => _env.add(_EnvRow('', ''))),
-              icon: const Icon(Icons.add, size: 16),
-              label: Text(l10n.t('dialog_env_add')),
-            ),
-          ],
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _env.add(_EnvRow('', ''))),
+            icon: const Icon(Icons.add, size: 15),
+            label: Text(l10n.t('dialog_env_add')),
+          ),
         ),
         for (var i = 0; i < _env.length; i++)
           Padding(
@@ -1113,45 +1148,9 @@ class _TemporaryCredentialsDialogState
   @override
   Widget build(BuildContext context) {
     final l10n = widget.controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(l10n.t('temporary_credentials_title')),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              l10n.t('temporary_credentials_hint'),
-              style: const TextStyle(fontSize: 12),
-            ),
-            const SizedBox(height: 10),
-            LabeledField(
-              label: l10n.t('dialog_user'),
-              child: TextField(
-                controller: _username,
-                autofocus: true,
-                onSubmitted: (_) => _submit(),
-              ),
-            ),
-            LabeledField(
-              label: l10n.t('dialog_password'),
-              hint: l10n.t('temporary_password_hint'),
-              child: TextField(
-                controller: _password,
-                obscureText: true,
-                onSubmitted: (_) => _submit(),
-              ),
-            ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: scheme.error, fontSize: 12),
-              ),
-          ],
-        ),
-      ),
+    return AppDialogFrame(
+      title: l10n.t('temporary_credentials_title'),
+      maxWidth: 430,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1159,6 +1158,35 @@ class _TemporaryCredentialsDialogState
         ),
         FilledButton(onPressed: _submit, child: Text(l10n.t('connect'))),
       ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.t('temporary_credentials_hint'),
+            style: const TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          LabeledField(
+            label: l10n.t('dialog_user'),
+            child: TextField(
+              controller: _username,
+              autofocus: true,
+              onSubmitted: (_) => _submit(),
+            ),
+          ),
+          LabeledField(
+            label: l10n.t('dialog_password'),
+            hint: l10n.t('temporary_password_hint'),
+            child: TextField(
+              controller: _password,
+              obscureText: true,
+              onSubmitted: (_) => _submit(),
+            ),
+          ),
+          if (_error != null) AppMessageBanner(message: _error!),
+        ],
+      ),
     );
   }
 }

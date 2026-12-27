@@ -13,6 +13,32 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+fun signingValue(propertyName: String, envName: String): String? =
+    keystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envName)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("storeFile", "RSTERM_ANDROID_KEYSTORE")
+val releaseStorePassword = signingValue("storePassword", "RSTERM_ANDROID_STORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "RSTERM_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "RSTERM_ANDROID_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { !it.isNullOrBlank() }
+val wantsReleaseBuild = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+if (wantsReleaseBuild && !hasReleaseSigning) {
+    throw GradleException(
+        "Android release signing is not configured. Set RSTERM_ANDROID_KEYSTORE, " +
+            "RSTERM_ANDROID_STORE_PASSWORD, RSTERM_ANDROID_KEY_ALIAS and " +
+            "RSTERM_ANDROID_KEY_PASSWORD, or create an untracked " +
+            "flutter/android/signing.properties. See docs/release-process.md.",
+    )
+}
+
 android {
     namespace = "com.dingvero.rsterminal"
     compileSdk = flutter.compileSdkVersion
@@ -33,12 +59,12 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            if (keystorePropertiesFile.exists()) {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword!!
+                keyAlias = releaseKeyAlias!!
+                keyPassword = releaseKeyPassword!!
             }
         }
     }
@@ -60,10 +86,8 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

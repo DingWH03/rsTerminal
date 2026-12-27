@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
-import '../../app/app_tokens.dart';
 import '../../app/app_icons.dart';
+import '../../app/app_tokens.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import 'connection_editor.dart';
 
@@ -41,15 +42,17 @@ class _ConnectionsViewState extends State<ConnectionsView> {
     final message = ok
         ? controller.l10n.t('ssh_config_imported')
         : controller.lastError ?? controller.l10n.t('save_failed');
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(message)));
+    showAppToast(
+      context,
+      message,
+      kind: ok ? AppToastKind.success : AppToastKind.error,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
     final types = <String?>[null, 'local', 'ssh', 'serial', 'ble'];
     final filtered =
         controller.connections.where((c) {
@@ -75,90 +78,23 @@ class _ConnectionsViewState extends State<ConnectionsView> {
           child: Row(
             children: [
               Expanded(
-                child: SizedBox(
-                  height: 32,
-                  child: TextField(
-                    style: const TextStyle(fontSize: 12.5),
-                    decoration: InputDecoration(
-                      hintText: l10n.t('search'),
-                      hintStyle: const TextStyle(fontSize: 12),
-                      prefixIcon: const Icon(Icons.search, size: 15),
-                      prefixIconConstraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 6,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(
-                          color: scheme.primary,
-                          width: 1.2,
-                        ),
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
+                child: AppSearchField(
+                  hintText: l10n.t('search'),
+                  onChanged: (v) => setState(() => _query = v),
                 ),
               ),
               const SizedBox(width: 4),
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: IconButton(
-                  tooltip: l10n.t('ssh_config_import_tooltip'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(30, 30),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: () => _importSshConfig(context),
-                  icon: const Icon(Icons.file_download_outlined, size: 17),
-                ),
+              AppCompactIconButton(
+                tooltip: l10n.t('ssh_config_import_tooltip'),
+                icon: Icons.file_download_outlined,
+                onPressed: () => _importSshConfig(context),
               ),
               const SizedBox(width: 4),
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: IconButton(
-                  tooltip: l10n.t('new_connection'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 30,
-                    height: 30,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(30, 30),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    backgroundColor: scheme.surfaceContainerHighest.withValues(
-                      alpha: .45,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add, size: 17),
-                ),
+              AppCompactIconButton(
+                tooltip: l10n.t('new_connection'),
+                icon: Icons.add,
+                filled: true,
+                onPressed: () => editConnection(context, null),
               ),
             ],
           ),
@@ -172,7 +108,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
               runSpacing: 4,
               children: [
                 for (final type in types)
-                  _FilterPill(
+                  AppFilterChip(
                     label: type == null
                         ? l10n.t('filter_all')
                         : switch (type) {
@@ -195,10 +131,9 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                   icon: AppIcons.connections,
                   title: l10n.t('home_no_connections'),
                 )
-              : ListView.separated(
+              : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
                   itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 2),
                   itemBuilder: (context, index) {
                     final c = filtered[index];
                     final color = connectionColor(context, c.connType);
@@ -242,146 +177,53 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                         },
                       ),
                     ];
-                    return Material(
-                      color: scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(8),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => _connectAndClose(context, c.id),
-                        onSecondaryTapDown: (details) => unawaited(
-                          showAnchoredMenuActionsAt(
-                            context,
-                            globalPosition: details.globalPosition,
-                            menuWidth: 180,
-                            entries: buildEntries(),
-                          ),
+                    return AppEntityTile(
+                      onTap: () => _connectAndClose(context, c.id),
+                      onSecondaryTapDown: (details) => unawaited(
+                        showAnchoredMenuActionsAt(
+                          context,
+                          globalPosition: details.globalPosition,
+                          menuWidth: 180,
+                          entries: buildEntries(),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 5,
+                      ),
+                      leading: AppIconBadge(
+                        icon: connectionIcon(c.connType),
+                        color: color,
+                      ),
+                      title: c.name,
+                      subtitle: connectionSubtitle(c),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (c.favorite)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 2),
+                              child: Icon(
+                                Icons.star_rounded,
+                                size: 12,
+                                color: AppColors.of(context).warning,
+                              ),
+                            ),
+                          SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: AnchoredMenuButton(
+                              tooltip: l10n.t('edit'),
+                              menuWidth: 180,
+                              entries: buildEntries(),
+                              child: const Center(
+                                child: Icon(Icons.more_vert, size: 16),
+                              ),
+                            ),
                           ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 26,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  color: color.withValues(alpha: .14),
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                                child: Icon(
-                                  connectionIcon(c.connType),
-                                  color: color,
-                                  size: 15,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            c.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 12.5,
-                                            ),
-                                          ),
-                                        ),
-                                        if (c.favorite)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 3,
-                                            ),
-                                            child: Icon(
-                                              Icons.star_rounded,
-                                              size: 11,
-                                              color: AppColors.of(context)
-                                                  .warning,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    Text(
-                                      connectionSubtitle(c),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              SizedBox(
-                                width: 28,
-                                height: 28,
-                                child: AnchoredMenuButton(
-                                  tooltip: l10n.t('edit'),
-                                  menuWidth: 180,
-                                  entries: buildEntries(),
-                                  child: const Center(
-                                    child: Icon(Icons.more_vert, size: 16),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        ],
                       ),
                     );
                   },
                 ),
         ),
       ],
-    );
-  }
-}
-
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: selected
-          ? scheme.secondaryContainer
-          : scheme.surfaceContainerHigh.withValues(alpha: .7),
-      borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected
-                  ? scheme.onSecondaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

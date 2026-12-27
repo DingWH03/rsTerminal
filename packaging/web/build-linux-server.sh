@@ -31,7 +31,10 @@ Then open http://127.0.0.1:7337/ in a browser.
 The browser loads the same Flutter UI as desktop; multiple tabs share all live sessions and state.
 Use --token <secret> to require an access token (open the printed URL with ?token=...).
 Use --web-dir <dir> to override the bundled Flutter web assets.
+
+License and third-party notices: LICENSE and THIRD_PARTY_NOTICES.md.
 README
+"$ROOT/scripts/copy-notices.sh" "$OUT_DIR"
 ARCHIVE="$ROOT/dist/rsTerminal-web_${VERSION}_linux-x64.tar.gz"
 rm -f "$ARCHIVE"
 tar -C "$ROOT/dist" -czf "$ARCHIVE" "$(basename "$OUT_DIR")"

@@ -15,7 +15,7 @@ rsTerminal 将连接、用户、SSH 密钥、终端配置、命令与偏好持�
    - 旧数据库中的遗留连接/配置/密钥可读；默认值填充（如 `port_forwards='[]'`、env_vars 默认值）。
 2. **配置文件兼容**：
    - `prefs.json` 使用 `serde(default)`/默认值函数；读取旧格式失败时尝试 legacy `settings.json` 迁移，再回退默认值。
-   - 新偏好字段（如 `monitor_remote_files`、`editor_word_wrap`、`check_updates`）旧文件缺失时采用明确默认值；`check_updates` 默认开启。
+   - 新偏好字段（如 `monitor_remote_files`、`editor_word_wrap`、`check_updates`、`update_check_prompted`）旧文件缺失时采用明确默认值；`check_updates` 与 `update_check_prompted` 默认 `false`，首次启动由 UI 询问是否启用启动更新检查（旧配置若已保存 `check_updates=true` 则保留该选择，不重复询问）。
 3. **凭据 DTO 收敛**：
    - `ConnectionData`/`UserData` 密码字段仅在客户端显式提交时作为输入；`bootstrap`/列表 DTO 始终返回 `None` 并通过 `has_ssh_password`/`has_password` 标记已有凭据。
    - 设置/修改密码走独立 API；敏感类型 `Debug` 输出脱敏，内存密钥/口令/数据库数据密钥使用 `zeroize` 清理。
@@ -35,7 +35,7 @@ rsTerminal 将连接、用户、SSH 密钥、终端配置、命令与偏好持�
 
 - 每次改动持久化结构都需要写迁移和测试，并更新 Types/DTO/FRB/Web codec。
 - 未启用数据库加密时凭据仍保存在 `app.db`（系统 keyring 尚未实现）；`db.key` 自动解锁密钥与 DB 同目录。
-- `check_updates` 等默认值与老版本行为需通过默认值函数保持兼容。
+- `check_updates`/`update_check_prompted` 等默认值与老版本行为需通过默认值/测试保持兼容。
 
 ### 缓解
 

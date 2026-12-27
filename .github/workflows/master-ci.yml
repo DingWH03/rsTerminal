@@ -39,6 +39,8 @@ jobs:
           merge-multiple: true
 
       - name: Validate release asset set
+        env:
+          RSTERM_ALLOW_DEBUG_APK: "1"
         run: ./scripts/check-release-assets.sh dist
 
       - name: List artifacts
@@ -48,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           required=(
-            dist/app-arm64-v8a-release.apk
+            dist/app-arm64-v8a-debug.apk
           )
           for f in "${required[@]}"; do
             test -s "$f" || { echo "missing or empty: $f"; exit 1; }

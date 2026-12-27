@@ -36,6 +36,7 @@ cp "$ROOT/packaging/common/rsTerminal.desktop" "$STAGE/usr/share/applications/"
 cp "$ROOT/packaging/common/rsTerminal-editor.desktop" "$STAGE/usr/share/applications/"
 install -m 0644 "$ROOT/packaging/common/rsTerminal.png" \
   "$STAGE/usr/share/icons/hicolor/256x256/apps/rsTerminal.png"
+"$ROOT/scripts/copy-notices.sh" "$STAGE/usr/share/doc/rsterm"
 
 cat >"$STAGE/DEBIAN/control" <<CONTROL
 Package: rsterm
@@ -44,6 +45,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: rsTerminal DingVero <dingvero@outlook.com>
+Homepage: https://github.com/DingWH03/rsterm
 Depends: libc6 (>= 2.31), libgtk-3-0, libglib2.0-0, libegl1, libgles2, libasound2, libudev1, libxkbcommon0
 Description: Multi-protocol terminal emulator and dual-pane file manager
  Flutter desktop front-end with a Rust terminal / SSH / serial / BLE and SFTP core.

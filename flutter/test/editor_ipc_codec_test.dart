@@ -12,6 +12,7 @@ void main() {
       inputMode: 'pointer',
       monitorRemoteFiles: false,
       checkUpdates: true,
+      updateCheckPrompted: true,
       textOpenMode: 'external',
       editorFontSize: 15,
       editorShowSearch: true,
@@ -35,6 +36,8 @@ void main() {
     expect(decoded.editorSearchWidth, 310);
     expect(decoded.paneAccentColors.toList(), [0xff010203]);
     expect(decoded.functionPaneWidth, 280);
+    expect(decoded.checkUpdates, isTrue);
+    expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.shortcuts.single.chord, 'Ctrl+S');
   });
 
