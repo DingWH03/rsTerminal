@@ -16,6 +16,7 @@ pub const AUTH_COOKIE_NAME: &str = "rsterm_token";
 pub struct Request {
     pub method: String,
     pub path: String,
+    pub http11: bool,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
@@ -31,6 +32,12 @@ impl From<std::io::Error> for RequestError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ResponseOptions {
+    pub include_body: bool,
+    pub keep_alive: bool,
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -216,31 +223,50 @@ pub fn normalize_host_input(value: &str) -> Option<String> {
     request_host(value)
 }
 
+#[cfg(test)]
 pub fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, RequestError> {
-    let mut data = Vec::new();
+    let mut pending = Vec::new();
+    read_request_buffered(stream, &mut pending)
+}
+
+/// Read one HTTP request while preserving pipelined bytes in `pending` for the
+/// next keep-alive request on the same connection.
+pub fn read_request_buffered(
+    stream: &mut TcpStream,
+    pending: &mut Vec<u8>,
+) -> Result<Option<Request>, RequestError> {
+    let mut data = std::mem::take(pending);
     let mut buf = [0u8; 4096];
     let header_end = loop {
-        let n = stream.read(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        data.extend_from_slice(&buf[..n]);
         if let Some(pos) = find_header_end(&data) {
             break pos;
         }
         if data.len() > MAX_HEADER_BYTES {
             return Err(RequestError::BadRequest("request headers too large"));
         }
+        let n = stream.read(&mut buf)?;
+        if n == 0 {
+            if data.is_empty() {
+                return Ok(None);
+            }
+            return Err(RequestError::BadRequest("incomplete request headers"));
+        }
+        data.extend_from_slice(&buf[..n]);
     };
+    if header_end + 4 > MAX_HEADER_BYTES {
+        return Err(RequestError::BadRequest("request headers too large"));
+    }
     let header_text = String::from_utf8_lossy(&data[..header_end]).to_string();
     let mut lines = header_text.split("\r\n");
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
+    let version = parts.next().unwrap_or("");
     if method.is_empty() || !path.starts_with('/') {
         return Err(RequestError::BadRequest("invalid request line"));
     }
+    let http11 = version.starts_with("HTTP/1.1");
     let mut headers = HashMap::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
@@ -271,24 +297,24 @@ pub fn read_request(stream: &mut TcpStream) -> Result<Option<Request>, RequestEr
         return Err(RequestError::PayloadTooLarge);
     }
     let body_start = header_end + 4;
-    let mut body = data[body_start..].to_vec();
-    if body.len() > MAX_HEADER_BYTES + content_length {
-        body.truncate(content_length);
-    }
-    while body.len() < content_length {
+    let body_end = body_start + content_length;
+    while data.len() < body_end {
         let n = stream.read(&mut buf)?;
         if n == 0 {
-            break;
+            return Err(RequestError::BadRequest("incomplete request body"));
         }
-        body.extend_from_slice(&buf[..n]);
-        if body.len() > max_body {
-            return Err(RequestError::PayloadTooLarge);
+        data.extend_from_slice(&buf[..n]);
+        if data.len() > body_end && data.len() - body_end > MAX_HEADER_BYTES + MAX_OTHER_BODY_BYTES
+        {
+            return Err(RequestError::BadRequest("pipelined request data too large"));
         }
     }
-    body.truncate(content_length);
+    let body = data[body_start..body_end].to_vec();
+    *pending = data[body_end..].to_vec();
     Ok(Some(Request {
         method,
         path,
+        http11,
         headers,
         body,
     }))
@@ -354,6 +380,50 @@ pub fn write_response_with_headers(
     body: &[u8],
     extra_headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
+    write_response_with_headers_mode(stream, status, content_type, body, extra_headers, true)
+}
+
+/// Write a response; `include_body` is false for `HEAD` responses, which keep
+/// the matching `Content-Length` but must not send body bytes.
+pub fn write_response_with_headers_mode(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+    include_body: bool,
+) -> std::io::Result<()> {
+    write_response_with_headers_opts(
+        stream,
+        status,
+        content_type,
+        body,
+        extra_headers,
+        ResponseOptions {
+            include_body,
+            keep_alive: false,
+        },
+    )
+}
+
+pub fn write_response_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    write_response_with_headers_opts(stream, status, content_type, body, &[], options)
+}
+
+pub fn write_response_with_headers_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
@@ -379,12 +449,17 @@ pub fn write_response_with_headers(
         headers.push_str(value);
         headers.push_str("\r\n");
     }
+    let connection = if options.keep_alive {
+        "keep-alive"
+    } else {
+        "close"
+    };
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}Connection: {connection}\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes())?;
-    if !body.is_empty() {
+    if options.include_body && !body.is_empty() {
         stream.write_all(body)?;
     }
     stream.flush()
@@ -413,12 +488,14 @@ mod tests {
         let with_header = Request {
             method: "GET".into(),
             path: "/".into(),
+            http11: true,
             headers,
             body: Vec::new(),
         };
         let without_header = Request {
             method: "GET".into(),
             path: "/".into(),
+            http11: true,
             headers: HashMap::new(),
             body: Vec::new(),
         };
@@ -436,6 +513,7 @@ mod tests {
         let with_cookie = Request {
             method: "GET".into(),
             path: "/api/state".into(),
+            http11: true,
             headers: cookie_headers,
             body: Vec::new(),
         };
@@ -446,6 +524,7 @@ mod tests {
         let login = Request {
             method: "POST".into(),
             path: "/api/login".into(),
+            http11: true,
             headers: HashMap::new(),
             body: br#"{"token":"secret"}"#.to_vec(),
         };
@@ -454,6 +533,7 @@ mod tests {
         let empty_login = Request {
             method: "POST".into(),
             path: "/api/login".into(),
+            http11: true,
             headers: HashMap::new(),
             body: b"{}".to_vec(),
         };
@@ -474,6 +554,7 @@ mod tests {
             Request {
                 method: "POST".into(),
                 path: "/api/rpc".into(),
+                http11: true,
                 headers,
                 body: Vec::new(),
             }
@@ -541,5 +622,153 @@ mod tests {
         assert_eq!(request.body, b"hello");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.ends_with("\r\n\r\nok"));
+    }
+    #[test]
+    fn head_response_keeps_content_length_without_body() {
+        use std::io::Read;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response_with_headers_mode(
+                &mut stream,
+                200,
+                "text/plain",
+                b"hello world",
+                &[("ETag", "\"abc\"")],
+                false,
+            )
+            .unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("Content-Length: 11\r\n"));
+        assert!(text.contains("ETag: \"abc\"\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+        assert!(!text.contains("hello world"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_response(&mut stream, 404, "text/plain", b"not found").unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(text.ends_with("not found"));
+    }
+
+    #[test]
+    fn keep_alive_connection_serves_sequential_requests() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            let first = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            write_response_opts(
+                &mut stream,
+                200,
+                "text/plain",
+                b"one",
+                ResponseOptions {
+                    include_body: true,
+                    keep_alive: true,
+                },
+            )
+            .unwrap();
+            let second = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            write_response_opts(
+                &mut stream,
+                200,
+                "text/plain",
+                b"two",
+                ResponseOptions {
+                    include_body: true,
+                    keep_alive: false,
+                },
+            )
+            .unwrap();
+            (first, second)
+        });
+        fn read_response(stream: &mut TcpStream) -> String {
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 512];
+            let header_end = loop {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = find_header_end(&raw) {
+                    break pos;
+                }
+            };
+            let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("Content-Length: "))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let body_start = header_end + 4;
+            while raw.len() < body_start + content_length {
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+            }
+            String::from_utf8_lossy(&raw).to_string()
+        }
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET /one HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        let first = read_response(&mut client);
+        assert!(first.contains("Connection: keep-alive\r\n"), "{first}");
+        assert!(first.ends_with("\r\n\r\none"), "{first}");
+        client
+            .write_all(b"GET /two HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let second = read_response(&mut client);
+        assert!(second.contains("Connection: close\r\n"), "{second}");
+        assert!(second.ends_with("\r\n\r\ntwo"), "{second}");
+        let (first, second) = server.join().unwrap();
+        assert_eq!(first.path, "/one");
+        assert_eq!(second.path, "/two");
+    }
+
+    #[test]
+    fn buffered_reader_preserves_pipelined_request() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            let first = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            let second = read_request_buffered(&mut stream, &mut pending)
+                .unwrap()
+                .unwrap();
+            (first.path, second.path)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let (a, b) = server.join().unwrap();
+        assert_eq!(a, "/a");
+        assert_eq!(b, "/b");
     }
 }

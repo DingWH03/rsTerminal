@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
@@ -23,10 +23,12 @@ pub(crate) struct ClientCursor {
     pub(crate) files_revs: HashMap<String, u64>,
     pub(crate) monitor_revs: HashMap<String, u64>,
     pub(crate) event_seq: u64,
+    pub(crate) host_key_prompt_ids: HashSet<String>,
     pub(crate) last_seen: Option<Instant>,
 }
 
 /// Server-side projection of the Rust engine consumed by web clients.
+#[derive(Default)]
 pub(crate) struct WebCache {
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) session_version: u64,
@@ -39,6 +41,8 @@ pub(crate) struct WebCache {
     pub(crate) text_events: Vec<(u64, TextEditEventData)>,
     pub(crate) next_event_seq: u64,
     pub(crate) clients: HashMap<String, ClientCursor>,
+    /// Bumped whenever any projected data changes; long-poll waiters watch it.
+    pub(crate) generation: u64,
 }
 
 /// Shared HTTP/RPC server dependencies.
@@ -48,6 +52,7 @@ pub(crate) struct ServerContext {
     pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
     pub(crate) host_policy: crate::http::HostPolicy,
+    pub(crate) poll_wake: Arc<Condvar>,
 }
 
 fn lock_guard<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
@@ -60,6 +65,24 @@ pub(crate) fn lock_cache(cache: &Mutex<WebCache>) -> Result<MutexGuard<'_, WebCa
     lock_guard(cache)
 }
 
+/// Wait until the projection generation changes or `timeout` elapses.
+/// Returns true when a newer generation is available.
+pub(crate) fn wait_for_generation(
+    cache: &Mutex<WebCache>,
+    wake: &Condvar,
+    generation: u64,
+    timeout: Duration,
+) -> Result<bool, String> {
+    let guard = lock_cache(cache)?;
+    if guard.generation != generation {
+        return Ok(true);
+    }
+    let (guard, _) = wake
+        .wait_timeout_while(guard, timeout, |cache| cache.generation == generation)
+        .map_err(|_| "web cache lock poisoned while waiting".to_string())?;
+    Ok(guard.generation != generation)
+}
+
 /// True when the session list or its summary metadata changed.
 pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]) -> bool {
     old.len() != new.len()
@@ -69,7 +92,11 @@ pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]
 }
 
 /// Refresh session/frame projections immediately after a mutating command.
-pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) -> Result<(), String> {
+pub(crate) fn refresh_cache(
+    engine: &Engine,
+    cache: &Mutex<WebCache>,
+    poll_wake: &Condvar,
+) -> Result<(), String> {
     let sessions = engine.sessions();
     let mut cache = lock_cache(cache)?;
     if sessions_metadata_changed(&cache.sessions, &sessions) {
@@ -83,11 +110,15 @@ pub(crate) fn refresh_cache(engine: &Engine, cache: &Mutex<WebCache>) -> Result<
         }
     }
     refresh_slow_caches(engine, &mut cache);
+    cache.generation = cache.generation.wrapping_add(1);
+    poll_wake.notify_all();
     Ok(())
 }
 
 /// Refresh file listings, file-manager frames and monitor snapshots.
-pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
+/// Returns true when any projected entry changed.
+pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) -> bool {
+    let mut changed = false;
     let sessions = cache.sessions.clone();
     let terminal_ids: HashSet<String> = sessions
         .iter()
@@ -106,6 +137,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             && let Some(data) = engine.terminal_files(id.clone())
         {
             cache.terminal_files.insert(id.clone(), (revision, data));
+            changed = true;
         }
     }
     for id in &files_ids {
@@ -114,6 +146,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             && let Some(frame) = engine.files_frame(id.clone())
         {
             cache.files_frames.insert(id.clone(), (revision, frame));
+            changed = true;
         }
     }
     for id in &all_ids {
@@ -122,6 +155,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
             cache
                 .monitors
                 .insert(id.clone(), (revision, engine.monitor(id.clone())));
+            changed = true;
         }
     }
     cache
@@ -129,6 +163,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) {
         .retain(|id, _| terminal_ids.contains(id));
     cache.files_frames.retain(|id, _| files_ids.contains(id));
     cache.monitors.retain(|id, _| all_ids.contains(id));
+    changed
 }
 
 #[cfg(test)]
@@ -158,6 +193,24 @@ mod tests {
         ));
         let one = [base];
         assert!(sessions_metadata_changed(&one, &[]));
+    }
+
+    #[test]
+    fn long_poll_waiter_wakes_on_generation_change_and_times_out() {
+        let cache = Arc::new(Mutex::new(WebCache::default()));
+        let wake = Arc::new(Condvar::new());
+        let writer_cache = Arc::clone(&cache);
+        let writer_wake = Arc::clone(&wake);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            let mut guard = writer_cache.lock().unwrap();
+            guard.generation = guard.generation.wrapping_add(1);
+            writer_wake.notify_all();
+        });
+        assert!(wait_for_generation(&cache, &wake, 0, Duration::from_millis(500)).unwrap());
+        writer.join().unwrap();
+        let timed_out = wait_for_generation(&cache, &wake, 1, Duration::from_millis(10)).unwrap();
+        assert!(!timed_out);
     }
 
     #[test]

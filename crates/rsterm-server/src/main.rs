@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,8 +25,9 @@ mod state;
 mod static_files;
 
 use http::{
-    HostPolicy, RequestError, normalize_host_input, parse_query, read_request, url_decode,
-    write_response, write_response_with_headers,
+    HostPolicy, Request, RequestError, ResponseOptions, normalize_host_input, parse_query,
+    read_request_buffered, url_decode, write_response, write_response_opts,
+    write_response_with_headers_opts,
 };
 use rpc::dispatch_rpc;
 use state::{
@@ -177,17 +178,22 @@ fn main() {
         text_events: Vec::new(),
         next_event_seq: 0,
         clients: HashMap::new(),
+        generation: 0,
     }));
-    if let Err(error) = refresh_cache(&engine, &cache) {
+    let poll_wake = Arc::new(Condvar::new());
+    if let Err(error) = refresh_cache(&engine, &cache, &poll_wake) {
         log::error!("initial web cache refresh failed: {error}");
     }
 
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
+    let tick_wake = Arc::clone(&poll_wake);
     thread::spawn(move || {
         let mut tick_count: u64 = 0;
+        let mut last_prompt_ids: Vec<String> = Vec::new();
         loop {
             let delta = tick_engine.tick();
+            let mut changed = false;
             let mut cache = match tick_cache.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => {
@@ -200,6 +206,7 @@ fn main() {
                 let metadata_changed = sessions_metadata_changed(&cache.sessions, &delta.sessions);
                 cache.sessions = delta.sessions.clone();
                 if metadata_changed {
+                    changed = true;
                     cache.focused = tick_engine.focused_session_id();
                     cache.session_version = cache.session_version.wrapping_add(1);
                     let terminal_ids: std::collections::HashSet<String> = cache
@@ -212,13 +219,22 @@ fn main() {
                     slow_refresh = true;
                 }
             }
+            if !delta.changed_ids.is_empty() {
+                changed = true;
+            }
             for id in &delta.changed_ids {
                 if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
                     cache.frames.insert(id.clone(), frame);
                 }
             }
+            if cache.has_transfers != delta.has_transfers {
+                changed = true;
+            }
             cache.has_transfers = delta.has_transfers;
             let has_text_events = !delta.text_edit_events.is_empty();
+            if has_text_events {
+                changed = true;
+            }
             for event in delta.text_edit_events {
                 let seq = cache.next_event_seq.wrapping_add(1);
                 cache.next_event_seq = seq;
@@ -228,8 +244,19 @@ fn main() {
                 let remove = cache.text_events.len() - 256;
                 cache.text_events.drain(0..remove);
             }
-            if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
-                refresh_slow_caches(&tick_engine, &mut cache);
+            if (slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)))
+                && refresh_slow_caches(&tick_engine, &mut cache)
+            {
+                changed = true;
+            }
+            let prompt_ids: Vec<String> = tick_engine
+                .host_key_prompts()
+                .into_iter()
+                .map(|prompt| prompt.id)
+                .collect();
+            if prompt_ids != last_prompt_ids {
+                last_prompt_ids = prompt_ids;
+                changed = true;
             }
             if tick_count.is_multiple_of(1200) {
                 let cutoff = Instant::now() - Duration::from_secs(300);
@@ -239,6 +266,10 @@ fn main() {
             }
             let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
             tick_count = tick_count.wrapping_add(1);
+            if changed {
+                cache.generation = cache.generation.wrapping_add(1);
+                tick_wake.notify_all();
+            }
             drop(cache);
             thread::sleep(tick_sleep(active));
         }
@@ -250,6 +281,7 @@ fn main() {
         web_dir,
         token,
         host_policy,
+        poll_wake,
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -368,98 +400,145 @@ fn bind_is_loopback(bind: &str) -> bool {
             .unwrap_or(false)
 }
 
-fn write_json(stream: &mut TcpStream, status: u16, value: &Value) -> std::io::Result<()> {
+fn write_json(
+    stream: &mut TcpStream,
+    status: u16,
+    value: &Value,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
     match serde_json::to_vec(value) {
-        Ok(body) => write_response(stream, status, "application/json", &body),
+        Ok(body) => write_response_opts(stream, status, "application/json", &body, options),
         Err(e) => {
             log::error!("JSON serialization failed: {e}");
-            write_response(
+            write_response_opts(
                 stream,
                 500,
                 "application/json",
                 br#"{"ok":false,"error":"serialization failed"}"#,
+                options,
             )
         }
     }
 }
 
+fn request_keep_alive(request: &Request) -> bool {
+    let connection = request
+        .headers
+        .get("connection")
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let tokens: Vec<&str> = connection.split(',').map(str::trim).collect();
+    if tokens.contains(&"close") {
+        return false;
+    }
+    if tokens.contains(&"keep-alive") {
+        return true;
+    }
+    request.http11
+}
+
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let request = match read_request(&mut stream) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(()),
-        Err(RequestError::PayloadTooLarge) => {
-            return write_response(
-                &mut stream,
-                413,
-                "application/json",
-                br#"{"ok":false,"error":"request body too large"}"#,
-            );
+    let mut pending = Vec::new();
+    loop {
+        let request = match read_request_buffered(&mut stream, &mut pending) {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(RequestError::PayloadTooLarge) => {
+                return write_response(
+                    &mut stream,
+                    413,
+                    "application/json",
+                    br#"{"ok":false,"error":"request body too large"}"#,
+                );
+            }
+            Err(RequestError::BadRequest(message)) => {
+                return write_response(
+                    &mut stream,
+                    400,
+                    "application/json",
+                    format!(r#"{{"ok":false,"error":"{message}"}}"#).as_bytes(),
+                );
+            }
+            Err(RequestError::Io(error)) => return Err(error),
+        };
+        let keep_alive = request_keep_alive(&request);
+        let options = ResponseOptions {
+            include_body: true,
+            keep_alive,
+        };
+        handle_request(&mut stream, ctx, &request, options)?;
+        if !keep_alive {
+            return Ok(());
         }
-        Err(RequestError::BadRequest(message)) => {
-            return write_response(
-                &mut stream,
-                400,
-                "application/json",
-                format!(r#"{{"ok":false,"error":"{message}"}}"#).as_bytes(),
-            );
-        }
-        Err(RequestError::Io(error)) => return Err(error),
-    };
+    }
+}
+
+fn handle_request(
+    stream: &mut TcpStream,
+    ctx: &ServerContext,
+    request: &Request,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
     let raw_path = request.path.split('?').next().unwrap_or("/");
     let path = url_decode(raw_path);
     let query = request.path.split_once('?').map(|(_, q)| q).unwrap_or("");
     if path.starts_with("/api/") {
-        if !ctx.host_policy.allows_request(&request) {
-            return write_response(
-                &mut stream,
+        if !ctx.host_policy.allows_request(request) {
+            return write_response_opts(
+                stream,
                 403,
                 "application/json",
                 br#"{"ok":false,"error":"forbidden host or origin"}"#,
+                options,
             );
         }
-        if path != "/api/login" && !http::authorized(&request, query, ctx.token.as_deref()) {
-            return write_response(
-                &mut stream,
+        if path != "/api/login" && !http::authorized(request, query, ctx.token.as_deref()) {
+            return write_response_opts(
+                stream,
                 403,
                 "application/json",
                 br#"{"ok":false,"error":"unauthorized"}"#,
+                options,
             );
         }
     }
     match (request.method.as_str(), path.as_str()) {
         ("POST", "/api/login") => {
-            if !http::login_authorized(&request, query, ctx.token.as_deref()) {
-                return write_response(
-                    &mut stream,
+            if !http::login_authorized(request, query, ctx.token.as_deref()) {
+                return write_response_opts(
+                    stream,
                     403,
                     "application/json",
                     br#"{"ok":false,"error":"unauthorized"}"#,
+                    options,
                 );
             }
             if let Some(token) = ctx.token.as_deref() {
                 let cookie = http::auth_cookie_header(token);
-                return write_response_with_headers(
-                    &mut stream,
+                return write_response_with_headers_opts(
+                    stream,
                     200,
                     "application/json",
                     br#"{"ok":true}"#,
                     &[("Set-Cookie", cookie.as_str())],
+                    options,
                 );
             }
-            write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
+            write_response_opts(stream, 200, "application/json", br#"{"ok":true}"#, options)
         }
         ("GET", "/api/state") => {
             let cache = match lock_cache(&ctx.cache) {
                 Ok(cache) => cache,
                 Err(error) => {
                     log::error!("{error}");
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         500,
                         "application/json",
                         br#"{"ok":false,"error":"cache unavailable"}"#,
+                        options,
                     );
                 }
             };
@@ -469,7 +548,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 "focused": cache.focused,
             });
             drop(cache);
-            write_json(&mut stream, 200, &body)
+            write_json(stream, 200, &body, options)
         }
         ("GET", "/api/frame") => {
             let params = parse_query(query);
@@ -482,11 +561,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 Ok(cache) => cache,
                 Err(error) => {
                     log::error!("{error}");
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         500,
                         "application/json",
                         br#"{"ok":false,"error":"cache unavailable"}"#,
+                        options,
                     );
                 }
             };
@@ -500,17 +580,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 json!({"ok": true, "unchanged": true, "revision": 0})
             };
             drop(cache);
-            write_json(&mut stream, 200, &response)
+            write_json(stream, 200, &response, options)
         }
         ("POST", "/api/rpc") => {
             let value: Value = match serde_json::from_slice(&request.body) {
                 Ok(v) => v,
                 Err(e) => {
-                    return write_response(
-                        &mut stream,
+                    return write_response_opts(
+                        stream,
                         400,
                         "application/json",
                         format!(r#"{{"ok":false,"error":"invalid json: {e}"}}"#).as_bytes(),
+                        options,
                     );
                 }
             };
@@ -524,16 +605,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 Ok(result) => json!({"ok": true, "result": result}),
                 Err(error) => json!({"ok": false, "error": error}),
             };
-            write_json(&mut stream, 200, &body)
+            write_json(stream, 200, &body, options)
         }
-        ("OPTIONS", _) => write_response(&mut stream, 204, "text/plain", &[]),
+        ("OPTIONS", _) => write_response_opts(stream, 204, "text/plain", &[], options),
         ("GET", _) | ("HEAD", _) => serve_static(
             ctx,
-            &mut stream,
+            stream,
             &path,
             request.headers.get("if-none-match").map(String::as_str),
+            request.method == "HEAD",
+            options.keep_alive,
         ),
-        _ => write_response(&mut stream, 404, "text/plain", b"not found"),
+        _ => write_response_opts(stream, 404, "text/plain", b"not found", options),
     }
 }
 
@@ -542,18 +625,33 @@ fn serve_static(
     stream: &mut TcpStream,
     path: &str,
     if_none_match: Option<&str>,
+    head: bool,
+    keep_alive: bool,
 ) -> std::io::Result<()> {
     let response = resolve_static(&ctx.web_dir, path, if_none_match);
+    write_static_response(stream, &response, head, keep_alive)
+}
+
+fn write_static_response(
+    stream: &mut TcpStream,
+    response: &static_files::StaticResponse,
+    head: bool,
+    keep_alive: bool,
+) -> std::io::Result<()> {
     let mut headers: Vec<(&str, &str)> = vec![("Cache-Control", "no-cache")];
     if let Some(etag) = response.etag.as_deref() {
         headers.push(("ETag", etag));
     }
-    write_response_with_headers(
+    write_response_with_headers_opts(
         stream,
         response.status,
         response.content_type,
         &response.body,
         &headers,
+        ResponseOptions {
+            include_body: !head,
+            keep_alive,
+        },
     )
 }
 
@@ -575,6 +673,32 @@ mod tests {
     fn idle_tick_backs_off_when_no_sessions_are_active() {
         assert_eq!(tick_sleep(true), Duration::from_millis(16));
         assert_eq!(tick_sleep(false), Duration::from_millis(120));
+    }
+
+    #[test]
+    fn static_head_omits_body_but_keeps_headers() {
+        use std::io::Read;
+        let response = static_files::StaticResponse {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body: b"<html>hello</html>".to_vec(),
+            etag: Some("\"v1\"".into()),
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            write_static_response(&mut stream, &response, true, false).unwrap();
+        });
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        server.join().unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("Content-Length: 18\r\n"));
+        assert!(text.contains("ETag: \"v1\"\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+        assert!(!text.contains("<html>"));
     }
 
     #[test]
