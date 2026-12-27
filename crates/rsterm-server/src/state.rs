@@ -168,6 +168,7 @@ pub(crate) struct ServerContext {
     pub(crate) cache: Arc<Mutex<WebCache>>,
     pub(crate) web_dir: PathBuf,
     pub(crate) token: Option<String>,
+    pub(crate) secure_cookie: bool,
     pub(crate) host_policy: crate::http::HostPolicy,
     pub(crate) poll_wake: Arc<Condvar>,
     pub(crate) long_polls: LongPollLimiter,

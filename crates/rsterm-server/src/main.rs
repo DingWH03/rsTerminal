@@ -9,6 +9,8 @@
 //! - this module: CLI startup, background tick and connection routing.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,7 +36,7 @@ use state::{
     LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
     sessions_metadata_changed,
 };
-use static_files::{discover_web_dir, resolve_static};
+use static_files::{discover_web_dir, resolve_static_range};
 
 fn main() {
     let mut bind = std::env::var("RSTERM_WEB_BIND").unwrap_or_else(|_| "127.0.0.1:7337".into());
@@ -68,6 +70,14 @@ fn main() {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(30_000);
+    let mut secure_cookie = std::env::var("RSTERM_WEB_SECURE_COOKIE")
+        .ok()
+        .is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        });
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -124,13 +134,17 @@ fn main() {
                     }
                 }
             }
+            "--secure-cookie" => {
+                secure_cookie = true;
+            }
             "--help" | "-h" => {
                 println!(
                     "rsterm-server [--bind 127.0.0.1:7337] [--token TOKEN] [--web-dir DIR]\n\
                      [--allow-host HOST]... [--max-connections N] [--max-long-polls N]\n\
-                     [--max-poll-wait-ms MS]\n\
+                     [--max-poll-wait-ms MS] [--secure-cookie]\n\
                      Serves the shared rsTerminal Flutter web client and session backend.\n\
-                     Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN)."
+                     Binding a non-loopback address requires --token (or RSTERM_WEB_TOKEN).\n\
+                     Use --secure-cookie (or RSTERM_WEB_SECURE_COOKIE=1) behind HTTPS."
                 );
                 return;
             }
@@ -353,6 +367,7 @@ fn main() {
         cache,
         web_dir,
         token,
+        secure_cookie,
         host_policy,
         poll_wake,
         long_polls: LongPollLimiter::new(max_long_polls),
@@ -617,7 +632,7 @@ fn handle_request(
                 );
             }
             if let Some(token) = ctx.token.as_deref() {
-                let cookie = http::auth_cookie_header(token);
+                let cookie = http::auth_cookie_header_with_secure(token, ctx.secure_cookie);
                 return write_response_with_headers_opts(
                     stream,
                     200,
@@ -731,6 +746,7 @@ fn handle_request(
             stream,
             &path,
             request.headers.get("if-none-match").map(String::as_str),
+            request.headers.get("range").map(String::as_str),
             request.method == "HEAD",
             options.keep_alive,
         ),
@@ -743,10 +759,11 @@ fn serve_static(
     stream: &mut TcpStream,
     path: &str,
     if_none_match: Option<&str>,
+    range: Option<&str>,
     head: bool,
     keep_alive: bool,
 ) -> std::io::Result<()> {
-    let response = resolve_static(&ctx.web_dir, path, if_none_match);
+    let response = resolve_static_range(&ctx.web_dir, path, if_none_match, range);
     write_static_response(stream, &response, head, keep_alive)
 }
 
@@ -759,6 +776,61 @@ fn write_static_response(
     let mut headers: Vec<(&str, &str)> = vec![("Cache-Control", "no-cache")];
     if let Some(etag) = response.etag.as_deref() {
         headers.push(("ETag", etag));
+    }
+    if response.file.is_some() || response.status == 416 {
+        headers.push(("Accept-Ranges", "bytes"));
+    }
+    if let Some(content_range) = response.content_range.as_deref() {
+        headers.push(("Content-Range", content_range));
+    }
+    if let Some(file) = &response.file {
+        let mut handle = match File::open(&file.path) {
+            Ok(handle) => handle,
+            Err(error) => {
+                log::warn!(
+                    "failed to open static asset {}: {error}",
+                    file.path.display()
+                );
+                return write_response_opts(
+                    stream,
+                    500,
+                    "application/json",
+                    br#"{"ok":false,"error":"static asset unavailable"}"#,
+                    ResponseOptions {
+                        include_body: !head,
+                        keep_alive,
+                    },
+                );
+            }
+        };
+        if let Err(error) = handle.seek(SeekFrom::Start(file.offset)) {
+            log::warn!(
+                "failed to seek static asset {}: {error}",
+                file.path.display()
+            );
+            return write_response_opts(
+                stream,
+                500,
+                "application/json",
+                br#"{"ok":false,"error":"static asset unavailable"}"#,
+                ResponseOptions {
+                    include_body: !head,
+                    keep_alive,
+                },
+            );
+        }
+        return http::write_file_response_opts(
+            stream,
+            response.status,
+            response.content_type,
+            &mut handle,
+            file.length,
+            &headers,
+            ResponseOptions {
+                include_body: !head,
+                keep_alive,
+            },
+        );
     }
     write_response_with_headers_opts(
         stream,
@@ -801,6 +873,8 @@ mod tests {
             content_type: "text/html; charset=utf-8",
             body: b"<html>hello</html>".to_vec(),
             etag: Some("\"v1\"".into()),
+            file: None,
+            content_range: None,
         };
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();

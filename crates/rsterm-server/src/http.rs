@@ -5,6 +5,7 @@
 //! extra runtime dependencies.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -67,10 +68,6 @@ pub fn cookie_token(request: &Request) -> Option<String> {
         }
     }
     None
-}
-
-pub fn auth_cookie_header(token: &str) -> String {
-    auth_cookie_header_with_secure(token, false)
 }
 
 pub fn auth_cookie_header_with_secure(token: &str, secure: bool) -> String {
@@ -438,14 +435,70 @@ pub fn write_response_with_headers_opts(
     extra_headers: &[(&str, &str)],
     options: ResponseOptions,
 ) -> std::io::Result<()> {
+    let header = response_head(
+        status,
+        content_type,
+        body.len() as u64,
+        extra_headers,
+        options,
+    );
+    stream.write_all(header.as_bytes())?;
+    if options.include_body && !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()
+}
+
+/// Write a response whose body is streamed from an already positioned file.
+/// `length` is both the advertised `Content-Length` and the exact byte count
+/// copied from `file`; memory use stays constant regardless of asset size.
+pub fn write_file_response_opts(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    file: &mut File,
+    length: u64,
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    let header = response_head(status, content_type, length, extra_headers, options);
+    stream.write_all(header.as_bytes())?;
+    if options.include_body && length > 0 {
+        let mut remaining = length;
+        let mut buf = [0u8; 64 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let read = file.read(&mut buf[..want])?;
+            if read == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "static file ended before advertised range length",
+                ));
+            }
+            stream.write_all(&buf[..read])?;
+            remaining -= read as u64;
+        }
+    }
+    stream.flush()
+}
+
+fn response_head(
+    status: u16,
+    content_type: &str,
+    content_length: u64,
+    extra_headers: &[(&str, &str)],
+    options: ResponseOptions,
+) -> String {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
+        206 => "Partial Content",
         304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "OK",
@@ -487,15 +540,9 @@ pub fn write_response_with_headers_opts(
     } else {
         "close"
     };
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{headers}Connection: {connection}\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    if options.include_body && !body.is_empty() {
-        stream.write_all(body)?;
-    }
-    stream.flush()
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{headers}Connection: {connection}\r\n\r\n"
+    )
 }
 
 #[cfg(test)]
@@ -561,9 +608,9 @@ mod tests {
         };
         assert!(authorized(&with_cookie, "", Some("secret")));
         assert!(!authorized(&with_cookie, "", Some("other")));
-        assert!(auth_cookie_header("secret").contains("HttpOnly"));
-        assert!(auth_cookie_header("secret").contains("SameSite=Strict"));
-        assert!(!auth_cookie_header("secret").contains("Secure"));
+        assert!(auth_cookie_header_with_secure("secret", false).contains("HttpOnly"));
+        assert!(auth_cookie_header_with_secure("secret", false).contains("SameSite=Strict"));
+        assert!(!auth_cookie_header_with_secure("secret", false).contains("Secure"));
         assert!(auth_cookie_header_with_secure("secret", true).contains("Secure"));
         let login = Request {
             method: "POST".into(),

@@ -11,9 +11,22 @@ use std::time::UNIX_EPOCH;
 pub struct StaticResponse {
     pub status: u16,
     pub content_type: &'static str,
+    /// Inline body for control/error responses. Successful asset responses
+    /// stream from `file` instead of loading the whole asset into memory.
     pub body: Vec<u8>,
-    /// Strong-ish validator derived from size + modified time for 304 handling.
+    /// Validator derived from size + modified time for 304/range handling.
     pub etag: Option<String>,
+    /// File slice to stream for 200/206 responses.
+    pub file: Option<StaticFile>,
+    /// `Content-Range` header for 206/416 responses.
+    pub content_range: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StaticFile {
+    pub path: PathBuf,
+    pub offset: u64,
+    pub length: u64,
 }
 
 fn text(status: u16, body: impl Into<Vec<u8>>) -> StaticResponse {
@@ -22,7 +35,69 @@ fn text(status: u16, body: impl Into<Vec<u8>>) -> StaticResponse {
         content_type: "text/plain",
         body: body.into(),
         etag: None,
+        file: None,
+        content_range: None,
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ByteRange {
+    Full,
+    Partial { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn parse_range(header: Option<&str>, total_len: u64) -> ByteRange {
+    let Some(header) = header else {
+        return ByteRange::Full;
+    };
+    let Some(spec) = header.trim().strip_prefix("bytes=") else {
+        return ByteRange::Full;
+    };
+    // Multipart ranges are intentionally ignored; serving the full asset is
+    // valid and keeps the implementation small and predictable.
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((start_text, end_text)) = spec.trim().split_once('-') else {
+        return ByteRange::Full;
+    };
+    let start_text = start_text.trim();
+    let end_text = end_text.trim();
+    if start_text.is_empty() && end_text.is_empty() {
+        return ByteRange::Full;
+    }
+    if start_text.is_empty() {
+        let Ok(suffix) = end_text.parse::<u64>() else {
+            return ByteRange::Full;
+        };
+        if suffix == 0 || total_len == 0 {
+            return ByteRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ByteRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(start) = start_text.parse::<u64>() else {
+        return ByteRange::Full;
+    };
+    if start >= total_len {
+        return ByteRange::Unsatisfiable;
+    }
+    let end = if end_text.is_empty() {
+        total_len - 1
+    } else {
+        let Ok(end) = end_text.parse::<u64>() else {
+            return ByteRange::Full;
+        };
+        if end < start {
+            return ByteRange::Unsatisfiable;
+        }
+        end.min(total_len - 1)
+    };
+    ByteRange::Partial { start, end }
 }
 
 fn etag_for(metadata: &fs::Metadata) -> String {
@@ -40,6 +115,7 @@ fn serve_file(
     file_path: &Path,
     content_type: &'static str,
     if_none_match: Option<&str>,
+    range: Option<&str>,
 ) -> StaticResponse {
     let Ok(metadata) = fs::metadata(file_path) else {
         return text(404, "not found");
@@ -53,16 +129,44 @@ fn serve_file(
             content_type,
             body: Vec::new(),
             etag: Some(etag),
+            file: None,
+            content_range: None,
         };
     }
-    match fs::read(file_path) {
-        Ok(bytes) => StaticResponse {
+    let total_len = metadata.len();
+    match parse_range(range, total_len) {
+        ByteRange::Full => StaticResponse {
             status: 200,
             content_type,
-            body: bytes,
+            body: Vec::new(),
             etag: Some(etag),
+            file: Some(StaticFile {
+                path: file_path.to_path_buf(),
+                offset: 0,
+                length: total_len,
+            }),
+            content_range: None,
         },
-        Err(e) => text(500, format!("read error: {e}")),
+        ByteRange::Partial { start, end } => StaticResponse {
+            status: 206,
+            content_type,
+            body: Vec::new(),
+            etag: Some(etag),
+            file: Some(StaticFile {
+                path: file_path.to_path_buf(),
+                offset: start,
+                length: end - start + 1,
+            }),
+            content_range: Some(format!("bytes {start}-{end}/{total_len}")),
+        },
+        ByteRange::Unsatisfiable => StaticResponse {
+            status: 416,
+            content_type,
+            body: Vec::new(),
+            etag: Some(etag),
+            file: None,
+            content_range: Some(format!("bytes */{total_len}")),
+        },
     }
 }
 
@@ -75,6 +179,7 @@ fn resolve_under_root(
     relative: &str,
     content_type: &'static str,
     if_none_match: Option<&str>,
+    range: Option<&str>,
 ) -> Option<StaticResponse> {
     let candidate = root.join(relative);
     let canonical = fs::canonicalize(&candidate).ok()?;
@@ -82,13 +187,23 @@ fn resolve_under_root(
         return Some(text(403, "forbidden"));
     }
     if canonical.is_file() {
-        Some(serve_file(&canonical, content_type, if_none_match))
+        Some(serve_file(&canonical, content_type, if_none_match, range))
     } else {
         None
     }
 }
 
+#[cfg(test)]
 pub fn resolve_static(web_dir: &Path, path: &str, if_none_match: Option<&str>) -> StaticResponse {
+    resolve_static_range(web_dir, path, if_none_match, None)
+}
+
+pub fn resolve_static_range(
+    web_dir: &Path,
+    path: &str,
+    if_none_match: Option<&str>,
+    range: Option<&str>,
+) -> StaticResponse {
     let is_index_route = matches!(path, "/" | "/index.html" | "/editor" | "/editor/");
     let relative = if is_index_route {
         "index.html"
@@ -103,9 +218,13 @@ pub fn resolve_static(web_dir: &Path, path: &str, if_none_match: Option<&str>) -
         return text(400, "bad path");
     }
     let root = fs::canonicalize(web_dir).unwrap_or_else(|_| web_dir.to_path_buf());
-    if let Some(response) =
-        resolve_under_root(&root, relative, content_type(relative), if_none_match)
-    {
+    if let Some(response) = resolve_under_root(
+        &root,
+        relative,
+        content_type(relative),
+        if_none_match,
+        range,
+    ) {
         return response;
     }
     if !is_index_route
@@ -114,6 +233,7 @@ pub fn resolve_static(web_dir: &Path, path: &str, if_none_match: Option<&str>) -
             "index.html",
             "text/html; charset=utf-8",
             if_none_match,
+            range,
         )
     {
         return response;
@@ -172,6 +292,21 @@ pub fn discover_web_dir() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+impl StaticResponse {
+    pub fn body_for_test(&self) -> Vec<u8> {
+        let Some(file) = &self.file else {
+            return self.body.clone();
+        };
+        use std::io::{Read, Seek, SeekFrom};
+        let mut handle = fs::File::open(&file.path).unwrap();
+        handle.seek(SeekFrom::Start(file.offset)).unwrap();
+        let mut out = vec![0u8; file.length as usize];
+        handle.read_exact(&mut out).unwrap();
+        out
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -196,34 +331,35 @@ mod tests {
         let dir = temp_web_dir();
         let root = resolve_static(&dir, "/", None);
         assert_eq!(root.status, 200);
-        assert_eq!(root.body, b"<html>flutter index</html>");
+        assert_eq!(root.body_for_test(), b"<html>flutter index</html>");
         assert!(root.content_type.starts_with("text/html"));
 
         let editor = resolve_static(&dir, "/editor", None);
         assert_eq!(editor.status, 200);
-        assert_eq!(editor.body, b"<html>flutter index</html>");
+        assert_eq!(editor.body_for_test(), b"<html>flutter index</html>");
 
         let trailing = resolve_static(&dir, "/editor/", None);
         assert_eq!(trailing.status, 200);
-        assert_eq!(trailing.body, b"<html>flutter index</html>");
+        assert_eq!(trailing.body_for_test(), b"<html>flutter index</html>");
 
         let script = resolve_static(&dir, "/main.dart.js", None);
         assert_eq!(script.status, 200);
         assert_eq!(script.content_type, "application/javascript; charset=utf-8");
-        assert_eq!(script.body, b"console.log('app')");
+        assert_eq!(script.body_for_test(), b"console.log('app')");
 
         let wasm = resolve_static(&dir, "/canvaskit/canvaskit.wasm", None);
         assert_eq!(wasm.content_type, "application/wasm");
-        assert_eq!(wasm.body, b"wasm");
+        assert_eq!(wasm.body_for_test(), b"wasm");
 
         let fallback = resolve_static(&dir, "/some/deep/route", None);
         assert_eq!(fallback.status, 200);
-        assert_eq!(fallback.body, b"<html>flutter index</html>");
+        assert_eq!(fallback.body_for_test(), b"<html>flutter index</html>");
 
         let etag = script.etag.as_deref().expect("asset etag");
         let not_modified = resolve_static(&dir, "/main.dart.js", Some(etag));
         assert_eq!(not_modified.status, 304);
         assert!(not_modified.body.is_empty());
+        assert!(not_modified.file.is_none());
         let stale = resolve_static(&dir, "/main.dart.js", Some("\"old\""));
         assert_eq!(stale.status, 200);
 
@@ -262,6 +398,62 @@ mod tests {
         assert!(response.body != b"secret");
         let _ = fs::remove_dir_all(base);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn supports_single_byte_ranges_and_rejects_unsatisfiable_ranges() {
+        let dir = temp_web_dir();
+        fs::write(dir.join("range.bin"), b"0123456789").unwrap();
+
+        let full = resolve_static_range(&dir, "/range.bin", None, None);
+        assert_eq!(full.status, 200);
+        assert_eq!(full.body_for_test(), b"0123456789");
+        assert_eq!(full.content_range, None);
+
+        let partial = resolve_static_range(&dir, "/range.bin", None, Some("bytes=2-5"));
+        assert_eq!(partial.status, 206);
+        assert_eq!(partial.content_range.as_deref(), Some("bytes 2-5/10"));
+        assert_eq!(partial.body_for_test(), b"2345");
+        let file = partial.file.expect("streamed partial file");
+        assert_eq!((file.offset, file.length), (2, 4));
+
+        let suffix = resolve_static_range(&dir, "/range.bin", None, Some("bytes=-3"));
+        assert_eq!(suffix.status, 206);
+        assert_eq!(suffix.content_range.as_deref(), Some("bytes 7-9/10"));
+        assert_eq!(suffix.body_for_test(), b"789");
+
+        let open_ended = resolve_static_range(&dir, "/range.bin", None, Some("bytes=7-"));
+        assert_eq!(open_ended.status, 206);
+        assert_eq!(open_ended.content_range.as_deref(), Some("bytes 7-9/10"));
+        assert_eq!(open_ended.body_for_test(), b"789");
+
+        let clamped = resolve_static_range(&dir, "/range.bin", None, Some("bytes=8-999"));
+        assert_eq!(clamped.status, 206);
+        assert_eq!(clamped.content_range.as_deref(), Some("bytes 8-9/10"));
+        assert_eq!(clamped.body_for_test(), b"89");
+
+        let out_of_range = resolve_static_range(&dir, "/range.bin", None, Some("bytes=10-"));
+        assert_eq!(out_of_range.status, 416);
+        assert_eq!(out_of_range.content_range.as_deref(), Some("bytes */10"));
+        assert!(out_of_range.body_for_test().is_empty());
+
+        let inverted = resolve_static_range(&dir, "/range.bin", None, Some("bytes=5-2"));
+        assert_eq!(inverted.status, 416);
+        let zero_suffix = resolve_static_range(&dir, "/range.bin", None, Some("bytes=-0"));
+        assert_eq!(zero_suffix.status, 416);
+
+        // Malformed or multipart ranges fall back to the complete asset.
+        for header in ["bytes=abc", "bytes=0-1,3-4", "items=0-1"] {
+            let response = resolve_static_range(&dir, "/range.bin", None, Some(header));
+            assert_eq!(response.status, 200, "{header}");
+            assert_eq!(response.body_for_test(), b"0123456789");
+        }
+
+        let etag = full.etag.expect("etag");
+        let not_modified = resolve_static_range(&dir, "/range.bin", Some(&etag), Some("bytes=2-5"));
+        assert_eq!(not_modified.status, 304);
+        assert!(not_modified.body.is_empty());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -189,13 +189,13 @@ rsterm-highlight crate
 - `main.rs`：解析 CLI/环境变量，校验绑定与认证策略，启动 Engine 与后台 tick 缓存线程（有会话时 16 ms，空闲时退避到 120 ms），限制并发连接并处理连接；未捕获 panic 通过日志 panic hook 记录。
 - 认证与边界：
   - `--bind` 默认 `127.0.0.1:7337`；非回环地址必须提供 `--token` 或 `RSTERM_WEB_TOKEN`，否则拒绝启动。
-  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
+  - token 比较使用常量时间实现；支持 `X-Rsterm-Token` 请求头与 `?token=`（仅建议本地开发/受控入口使用）。`POST /api/login` 可校验 token 并换取 `HttpOnly; SameSite=Strict` 的 `rsterm_token` Cookie，HTTPS 反向代理部署可用 `--secure-cookie` / `RSTERM_WEB_SECURE_COOKIE=1` 追加 `Secure`；Web 客户端登录后通过 `history.replaceState` 移除地址栏 token，RPC 仍发送 `X-Rsterm-Token`。
   - `/api/*` 校验 Host 与 Origin（可用 `--allow-host` 增加允许的主机名，非回环绑定允许 IP 字面量 Host）以防 DNS rebinding。
   - 请求头 ≤64 KiB，`/api/*` 请求体 ≤4 MiB，其他路径 ≤64 KiB；每个连接读超时 30 秒（支持 keep-alive 空闲复用）、写超时 5 秒；并发连接上限默认 128（`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`）。HTTP/1.1 keep-alive 复用连接；`webPoll` 支持 `waitMs` 长轮询，默认最多等待 30 秒（`--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`，上限 300 秒），按客户端可见数据域 generation 与条件变量在变化时立即唤醒；并发等待默认上限 32（`--max-long-polls` / `RSTERM_WEB_MAX_LONG_POLLS`），超限返回 HTTP 503。
   - 静态资源路径拒绝 `..`、NUL、反斜杠，并通过 `canonicalize` 校验目标位于 Web 根目录内，阻止符号链接越界。
 - `state.rs`：维护会话、终端帧、文件帧、监控、传输、文本事件和主机密钥提示的投影缓存；仅在会话结构/摘要变化时递增会话版本，`changed_ids` 增量刷新终端帧，空闲时跳过慢缓存刷新；缓存锁 poisoned 时 RPC 返回错误、后台 tick 记录并恢复。各数据域独立维护 generation，长轮询按客户端可见域（`editorOnly` 忽略终端帧/终端文件/文件帧/监视/传输域）构造等待键并唤醒，避免无关变化惊群；客户端游标记录各自已见帧/列表/事件/提示，互不干扰，常态客户端超过 300 秒未活动会被清理。
 - `rpc.rs`：将浏览器 JSON-RPC 方法映射到 Engine API；`webPoll` 可带 `waitMs` 长轮询超时，保持原有增量 delta 契约；与 `flutter/lib/src/app/bridge_web.dart`、`web_json_codec.dart` 保持契约一致，并有 `web_bridge_contract_test.dart` 校验方法覆盖。
-- `http.rs` / `static_files.rs`：支持 keep-alive 顺序请求、保留流水线剩余字节、`HEAD` 仅返回头部但保留正确 `Content-Length`；Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304 与正确的 MIME 类型。
+- `http.rs` / `static_files.rs`：支持 keep-alive 顺序请求、保留流水线剩余字节、`HEAD` 仅返回头部但保留正确 `Content-Length`；Host/Origin/认证策略、Flutter Web 静态资源和 SPA 回退；静态响应支持 ETag/304、单段 `Range`（206/416、`Accept-Ranges: bytes`）与正确 MIME，文件内容按 64 KiB 块流式发送而不整文件读入内存；HTTPS 反向代理/systemd/容器部署方法见 [web-deployment.md](web-deployment.md)。
 
 ## 5. 构建、测试与发布
 

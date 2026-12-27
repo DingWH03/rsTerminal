@@ -32,6 +32,7 @@ fn authenticated_http_contract_and_host_policy() {
     assert!(set_cookie.contains("rsterm_token=integration-secret"));
     assert!(set_cookie.contains("HttpOnly"));
     assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(!set_cookie.contains("Secure"));
     let cookie = set_cookie.split(';').next().unwrap().to_string();
 
     let state = http_request(
@@ -82,7 +83,7 @@ fn authenticated_http_contract_and_host_policy() {
 /// `WEB-AUTH-02`: static responses carry security headers/CSP and support ETag
 /// conditional requests. `/healthz` reports the baseline security headers too.
 #[test]
-fn static_assets_send_security_headers_and_support_etag() {
+fn static_assets_security_headers_etag_and_byte_ranges() {
     let env = TestEnv::new("static");
     let server = env.start_server(&[]);
 
@@ -138,4 +139,92 @@ fn static_assets_send_security_headers_and_support_etag() {
     );
     assert_eq!(not_modified.status, 304);
     assert!(not_modified.body.is_empty());
+
+    // Static bodies stream from disk and support single byte ranges.
+    let partial = http_request(
+        &server.base,
+        "GET",
+        "/app.js",
+        &[("Range", "bytes=0-6")],
+        None,
+    );
+    assert_eq!(partial.status, 206);
+    assert_eq!(
+        partial.headers.get("content-range").map(String::as_str),
+        Some("bytes 0-6/27")
+    );
+    assert_eq!(
+        partial.headers.get("accept-ranges").map(String::as_str),
+        Some("bytes")
+    );
+    assert_eq!(
+        partial.headers.get("content-length").map(String::as_str),
+        Some("7")
+    );
+    assert_eq!(partial.body, b"console");
+
+    let head_range = http_request(
+        &server.base,
+        "HEAD",
+        "/app.js",
+        &[("Range", "bytes=0-6")],
+        None,
+    );
+    assert_eq!(head_range.status, 206);
+    assert!(head_range.body.is_empty());
+    assert_eq!(
+        head_range.headers.get("content-length").map(String::as_str),
+        Some("7")
+    );
+    assert_eq!(
+        head_range.headers.get("content-range").map(String::as_str),
+        Some("bytes 0-6/27")
+    );
+
+    let unsatisfiable = http_request(
+        &server.base,
+        "GET",
+        "/app.js",
+        &[("Range", "bytes=999-")],
+        None,
+    );
+    assert_eq!(unsatisfiable.status, 416);
+    assert!(unsatisfiable.body.is_empty());
+    assert_eq!(
+        unsatisfiable
+            .headers
+            .get("content-range")
+            .map(String::as_str),
+        Some("bytes */27")
+    );
+}
+
+/// `WEB-AUTH-03`: `--secure-cookie` and the equivalent environment switch add
+/// the `Secure` attribute to the login cookie for HTTPS reverse-proxy deploys.
+#[test]
+fn secure_cookie_switch_marks_login_cookie_secure() {
+    for (extra_args, extra_env) in [
+        (&["--secure-cookie"][..], &[][..]),
+        (&[][..], &[("RSTERM_WEB_SECURE_COOKIE", "1")][..]),
+    ] {
+        let env_dir = TestEnv::new("secure-cookie");
+        let mut args = vec!["--token", "integration-secret"];
+        args.extend_from_slice(extra_args);
+        let server = env_dir.start_server_with_env(&args, extra_env);
+        let login = http_request(
+            &server.base,
+            "POST",
+            "/api/login",
+            &[("Content-Type", "application/json")],
+            Some(br#"{"token":"integration-secret"}"#),
+        );
+        assert_eq!(login.status, 200);
+        let cookie = login
+            .headers
+            .get("set-cookie")
+            .expect("login Set-Cookie header");
+        assert!(cookie.contains("Secure"), "{cookie}");
+        assert!(cookie.contains("HttpOnly"), "{cookie}");
+        assert!(cookie.contains("SameSite=Strict"), "{cookie}");
+    }
 }

@@ -86,7 +86,16 @@ impl TestEnv {
 
     /// Spawn a server process pointing at this environment's isolated paths.
     pub(crate) fn start_server(&self, extra_args: &[&str]) -> TestServer {
-        TestServer::start(self, extra_args)
+        TestServer::start(self, extra_args, &[])
+    }
+
+    /// Spawn a server process with additional explicit environment variables.
+    pub(crate) fn start_server_with_env(
+        &self,
+        extra_args: &[&str],
+        extra_env: &[(&str, &str)],
+    ) -> TestServer {
+        TestServer::start(self, extra_args, extra_env)
     }
 }
 
@@ -97,7 +106,7 @@ pub(crate) struct TestServer {
 }
 
 impl TestServer {
-    fn start(env: &TestEnv, extra_args: &[&str]) -> Self {
+    fn start(env: &TestEnv, extra_args: &[&str], extra_env: &[(&str, &str)]) -> Self {
         let run_dir = env
             .root
             .path()
@@ -125,6 +134,7 @@ impl TestServer {
             .stdout(Stdio::from(File::create(&stdout_path).unwrap()))
             .stderr(Stdio::from(File::create(&stderr_path).unwrap()));
         clear_inherited_server_env(&mut command);
+        command.envs(extra_env.iter().copied());
 
         let mut child = command.spawn().expect("spawn rsterm-server");
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -168,6 +178,7 @@ fn clear_inherited_server_env(command: &mut Command) {
         "RSTERM_WEB_MAX_CONNECTIONS",
         "RSTERM_WEB_MAX_LONG_POLLS",
         "RSTERM_WEB_MAX_POLL_WAIT_MS",
+        "RSTERM_WEB_SECURE_COOKIE",
         "RSTERM_DB_PASSWORD",
         "RSTERM_LOG_MAX_BYTES",
         "RSTERM_LOG_MAX_FILES",

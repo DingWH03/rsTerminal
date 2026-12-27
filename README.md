@@ -13,6 +13,7 @@ The application is now a **Rust core + Flutter front-end**:
 - `docs/use-cases.md` — actors, use-case diagrams, interaction flows and state models.
 - `docs/development.md` — branch model, commit conventions and quality gates.
 - `docs/testing.md` — test layers, integration test layout, case matrix and stability rules.
+- `docs/web-deployment.md` — HTTPS reverse proxy, systemd and container deployment guidance for the Web server.
 - `docs/iteration-workflow.md` — per-iteration evaluation, implementation, validation, commit and packaging workflow.
 - `docs/adr/README.md` — architecture decision records and index.
 - `docs/iteration-plan.md` — active issue registry, priority/status rules and issue template.
@@ -111,10 +112,11 @@ Web security notes:
 
 - Binding a non-loopback address (`--bind 0.0.0.0:7337`, etc.) requires `--token <secret>` or `RSTERM_WEB_TOKEN`; otherwise the server refuses to start.
 - The browser sends the token in the `X-Rsterm-Token` header; opening `/?token=<token>` exchanges it for an `HttpOnly; SameSite=Strict` cookie via `POST /api/login`, then removes it from the address bar. `?token=` direct requests remain supported for local/controlled tooling but should not be left in shared URLs.
+- Behind an HTTPS reverse proxy, pass `--secure-cookie` or set `RSTERM_WEB_SECURE_COOKIE=1` so login cookies also carry `Secure`; see [docs/web-deployment.md](docs/web-deployment.md) for Caddy/Nginx, systemd and container examples.
 - `/api/*` validates Host and Origin. Extra hostnames can be allowed with repeated `--allow-host NAME` or `RSTERM_WEB_ALLOWED_HOSTS=a,b`.
 - Request bodies are capped at 4 MiB for `/api/*` and 64 KiB elsewhere; default connection limit is 128 (`--max-connections` / `RSTERM_WEB_MAX_CONNECTIONS`).
 - HTTP/1.1 keep-alive is enabled and `webPoll` is a long poll (returns on relevant changes or after 30 seconds by default; configurable via `--max-poll-wait-ms` / `RSTERM_WEB_MAX_POLL_WAIT_MS`, max 300 seconds), so idle browser tabs no longer open a new connection every polling tick. Concurrent wait requests are bounded (`--max-long-polls`, default 32; excess returns HTTP 503).
-- Static asset paths reject traversal and symlink escapes; JSON serialization failures return HTTP 500 instead of an empty body; `HEAD` responses send headers without a body.
+- Static asset paths reject traversal and symlink escapes; responses stream files from disk with ETag/304 and single byte `Range` support (206/416, `Accept-Ranges: bytes`); JSON serialization failures return HTTP 500 instead of an empty body; `HEAD` responses send headers without a body.
 
 ## Logging
 

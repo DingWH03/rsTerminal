@@ -90,7 +90,7 @@
 | [R4-10](#r4-10) | P1 | 待办 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
 | [R4-11](#r4-11) | P1 | 进行中 | 测试/可观测性 | 测试矩阵、覆盖率、可观测性与 200 MiB/锁竞争基准 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-9 |
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
-| [R3-8](#r3-8) | P2 | 进行中 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
+| [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
 | [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
 | [R3-10](#r3-10) | P2 | 进行中 | 连接/转发 | 端口转发路由键/连接校验、失败可见性与 SOCKS5 边界 | 第三轮检视（v1.2.8）；端口转发/SOCKS5 后续 |
 | [R3-11](#r3-11) | P2 | 进行中 | 监控/终端 | 网络接口口径、磁盘上限与空闲主机标题识别收紧 | 第三轮检视（v1.2.8）；监控与标题识别后续 |
@@ -298,7 +298,7 @@
 - **优先级**：P1
 - **来源**：第二轮检视（v1.2.7）
 - **关联**：汇总 R3/R4 回归测试
-- **进展**：已建立 `docs/testing.md` 测试分层/集成用例矩阵与稳定性规范；新增 7 个 Web 黑盒用例（认证/Host、静态安全头/ETag、重启持久化、单写者进程锁、按域长轮询唤醒/editorOnly/限流）与 4 个 Engine 集成用例（目录 CRUD/密码保留、本地文件操作/临时目录清理、锁中毒恢复、并发写不丢更新）；仍待补多客户端 delta/事件游标完整覆盖、Flutter 端到端与覆盖率门禁。
+- **进展**：已建立 `docs/testing.md` 测试分层/集成用例矩阵与稳定性规范；新增 8 个 Web 黑盒用例（认证/Host、静态安全头/ETag/HTTP Range、Secure Cookie 开关、重启持久化、单写者进程锁、按域长轮询唤醒/editorOnly/限流）与 4 个 Engine 集成用例（目录 CRUD/密码保留、本地文件操作/临时目录清理、锁中毒恢复、并发写不丢更新）；仍待补多客户端 delta/事件游标完整覆盖、Flutter 端到端与覆盖率门禁。
 
 - 新增/加强：
   - Web 增量轮询 delta 正确性（多客户端、会话关闭、事件游标、长轮询/keep-alive）；
@@ -444,12 +444,11 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 R3-5/R3-8
-- **进展**：所有响应新增 `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`/`Permissions-Policy`，HTML 响应增加 CSP；新增 `/healthz` 只读探针；请求解析增加 30 秒总读取截止时间防慢速占线；剩余异步/事件驱动线程模型、静态资源流式/Range、认证限速/轮换与 TLS 部署文档待补。
+- **进展**：所有响应新增 `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`/`Permissions-Policy`，HTML 响应增加 CSP；新增 `/healthz` 只读探针；请求解析增加 30 秒总读取截止时间防慢速占线；静态资源改为 64 KiB 分块流式发送并支持单段 Range/206/416/HEAD/Accept-Ranges（保留 ETag/304）；新增 `docs/web-deployment.md`（HTTPS 反向代理 Caddy/Nginx、systemd、容器、`Secure` Cookie、长轮询超时与安全边界）；剩余有界异步/事件驱动线程模型、压缩/认证限速/轮换与多标签提示隔离待补。
 
 - **现状**（扩展 R3-5/R3-8）：
-  - 每连接线程 + 单次 `read` 超时（30s），慢速客户端可间隔发送字节长期占线程（slowloris）；静态资源 `fs::read` 整文件进内存且无 Range/流式发送。
-  - 响应缺少 CSP、`X-Content-Type-Options`、`Referrer-Policy` 等安全头；token 无最小长度/熵提示、无注销/轮换、无登录失败限速/审计；无 `/healthz`/`/readyz`；无内置 TLS，文档缺少反向代理 TLS 部署示例。
-  - 多浏览器标签共享服务端 `focused` 与 `hostKeyPrompts`，每标签本地提示去重会导致同一提示被重复弹出/处理。
+  - 已具备安全响应头/CSP、`/healthz`、请求总读取截止时间、静态流式响应与单段 Range、ETag/304、HTTPS 部署文档和常量时间 token 校验。
+  - 尚未实现每连接线程模型替换、响应压缩、认证失败限速/审计/注销轮换以及多标签主机密钥提示隔离；明文公网部署仍应被文档明确禁止。
 - **目标**：
   1. 为连接/请求设置总生命周期截止时间并检测慢读/限制每 IP 或全局请求速率；结合 R3-5 采用有界异步/事件驱动模型；静态资源流式发送、支持压缩/Range，控制并发内存。
   2. 增加合理安全响应头；token 长度/随机性检查与生成提示；提供注销/轮换与认证失败日志/限速（按部署需求），补健康检查端点；明确多标签/多客户端焦点与主机密钥提示隔离或去重协议。
@@ -519,7 +518,7 @@
 - **优先级**：P1
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 R2-9
-- **进展**：已补 Web 黑盒与 Engine 组件集成测试（11 个用例）及夹具/文档规范（见 `docs/testing.md`）；覆盖率、慢 I/O 注入与锁等待基准、fuzz/benchmark 流水线、Windows/Android 运行时验证仍待补。
+- **进展**：已补 Web 黑盒与 Engine 组件集成测试（12 个用例）及夹具/文档规范（见 `docs/testing.md`）；覆盖率、慢 I/O 注入与锁等待基准、fuzz/benchmark 流水线、Windows/Android 运行时验证仍待补。
 
 - **现状**：Rust 测试集中于终端解析等模块，`rsterm-highlight`/`rsterm-session-core`/`rsterm-platform` 部分覆盖较少；Flutter 无端到端/集成/golden 测试；无覆盖率/基准/模糊测试；日志是文本行，缺结构化字段/请求或会话 ID，缺健康/就绪指标、诊断包导出、认证失败审计与崩溃报告；部分测试依赖真实 `/proc`/挂载环境。
 - **目标**：
@@ -552,16 +551,15 @@
 
 <a id="r3-8"></a>
 ### R3-8 Web Cookie、RPC 凭据来源与 IP 字面量收紧
-- **状态**：进行中
+- **状态**：待验收
 - **优先级**：P2
 - **来源**：第三轮检视（v1.2.8）
 - **关联**：扩展 R2-7
-- **进展**：Cookie 解析逐片段跳过无效项；RPC/常规 API 仅接受 header 或 Cookie，query token 仅保留登录兼容；非回环 `HostPolicy` 不再放行任意 IP 字面量；Secure Cookie helper 已提供但部署开关待接线。
+- **进展**：Cookie 解析逐片段容错；RPC/常规 API 仅接受 header 或 Cookie，query token 仅保留登录兼容；非回环 `HostPolicy` 不再放行任意 IP 字面量；新增 `--secure-cookie` / `RSTERM_WEB_SECURE_COOKIE` 接线，HTTPS 部署登录 Cookie 可带 `Secure`，并补 Web 黑盒用例 `WEB-AUTH-03`（默认无 Secure、flag/env 两种开启方式）；剩余真实 HTTPS 反向代理部署验收。
 
 - **现状**：
-  - `crates/rsterm-server/src/http.rs` 的 `cookie_token` 在任一 Cookie 片段解析失败时 `split_once('=')?` 直接返回 `None`，会忽略后续有效 `rsterm_token`。
-  - Cookie 目前未按 HTTPS 部署设置 `Secure`；`authorized` 在 RPC 路径仍接受 query `token`，`login_authorized` 接受 body/query token。
-  - 非回环绑定时 `HostPolicy` 使用 `allow_ip_literals = true`，放行任意 IP 字面量 `Host`/`Origin`。
+  - Cookie 片段容错、登录后 RPC 查询参数 token 拒绝、HostPolicy IP 字面量收紧与 `Secure` Cookie 配置均已完成并有测试覆盖。
+  - 旧版部署若需保持明文回环调试可不开启 Secure；生产 HTTPS 需显式配置 `--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE=1` 并参考部署文档。
 - **目标**：
   1. Cookie 解析逐片段容错，跳过无效片段并继续查找有效键值；支持按部署配置 `Secure` Cookie（HTTPS 场景）。
   2. 登录后的 RPC 仅接受 `X-Rsterm-Token` 或 Cookie；query/body token 仅保留给初始登录兼容（明确兼容窗口/限制）。
