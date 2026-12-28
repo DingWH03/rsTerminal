@@ -2,6 +2,13 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.2
+
+- 修复文本编辑器搜索/高亮刷新时滚动条被拉回、拖不动的问题。
+- 终端未染色文字可按编辑器规则自动着色（按可见行缓存，设置 → 终端可关闭）；缓冲同步更新帧，修复 opencode 等 TUI 中文输入预览/候选窗位置偏移。
+- 终端新增搜索结果 `F3`/`Shift+F3` 与上下翻页 `Shift+PageUp`/`Shift+PageDown` 快捷键。
+- 侧边栏监视顶部显示当前主机 IP；侧边栏六个切换按钮移除横向滚动竞争，避免偶发无法点击。
+
 ## 1.3.1
 
 - 升级依赖：`russh 0.67`、`btleplug 0.13.7`、`aes-gcm 0.11`、`windows-sys 0.101`、Flutter/Dart 包与 GitHub Actions；同步 btleplug Android Java 源码与 JNI 0.22，修复升级兼容问题。
