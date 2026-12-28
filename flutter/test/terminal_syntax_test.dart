@@ -112,6 +112,15 @@ void main() {
     expect(overrides[13], 0);
   });
 
+  test('chooses a contrast palette from the terminal background', () {
+    expect(terminalSyntaxBrightnessForBackground(0xff111111), Brightness.dark);
+    expect(terminalSyntaxBrightnessForBackground(0xfff5f5f5), Brightness.light);
+    final frame = _frame(['ERROR']);
+    final dark = terminalAutoForegrounds(frame, Brightness.dark)!;
+    final light = terminalAutoForegrounds(frame, Brightness.light)!;
+    expect(dark[0], isNot(light[0]));
+  });
+
   test('returns no overrides when all cells are already colored', () {
     final frame = _frame(['plain text']);
     for (var i = 0; i < frame.cells.length; i++) {

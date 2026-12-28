@@ -208,6 +208,104 @@ BootstrapData _bootstrap({
   );
 }
 
+Future<
+  ({
+    _EditorBridge bridge,
+    EditorDocumentHandle handle,
+    AppController controller,
+  })
+>
+_mountEditor(
+  WidgetTester tester, {
+  required L10n l10n,
+  required String content,
+  bool wrap = false,
+  bool search = false,
+}) async {
+  final bridge = _EditorBridge(content);
+  final controller = AppController(
+    bridge: bridge,
+    bootstrap: _bootstrap(editorWordWrap: wrap, editorShowSearch: search),
+    l10n: l10n,
+    runtimeTicker: false,
+  );
+  addTearDown(controller.dispose);
+  final handle = EditorDocumentHandle(
+    FileOpenData(
+      kind: 'text',
+      sessionId: 's1',
+      pane: 'terminal',
+      name: 'editable.txt',
+      localPath: '/tmp/editable.txt',
+      content: content,
+      size: BigInt.from(content.length),
+      modified: 'm1',
+      remote: false,
+      openId: '',
+      editId: 'edit1',
+      pageCount: 1,
+      pageSize: 512 * 1024,
+    ),
+  );
+  addTearDown(handle.disposeNotifiers);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: AppScope(
+        controller: controller,
+        child: Scaffold(
+          body: TextEditorDocument(
+            sessionId: 's1',
+            handle: handle,
+            onClosed: () {},
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+  return (bridge: bridge, handle: handle, controller: controller);
+}
+
+Future<void> _searchInEditor(WidgetTester tester, String query) async {
+  final searchField = find.byWidgetPredicate(
+    (widget) =>
+        widget is TextField && widget.textInputAction == TextInputAction.search,
+  );
+  expect(searchField, findsOneWidget);
+  await tester.enterText(searchField, query);
+  await tester.pump();
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump(const Duration(milliseconds: 50));
+}
+
+Future<void> _dragVerticalScrollbar(
+  WidgetTester tester, {
+  required Key scrollbarKey,
+  required ScrollController controller,
+  required double dragY,
+}) async {
+  final position = controller.position;
+  final rect = tester.getRect(find.byKey(scrollbarKey));
+  final track = rect.height;
+  final thumb = math.max(
+    18.0,
+    track *
+        position.viewportDimension /
+        (position.maxScrollExtent + position.viewportDimension),
+  );
+  final fraction = (position.pixels / position.maxScrollExtent).clamp(0.0, 1.0);
+  final thumbY = rect.top + thumb / 2 + fraction * (track - thumb);
+  final gesture = await tester.startGesture(Offset(rect.right - 4, thumbY));
+  await tester.pump();
+  await gesture.moveBy(Offset(0, dragY));
+  await tester.pump(const Duration(milliseconds: 30));
+  await gesture.up();
+  await tester.pump(const Duration(milliseconds: 30));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -655,6 +753,77 @@ void main() {
       reason: 'dragging the scrollbar must not snap back to the search match',
     );
 
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('non-virtual editor scrollbar drags after search', (
+    tester,
+  ) async {
+    final content = List.generate(200, (i) => 'line $i ${'x' * 20}').join('\n');
+    await _mountEditor(tester, l10n: l10n, content: content, search: true);
+    await _searchInEditor(tester, 'line 150 ');
+    final editorField = tester.widget<TextField>(
+      find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.maxLines == null,
+      ),
+    );
+    final scrollController = editorField.scrollController!;
+    final position = scrollController.position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    final before = position.pixels;
+    final fraction = (before / position.maxScrollExtent).clamp(0.0, 1.0);
+    final dragY = fraction < 0.5 ? 80.0 : -80.0;
+    await _dragVerticalScrollbar(
+      tester,
+      scrollbarKey: const ValueKey('editor-vertical-scrollbar'),
+      controller: scrollController,
+      dragY: dragY,
+    );
+    final after = position.pixels;
+    if (dragY > 0) {
+      expect(after, greaterThan(before));
+    } else {
+      expect(after, lessThan(before));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('wrapped large-file scrollbar drags after search', (
+    tester,
+  ) async {
+    final content = List.generate(
+      3000,
+      (i) => 'line $i ${'x' * 24}',
+    ).join('\n');
+    expect(content.length, greaterThan(64 * 1024));
+    await _mountEditor(
+      tester,
+      l10n: l10n,
+      content: content,
+      wrap: true,
+      search: true,
+    );
+    await _searchInEditor(tester, 'line 2000 ');
+    final vertical = tester.widget<SingleChildScrollView>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.vertical,
+      ),
+    );
+    final scrollController = vertical.controller!;
+    final position = scrollController.position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    final before = position.pixels;
+    await _dragVerticalScrollbar(
+      tester,
+      scrollbarKey: const ValueKey('editor-virtual-vertical-scrollbar'),
+      controller: scrollController,
+      dragY: -100,
+    );
+    expect(position.pixels, lessThan(before));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

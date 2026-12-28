@@ -206,8 +206,7 @@ class _TerminalPainter extends CustomPainter {
     required this.selection,
     required this.searchMatches,
     required this.searchCurrentIndex,
-    required this.autoHighlight,
-    required this.brightness,
+    required this.autoColors,
   });
 
   final TerminalFrame frame;
@@ -216,8 +215,7 @@ class _TerminalPainter extends CustomPainter {
   final (CellPos, CellPos)? selection;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
-  final bool autoHighlight;
-  final Brightness brightness;
+  final List<int>? autoColors;
 
   int _cellIndex(int row, int col) => row * frame.cols + col;
 
@@ -297,11 +295,9 @@ class _TerminalPainter extends CustomPainter {
 
     _paintSearchMatches(canvas);
     _paintSelection(canvas);
-    final autoColors = autoHighlight
-        ? terminalAutoForegrounds(frame, brightness)
-        : null;
+    final colors = autoColors;
     int effectiveFg(int index, int fg) {
-      final override = autoColors?[index] ?? 0;
+      final override = colors?[index] ?? 0;
       return override != 0 ? override : fg;
     }
 
@@ -511,8 +507,7 @@ class _TerminalPainter extends CustomPainter {
         old.metrics.width != metrics.width ||
         old.metrics.height != metrics.height ||
         old.profile.theme != profile.theme ||
-        old.autoHighlight != autoHighlight ||
-        old.brightness != brightness;
+        !identical(old.autoColors, autoColors);
   }
 }
 

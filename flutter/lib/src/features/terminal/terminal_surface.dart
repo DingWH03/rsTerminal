@@ -196,6 +196,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastControllerRevision = -1;
   AppController? _appController;
   ProfileData? _profileSnapshot;
+  List<int>? _autoColors;
+  BigInt? _autoColorsRevision;
+  int? _autoColorsBackground;
+  bool? _autoColorsEnabled;
 
   AppController get _controller => _appController ?? AppScope.of(context);
 
@@ -249,6 +253,28 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _lastControllerRevision =
           controller.terminalRevisions[widget.sessionId] ?? 0;
     } catch (_) {}
+  }
+
+  List<int>? _resolveAutoColors(
+    TerminalFrame frame,
+    ProfileData profile,
+    bool enabled,
+  ) {
+    if (!enabled) return null;
+    final background = profile.theme.bg;
+    if (_autoColorsEnabled == true &&
+        _autoColorsRevision == frame.revision &&
+        _autoColorsBackground == background) {
+      return _autoColors;
+    }
+    _autoColorsEnabled = true;
+    _autoColorsRevision = frame.revision;
+    _autoColorsBackground = background;
+    _autoColors = terminalAutoForegrounds(
+      frame,
+      terminalSyntaxBrightnessForBackground(background),
+    );
+    return _autoColors;
   }
 
   void _applyClipboard(TerminalFrame frame) {
@@ -566,9 +592,11 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                               selection: selection,
                               searchMatches: widget.searchMatches,
                               searchCurrentIndex: widget.searchCurrentIndex,
-                              autoHighlight:
-                                  controller.prefs.terminalAutoHighlight,
-                              brightness: Theme.of(context).brightness,
+                              autoColors: _resolveAutoColors(
+                                f,
+                                profile,
+                                controller.prefs.terminalAutoHighlight,
+                              ),
                             ),
                           ),
                         ),

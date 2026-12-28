@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
@@ -179,7 +180,17 @@ void main() {
         expect(tester.takeException(), isNull, reason: 'tab $tab round $round');
       }
     }
-    await tester.tap(find.byKey(const ValueKey('sidebar-tab-monitor')));
+    // A tiny mouse movement must still be treated as a tab click, not a
+    // horizontal scroll drag (the old tabs lived in a horizontal ScrollView).
+    final monitorCenter = tester.getCenter(
+      find.byKey(const ValueKey('sidebar-tab-monitor')),
+    );
+    final gesture = await tester.startGesture(
+      monitorCenter,
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(2, 0));
+    await gesture.up();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(l10n.t('sidebar_monitor_no_terminal')), findsOneWidget);
     expect(tester.takeException(), isNull);

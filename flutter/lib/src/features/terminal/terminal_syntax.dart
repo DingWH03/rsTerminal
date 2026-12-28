@@ -99,11 +99,20 @@ class TerminalSyntaxCache {
   }
 }
 
+/// Picks the editor palette variant that has contrast against the terminal
+/// profile background instead of blindly following the application theme.
+Brightness terminalSyntaxBrightnessForBackground(int backgroundArgb) {
+  final color = Color(0xFF000000 | (backgroundArgb & 0x00FFFFFF));
+  return color.computeLuminance() > 0.5 ? Brightness.light : Brightness.dark;
+}
+
 /// Computes foreground overrides for terminal cells whose source SGR left the
 /// foreground at the terminal default (flag bit 8 from the Rust frame
 /// projection). Explicitly colored cells, continuation slots, reverse video
 /// and blank cells are never overridden.
 ///
+/// Callers should cache the returned list per frame revision and profile
+/// background; [TerminalSurface] does so to keep repaints allocation-free.
 /// Returns `null` when no cell on the visible frame needs coloring.
 List<int>? terminalAutoForegrounds(TerminalFrame frame, Brightness brightness) {
   final rows = frame.rows;
