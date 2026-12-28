@@ -50,6 +50,10 @@ void main() {
     expect(has(ShortcutScope.global, 'app.nextSession'), isTrue);
     expect(has(ShortcutScope.global, 'app.prevSession'), isTrue);
     expect(has(ShortcutScope.terminal, 'terminal.copy'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.findNext'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.findPrev'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.scrollPageUp'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.scrollPageDown'), isTrue);
     expect(has(ShortcutScope.terminal, 'terminal.zoomIn'), isTrue);
     expect(has(ShortcutScope.files, 'files.copy'), isTrue);
     expect(has(ShortcutScope.files, 'files.search'), isTrue);

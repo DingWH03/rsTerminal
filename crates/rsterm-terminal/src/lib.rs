@@ -33,7 +33,16 @@ pub struct Terminal {
     pub title: String,
     parser: Parser,
     raw_mode: bool,
+    /// Bytes held while a DEC synchronized update (`CSI ?2026h`..`CSI ?2026l`)
+    /// is incomplete, so callers never observe a half-drawn TUI frame.
+    pending_input: Vec<u8>,
+    sync_update_active: bool,
 }
+
+/// Terminal capability sequences are plain ASCII byte markers.
+const SYNC_UPDATE_START: &[u8] = b"\x1b[?2026h";
+const SYNC_UPDATE_END: &[u8] = b"\x1b[?2026l";
+const MAX_SYNC_UPDATE_BYTES: usize = 1024 * 1024;
 
 impl Terminal {
     /// Create a terminal with the given visible grid size.
@@ -43,6 +52,8 @@ impl Terminal {
             title: String::new(),
             parser: Parser::new(),
             raw_mode: false,
+            pending_input: Vec::new(),
+            sync_update_active: false,
         }
     }
 
@@ -73,7 +84,57 @@ impl Terminal {
                 }
             }
         } else {
+            self.pending_input.extend_from_slice(data);
+            self.drain_pending_input();
+        }
+    }
+
+    fn feed_raw(&mut self, data: &[u8]) {
+        if !data.is_empty() {
             self.parser.process(data, &mut self.screen);
+        }
+    }
+
+    /// Feed normal bytes immediately, but buffer a synchronized-update frame
+    /// until its closing marker arrives. `opencode` and other TUIs redraw
+    /// synchronized frames with the cursor moving through temporary cells; if
+    /// those intermediate bytes are exposed, IME anchors and screen snapshots
+    /// jump around mid-frame.
+    fn drain_pending_input(&mut self) {
+        loop {
+            if self.sync_update_active {
+                if let Some(pos) = find_bytes(&self.pending_input, SYNC_UPDATE_END) {
+                    let end = pos + SYNC_UPDATE_END.len();
+                    let frame: Vec<u8> = self.pending_input.drain(..end).collect();
+                    self.sync_update_active = false;
+                    self.feed_raw(&frame);
+                    continue;
+                }
+                if self.pending_input.len() > MAX_SYNC_UPDATE_BYTES {
+                    // Broken/truncated producer: fail open instead of freezing output.
+                    let frame = std::mem::take(&mut self.pending_input);
+                    self.sync_update_active = false;
+                    self.feed_raw(&frame);
+                }
+                break;
+            }
+
+            if let Some(pos) = find_bytes(&self.pending_input, SYNC_UPDATE_START) {
+                if pos > 0 {
+                    let prefix: Vec<u8> = self.pending_input.drain(..pos).collect();
+                    self.feed_raw(&prefix);
+                }
+                self.sync_update_active = true;
+                continue;
+            }
+
+            let keep = suffix_prefix_len(&self.pending_input, SYNC_UPDATE_START);
+            let feed_len = self.pending_input.len().saturating_sub(keep);
+            if feed_len > 0 {
+                let prefix: Vec<u8> = self.pending_input.drain(..feed_len).collect();
+                self.feed_raw(&prefix);
+            }
+            break;
         }
     }
 
@@ -91,6 +152,20 @@ impl Terminal {
     pub fn drain_pending(&mut self) -> Vec<TermEvent> {
         self.screen.drain_outgoing()
     }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn suffix_prefix_len(input: &[u8], pattern: &[u8]) -> usize {
+    let max = input.len().min(pattern.len().saturating_sub(1));
+    (1..=max)
+        .rev()
+        .find(|&len| input[input.len() - len..] == pattern[..len])
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

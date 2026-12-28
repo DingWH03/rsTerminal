@@ -218,6 +218,7 @@ extension PrefsDataX on PrefsData {
     String? filePaneLayout,
     bool? fileShowHidden,
     bool? terminalStatusBar,
+    bool? terminalAutoHighlight,
     String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
@@ -240,6 +241,8 @@ extension PrefsDataX on PrefsData {
       filePaneLayout: filePaneLayout ?? this.filePaneLayout,
       fileShowHidden: fileShowHidden ?? this.fileShowHidden,
       terminalStatusBar: terminalStatusBar ?? this.terminalStatusBar,
+      terminalAutoHighlight:
+          terminalAutoHighlight ?? this.terminalAutoHighlight,
       fileDragMode: fileDragMode ?? this.fileDragMode,
       paneAccentColors: paneAccentColors ?? this.paneAccentColors,
       functionPaneWidth: functionPaneWidth ?? this.functionPaneWidth,

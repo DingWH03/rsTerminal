@@ -29,7 +29,11 @@
 Click **Local Terminal** or use `Ctrl+Shift+T`. It starts your default shell
 (`$SHELL`, or the platform default) in your home directory. Terminal profiles
 and colors are under Settings → Terminal; keyboard, IME, paste, search
-(`Ctrl+Shift+F`), URL links, and mouse reporting are supported. Resize the
+(`Ctrl+Shift+F`, `F3`/`Shift+F3` to cycle matches), URL links, and mouse
+reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
+one page. Terminal output without ANSI colors can be auto-colored with the
+editor's syntax/log rules (cached per visible line); disable it under
+Settings → Terminal → Terminal behavior if you prefer plain text. Resize the
 window or sidebar to reflow the terminal.
 
 ## Connections

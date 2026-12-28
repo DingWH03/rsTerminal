@@ -101,6 +101,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _virtualMode = false;
   bool _virtualModeInitialized = false;
   bool _suppressTextSync = false;
+  TextEditingValue? _lastObservedValue;
   TextSelection? _virtualSelectionOverride;
   String _virtualText = '';
   String _windowText = '';
@@ -138,6 +139,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       fileName: _data.name,
     );
     _controller.selection = const TextSelection.collapsed(offset: 0);
+    _lastObservedValue = _controller.value;
     _searchController = TextEditingController();
     _pageInputController = TextEditingController();
     _searchPageController = TextEditingController();

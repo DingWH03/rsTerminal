@@ -22,6 +22,7 @@ void main() {
       filePaneLayout: 'dual',
       fileShowHidden: true,
       terminalStatusBar: false,
+      terminalAutoHighlight: true,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff010203]),
       functionPaneWidth: 280,
@@ -36,6 +37,7 @@ void main() {
     expect(decoded.editorSearchWidth, 310);
     expect(decoded.paneAccentColors.toList(), [0xff010203]);
     expect(decoded.functionPaneWidth, 280);
+    expect(decoded.terminalAutoHighlight, isTrue);
     expect(decoded.checkUpdates, isTrue);
     expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.shortcuts.single.chord, 'Ctrl+S');

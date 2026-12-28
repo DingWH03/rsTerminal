@@ -15,6 +15,7 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'terminal_fonts.dart';
 import 'terminal_input.dart';
+import 'terminal_syntax.dart';
 import 'virtual_keyboard.dart';
 
 part 'terminal_surface_widgets.dart';
@@ -126,6 +127,8 @@ class TerminalSurface extends StatefulWidget {
     this.onPaste,
     this.onSelectAll,
     this.onFind,
+    this.onFindNext,
+    this.onFindPrev,
     this.onOpenLink,
     this.searchMatches = const [],
     this.searchCurrentIndex = 0,
@@ -138,6 +141,8 @@ class TerminalSurface extends StatefulWidget {
   final VoidCallback? onPaste;
   final VoidCallback? onSelectAll;
   final VoidCallback? onFind;
+  final VoidCallback? onFindNext;
+  final VoidCallback? onFindPrev;
   final void Function(String url)? onOpenLink;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
@@ -561,6 +566,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                               selection: selection,
                               searchMatches: widget.searchMatches,
                               searchCurrentIndex: widget.searchCurrentIndex,
+                              autoHighlight:
+                                  controller.prefs.terminalAutoHighlight,
+                              brightness: Theme.of(context).brightness,
                             ),
                           ),
                         ),

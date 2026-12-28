@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -121,9 +122,47 @@ class _EditorBridge extends Bridge {
   Future<OpResult> filesTextClose(String id, String editId) async {
     return const OpResult(ok: true);
   }
+
+  @override
+  Future<TextSearchResultData> filesTextSearch(
+    String id,
+    String editId, {
+    required String query,
+    required bool caseSensitive,
+    bool wholeWord = false,
+    bool useRegex = false,
+    required bool allPages,
+    required int pageIndex,
+    int offset = 0,
+    int limit = 100,
+  }) async {
+    final source = updatedPage ?? _source;
+    final index = source.indexOf(query);
+    final matches = index < 0 || offset > 0
+        ? const <TextSearchMatchData>[]
+        : [
+            TextSearchMatchData(
+              pageIndex: pageIndex,
+              offset: index,
+              length: query.length,
+              preview: query,
+            ),
+          ];
+    return TextSearchResultData(
+      matches: matches,
+      total: matches.length,
+      offset: offset,
+      limit: limit,
+      truncated: false,
+      error: null,
+    );
+  }
 }
 
-BootstrapData _bootstrap({bool editorWordWrap = false}) {
+BootstrapData _bootstrap({
+  bool editorWordWrap = false,
+  bool editorShowSearch = false,
+}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: 'test',
@@ -146,13 +185,14 @@ BootstrapData _bootstrap({bool editorWordWrap = false}) {
       updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
-      editorShowSearch: false,
+      editorShowSearch: editorShowSearch,
       editorWordWrap: editorWordWrap,
       editorSearchWidth: 246,
       fileViewMode: 'details',
       filePaneLayout: 'dual',
       fileShowHidden: false,
       terminalStatusBar: true,
+      terminalAutoHighlight: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -509,4 +549,113 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('virtual editor scrollbar drag still moves after search', (
+    tester,
+  ) async {
+    final content = List.generate(
+      5000,
+      (i) => 'line $i ${'x' * 24}',
+    ).join('\n');
+    final bridge = _EditorBridge(content);
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(editorShowSearch: true),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    final handle = EditorDocumentHandle(
+      FileOpenData(
+        kind: 'text',
+        sessionId: 's1',
+        pane: 'terminal',
+        name: 'large.txt',
+        localPath: '/tmp/large.txt',
+        content: content,
+        size: BigInt.from(content.length),
+        modified: 'm1',
+        remote: false,
+        openId: '',
+        editId: 'edit1',
+        pageCount: 1,
+        pageSize: 512 * 1024,
+      ),
+    );
+    addTearDown(handle.disposeNotifiers);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: TextEditorDocument(
+              sessionId: 's1',
+              handle: handle,
+              onClosed: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final searchField = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.textInputAction == TextInputAction.search,
+    );
+    expect(searchField, findsOneWidget);
+    await tester.enterText(searchField, 'line 4000 ');
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final vertical = tester
+        .widgetList<SingleChildScrollView>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is SingleChildScrollView &&
+                widget.scrollDirection == Axis.vertical,
+          ),
+        )
+        .first;
+    final position = vertical.controller!.position;
+    final before = position.pixels;
+    expect(before, greaterThan(0));
+
+    final scrollbarRect = tester.getRect(
+      find.byKey(const ValueKey('editor-virtual-vertical-scrollbar')),
+    );
+    final track = scrollbarRect.height;
+    final thumb = math.max(
+      18.0,
+      track *
+          position.viewportDimension /
+          (position.maxScrollExtent + position.viewportDimension),
+    );
+    final fraction = (position.pixels / position.maxScrollExtent).clamp(0, 1);
+    final thumbY = scrollbarRect.top + thumb / 2 + fraction * (track - thumb);
+    final start = Offset(scrollbarRect.right - 4, thumbY);
+    final gesture = await tester.startGesture(start);
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, -100));
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 30));
+    final after = vertical.controller!.position.pixels;
+    expect(after, lessThan(before));
+    expect(
+      vertical.controller!.position.pixels,
+      closeTo(after, 1),
+      reason: 'dragging the scrollbar must not snap back to the search match',
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

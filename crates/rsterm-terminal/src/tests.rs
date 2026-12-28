@@ -1440,3 +1440,34 @@ fn plain_vt_tab_completion_redraw_stays_on_prompt_line() {
     assert_eq!(row, "prompt> foo.txt");
     assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (0, 15));
 }
+
+#[test]
+fn synchronized_update_frames_are_exposed_atomically() {
+    let mut term = Terminal::new(4, 20);
+    term.write(b"\x1b[?2026h\x1b[1;1Hpartial");
+    // The incomplete synchronized frame must not leak into the screen yet.
+    assert_eq!(row_plaintext(&term, 0), "");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (0, 0));
+
+    // Closing marker split across chunks still commits the whole frame.
+    term.write(b"\x1b[?20");
+    term.write(b"26l");
+    assert_eq!(row_plaintext(&term, 0), "partial");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (0, 7));
+
+    // A subsequent synchronized redraw replaces content only after its end.
+    term.write(b"\x1b[?2026h\x1b[1;1H\x1b[2Knext\x1b[?2026l");
+    assert_eq!(row_plaintext(&term, 0), "next");
+}
+
+#[test]
+fn synchronized_update_start_marker_can_split_across_writes() {
+    let mut term = Terminal::new(2, 20);
+    term.write(b"\x1b[?202");
+    assert_eq!(row_plaintext(&term, 0), "");
+    term.write(b"6h\x1b[2;3Hx");
+    assert_eq!(row_plaintext(&term, 1), "");
+    term.write(b"\x1b[?2026l");
+    assert_eq!(row_plaintext(&term, 1), "  x");
+    assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (1, 3));
+}

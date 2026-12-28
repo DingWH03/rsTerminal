@@ -329,6 +329,30 @@ class AppShortcutRegistry {
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.terminal,
+      action: 'terminal.findNext',
+      labelKey: 'shortcut_terminal_find_next',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.findPrev',
+      labelKey: 'shortcut_terminal_find_prev',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3, shift: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.scrollPageUp',
+      labelKey: 'shortcut_terminal_scroll_page_up',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.pageUp, shift: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.scrollPageDown',
+      labelKey: 'shortcut_terminal_scroll_page_down',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.pageDown, shift: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
       action: 'terminal.zoomIn',
       labelKey: 'shortcut_terminal_zoom_in',
       defaultChords: [

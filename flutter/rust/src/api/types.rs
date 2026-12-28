@@ -73,6 +73,9 @@ pub struct PrefsData {
     pub file_show_hidden: bool,
     /// Slim one-line host metrics bar at the bottom of terminal sessions.
     pub terminal_status_bar: bool,
+    /// Auto-color terminal cells without explicit ANSI foreground colors using
+    /// the built-in editor syntax/log highlighting palette.
+    pub terminal_auto_highlight: bool,
     /// `copy` | `move`
     pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
@@ -330,7 +333,8 @@ pub struct TerminalCellData {
     /// 0xAARRGGBB resolved background.
     pub bg: u32,
     /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
-    /// 5 dim, 6 strikethrough, 7 wide continuation.
+    /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
+    /// (eligible for auto syntax coloring).
     pub flags: u32,
 }
 

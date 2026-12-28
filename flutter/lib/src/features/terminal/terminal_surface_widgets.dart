@@ -206,6 +206,8 @@ class _TerminalPainter extends CustomPainter {
     required this.selection,
     required this.searchMatches,
     required this.searchCurrentIndex,
+    required this.autoHighlight,
+    required this.brightness,
   });
 
   final TerminalFrame frame;
@@ -214,6 +216,8 @@ class _TerminalPainter extends CustomPainter {
   final (CellPos, CellPos)? selection;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
+  final bool autoHighlight;
+  final Brightness brightness;
 
   int _cellIndex(int row, int col) => row * frame.cols + col;
 
@@ -293,6 +297,13 @@ class _TerminalPainter extends CustomPainter {
 
     _paintSearchMatches(canvas);
     _paintSelection(canvas);
+    final autoColors = autoHighlight
+        ? terminalAutoForegrounds(frame, brightness)
+        : null;
+    int effectiveFg(int index, int fg) {
+      final override = autoColors?[index] ?? 0;
+      return override != 0 ? override : fg;
+    }
 
     final regular = <String, TextPainter>{};
     for (var row = 0; row < frame.rows; row++) {
@@ -335,7 +346,7 @@ class _TerminalPainter extends CustomPainter {
           col++;
           continue;
         }
-        final fg = cell.fg;
+        final fg = effectiveFg(_cellIndex(row, col), cell.fg);
         final flags = cell.flags & 0x7F;
 
         if (code >= 0x20 && code <= 0x7E) {
@@ -347,7 +358,8 @@ class _TerminalPainter extends CustomPainter {
             if (next == null || next.flags & 0x80 != 0) break;
             final nextCode = next.code == 0 ? 32 : next.code;
             if (nextCode < 0x20 || nextCode > 0x7E) break;
-            if (next.fg != fg || (next.flags & 0x7F) != flags) break;
+            final nextFg = effectiveFg(_cellIndex(row, cur), next.fg);
+            if (nextFg != fg || (next.flags & 0x7F) != flags) break;
             buffer.writeCharCode(nextCode);
             cur++;
           }
@@ -373,7 +385,7 @@ class _TerminalPainter extends CustomPainter {
               _paintGlyph(
                 canvas,
                 ccCode,
-                cc.fg,
+                effectiveFg(_cellIndex(row, c), cc.fg),
                 cc.flags & 0x7F,
                 c * metrics.width,
                 y,
@@ -498,7 +510,9 @@ class _TerminalPainter extends CustomPainter {
         old.searchCurrentIndex != searchCurrentIndex ||
         old.metrics.width != metrics.width ||
         old.metrics.height != metrics.height ||
-        old.profile.theme != profile.theme;
+        old.profile.theme != profile.theme ||
+        old.autoHighlight != autoHighlight ||
+        old.brightness != brightness;
   }
 }
 

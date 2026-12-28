@@ -22,6 +22,8 @@
 | 粘贴 | `Ctrl+Shift+V` |
 | 全选 | `Ctrl+Shift+A` |
 | 终端内搜索 | `Ctrl+Shift+F` |
+| 下一个/上一个搜索结果 | `F3` / `Shift+F3`（搜索栏打开时） |
+| 终端向上/向下翻页 | `Shift+PageUp` / `Shift+PageDown` |
 | 放大 | `Ctrl+=` 或 `Ctrl+Shift+=` |
 | 缩小 | `Ctrl+-` |
 | 重置缩放 | `Ctrl+0` |

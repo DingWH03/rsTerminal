@@ -28,6 +28,8 @@ can use `Meta`/`Cmd` in the shortcut editor.
 | Paste | `Ctrl+Shift+V` |
 | Select all | `Ctrl+Shift+A` |
 | Search terminal | `Ctrl+Shift+F` |
+| Next / previous search match | `F3` / `Shift+F3` (search bar open) |
+| Scroll terminal up / down one page | `Shift+PageUp` / `Shift+PageDown` |
 | Zoom in | `Ctrl+=` or `Ctrl+Shift+=` |
 | Zoom out | `Ctrl+-` |
 | Reset zoom | `Ctrl+0` |

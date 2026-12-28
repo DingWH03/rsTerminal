@@ -177,6 +177,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           );
           return ClipRect(
             child: Scrollbar(
+              key: const ValueKey('editor-virtual-vertical-scrollbar'),
               controller: _virtualVerticalScroll,
               thumbVisibility: hasVerticalOverflow,
               interactive: true,
@@ -273,6 +274,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         );
         return ClipRect(
           child: Scrollbar(
+            key: const ValueKey('editor-vertical-scrollbar'),
             controller: _verticalScroll,
             thumbVisibility: hasVerticalOverflow,
             interactive: true,

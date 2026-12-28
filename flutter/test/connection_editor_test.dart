@@ -67,6 +67,7 @@ BootstrapData _bootstrap(ConnectionData connection) {
       filePaneLayout: 'dual',
       fileShowHidden: false,
       terminalStatusBar: true,
+      terminalAutoHighlight: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,

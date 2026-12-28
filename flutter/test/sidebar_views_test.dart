@@ -63,7 +63,7 @@ class _SidebarBridge extends Bridge {
   FileManagerFrame? filesFrame(String id) => null;
 }
 
-BootstrapData _bootstrap() {
+BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: '1.3.0',
@@ -93,6 +93,7 @@ BootstrapData _bootstrap() {
       filePaneLayout: 'dual',
       fileShowHidden: false,
       terminalStatusBar: true,
+      terminalAutoHighlight: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -100,7 +101,7 @@ BootstrapData _bootstrap() {
       shortcuts: const [],
     ),
     profiles: [profile],
-    connections: const [],
+    connections: connections,
     commands: const [],
     users: const [],
     sshKeys: const [],
@@ -169,6 +170,63 @@ void main() {
     expect(find.text('probe home'), findsNothing);
     expect(find.text('probe active'), findsOneWidget);
     expect(activeInits, 1);
+  });
+
+  testWidgets('monitor view shows the connected host address above charts', (
+    tester,
+  ) async {
+    const connection = ConnectionData(
+      id: 'c1',
+      name: 'server',
+      connType: 'ssh',
+      favorite: false,
+      sshHost: '192.168.4.1',
+      sshPort: 22,
+      portForwards: [],
+      hasSshPassword: false,
+      envVars: [],
+    );
+    final bridge = _SidebarBridge(
+      _bootstrap(connections: const [connection]),
+      monitorData: const MonitorData(available: true, history: []),
+    );
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: bridge.data,
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            const SessionInfo(
+              id: 's1',
+              kind: 'terminal',
+              label: 'server',
+              connType: 'ssh',
+              savedConnectionId: 'c1',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              title: 'server',
+            ),
+          ];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 600, child: MonitorView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('192.168.4.1'), findsOneWidget);
+    expect(find.text(l10n.t('sidebar_monitor_cpu')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets('task switcher skips motion with reduced-motion setting', (

@@ -7,6 +7,7 @@ import '../../app/app_tokens.dart';
 import '../../rust/api/types.dart';
 import '../../shared/scroll_behavior.dart';
 import '../../shared/widgets.dart';
+import 'local_ip.dart';
 
 class MonitorView extends StatefulWidget {
   const MonitorView({super.key});
@@ -22,6 +23,9 @@ class _MonitorViewState extends State<MonitorView> {
   String? _sessionId;
   int _revision = -1;
   bool _loaded = false;
+  String? _localIp;
+  bool _localIpLoading = false;
+  bool _localIpResolved = false;
 
   @override
   void initState() {
@@ -78,6 +82,17 @@ class _MonitorViewState extends State<MonitorView> {
       _sessionId = id;
       _revision = -1;
       _loaded = false;
+    }
+    if (session?.connType == 'local' && !_localIpResolved && !_localIpLoading) {
+      _localIpLoading = true;
+      unawaited(
+        localIpv4Address().then((ip) {
+          _localIpLoading = false;
+          _localIpResolved = true;
+          if (!mounted || ip == null || ip == _localIp) return;
+          setState(() => _localIp = ip);
+        }),
+      );
     }
     try {
       final revision = controller.bridge.monitorRevision(id);
@@ -155,6 +170,13 @@ class _MonitorViewState extends State<MonitorView> {
     final colors = AppColors.of(context);
     final latestRxBps = latest?.netRxBps ?? 0;
     final latestTxBps = latest?.netTxBps ?? 0;
+    final connection = controller.connectionById(session.savedConnectionId);
+    final configuredHost = connection?.sshHost?.trim();
+    final hostAddress = session.connType == 'ssh'
+        ? (configuredHost != null && configuredHost.isNotEmpty
+              ? configuredHost
+              : (status?.hostname ?? session.label))
+        : (_localIp ?? status?.hostname ?? '');
     return ScrollConfiguration(
       behavior: const AppDragScrollBehavior(),
       child: Scrollbar(
@@ -163,6 +185,44 @@ class _MonitorViewState extends State<MonitorView> {
           controller: _scrollController,
           padding: const EdgeInsets.all(4),
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(3, 0, 3, 4),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.lan_outlined,
+                    size: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'IP',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Tooltip(
+                      message: hostAddress,
+                      waitDuration: const Duration(milliseconds: 400),
+                      child: Text(
+                        hostAddress.isEmpty ? '—' : hostAddress,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'RsTerminalMono',
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             SectionCard(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               title: l10n.t('sidebar_monitor_cpu'),

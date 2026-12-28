@@ -103,6 +103,7 @@ impl<'de> Deserialize<'de> for Prefs {
             editor_show_search: false,
             editor_word_wrap: false,
             editor_search_width: 246.0,
+            terminal_auto_highlight: true,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,
@@ -212,6 +213,19 @@ mod tests {
             serde_json::from_str(r#"{"general":{"check_updates":true,"language":"en"}}"#).unwrap();
         assert!(legacy.general.check_updates);
         assert!(!legacy.general.update_check_prompted);
+    }
+
+    #[test]
+    fn terminal_auto_highlight_defaults_to_enabled_and_roundtrips() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.general.terminal_auto_highlight);
+        let mut prefs = Prefs::default();
+        assert!(prefs.general.terminal_auto_highlight);
+        prefs.general.terminal_auto_highlight = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains("\"terminal_auto_highlight\":false"));
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.general.terminal_auto_highlight);
     }
 
     #[test]

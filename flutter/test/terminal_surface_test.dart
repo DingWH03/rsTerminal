@@ -18,6 +18,7 @@ class _TerminalBridge extends Bridge {
   final TerminalFrame frame;
   final List<List<int>> sentBytes = [];
   final List<String> sentText = [];
+  final List<int> scrollOffsets = [];
   int selectionCalls = 0;
 
   @override
@@ -38,7 +39,10 @@ class _TerminalBridge extends Bridge {
   void resize(String id, int rows, int cols) {}
 
   @override
-  int scroll(String id, int offset) => offset;
+  int scroll(String id, int offset) {
+    scrollOffsets.add(offset);
+    return offset;
+  }
 
   @override
   void sendMouse(
@@ -133,6 +137,7 @@ BootstrapData _bootstrap() {
       filePaneLayout: 'dual',
       fileShowHidden: false,
       terminalStatusBar: true,
+      terminalAutoHighlight: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -241,6 +246,21 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.backspace);
     await tester.pump();
     expect(bridge.sentBytes.last, [0x7f]);
+
+    bridge.scrollOffsets.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.pageUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.pageUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(bridge.scrollOffsets, isNotEmpty);
+    bridge.scrollOffsets.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.pageDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.pageDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(bridge.scrollOffsets, isNotEmpty);
 
     surfaceController.sendVirtualText('a', const TerminalModifiers());
     await tester.pump();

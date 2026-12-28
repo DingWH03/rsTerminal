@@ -56,6 +56,9 @@ pub(super) fn build_frame(
             if cell.wide_continuation {
                 flags |= 1 << 7;
             }
+            if cell.fg == Color::Default {
+                flags |= 1 << 8;
+            }
             cells.push(TerminalCellData {
                 code: cell.ch as u32,
                 fg,

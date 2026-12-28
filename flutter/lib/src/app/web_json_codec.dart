@@ -110,6 +110,7 @@ PrefsData decodePrefsData(Object? raw) {
     filePaneLayout: (m['filePaneLayout'] as String? ?? ''),
     fileShowHidden: (m['fileShowHidden'] as bool? ?? false),
     terminalStatusBar: (m['terminalStatusBar'] as bool? ?? false),
+    terminalAutoHighlight: (m['terminalAutoHighlight'] as bool? ?? false),
     fileDragMode: (m['fileDragMode'] as String? ?? ''),
     paneAccentColors: Uint32List.fromList(
       (m['paneAccentColors'] as List? ?? const [])
@@ -142,6 +143,7 @@ Map<String, dynamic> encodePrefsData(PrefsData value) => {
   'filePaneLayout': value.filePaneLayout,
   'fileShowHidden': value.fileShowHidden,
   'terminalStatusBar': value.terminalStatusBar,
+  'terminalAutoHighlight': value.terminalAutoHighlight,
   'fileDragMode': value.fileDragMode,
   'paneAccentColors': value.paneAccentColors.toList(growable: false),
   'functionPaneWidth': value.functionPaneWidth == null

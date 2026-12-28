@@ -6,6 +6,7 @@ import 'package:rsterm/src/app/app.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/settings/settings_page.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
@@ -18,7 +19,7 @@ class _SettingsBridge extends Bridge {
   Future<BootstrapData> bootstrap() async => data;
 }
 
-BootstrapData _bootstrap() {
+BootstrapData _bootstrap({bool checkUpdates = true}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: '1.2.8',
@@ -37,7 +38,7 @@ BootstrapData _bootstrap() {
       uiTheme: 'dark',
       inputMode: 'pointer',
       monitorRemoteFiles: true,
-      checkUpdates: true,
+      checkUpdates: checkUpdates,
       updateCheckPrompted: true,
       textOpenMode: 'internal',
       editorFontSize: 12,
@@ -48,6 +49,7 @@ BootstrapData _bootstrap() {
       filePaneLayout: 'dual',
       fileShowHidden: false,
       terminalStatusBar: true,
+      terminalAutoHighlight: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -139,6 +141,51 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('sidebar tabs stay clickable during rapid switching', (
+    tester,
+  ) async {
+    final bridge = _SettingsBridge(_bootstrap(checkUpdates: false));
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    tester.view.physicalSize = const Size(1000, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(home: RootShell()),
+      ),
+    );
+    await tester.pump();
+    for (var round = 0; round < 3; round++) {
+      for (final tab in [
+        'connections',
+        'commands',
+        'files',
+        'monitor',
+        'home',
+        'active',
+      ]) {
+        await tester.tap(find.byKey(ValueKey('sidebar-tab-$tab')));
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(tester.takeException(), isNull, reason: 'tab $tab round $round');
+      }
+    }
+    await tester.tap(find.byKey(const ValueKey('sidebar-tab-monitor')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(l10n.t('sidebar_monitor_no_terminal')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets('settings compact width fits without overflow', (tester) async {
     final bridge = _SettingsBridge(_bootstrap());

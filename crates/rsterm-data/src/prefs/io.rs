@@ -97,6 +97,7 @@ pub(crate) fn load_prefs() -> Prefs {
                 editor_show_search: false,
                 editor_word_wrap: false,
                 editor_search_width: 246.0,
+                terminal_auto_highlight: true,
             },
             appearance: AppearancePrefs {
                 ui_theme: legacy.ui_theme,

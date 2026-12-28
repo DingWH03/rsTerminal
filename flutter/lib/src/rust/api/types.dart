@@ -1271,6 +1271,10 @@ class PrefsData {
   /// Slim one-line host metrics bar at the bottom of terminal sessions.
   final bool terminalStatusBar;
 
+  /// Auto-color terminal cells without explicit ANSI foreground colors using
+  /// the built-in editor syntax/log highlighting palette.
+  final bool terminalAutoHighlight;
+
   /// `copy` | `move`
   final String fileDragMode;
   final Uint32List paneAccentColors;
@@ -1294,6 +1298,7 @@ class PrefsData {
     required this.filePaneLayout,
     required this.fileShowHidden,
     required this.terminalStatusBar,
+    required this.terminalAutoHighlight,
     required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
@@ -1321,6 +1326,7 @@ class PrefsData {
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
       terminalStatusBar.hashCode ^
+      terminalAutoHighlight.hashCode ^
       fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
@@ -1347,6 +1353,7 @@ class PrefsData {
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
           terminalStatusBar == other.terminalStatusBar &&
+          terminalAutoHighlight == other.terminalAutoHighlight &&
           fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&
@@ -1912,7 +1919,8 @@ class TerminalCellData {
   final int bg;
 
   /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
-  /// 5 dim, 6 strikethrough, 7 wide continuation.
+  /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
+  /// (eligible for auto syntax coloring).
   final int flags;
 
   const TerminalCellData({
