@@ -7,7 +7,9 @@
 3. Collect diagnostics from **Settings → About → Diagnostics → Copy diagnostics**
    or **Export diagnostic file**, then review/remove sensitive paths or
    hostnames before sharing. On Android export opens the system share sheet. In
-   the Web UI diagnostics do not include server log excerpts.
+   the Web UI, diagnostics request a redacted, bounded excerpt from the server
+   log via the authenticated RPC (`RSTERM_LOG_DIR` or `<config>/logs` on the
+   server); if no readable log exists the report says so.
 4. Check logs at `<config>/logs/rsterm.log` (or `$RSTERM_LOG_DIR/rsterm.log`
    when `RSTERM_LOG_DIR` is set; see
    [data-and-backup.md](data-and-backup.md) for paths).
@@ -122,4 +124,7 @@ Exported diagnostics automatically redact common secret patterns (prefixed
 env vars such as `SSH_PASSWORD`, quoted/multi-word assignment values, PEM
 private key blocks, authorization headers and CLI `--token`/`--api-key` flags),
 but logs can contain local paths, usernames, hostnames, or terminal titles.
-Always review before sharing. Web browser diagnostics omit server log excerpts.
+Always review before sharing. Web browser diagnostics include a redacted
+server log excerpt fetched over the authenticated RPC when the server log is
+readable; verify the server's `RSTERM_LOG_DIR` / log permissions if the report
+shows no excerpt.

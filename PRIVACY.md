@@ -81,19 +81,23 @@ made at startup when disabled.
   with rotation and age-based cleanup. RsTerminal avoids logging passwords,
   tokens, and private key material.
 - **Diagnostics** (copy/export from Settings → About) include app version,
-  platform, paths, capability flags, preference flags, and a recent log excerpt
-  (native builds) with common secret patterns redacted, including prefixed
-  environment variables, quoted/multi-word values, PEM private key blocks and
-  CLI token flags. Logs may still contain hostnames, usernames, or local paths;
-  review diagnostics before sharing them publicly.
+  platform, resolved log path, capability flags, preference flags, and a
+  bounded recent log excerpt redacted by Rust before reaching the UI, covering
+  prefixed environment variables, quoted/multi-word values, authorization
+  headers, PEM private key blocks and CLI token flags. Logs may still contain
+  hostnames, usernames, or local paths; review diagnostics before sharing them
+  publicly.
 - Exported diagnostics files are restricted to the current user on Unix
   (directory 0700, file 0600) and never overwrite an existing export; Android
   exports open the system share sheet so you choose where to send the file.
-- Web browser diagnostics contain app/environment information from the browser
-  and server bootstrap, but **do not** include a server log excerpt; inspect the
-  server log directory on the server host if needed.
-- Set `RSTERM_LOG_LEVEL` / `RSTERM_LOG_DIR` to control logging if needed. When
-  `RSTERM_LOG_DIR` is set, diagnostics read and display that log directory.
+- In the **Web UI**, diagnostics request the same redacted, bounded log excerpt
+  from `rsterm-server` over the authenticated RPC, and display the log path
+  resolved on the server host (including `RSTERM_LOG_DIR` when set). If the
+  server log is missing, empty, or unreadable, the report states that no
+  excerpt is available. Review the excerpt before sharing because paths,
+  usernames, or hostnames may remain.
+- Set `RSTERM_LOG_LEVEL` / `RSTERM_LOG_DIR` to control logging if needed. On Web
+  deployments these variables configure the server process.
 
 ## Children's privacy
 

@@ -239,6 +239,11 @@ class RemoteEditorClient {
     );
   }
 
+  Future<String?> diagnosticsLogPath() async {
+    final result = await _request('diagnostics_log_path');
+    return result as String?;
+  }
+
   Future<String?> diagnosticsLogTail({
     int maxLines = 160,
     int maxBytes = 16384,
@@ -304,6 +309,63 @@ class RemoteEditorClient {
       'force': force,
     });
     return saveResultFromJson(Map<dynamic, dynamic>.from(result as Map));
+  }
+
+  Future<TextEditApplyResultData> applyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  ) async {
+    final result = await _request('apply_edit', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'start': start,
+      'end': end,
+      'replacement': replacement,
+    });
+    final m = Map<dynamic, dynamic>.from(result as Map);
+    return TextEditApplyResultData(
+      ok: m['ok'] as bool? ?? false,
+      revision: BigInt.parse('${m['revision'] ?? 0}'),
+      lineCount: (m['lineCount'] as num?)?.toInt() ?? 0,
+      newlines: (m['newlines'] as num?)?.toInt() ?? 0,
+      maxColumns: (m['maxColumns'] as num?)?.toInt() ?? 0,
+      error: m['error'] as String?,
+    );
+  }
+
+  Future<List<TextHighlightSpanData>> searchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  }) async {
+    final result = await _request('search_highlights', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'query': query,
+      'caseSensitive': caseSensitive,
+      'wholeWord': wholeWord,
+      'useRegex': useRegex,
+      'rangeStart': rangeStart,
+      'rangeEnd': rangeEnd,
+      'limit': limit,
+    });
+    return [
+      for (final raw in (result as List? ?? const []))
+        textHighlightSpanFromJson(Map<dynamic, dynamic>.from(raw as Map)),
+    ];
   }
 
   Future<TextSearchResultData> search(

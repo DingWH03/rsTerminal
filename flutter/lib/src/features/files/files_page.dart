@@ -15,6 +15,7 @@ import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
 import 'file_drag.dart';
+import 'file_preview_policy.dart';
 import 'file_properties_dialog.dart';
 import 'system_file_clipboard.dart';
 import 'open_with_dialog.dart';
@@ -195,11 +196,14 @@ class _FilesPageState extends State<FilesPage> {
         ui.children.clear();
         ui.loadingChildren.clear();
         ui.childErrors.clear();
-        ui.previewRequested.clear();
+        _resetPreviews(ui);
         ui.search.clear();
         ui.searchInitialized = true;
       } else {
         _pruneSelection(pane, ui);
+      }
+      if (entriesChanged && !cwdChanged) {
+        _resetPreviews(ui);
       }
       if (loadingFinished ||
           cwdChanged ||

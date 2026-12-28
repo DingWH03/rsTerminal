@@ -6,6 +6,7 @@
 //! case matrix, isolation rules and commands.
 
 mod auth;
+mod diagnostics;
 mod long_poll;
 mod persistence;
 mod support;

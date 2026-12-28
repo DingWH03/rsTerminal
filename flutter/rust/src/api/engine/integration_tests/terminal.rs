@@ -22,9 +22,16 @@ fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
 }
 
 fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
+    install_terminal_with_profile(engine, id, &TerminalProfile::default())
+}
+
+fn install_terminal_with_profile(
+    engine: &Engine,
+    id: &str,
+    profile: &TerminalProfile,
+) -> mpsc::Sender<ConnIn> {
     let (handle, in_tx) = dummy_handle();
     let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
-    let profile = TerminalProfile::default();
     let opened = OpenedTerminal {
         handle,
         metrics: SessionMetrics::new(),
@@ -32,7 +39,7 @@ fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
         ssh_auth: None,
         install_key_public_key: None,
     };
-    let mut active = build_active_session(opened, &config, &profile);
+    let mut active = build_active_session(opened, &config, profile);
     active.core.id = id.to_string();
     engine
         .state
@@ -134,4 +141,192 @@ fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let b2 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
     assert_ne!(a2, a1);
     assert_ne!(b2, b1, "config change affects every terminal profile view");
+}
+
+#[test]
+fn metrics_status_events_do_not_invalidate_terminal_frames() {
+    let dir = TempDir::new("terminal-metrics");
+    let engine = test_engine(dir.path());
+    let id = "terminal-metrics-test";
+    let _input = install_terminal(&engine, id);
+    engine.tick();
+
+    let base = engine
+        .terminal_frame(id.to_string())
+        .expect("baseline frame");
+    {
+        let st = engine.state.lock_recover();
+        let term = st
+            .sessions
+            .iter()
+            .find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
+                _ => None,
+            })
+            .expect("terminal");
+        term.core.metrics.apply_agent_status(RemoteStatus {
+            schema: 1,
+            ts_ms: 9_999_999,
+            hostname: Some("metrics-status-changed".into()),
+            mem: Some(rsterm_remote::status::MemInfo {
+                total: 8_000_000_000,
+                used: 2_000_000_000,
+                avail: 6_000_000_000,
+            }),
+            disk: Vec::new(),
+            cpu: Some(rsterm_remote::status::CpuInfo {
+                load1: 3.21,
+                load5: 2.0,
+                load15: 1.0,
+                usage_percent: None,
+            }),
+            net: None,
+            uptime_secs: Some(123),
+            cwd: Some("/tmp".into()),
+            ext: serde_json::Value::Null,
+        });
+    }
+    let delta = engine.tick();
+    assert!(
+        delta.changed_ids.is_empty(),
+        "metrics-only tick must not report terminal content changes: {:?}",
+        delta.changed_ids
+    );
+    assert!(
+        !delta.sessions_changed,
+        "metrics-only tick must not rebuild session summaries"
+    );
+    assert_eq!(
+        engine.terminal_frame(id.to_string()).unwrap().revision,
+        base.revision
+    );
+    assert!(
+        engine
+            .terminal_frame_if_changed(id, base.revision)
+            .is_none(),
+        "shared frame projection should be skipped when revision is unchanged"
+    );
+}
+
+#[test]
+fn save_prefs_only_invalidates_frames_when_auto_highlight_changes() {
+    let dir = TempDir::new("terminal-prefs");
+    let engine = test_engine(dir.path());
+    let _a = install_terminal(&engine, "prefs-a");
+    let _b = install_terminal(&engine, "prefs-b");
+    let a0 = engine.terminal_frame("prefs-a".into()).unwrap().revision;
+    let b0 = engine.terminal_frame("prefs-b".into()).unwrap().revision;
+
+    // Unrelated preferences (language/file view/update prompt) must not touch
+    // terminal projections.
+    let mut prefs = engine.bootstrap().prefs;
+    prefs.language = if prefs.language == "en" {
+        "zh_cn".into()
+    } else {
+        "en".into()
+    };
+    prefs.file_view_mode = "grid".into();
+    prefs.check_updates = !prefs.check_updates;
+    prefs.update_check_prompted = true;
+    assert!(engine.save_prefs(prefs).ok);
+    assert_eq!(
+        engine.terminal_frame("prefs-a".into()).unwrap().revision,
+        a0
+    );
+    assert_eq!(
+        engine.terminal_frame("prefs-b".into()).unwrap().revision,
+        b0
+    );
+
+    // Saving identical values again is a no-op for frame revisions.
+    let same = engine.bootstrap().prefs;
+    assert!(engine.save_prefs(same).ok);
+    assert_eq!(
+        engine.terminal_frame("prefs-a".into()).unwrap().revision,
+        a0
+    );
+
+    // The actual frame-affecting preference bumps every terminal.
+    let mut toggled = engine.bootstrap().prefs;
+    toggled.terminal_auto_highlight = !toggled.terminal_auto_highlight;
+    assert!(engine.save_prefs(toggled).ok);
+    assert_eq!(
+        engine.terminal_frame("prefs-a".into()).unwrap().revision,
+        a0.wrapping_add(1)
+    );
+    assert_eq!(
+        engine.terminal_frame("prefs-b".into()).unwrap().revision,
+        b0.wrapping_add(1)
+    );
+}
+
+#[test]
+fn profile_changes_invalidate_only_terminals_using_that_profile() {
+    let dir = TempDir::new("terminal-profiles");
+    let engine = test_engine(dir.path());
+    for (id, name) in [("profile-a", "A"), ("profile-b", "B")] {
+        let saved = engine.save_profile(ProfileData {
+            id: id.into(),
+            name: name.into(),
+            ..ProfileData::default()
+        });
+        assert!(saved.ok, "{:?}", saved.message);
+    }
+    let profiles = engine.state.lock_recover().profiles.clone();
+    let profile_a = profiles
+        .iter()
+        .find(|p| p.id == "profile-a")
+        .unwrap()
+        .clone();
+    let profile_b = profiles
+        .iter()
+        .find(|p| p.id == "profile-b")
+        .unwrap()
+        .clone();
+    let _a = install_terminal_with_profile(&engine, "term-profile-a", &profile_a);
+    let _b = install_terminal_with_profile(&engine, "term-profile-b", &profile_b);
+
+    let a0 = engine
+        .terminal_frame("term-profile-a".into())
+        .unwrap()
+        .revision;
+    let b0 = engine
+        .terminal_frame("term-profile-b".into())
+        .unwrap()
+        .revision;
+
+    // Saving an unchanged profile does not invalidate frames.
+    let mut data_a = engine
+        .bootstrap()
+        .profiles
+        .into_iter()
+        .find(|p| p.id == "profile-a")
+        .unwrap();
+    assert!(engine.save_profile(data_a.clone()).ok);
+    assert_eq!(
+        engine
+            .terminal_frame("term-profile-a".into())
+            .unwrap()
+            .revision,
+        a0
+    );
+
+    // Changing a frame-relevant profile setting invalidates only sessions
+    // resolving that profile.
+    data_a.theme.bg = 0xFF102030;
+    assert!(engine.save_profile(data_a).ok);
+    assert_eq!(
+        engine
+            .terminal_frame("term-profile-a".into())
+            .unwrap()
+            .revision,
+        a0.wrapping_add(1)
+    );
+    assert_eq!(
+        engine
+            .terminal_frame("term-profile-b".into())
+            .unwrap()
+            .revision,
+        b0
+    );
 }

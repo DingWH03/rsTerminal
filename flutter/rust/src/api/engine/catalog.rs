@@ -11,12 +11,20 @@ impl Engine {
     pub fn save_prefs(&self, prefs: PrefsData) -> OpResult {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
-        let mut next = self.state.lock_recover().prefs.clone();
-        apply_prefs_data(&mut next, &prefs);
+        let (next, auto_highlight_changed) = {
+            let st = self.state.lock_recover();
+            let mut next = st.prefs.clone();
+            apply_prefs_data(&mut next, &prefs);
+            let changed =
+                next.general.terminal_auto_highlight != st.prefs.general.terminal_auto_highlight;
+            (next, changed)
+        };
         rsterm_data::prefs::save_prefs(&next);
         let mut st = self.state.lock_recover();
         st.prefs = next;
-        st.bump_terminal_frame_revisions();
+        if auto_highlight_changed {
+            st.bump_all_terminal_frame_revisions();
+        }
         OpResult {
             ok: true,
             message: None,
@@ -373,12 +381,13 @@ impl Engine {
             return err_result(e);
         }
         let mut st = self.state.lock_recover();
+        let previous_profiles = st.profiles.clone();
         if let Some(pos) = st.profiles.iter().position(|p| p.id == profile.id) {
             st.profiles[pos] = profile.clone();
         } else {
             st.profiles.push(profile.clone());
         }
-        st.bump_terminal_frame_revisions();
+        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
         OpResult {
             ok: true,
             message: None,
@@ -395,8 +404,9 @@ impl Engine {
         }
         let profiles = persist.list_profiles();
         let mut st = self.state.lock_recover();
+        let previous_profiles = st.profiles.clone();
         st.profiles = profiles;
-        st.bump_terminal_frame_revisions();
+        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
         ok_result()
     }
 
@@ -409,8 +419,9 @@ impl Engine {
         }
         let profiles = persist.list_profiles();
         let mut st = self.state.lock_recover();
+        let previous_profiles = st.profiles.clone();
         st.profiles = profiles;
-        st.bump_terminal_frame_revisions();
+        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
         ok_result()
     }
 

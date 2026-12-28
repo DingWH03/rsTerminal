@@ -42,7 +42,8 @@ pub enum ConnectionViewAction {
 
 /// 从连接中读取待处理的字节并应用到终端仿真器。
 ///
-/// 返回 `true` 表示有数据被处理。
+/// 返回 `true` 表示终端内容、连接状态或端口状态发生变化；metrics 是独立
+/// 于终端帧的监控侧通道，只推进监控 revision，不触发终端帧失效。
 pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionViewAction) -> bool {
     let mut updated = false;
     let (pty_data, remaining) =
@@ -105,7 +106,8 @@ pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionView
                 log::info!("[remote-metrics] {line}");
             }
         }
-        updated = true;
+        // Metrics events are a side channel for the host monitor. They
+        // advance `SessionMetrics::revision`, not the terminal frame.
     }
     updated
 }

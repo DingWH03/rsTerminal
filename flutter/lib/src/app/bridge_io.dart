@@ -38,6 +38,13 @@ class Bridge extends BridgeContract {
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
   @override
+  Future<String?> diagnosticsLogPath() async {
+    final remote = _remote;
+    if (remote != null) return remote.diagnosticsLogPath();
+    return engine.diagnosticsLogPath();
+  }
+
+  @override
   Future<String?> diagnosticsLogTail({
     int maxLines = 160,
     int maxBytes = 16384,
@@ -253,13 +260,13 @@ class Bridge extends BridgeContract {
   @override
   void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
   @override
-  String selectionText(
+  Future<String> selectionText(
     String id,
     int startLine,
     int startCol,
     int endLine,
     int endCol,
-  ) => engine.selectionText(
+  ) async => engine.selectionText(
     id: id,
     startLine: startLine,
     startCol: startCol,
@@ -460,6 +467,18 @@ class Bridge extends BridgeContract {
     String pane,
     String path,
   ) async => engine.filesListChildren(id: id, pane: pane, path: path);
+  @override
+  Future<List<DirectoryPreviewData>> filesPreviewChildren(
+    String id,
+    String pane,
+    List<String> paths, {
+    int limit = 4,
+  }) async => engine.filesPreviewChildren(
+    id: id,
+    pane: pane,
+    paths: paths,
+    limit: limit,
+  );
   @override
   Future<List<String>> filesCheckConflicts(
     String id,
@@ -663,6 +682,71 @@ class Bridge extends BridgeContract {
       editId: editId,
       pageIndex: pageIndex,
       content: content,
+    );
+  }
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  ) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.applyEdit(id, editId, pageIndex, start, end, replacement);
+    }
+    return engine.filesTextApplyEdit(
+      id: id,
+      editId: editId,
+      pageIndex: pageIndex,
+      start: start,
+      end: end,
+      replacement: replacement,
+    );
+  }
+
+  @override
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  }) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.searchHighlights(
+        id,
+        editId,
+        pageIndex,
+        query,
+        caseSensitive: caseSensitive,
+        wholeWord: wholeWord,
+        useRegex: useRegex,
+        rangeStart: rangeStart,
+        rangeEnd: rangeEnd,
+        limit: limit,
+      );
+    }
+    return engine.filesTextSearchHighlights(
+      id: id,
+      editId: editId,
+      pageIndex: pageIndex,
+      query: query,
+      caseSensitive: caseSensitive,
+      wholeWord: wholeWord,
+      useRegex: useRegex,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+      limit: limit,
     );
   }
 

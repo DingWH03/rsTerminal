@@ -11,9 +11,9 @@ void main() {
         .map((m) => m.group(1)!)
         .toSet();
     final rpcMethods = RegExp(
-      r'^\s*"([A-Za-z0-9]+)"\s*=>',
+      r'^\s*"([A-Za-z0-9]+)"\s*=>|if method == "([A-Za-z0-9]+)"',
       multiLine: true,
-    ).allMatches(rpc).map((m) => m.group(1)!).toSet();
+    ).allMatches(rpc).map((m) => (m.group(1) ?? m.group(2))!).toSet();
     expect(bridgeMethods.length, greaterThan(80));
     expect(rpcMethods.length, greaterThanOrEqualTo(bridgeMethods.length));
     final missing = bridgeMethods.difference(rpcMethods).toList()..sort();

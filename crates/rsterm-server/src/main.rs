@@ -19,6 +19,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::create_engine;
+use rust_lib_rsterm::server_support::terminal_frame_if_changed;
+use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 mod http;
@@ -32,7 +35,7 @@ use http::{
     read_request_buffered, url_decode, write_response, write_response_opts,
     write_response_with_headers_opts,
 };
-use rpc::dispatch_rpc;
+use rpc::{RpcReply, dispatch_rpc};
 use state::{
     LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
     sessions_metadata_changed, update_cached_terminal_frame,
@@ -291,7 +294,8 @@ fn main() {
                 }
             }
             for id in &delta.changed_ids {
-                if let Some(frame) = tick_engine.terminal_frame(id.clone())
+                let since = cache.frames.get(id).map(|frame| frame.revision);
+                if let Some(frame) = terminal_frame_if_changed(&tick_engine, id, since)
                     && update_cached_terminal_frame(&mut cache, &frame)
                 {
                     changed = true;
@@ -516,6 +520,27 @@ fn write_json(
     }
 }
 
+fn write_serialized_json<T: Serialize>(
+    stream: &mut TcpStream,
+    status: u16,
+    value: &T,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    match serde_json::to_vec(value) {
+        Ok(body) => write_response_opts(stream, status, "application/json", &body, options),
+        Err(e) => {
+            log::error!("JSON serialization failed: {e}");
+            write_response_opts(
+                stream,
+                500,
+                "application/json",
+                br#"{"ok":false,"error":"serialization failed"}"#,
+                options,
+            )
+        }
+    }
+}
+
 fn request_keep_alive(request: &Request) -> bool {
     let connection = request
         .headers
@@ -681,17 +706,46 @@ fn handle_request(
                     );
                 }
             };
+            #[derive(Serialize)]
+            struct FrameResponse<'a> {
+                ok: bool,
+                unchanged: bool,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                revision: Option<u64>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                frame: Option<&'a RawValue>,
+            }
+            let changed_frame = match cache.frames.get(&id) {
+                Some(frame) if frame.revision != revision => Some(Arc::clone(&frame.value)),
+                _ => None,
+            };
+            if let Some(frame) = changed_frame {
+                drop(cache);
+                let response = FrameResponse {
+                    ok: true,
+                    unchanged: false,
+                    revision: None,
+                    frame: Some(frame.as_ref()),
+                };
+                return write_serialized_json(stream, 200, &response, options);
+            }
             let response = if let Some(frame) = cache.frames.get(&id) {
-                if frame.revision == revision {
-                    json!({"ok": true, "unchanged": true, "revision": frame.revision})
-                } else {
-                    json!({"ok": true, "unchanged": false, "frame": frame.value})
+                FrameResponse {
+                    ok: true,
+                    unchanged: true,
+                    revision: Some(frame.revision),
+                    frame: None,
                 }
             } else {
-                json!({"ok": true, "unchanged": true, "revision": 0})
+                FrameResponse {
+                    ok: true,
+                    unchanged: true,
+                    revision: Some(0),
+                    frame: None,
+                }
             };
             drop(cache);
-            write_json(stream, 200, &response, options)
+            write_serialized_json(stream, 200, &response, options)
         }
         ("POST", "/api/rpc") => {
             let value: Value = match serde_json::from_slice(&request.body) {
@@ -729,11 +783,28 @@ fn handle_request(
             } else {
                 None
             };
-            let body = match dispatch_rpc(ctx, method, &params) {
-                Ok(result) => json!({"ok": true, "result": result}),
-                Err(error) => json!({"ok": false, "error": error}),
-            };
-            write_json(stream, 200, &body, options)
+            match dispatch_rpc(ctx, method, &params) {
+                Ok(RpcReply::Value(result)) => {
+                    let body = json!({"ok": true, "result": result});
+                    write_json(stream, 200, &body, options)
+                }
+                Ok(RpcReply::WebPoll(result)) => {
+                    #[derive(Serialize)]
+                    struct RpcOk<'a, T: Serialize> {
+                        ok: bool,
+                        result: &'a T,
+                    }
+                    let body = RpcOk {
+                        ok: true,
+                        result: &result,
+                    };
+                    write_serialized_json(stream, 200, &body, options)
+                }
+                Err(error) => {
+                    let body = json!({"ok": false, "error": error});
+                    write_json(stream, 200, &body, options)
+                }
+            }
         }
         ("OPTIONS", _) => write_response_opts(stream, 204, "text/plain", &[], options),
         ("GET", _) | ("HEAD", _) => serve_static(

@@ -7,9 +7,32 @@ const String _privacyUrl = '$_projectUrl/blob/master/PRIVACY.md';
 const String _issuesUrl = '$_projectUrl/issues';
 const String _securityUrl = '$_projectUrl/blob/master/SECURITY.md';
 
-class _AboutSettings extends StatelessWidget {
+class _AboutSettings extends StatefulWidget {
   const _AboutSettings({required this.controller});
   final AppController controller;
+
+  @override
+  State<_AboutSettings> createState() => _AboutSettingsState();
+}
+
+class _AboutSettingsState extends State<_AboutSettings> {
+  late Future<String?> _logPath;
+
+  AppController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _logPath = controller.bridge.diagnosticsLogPath();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AboutSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, controller)) {
+      _logPath = controller.bridge.diagnosticsLogPath();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -17,7 +40,6 @@ class _AboutSettings extends StatelessWidget {
     final caps = controller.capabilities;
     final scheme = Theme.of(context).colorScheme;
     final version = controller.appVersion.trim();
-    final logsPath = diagnosticsLogDirectory(controller.configDir);
     return ListView(
       children: [
         AppSection(
@@ -231,7 +253,13 @@ class _AboutSettings extends StatelessWidget {
                 label: l10n.t('about_config'),
                 value: controller.configDir,
               ),
-              AppInfoRow(label: l10n.t('about_logs'), value: logsPath),
+              FutureBuilder<String?>(
+                future: _logPath,
+                builder: (context, snapshot) => AppInfoRow(
+                  label: l10n.t('about_logs'),
+                  value: snapshot.data ?? '',
+                ),
+              ),
               AppInfoRow(
                 label: l10n.t('about_home'),
                 value: controller.homeDir,

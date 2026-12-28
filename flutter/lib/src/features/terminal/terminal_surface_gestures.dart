@@ -309,7 +309,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         _cursor = null;
         _showHandles = false;
       });
-      widget.surfaceController._set('');
+      _clearSelectionText();
     }
     final cell = _cellAt(pos, f, metrics);
     if (cell == null) return;
@@ -344,7 +344,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (extend) {
       _updateSelectionText();
     } else {
-      widget.surfaceController._set('');
+      _clearSelectionText();
       _removeSelectionToolbar();
     }
   }
@@ -500,20 +500,57 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     _syncSelectionToolbar();
   }
 
-  void _updateSelectionText() {
+  void _clearSelectionText() {
+    _selectionTextRequest++;
+    widget.surfaceController._setSelectionPending(false);
+    widget.surfaceController._set('');
+  }
+
+  Future<String> _fetchSelectionText() async {
     final range = _selectionRange;
-    if (range == null) {
-      widget.surfaceController._set('');
-      _removeSelectionToolbar();
-      return;
-    }
-    final text = _controller.bridge.selectionText(
+    if (range == null) return '';
+    return _controller.bridge.selectionText(
       widget.sessionId,
       range.$1.line,
       range.$1.col,
       range.$2.line,
       range.$2.col,
     );
+  }
+
+  void _updateSelectionText() {
+    final range = _selectionRange;
+    final request = ++_selectionTextRequest;
+    if (range == null) {
+      widget.surfaceController._setSelectionPending(false);
+      widget.surfaceController._set('');
+      _removeSelectionToolbar();
+      return;
+    }
+    widget.surfaceController._setSelectionPending(true);
+    unawaited(_refreshSelectionText(range, request));
+  }
+
+  Future<void> _refreshSelectionText(
+    (CellPos, CellPos) range,
+    int request,
+  ) async {
+    String text;
+    try {
+      text = await _controller.bridge.selectionText(
+        widget.sessionId,
+        range.$1.line,
+        range.$1.col,
+        range.$2.line,
+        range.$2.col,
+      );
+    } catch (_) {
+      if (!mounted || request != _selectionTextRequest) return;
+      widget.surfaceController._setSelectionPending(false);
+      widget.surfaceController._set('');
+      return;
+    }
+    if (!mounted || request != _selectionTextRequest) return;
     widget.surfaceController._set(text);
     if (_selectionToolbarEntry != null) {
       _selectionToolbarEntry?.markNeedsBuild();
@@ -533,7 +570,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
   int _codeAt(TerminalFrame f, int row, int col) {
     final index = row * f.cols + col;
     if (index < 0 || index >= f.cells.length) return 0;
-    final code = f.cells[index].code;
+    final code = f.cellCodeAt(index);
     return code == 0 ? 32 : code;
   }
 
@@ -577,7 +614,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _cursor = null;
       _showHandles = false;
     });
-    widget.surfaceController._set('');
+    _clearSelectionText();
   }
 
   Future<void> _showContextMenu(Offset globalPosition) async {

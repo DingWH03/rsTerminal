@@ -59,6 +59,125 @@ impl Engine {
         ok_result()
     }
 
+    /// Apply one incremental UTF-16 edit to a page working copy and return
+    /// compact page metrics without resending the full page from Flutter.
+    pub fn files_text_apply_edit(
+        &self,
+        id: String,
+        edit_id: String,
+        page_index: u32,
+        start: u32,
+        end: u32,
+        replacement: String,
+    ) -> TextEditApplyResultData {
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return TextEditApplyResultData {
+                ok: false,
+                error: Some("text edit session not found".into()),
+                ..Default::default()
+            };
+        };
+        let mut inner = handle.inner.lock_recover();
+        let index = page_index as usize;
+        let current_revision = inner.page_revisions.get(index).copied().unwrap_or(0);
+        let Some(page) = inner.pages.get(index) else {
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some("page out of range".into()),
+                ..Default::default()
+            };
+        };
+        let next = match apply_text_edit(page, start, end, &replacement) {
+            Ok(next) => next,
+            Err(error) => {
+                return TextEditApplyResultData {
+                    ok: false,
+                    revision: current_revision,
+                    error: Some(error),
+                    ..Default::default()
+                };
+            }
+        };
+        let changed = inner.set_page(index, next);
+        if changed {
+            inner.start_page_highlight(index, &handle.name);
+        }
+        let page = &inner.pages[index];
+        let (line_count, max_columns) = text_line_metrics(page);
+        TextEditApplyResultData {
+            ok: true,
+            revision: inner.page_revisions.get(index).copied().unwrap_or(1),
+            line_count,
+            newlines: inner.page_newlines.get(index).copied().unwrap_or(0),
+            max_columns,
+            error: None,
+        }
+    }
+
+    /// Compute search highlight spans on a page range in Rust (same regex
+    /// engine/options as `files_text_search`); Flutter only paints them.
+    pub fn files_text_search_highlights(
+        &self,
+        id: String,
+        edit_id: String,
+        page_index: u32,
+        query: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        use_regex: bool,
+        range_start: u32,
+        range_end: u32,
+        limit: u32,
+    ) -> Vec<TextHighlightSpanData> {
+        if query.is_empty() || range_end <= range_start {
+            return Vec::new();
+        }
+        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
+            return Vec::new();
+        };
+        let inner = handle.inner.lock_recover();
+        let Some(page) = inner.pages.get(page_index as usize) else {
+            return Vec::new();
+        };
+        let options = TextSearchOptions {
+            case_sensitive,
+            whole_word,
+            regex: use_regex,
+        };
+        let Ok(re) = compile_text_search_regex(&query, options) else {
+            return Vec::new();
+        };
+        let limit = limit.clamp(1, 4000) as usize;
+        let range_start = range_start as usize;
+        let range_end = range_end as usize;
+        let mut spans = Vec::new();
+        scan_text_page_matches(
+            page,
+            &re,
+            options.whole_word,
+            |_byte_start, _byte_end, offset, length| {
+                if spans.len() >= limit {
+                    return;
+                }
+                let match_end = offset.saturating_add(length);
+                if match_end <= range_start || offset >= range_end {
+                    return;
+                }
+                let start = offset.max(range_start);
+                let end = match_end.min(range_end);
+                if end > start {
+                    spans.push(TextHighlightSpanData {
+                        start: start as u32,
+                        end: end as u32,
+                        kind: "search".into(),
+                    });
+                }
+            },
+        );
+        spans
+    }
+
     /// Return per-page newline counts for global line numbering across pages.
     pub fn files_text_layout(&self, id: String, edit_id: String) -> Vec<u32> {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {

@@ -4,92 +4,142 @@
 //! Web JSON encodes the same row-major cells as four parallel arrays so the
 //! repeated object keys are never serialized or decoded per cell.
 
+use std::sync::Arc;
+
 use rust_lib_rsterm::api::types::{TerminalFrame, TerminalLinkData};
-use serde_json::{Map, Value};
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Serialize, Serializer};
+use serde_json::value::RawValue;
 
 #[derive(Clone)]
 pub(crate) struct CachedTerminalFrame {
     pub(crate) revision: u64,
-    pub(crate) value: Value,
+    /// Pre-serialized compact JSON frame, shared across clients without
+    /// cloning the cell arrays or re-encoding on each poll.
+    pub(crate) value: Arc<RawValue>,
 }
 
-fn encode_links(links: &[TerminalLinkData]) -> Vec<Value> {
-    links
-        .iter()
-        .map(|link| {
-            let mut obj = Map::with_capacity(4);
-            obj.insert("row".into(), Value::from(link.row));
-            obj.insert("col".into(), Value::from(link.col));
-            obj.insert("length".into(), Value::from(link.length));
-            obj.insert("url".into(), Value::String(link.url.clone()));
-            Value::Object(obj)
-        })
-        .collect()
+/// Serialize an `Arc<RawValue>` without requiring serde's `rc` feature.
+#[derive(Clone)]
+pub(crate) struct SharedRaw(pub(crate) Arc<RawValue>);
+
+impl Serialize for SharedRaw {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+type CellField = fn(&rust_lib_rsterm::api::types::TerminalCellData) -> u32;
+
+struct CellColumn<'a> {
+    cells: &'a [rust_lib_rsterm::api::types::TerminalCellData],
+    field: CellField,
+}
+
+impl Serialize for CellColumn<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.cells.len()))?;
+        for cell in self.cells {
+            seq.serialize_element(&(self.field)(cell))?;
+        }
+        seq.end()
+    }
+}
+
+struct CompactCells<'a>(&'a [rust_lib_rsterm::api::types::TerminalCellData]);
+
+impl Serialize for CompactCells<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(4))?;
+        map.serialize_entry(
+            "codes",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.code,
+            },
+        )?;
+        map.serialize_entry(
+            "fgs",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.fg,
+            },
+        )?;
+        map.serialize_entry(
+            "bgs",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.bg,
+            },
+        )?;
+        map.serialize_entry(
+            "flags",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.flags,
+            },
+        )?;
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireFrame<'a> {
+    session_id: &'a str,
+    revision: u64,
+    rows: u32,
+    cols: u32,
+    cursor_row: i32,
+    cursor_col: i32,
+    cursor_visible: bool,
+    scroll_offset: u32,
+    max_scroll_offset: u32,
+    viewport_start: u32,
+    alternate_screen: bool,
+    bracketed_paste: bool,
+    mouse_reporting: bool,
+    app_cursor_keys: bool,
+    title: &'a str,
+    cwd: Option<&'a str>,
+    bell_seq: u64,
+    clipboard_seq: u64,
+    clipboard_text: &'a str,
+    cursor_color: Option<u32>,
+    cells: CompactCells<'a>,
+    links: &'a [TerminalLinkData],
 }
 
 pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFrame {
-    let mut obj = Map::with_capacity(22);
-    obj.insert("sessionId".into(), Value::String(frame.session_id.clone()));
-    obj.insert("revision".into(), Value::from(frame.revision));
-    obj.insert("rows".into(), Value::from(frame.rows));
-    obj.insert("cols".into(), Value::from(frame.cols));
-    obj.insert("cursorRow".into(), Value::from(frame.cursor_row));
-    obj.insert("cursorCol".into(), Value::from(frame.cursor_col));
-    obj.insert("cursorVisible".into(), Value::from(frame.cursor_visible));
-    obj.insert("scrollOffset".into(), Value::from(frame.scroll_offset));
-    obj.insert(
-        "maxScrollOffset".into(),
-        Value::from(frame.max_scroll_offset),
-    );
-    obj.insert("viewportStart".into(), Value::from(frame.viewport_start));
-    obj.insert(
-        "alternateScreen".into(),
-        Value::from(frame.alternate_screen),
-    );
-    obj.insert("bracketedPaste".into(), Value::from(frame.bracketed_paste));
-    obj.insert("mouseReporting".into(), Value::from(frame.mouse_reporting));
-    obj.insert("appCursorKeys".into(), Value::from(frame.app_cursor_keys));
-    obj.insert("title".into(), Value::String(frame.title.clone()));
-    obj.insert(
-        "cwd".into(),
-        frame
-            .cwd
-            .as_ref()
-            .map_or(Value::Null, |v| Value::String(v.clone())),
-    );
-    obj.insert("bellSeq".into(), Value::from(frame.bell_seq));
-    obj.insert("clipboardSeq".into(), Value::from(frame.clipboard_seq));
-    obj.insert(
-        "clipboardText".into(),
-        Value::String(frame.clipboard_text.clone()),
-    );
-    obj.insert(
-        "cursorColor".into(),
-        frame.cursor_color.map_or(Value::Null, Value::from),
-    );
-
-    let count = frame.cells.len();
-    let mut codes = Vec::with_capacity(count);
-    let mut fgs = Vec::with_capacity(count);
-    let mut bgs = Vec::with_capacity(count);
-    let mut flags = Vec::with_capacity(count);
-    for cell in &frame.cells {
-        codes.push(Value::from(cell.code));
-        fgs.push(Value::from(cell.fg));
-        bgs.push(Value::from(cell.bg));
-        flags.push(Value::from(cell.flags));
-    }
-    let mut cells = Map::with_capacity(4);
-    cells.insert("codes".into(), Value::Array(codes));
-    cells.insert("fgs".into(), Value::Array(fgs));
-    cells.insert("bgs".into(), Value::Array(bgs));
-    cells.insert("flags".into(), Value::Array(flags));
-    obj.insert("cells".into(), Value::Object(cells));
-    obj.insert("links".into(), Value::Array(encode_links(&frame.links)));
-
+    let wire = WireFrame {
+        session_id: &frame.session_id,
+        revision: frame.revision,
+        rows: frame.rows,
+        cols: frame.cols,
+        cursor_row: frame.cursor_row,
+        cursor_col: frame.cursor_col,
+        cursor_visible: frame.cursor_visible,
+        scroll_offset: frame.scroll_offset,
+        max_scroll_offset: frame.max_scroll_offset,
+        viewport_start: frame.viewport_start,
+        alternate_screen: frame.alternate_screen,
+        bracketed_paste: frame.bracketed_paste,
+        mouse_reporting: frame.mouse_reporting,
+        app_cursor_keys: frame.app_cursor_keys,
+        title: &frame.title,
+        cwd: frame.cwd.as_deref(),
+        bell_seq: frame.bell_seq,
+        clipboard_seq: frame.clipboard_seq,
+        clipboard_text: &frame.clipboard_text,
+        cursor_color: frame.cursor_color,
+        cells: CompactCells(&frame.cells),
+        links: &frame.links,
+    };
+    let json = serde_json::to_string(&wire).expect("terminal frame is serializable");
+    let raw = RawValue::from_string(json).expect("encoded terminal frame is valid JSON");
     CachedTerminalFrame {
         revision: frame.revision,
-        value: Value::Object(obj),
+        value: Arc::from(raw),
     }
 }
 
@@ -97,6 +147,46 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
 mod tests {
     use super::*;
     use rust_lib_rsterm::api::types::TerminalCellData;
+
+    #[test]
+    fn encodes_large_frame_without_per_cell_value_tree_and_shares_arc() {
+        let cols = 200usize;
+        let rows = 80usize;
+        let cells = (0..rows * cols)
+            .map(|i| TerminalCellData {
+                code: 65 + (i % 26) as u32,
+                fg: 0xFF11_2233,
+                bg: 0xFF00_0000,
+                flags: 0x100,
+            })
+            .collect();
+        let frame = TerminalFrame {
+            session_id: "large".into(),
+            revision: 9,
+            rows: rows as u32,
+            cols: cols as u32,
+            cells,
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let cached = encode_terminal_frame(&frame);
+        let elapsed = started.elapsed();
+        let clones = 2;
+        let shared: Vec<_> = (0..clones)
+            .map(|_| SharedRaw(Arc::clone(&cached.value)))
+            .collect();
+        assert!(shared.iter().all(|s| Arc::ptr_eq(&s.0, &cached.value)));
+        let parsed: serde_json::Value = serde_json::from_str(cached.value.get()).unwrap();
+        assert_eq!(
+            parsed["cells"]["codes"].as_array().unwrap().len(),
+            rows * cols
+        );
+        eprintln!(
+            "80x200 compact frame encoded in {:?}, raw bytes {}",
+            elapsed,
+            cached.value.get().len()
+        );
+    }
 
     #[test]
     fn encodes_cells_as_parallel_arrays() {
@@ -129,14 +219,18 @@ mod tests {
         };
         let cached = encode_terminal_frame(&frame);
         assert_eq!(cached.revision, 7);
-        assert_eq!(cached.value["sessionId"], "s1");
-        let cells = cached.value["cells"].as_object().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(cached.value.get()).unwrap();
+        assert_eq!(parsed["sessionId"], "s1");
+        let cells = parsed["cells"].as_object().unwrap();
         assert_eq!(cells["codes"], serde_json::json!([65, 66]));
         assert_eq!(
             cells["fgs"],
             serde_json::json!([0xFF112233u32, 0xFF778899u32])
         );
         assert_eq!(cells["flags"], serde_json::json!([1, 2]));
-        assert_eq!(cached.value["links"][0]["url"], "https://example.com");
+        assert_eq!(parsed["links"][0]["url"], "https://example.com");
+        let shared = SharedRaw(Arc::clone(&cached.value));
+        let encoded = serde_json::to_string(&shared).unwrap();
+        assert_eq!(encoded, cached.value.get());
     }
 }

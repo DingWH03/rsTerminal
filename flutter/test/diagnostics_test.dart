@@ -2,176 +2,104 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rsterm/src/app/app_controller.dart';
+import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/diagnostics.dart';
+import 'package:rsterm/src/app/editor_ipc.dart';
+import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/diagnostics_export.dart';
-import 'package:rsterm/src/app/diagnostics_log.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
-void main() {
-  test(
-    'diagnostics text includes runtime details and redacted log excerpt',
-    () {
-      final prefs = PrefsData(
-        language: 'en',
-        uiTheme: 'dark',
-        inputMode: 'pointer',
-        monitorRemoteFiles: true,
-        checkUpdates: false,
-        updateCheckPrompted: true,
-        textOpenMode: 'internal',
-        editorFontSize: 12,
-        editorShowSearch: false,
-        editorWordWrap: false,
-        editorSearchWidth: 246,
-        fileViewMode: 'details',
-        filePaneLayout: 'dual',
-        fileShowHidden: false,
-        terminalStatusBar: true,
-        terminalAutoHighlight: true,
-        fileDragMode: 'copy',
-        paneAccentColors: Uint32List(0),
-        functionPaneWidth: null,
-        configDir: '/tmp/rsterm-config',
-        shortcuts: const [],
-      );
-      final text = buildDiagnosticsText(
-        appVersion: '1.3.0',
-        platform: 'linux',
-        configDir: '/tmp/rsterm-config',
-        homeDir: '/tmp/home',
-        defaultShell: '/bin/sh',
-        capabilities: const AppCapabilities(
-          localTerminal: true,
-          ssh: true,
-          serial: false,
-          ble: true,
-          platform: 'linux',
-        ),
-        prefs: prefs,
-        dbEncrypted: true,
-        remoteBridge: false,
-        logTail: 'password=supersecret\nweb --token abc123',
-        generatedAt: DateTime.utc(2026, 1, 2, 3, 4, 5),
-      );
-      expect(text, contains('Version: 1.3.0'));
-      expect(text, contains('Platform: linux'));
-      expect(text, contains('Config directory: /tmp/rsterm-config'));
-      expect(text, contains('Log file: /tmp/rsterm-config/logs/rsterm.log'));
-      expect(text, contains('Database encrypted: true'));
-      expect(text, contains('update_check_prompted=true'));
-      expect(text, contains('password=<redacted>'));
-      expect(text, contains('--token <redacted>'));
-      expect(text, isNot(contains('supersecret')));
-      expect(text, isNot(contains('abc123')));
-    },
-  );
+import 'test_support.dart';
 
-  test('redacts prefixed, quoted, multi-word and CLI secrets', () {
-    const sample = '''
-Authorization: Bearer abc.def
-Proxy-Authorization: Basic xyz
-RSTERM_WEB_TOKEN=tok-123
-RSTERM_DB_PASSWORD=pw-456
-SSH_PASSWORD=ssh-secret
-ANDROID_KEY_PASSWORD="android secret with spaces"
-GPG_PASSPHRASE='gpg secret'
-MY_SECRET=multi word secret continues
-{"password": "json secret"}
-MY_SECRET: "yaml secret"
-web --token=cli-secret
-web --api-key "cli quoted secret" --other value
-SSH passphrase: hunter2
-normal user=alice line
-''';
-    final redacted = redactDiagnosticSecrets(sample);
-    expect(redacted, contains('Authorization: <redacted>'));
-    expect(redacted, contains('Proxy-Authorization: <redacted>'));
-    expect(redacted, contains('RSTERM_WEB_TOKEN=<redacted>'));
-    expect(redacted, contains('RSTERM_DB_PASSWORD=<redacted>'));
-    expect(redacted, contains('SSH_PASSWORD=<redacted>'));
-    expect(redacted, contains('ANDROID_KEY_PASSWORD=<redacted>'));
-    expect(redacted, contains('GPG_PASSPHRASE=<redacted>'));
-    expect(redacted, contains('MY_SECRET=<redacted>'));
-    expect(redacted, contains('"password": <redacted>'));
-    expect(redacted, contains('--token=<redacted>'));
-    expect(redacted, contains('--api-key <redacted>'));
-    expect(redacted, contains('normal user=alice line'));
-    for (final secret in [
-      'abc.def',
-      'xyz',
-      'tok-123',
-      'pw-456',
-      'ssh-secret',
-      'android secret',
-      'with spaces',
-      'gpg secret',
-      'multi word',
-      'continues',
-      'json secret',
-      'yaml secret',
-      'cli-secret',
-      'cli quoted',
-      'hunter2',
-    ]) {
-      expect(redacted, isNot(contains(secret)), reason: secret);
-    }
+PrefsData _prefs() => PrefsData(
+  language: 'en',
+  uiTheme: 'dark',
+  inputMode: 'pointer',
+  monitorRemoteFiles: true,
+  checkUpdates: false,
+  updateCheckPrompted: true,
+  textOpenMode: 'internal',
+  editorFontSize: 12,
+  editorShowSearch: false,
+  editorWordWrap: false,
+  editorSearchWidth: 246,
+  fileViewMode: 'details',
+  filePaneLayout: 'dual',
+  fileShowHidden: false,
+  terminalStatusBar: true,
+  terminalAutoHighlight: true,
+  fileDragMode: 'copy',
+  paneAccentColors: Uint32List(0),
+  functionPaneWidth: null,
+  configDir: '/tmp/rsterm-config',
+  shortcuts: const [],
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('diagnostics text includes resolved log path and Rust-tail excerpt', () {
+    final text = buildDiagnosticsText(
+      appVersion: '1.3.3',
+      platform: 'linux',
+      configDir: '/tmp/rsterm-config',
+      homeDir: '/tmp/home',
+      defaultShell: '/bin/sh',
+      capabilities: const AppCapabilities(
+        localTerminal: true,
+        ssh: true,
+        serial: false,
+        ble: true,
+        platform: 'linux',
+      ),
+      prefs: _prefs(),
+      dbEncrypted: true,
+      remoteBridge: false,
+      logFilePath: '/var/log/rsterm/rsterm.log',
+      logTail: 'line 1\npassword=<redacted>',
+      generatedAt: DateTime.utc(2026, 1, 2, 3, 4, 5),
+    );
+    expect(text, contains('Version: 1.3.3'));
+    expect(text, contains('Platform: linux'));
+    expect(text, contains('Config directory: /tmp/rsterm-config'));
+    expect(text, contains('Log file: /var/log/rsterm/rsterm.log'));
+    expect(text, contains('Database encrypted: true'));
+    expect(text, contains('update_check_prompted=true'));
+    expect(text, contains('--- Recent log excerpt (secrets redacted) ---'));
+    expect(text, contains('password=<redacted>'));
+    expect(text, contains('line 1'));
+  });
+
+  test('diagnostics text omits the excerpt when no tail is available', () {
+    final text = buildDiagnosticsText(
+      appVersion: '1.3.3',
+      platform: 'linux',
+      configDir: '/tmp/rsterm-config',
+      homeDir: '/tmp/home',
+      defaultShell: '/bin/sh',
+      capabilities: const AppCapabilities(
+        localTerminal: true,
+        ssh: true,
+        serial: false,
+        ble: false,
+        platform: 'linux',
+      ),
+      prefs: _prefs(),
+      dbEncrypted: false,
+      remoteBridge: true,
+      logFilePath: null,
+      logTail: null,
+    );
+    expect(text, contains('--- No readable log excerpt ---'));
+    expect(text, contains('Remote bridge: true'));
+  });
+
+  test('diagnostics filename helper uses UTC timestamp', () {
     expect(
       diagnosticsFileName(DateTime.utc(2026, 12, 27, 13, 5, 9)),
       'rsterm-diagnostics-20261227-130509.txt',
     );
-  });
-
-  test('redacts PEM and truncated private key blocks', () {
-    const sample = '''
-before
------BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAA=
------END OPENSSH PRIVATE KEY-----
-after
------BEGIN RSA PRIVATE KEY-----
-truncated-key-body
-''';
-    final redacted = redactDiagnosticSecrets(sample);
-    expect(redacted, contains('before'));
-    expect(redacted, contains('after'));
-    expect(redacted, contains('<redacted private key>'));
-    expect(redacted, isNot(contains('b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAA=')));
-    expect(redacted, isNot(contains('truncated-key-body')));
-  });
-
-  test('reads a bounded redacted tail from the active log file', () async {
-    final dir = await Directory.systemTemp.createTemp('rsterm-diag-test-');
-    addTearDown(() => dir.delete(recursive: true));
-    final logs = Directory('${dir.path}/logs')..createSync(recursive: true);
-    File('${logs.path}/rsterm.log').writeAsStringSync(
-      List.generate(200, (i) => 'line $i token=secret$i').join('\n'),
-    );
-    final tail = await readDiagnosticsLogTail(dir.path, maxLines: 5);
-    expect(tail, isNotNull);
-    final lines = tail!.split('\n');
-    expect(lines, hasLength(5));
-    expect(lines.last, contains('line 199'));
-    expect(tail, contains('token=<redacted>'));
-    expect(tail, isNot(contains('secret')));
-    expect(await readDiagnosticsLogTail(''), isNull);
-
-    final override = Directory('${dir.path}/custom-logs')
-      ..createSync(recursive: true);
-    File('${override.path}/rsterm.log').writeAsStringSync('custom-line');
-    final custom = await readDiagnosticsLogTail(
-      dir.path,
-      logDirOverride: override.path,
-    );
-    expect(custom, 'custom-line');
-    expect(
-      diagnosticsLogFile(dir.path, logDirOverride: override.path),
-      '${override.path}/rsterm.log',
-    );
-    expect(
-      diagnosticsLogDirectory(dir.path, logDirOverride: '  /var/log/rsterm  '),
-      '/var/log/rsterm',
-    );
-    expect(diagnosticsLogDirectory(dir.path), '${dir.path}/logs');
   });
 
   test('writes private diagnostics exports without overwriting', () async {
@@ -201,4 +129,95 @@ truncated-key-body
       expect(dirMode, 0x1c0, reason: 'directory should be 0700');
     }
   });
+  test('editor IPC round-trips diagnostics path and tail', () async {
+    final l10n = await L10n.load('en');
+    final dir = await Directory.systemTemp.createTemp('rsterm-ipc-diag-');
+    addTearDown(() => dir.delete(recursive: true));
+    final bridge = _DiagnosticsBridge();
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    await EditorIpcServer.instance.start(controller);
+    addTearDown(EditorIpcServer.instance.stop);
+    final endpoint = EditorIpcServer.instance.endpointPath;
+    if (endpoint == null) return; // non-Linux pipe platform
+    final client = RemoteEditorClient(endpoint);
+    addTearDown(client.dispose);
+    await client.connect();
+    expect(await client.diagnosticsLogPath(), '/var/log/rsterm/rsterm.log');
+    expect(
+      await client.diagnosticsLogTail(maxLines: 3, maxBytes: 20),
+      'redacted-tail:3:20',
+    );
+  }, skip: Platform.isWindows);
 }
+
+class _DiagnosticsBridge extends Bridge {
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  ) async => TextEditApplyResultData(
+    ok: true,
+    revision: BigInt.from(2),
+    lineCount: 3,
+    newlines: 2,
+    maxColumns: 7,
+    error: null,
+  );
+
+  @override
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  }) async => const [TextHighlightSpanData(start: 1, end: 4, kind: 'search')];
+
+  @override
+  Future<String?> diagnosticsLogPath() async => '/var/log/rsterm/rsterm.log';
+
+  @override
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async => 'redacted-tail:$maxLines:$maxBytes';
+}
+
+BootstrapData _bootstrap({String configDir = '/tmp/rsterm-config'}) =>
+    BootstrapData(
+      appVersion: '1.3.3',
+      configDir: configDir,
+      homeDir: '/tmp/home',
+      defaultShell: '/bin/sh',
+      capabilities: const AppCapabilities(
+        localTerminal: true,
+        ssh: true,
+        serial: false,
+        ble: false,
+        platform: 'linux',
+      ),
+      prefs: _prefs(),
+      profiles: const [],
+      connections: const [],
+      commands: const [],
+      users: const [],
+      sshKeys: const [],
+      syntaxPaletteDark: testSyntaxPalette(),
+      syntaxPaletteLight: testSyntaxPalette(),
+      dbEncrypted: false,
+    );

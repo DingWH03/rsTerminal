@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bump_terminal_frame_revisions`, `create_private_temp_dir`, `ensure_platform`, `persist_handle`, `persistence_gate`
+// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `create_private_temp_dir`, `ensure_platform`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedTerminalFrame`, `PendingHostKeyPrompt`, `SessionEntry`, `State`
 
 /// Platform config directory used for local IPC discovery files.
@@ -81,6 +81,10 @@ abstract class Engine implements RustOpaqueInterface {
   Future<OpResult> deleteSshKey({required String id});
 
   Future<OpResult> deleteUser({required String id});
+
+  /// Resolve the active persistent log path using the same rules as the
+  /// logger (`RSTERM_LOG_DIR` override or `<config>/logs/rsterm.log`).
+  Future<String?> diagnosticsLogPath();
 
   /// Read and redact a bounded tail of the active persistent log file.
   Future<String?> diagnosticsLogTail({
@@ -237,6 +241,19 @@ abstract class Engine implements RustOpaqueInterface {
     required List<String> names,
   });
 
+  /// Bounded batch directory preview for the file-manager grid.
+  ///
+  /// A single RPC/FFI call fetches previews for up to 12 requested folders;
+  /// each preview returns at most `limit` child names (clamped to 1..=8) plus
+  /// the total count. Remote SFTP listings run with a concurrency cap of 2
+  /// instead of issuing one unbounded readdir per folder from the UI.
+  Future<List<DirectoryPreviewData>> filesPreviewChildren({
+    required String id,
+    required String pane,
+    required List<String> paths,
+    required int limit,
+  });
+
   OpResult filesRefresh({required String id});
 
   Future<OpResult> filesRename({
@@ -304,6 +321,17 @@ abstract class Engine implements RustOpaqueInterface {
     required int mode,
   });
 
+  /// Apply one incremental UTF-16 edit to a page working copy and return
+  /// compact page metrics without resending the full page from Flutter.
+  Future<TextEditApplyResultData> filesTextApplyEdit({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required int start,
+    required int end,
+    required String replacement,
+  });
+
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId});
 
@@ -359,6 +387,21 @@ abstract class Engine implements RustOpaqueInterface {
     required bool allPages,
     required int pageIndex,
     required int offset,
+    required int limit,
+  });
+
+  /// Compute search highlight spans on a page range in Rust (same regex
+  /// engine/options as `files_text_search`); Flutter only paints them.
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required String query,
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
     required int limit,
   });
 

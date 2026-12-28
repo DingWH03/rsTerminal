@@ -12,6 +12,7 @@ use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
     FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TextEditEventData,
 };
+use rust_lib_rsterm::server_support::terminal_frame_if_changed;
 
 use crate::wire::{CachedTerminalFrame, encode_terminal_frame};
 
@@ -286,7 +287,8 @@ fn refresh_terminal_frames(engine: &Engine, cache: &mut WebCache) -> bool {
         .map(|s| s.id.clone())
         .collect();
     for id in &terminal_ids {
-        if let Some(frame) = engine.terminal_frame(id.clone())
+        let since = cache.frames.get(id).map(|frame| frame.revision);
+        if let Some(frame) = terminal_frame_if_changed(engine, id, since)
             && update_cached_terminal_frame(cache, &frame)
         {
             changed = true;
@@ -363,6 +365,38 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) -> Slow
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_terminal_frame_is_reused_without_reencode_when_revision_matches() {
+        use rust_lib_rsterm::api::types::{TerminalCellData, TerminalFrame};
+
+        let make = |rev: u64| TerminalFrame {
+            session_id: "s1".into(),
+            revision: rev,
+            rows: 1,
+            cols: 1,
+            cells: vec![TerminalCellData {
+                code: 'A' as u32,
+                fg: 1,
+                bg: 2,
+                flags: 0,
+            }],
+            ..Default::default()
+        };
+        let mut cache = WebCache::default();
+        assert!(update_cached_terminal_frame(&mut cache, &make(1)));
+        let first = std::sync::Arc::clone(&cache.frames["s1"].value);
+        let bump = cache.generations.frames;
+        assert!(!update_cached_terminal_frame(&mut cache, &make(1)));
+        assert_eq!(cache.generations.frames, bump);
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &cache.frames["s1"].value),
+            "unchanged revision must reuse shared pre-encoded frame"
+        );
+        assert!(update_cached_terminal_frame(&mut cache, &make(2)));
+        assert_eq!(cache.generations.frames, bump.wrapping_add(1));
+        assert_eq!(cache.frames["s1"].revision, 2);
+    }
 
     #[test]
     fn session_metadata_changes_only_on_structure_or_summary_fields() {

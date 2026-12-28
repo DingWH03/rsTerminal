@@ -213,7 +213,7 @@ void main() {
         reason: '$name is missing decode$name',
       );
       final encodeMatch = RegExp(
-        'Map<String, dynamic> encode$name\\($name value\\) =>\\s*\\{([\\s\\S]*?)\\};',
+        'Map<String, dynamic> encode$name\\(\\s*$name value,?\\s*\\) =>\\s*\\{([\\s\\S]*?)\\};',
       ).firstMatch(codec);
       expect(encodeMatch, isNotNull, reason: '$name is missing encode$name');
       final fields = RegExp(
@@ -227,6 +227,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 52);
+    expect(checked, 54);
   });
 }

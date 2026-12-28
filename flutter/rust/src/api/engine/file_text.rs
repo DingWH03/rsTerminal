@@ -196,6 +196,74 @@ pub(super) fn register_terminal_text_edit(
     Ok((edit_id, page_count, first_page))
 }
 
+pub(super) fn utf16_offset_to_byte(text: &str, offset: u32) -> Option<usize> {
+    let target = offset as usize;
+    let mut units = 0usize;
+    for (byte_index, ch) in text.char_indices() {
+        if units == target {
+            return Some(byte_index);
+        }
+        let len = ch.len_utf16();
+        if units + len > target {
+            return None;
+        }
+        units += len;
+    }
+    (units == target).then_some(text.len())
+}
+
+pub(super) fn apply_text_edit(
+    text: &str,
+    start_utf16: u32,
+    end_utf16: u32,
+    replacement: &str,
+) -> Result<String, String> {
+    if start_utf16 > end_utf16 {
+        return Err("edit start is after end".into());
+    }
+    let start = utf16_offset_to_byte(text, start_utf16)
+        .ok_or_else(|| "edit start is not on a UTF-16 boundary".to_string())?;
+    let end = utf16_offset_to_byte(text, end_utf16)
+        .ok_or_else(|| "edit end is not on a UTF-16 boundary".to_string())?;
+    if start > end || end > text.len() {
+        return Err("edit range is out of bounds".into());
+    }
+    let mut out = String::with_capacity(text.len() - (end - start) + replacement.len());
+    out.push_str(&text[..start]);
+    out.push_str(replacement);
+    out.push_str(&text[end..]);
+    Ok(out)
+}
+
+/// Line count and display column width matching Flutter's editor metric rules
+/// (tabs to next 4-column stop, wide/non-ASCII UTF-16 units count as 2 columns).
+pub(super) fn text_line_metrics(text: &str) -> (u32, u32) {
+    let mut lines = 1u32;
+    let mut columns = 0u32;
+    let mut max_columns = 0u32;
+    for ch in text.chars() {
+        match ch {
+            '\n' => {
+                max_columns = max_columns.max(columns);
+                lines = lines.saturating_add(1);
+                columns = 0;
+            }
+            '\t' => columns += 4 - (columns % 4),
+            '\r' => {}
+            _ => {
+                let width = if ch as u32 > 0x7f {
+                    2 * ch.len_utf16() as u32
+                } else {
+                    1
+                };
+                columns += width;
+            }
+        }
+    }
+    max_columns = max_columns.max(columns);
+    (lines, max_columns)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct TextSearchOptions {
     pub(super) case_sensitive: bool,
@@ -209,7 +277,7 @@ pub(super) fn is_word_char(c: char) -> bool {
 
 pub(super) const MAX_CACHED_SEARCH_MATCHES: usize = 200_000;
 
-fn compile_text_search_regex(
+pub(super) fn compile_text_search_regex(
     query: &str,
     options: TextSearchOptions,
 ) -> Result<regex::Regex, String> {
@@ -226,7 +294,7 @@ fn compile_text_search_regex(
     regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))
 }
 
-fn scan_text_page_matches(
+pub(super) fn scan_text_page_matches(
     page: &str,
     re: &regex::Regex,
     whole_word: bool,

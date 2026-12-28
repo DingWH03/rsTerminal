@@ -7,48 +7,79 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
+        self.terminal_frame_arc(&id).map(|frame| (*frame).clone())
+    }
+
+    /// Project (or reuse) the cached terminal frame and return a shared handle.
+    ///
+    /// Server-side callers encode from the shared frame outside the engine
+    /// lock and can skip unchanged revisions via
+    /// [`Self::terminal_frame_if_changed`] without cloning the cell grid.
+    pub(crate) fn terminal_frame_arc(&self, id: &str) -> Option<Arc<TerminalFrame>> {
+        self.ensure_terminal_frame(id, None)
+    }
+
+    /// Return the cached/shared frame only when its revision differs from
+    /// `since_revision`. Used by Web projection refresh to avoid cloning and
+    /// re-encoding frames whose revision did not change.
+    pub(crate) fn terminal_frame_if_changed(
+        &self,
+        id: &str,
+        since_revision: u64,
+    ) -> Option<Arc<TerminalFrame>> {
+        self.ensure_terminal_frame(id, Some(since_revision))
+    }
+
+    fn ensure_terminal_frame(
+        &self,
+        id: &str,
+        since_revision: Option<u64>,
+    ) -> Option<Arc<TerminalFrame>> {
         let mut st = self.state.lock_recover();
-        let (profile, auto_highlight, view_revision, config_revision) = {
-            let term = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-                _ => None,
-            })?;
+        let (profile, auto_highlight, view_revision) = {
+            let term = find_terminal(&st.sessions, id)?;
+            if since_revision == Some(term.view.frame_revision)
+                && st
+                    .frame_cache
+                    .get(id)
+                    .is_some_and(|cached| cached.view_revision == term.view.frame_revision)
+            {
+                return None;
+            }
             let pid = term.view.profile_id.as_str();
             (
                 resolve_profile_or_default(&st.profiles, Some(pid)),
                 st.prefs.general.terminal_auto_highlight,
                 term.view.frame_revision,
-                st.config_revision,
             )
         };
-        {
-            let term = st.sessions.iter_mut().find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-                _ => None,
-            })?;
-            term.core.terminal.screen.flush_auto_colors();
+        find_terminal_mut(&mut st.sessions, id)?
+            .core
+            .terminal
+            .screen
+            .flush_auto_colors();
+        let cache_hit = st
+            .frame_cache
+            .get(id)
+            .is_some_and(|cached| cached.view_revision == view_revision);
+        if !cache_hit {
+            let frame = {
+                let term = find_terminal(&st.sessions, id)?;
+                build_frame(term, &profile, view_revision, auto_highlight)
+            };
+            st.frame_cache.insert(
+                id.to_string(),
+                CachedTerminalFrame {
+                    view_revision,
+                    frame: Arc::new(frame),
+                },
+            );
         }
-        if let Some(cached) = st.frame_cache.get(&id) {
-            if cached.view_revision == view_revision && cached.config_revision == config_revision {
-                return Some(cached.frame.clone());
-            }
+        let cached = st.frame_cache.get(id)?;
+        if since_revision == Some(cached.view_revision) {
+            return None;
         }
-        let frame = {
-            let term = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-                _ => None,
-            })?;
-            build_frame(term, &profile, view_revision, auto_highlight)
-        };
-        st.frame_cache.insert(
-            id,
-            CachedTerminalFrame {
-                view_revision,
-                config_revision,
-                frame: frame.clone(),
-            },
-        );
-        Some(frame)
+        Some(Arc::clone(&cached.frame))
     }
 
     #[flutter_rust_bridge::frb(sync)]

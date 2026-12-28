@@ -27,12 +27,19 @@ class _PaneUi {
   final Set<String> loadingChildren = {};
   final Map<String, String> childErrors = {};
   final Set<String> previewRequested = {};
+  final Set<String> pendingPreview = {};
+  final Map<String, List<String>> previewNames = {};
+  final Map<String, int> previewCounts = {};
+  Timer? previewTimer;
+  bool previewFlushScheduled = false;
+  int previewEpoch = 0;
   List<String> suggestions = [];
   String? lastCwd;
 
   void dispose() {
     searchDebounce?.cancel();
     autocompleteDebounce?.cancel();
+    previewTimer?.cancel();
     search.dispose();
     searchFocus.dispose();
     path.dispose();

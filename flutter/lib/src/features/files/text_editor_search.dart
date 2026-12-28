@@ -13,6 +13,38 @@ extension _TextEditorSearch on _TextEditorDocumentState {
     });
   }
 
+  (int, int)? _currentSearchLocalRange(int windowStart, int textLength) {
+    if (!_searchActive ||
+        _matchIndex < 0 ||
+        _matchIndex >= _matches.length ||
+        textLength <= 0) {
+      return null;
+    }
+    final match = _matches[_matchIndex];
+    if (match.pageIndex != _pageIndex) return null;
+    final localStart = match.offset - windowStart;
+    final localEnd = localStart + match.length;
+    final start = localStart.clamp(0, textLength);
+    final end = localEnd.clamp(start, textLength);
+    return end > start ? (start, end) : null;
+  }
+
+  void _presentSearchHighlights(
+    List<(int, int)> ranges, {
+    required Color normalColor,
+    required Color currentColor,
+  }) {
+    final textLength = _controller.text.length;
+    final windowStart = _virtualMode ? _windowStartOffset : 0;
+    final current = _currentSearchLocalRange(windowStart, textLength);
+    _controller.setSearchHighlights(
+      ranges: ranges,
+      current: current,
+      highlightColor: normalColor,
+      currentColor: currentColor,
+    );
+  }
+
   void _applySearchHighlights() {
     if (!mounted) return;
     final text = _controller.text;
@@ -23,40 +55,127 @@ extension _TextEditorSearch on _TextEditorDocumentState {
     final scheme = Theme.of(context).colorScheme;
     final normalColor = scheme.primary.withValues(alpha: .28);
     final currentColor = scheme.primary.withValues(alpha: .52);
-    (int, int)? current;
-    if (active && _matchIndex >= 0 && _matchIndex < _matches.length) {
-      final match = _matches[_matchIndex];
-      if (match.pageIndex == _pageIndex) {
-        final localStart = match.offset - windowStart;
-        final localEnd = localStart + match.length;
-        final start = localStart.clamp(0, text.length);
-        final end = localEnd.clamp(start, text.length);
-        if (end > start) current = (start, end);
-      }
-    }
-    final key =
-        '$active|$query|$useRegex|$_searchCaseSensitive|$_searchWholeWord|'
-        '$_matchIndex|$_pageIndex|$windowStart|${current?.$1}|${current?.$2}|'
-        '${normalColor.toARGB32()}|${currentColor.toARGB32()}';
-    if (_appliedHighlightKey == key && identical(_highlightTextRef, text)) {
+    if (!active || text.isEmpty) {
+      _searchHighlightRequest++;
+      _searchHighlightBaseKey = null;
+      _searchHighlightTextRef = null;
+      _searchHighlightRequestedKey = null;
+      _searchHighlightRequestedTextRef = null;
+      _searchHighlightRanges = const [];
+      final current = _currentSearchLocalRange(windowStart, text.length);
+      _controller.setSearchHighlights(
+        ranges: const [],
+        current: current,
+        highlightColor: normalColor,
+        currentColor: currentColor,
+      );
       return;
     }
-    _appliedHighlightKey = key;
-    _highlightTextRef = text;
-    final ranges = active
-        ? findSearchHighlightRanges(
-            text,
-            query,
-            caseSensitive: _searchCaseSensitive,
-            wholeWord: _searchWholeWord,
-            regex: useRegex,
-          )
-        : const <(int, int)>[];
-    _controller.setSearchHighlights(
-      ranges: ranges,
-      current: current,
-      highlightColor: normalColor,
-      currentColor: currentColor,
+    final baseKey =
+        '$query|$useRegex|$_searchCaseSensitive|$_searchWholeWord|'
+        '$_pageIndex|$windowStart';
+    if (_searchHighlightBaseKey == baseKey &&
+        identical(_searchHighlightTextRef, text)) {
+      _presentSearchHighlights(
+        _searchHighlightRanges,
+        normalColor: normalColor,
+        currentColor: currentColor,
+      );
+      return;
+    }
+    if (_searchHighlightRequestedKey == baseKey &&
+        identical(_searchHighlightRequestedTextRef, text)) {
+      return;
+    }
+    _searchHighlightRequestedKey = baseKey;
+    _searchHighlightRequestedTextRef = text;
+    final request = ++_searchHighlightRequest;
+    final pageIndex = _pageIndex;
+    final epoch = _highlightEpoch;
+    final windowEnd = windowStart + text.length;
+    unawaited(
+      _requestSearchHighlights(
+        request: request,
+        baseKey: baseKey,
+        textRef: text,
+        pageIndex: pageIndex,
+        epoch: epoch,
+        windowStart: windowStart,
+        windowEnd: windowEnd,
+        query: query,
+        caseSensitive: _searchCaseSensitive,
+        wholeWord: _searchWholeWord,
+        useRegex: useRegex,
+      ),
+    );
+  }
+
+  Future<void> _requestSearchHighlights({
+    required int request,
+    required String baseKey,
+    required String textRef,
+    required int pageIndex,
+    required int epoch,
+    required int windowStart,
+    required int windowEnd,
+    required String query,
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+  }) async {
+    if (!await _flushPageEdits()) return;
+    if (!mounted ||
+        request != _searchHighlightRequest ||
+        epoch != _highlightEpoch ||
+        pageIndex != _pageIndex ||
+        !identical(_controller.text, textRef)) {
+      return;
+    }
+    List<TextHighlightSpanData> spans;
+    try {
+      spans = await AppScope.of(context).bridge.filesTextSearchHighlights(
+        widget.sessionId,
+        _data.editId,
+        pageIndex,
+        query,
+        caseSensitive: caseSensitive,
+        wholeWord: wholeWord,
+        useRegex: useRegex,
+        rangeStart: windowStart,
+        rangeEnd: windowEnd,
+        limit: 4000,
+      );
+    } catch (_) {
+      if (mounted && request == _searchHighlightRequest) {
+        _searchHighlightRequestedKey = null;
+        _searchHighlightRequestedTextRef = null;
+      }
+      return;
+    }
+    if (!mounted ||
+        request != _searchHighlightRequest ||
+        epoch != _highlightEpoch ||
+        pageIndex != _pageIndex ||
+        !identical(_controller.text, textRef)) {
+      return;
+    }
+    final textLength = textRef.length;
+    final ranges = <(int, int)>[];
+    for (final span in spans) {
+      final start = (span.start - windowStart).clamp(0, textLength);
+      final end = (span.end - windowStart).clamp(0, textLength);
+      if (end > start) ranges.add((start, end));
+    }
+    _searchHighlightRanges = ranges;
+    _searchHighlightBaseKey = baseKey;
+    _searchHighlightTextRef = textRef;
+    _searchHighlightRequestedKey = null;
+    _searchHighlightRequestedTextRef = null;
+    final scheme = Theme.of(context).colorScheme;
+    _presentSearchHighlights(
+      ranges,
+      normalColor: scheme.primary.withValues(alpha: .28),
+      currentColor: scheme.primary.withValues(alpha: .52),
     );
   }
 
