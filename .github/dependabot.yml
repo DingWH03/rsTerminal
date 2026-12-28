@@ -35,9 +35,14 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
       actions-minor-patch:
         patterns:
           - "*"
+        exclude-patterns:
+          - "github/codeql-action*"
         update-types:
           - minor
           - patch
