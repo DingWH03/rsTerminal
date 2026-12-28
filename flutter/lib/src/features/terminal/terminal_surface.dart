@@ -126,6 +126,8 @@ class TerminalSurface extends StatefulWidget {
     this.onPaste,
     this.onSelectAll,
     this.onFind,
+    this.onFindNext,
+    this.onFindPrev,
     this.onOpenLink,
     this.searchMatches = const [],
     this.searchCurrentIndex = 0,
@@ -138,6 +140,8 @@ class TerminalSurface extends StatefulWidget {
   final VoidCallback? onPaste;
   final VoidCallback? onSelectAll;
   final VoidCallback? onFind;
+  final VoidCallback? onFindNext;
+  final VoidCallback? onFindPrev;
   final void Function(String url)? onOpenLink;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
@@ -191,6 +195,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastControllerRevision = -1;
   AppController? _appController;
   ProfileData? _profileSnapshot;
+  bool? _autoHighlightSnapshot;
 
   AppController get _controller => _appController ?? AppScope.of(context);
 
@@ -456,6 +461,14 @@ class _TerminalSurfaceState extends State<TerminalSurface>
         });
       }
     }
+    final autoHighlight = controller.prefs.terminalAutoHighlight;
+    if (_autoHighlightSnapshot != null &&
+        _autoHighlightSnapshot != autoHighlight) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _poll(force: true);
+      });
+    }
+    _autoHighlightSnapshot = autoHighlight;
     if (profile.terminalFont != _fontPath) {
       _fontPath = profile.terminalFont;
       TerminalFonts.ensure(profile.terminalFont).then((family) {

@@ -158,11 +158,11 @@ pub(super) fn local_connect_params(config: &SavedConnection) -> LocalConnectPara
 }
 
 pub(super) struct OpenedTerminal {
-    handle: ConnectionHandle,
-    metrics: SessionMetrics,
-    sftp: Option<std::sync::Arc<SftpClient>>,
-    ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
-    install_key_public_key: Option<String>,
+    pub(super) handle: ConnectionHandle,
+    pub(super) metrics: SessionMetrics,
+    pub(super) sftp: Option<std::sync::Arc<SftpClient>>,
+    pub(super) ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
+    pub(super) install_key_public_key: Option<String>,
 }
 
 pub(super) fn open_terminal(
@@ -281,6 +281,7 @@ pub(super) fn build_active_session(
             inactive_port_states: Default::default(),
             port_unread: Default::default(),
             scrollback_lines: profile.scrollback_lines,
+            auto_highlight_enabled: true,
             metrics: opened.metrics,
             ssh_auth: opened.ssh_auth,
             install_key_public_key: opened.install_key_public_key,
@@ -300,6 +301,7 @@ pub(super) fn build_active_session(
             want_terminal_focus: true,
             terminal_had_focus: false,
             layout_font_size: profile.font_size,
+            frame_revision: 0,
             last_pty_rows: rows as u16,
             last_pty_cols: cols as u16,
             size_label_dims: (cols, rows),

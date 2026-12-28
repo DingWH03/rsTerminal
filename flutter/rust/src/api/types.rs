@@ -29,8 +29,31 @@ pub struct BootstrapData {
     pub commands: Vec<CommandData>,
     pub users: Vec<UserData>,
     pub ssh_keys: Vec<SshKeyData>,
+    /// Editor/terminal syntax palette for dark themes.
+    pub syntax_palette_dark: SyntaxPaletteData,
+    /// Editor/terminal syntax palette for light themes.
+    pub syntax_palette_light: SyntaxPaletteData,
     /// Whether the local SQLite database is currently encrypted.
     pub db_encrypted: bool,
+}
+
+/// Shared ARGB syntax/log color palette mirrored to the editor UI.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyntaxPaletteData {
+    pub keyword: u32,
+    pub type_name: u32,
+    pub string: u32,
+    pub comment: u32,
+    pub number: u32,
+    pub operator_color: u32,
+    pub bracket: u32,
+    pub key: u32,
+    pub log_error: u32,
+    pub log_warning: u32,
+    pub log_info: u32,
+    pub log_success: u32,
+    pub log_debug: u32,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -73,6 +96,9 @@ pub struct PrefsData {
     pub file_show_hidden: bool,
     /// Slim one-line host metrics bar at the bottom of terminal sessions.
     pub terminal_status_bar: bool,
+    /// Auto-color terminal cells without explicit ANSI foreground colors using
+    /// the built-in editor syntax/log highlighting palette.
+    pub terminal_auto_highlight: bool,
     /// `copy` | `move`
     pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
@@ -330,7 +356,8 @@ pub struct TerminalCellData {
     /// 0xAARRGGBB resolved background.
     pub bg: u32,
     /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
-    /// 5 dim, 6 strikethrough, 7 wide continuation.
+    /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
+    /// (eligible for auto syntax coloring).
     pub flags: u32,
 }
 

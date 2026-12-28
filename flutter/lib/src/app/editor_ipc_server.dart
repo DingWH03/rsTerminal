@@ -266,7 +266,15 @@ class EditorIpcServer {
         conn.send({
           'id': id,
           'ok': true,
-          'result': prefsToJson(controller.prefs),
+          'result': {
+            ...prefsToJson(controller.prefs),
+            'syntaxPaletteDark': syntaxPaletteToJson(
+              controller.bootstrap.syntaxPaletteDark,
+            ),
+            'syntaxPaletteLight': syntaxPaletteToJson(
+              controller.bootstrap.syntaxPaletteLight,
+            ),
+          },
         });
         final focus = _pendingFocusEditId;
         if (focus != null) {
@@ -298,6 +306,11 @@ class EditorIpcServer {
     if (controller == null) throw StateError('Main not ready');
     final bridge = controller.bridge;
     switch (method) {
+      case 'diagnostics_log_tail':
+        return await bridge.diagnosticsLogTail(
+          maxLines: (params['maxLines'] as num?)?.toInt() ?? 160,
+          maxBytes: (params['maxBytes'] as num?)?.toInt() ?? 16384,
+        );
       case 'snapshot':
         final snap = await bridge.editorSnapshot();
         final docs = [for (final doc in snap.documents) fileOpenToJson(doc)];

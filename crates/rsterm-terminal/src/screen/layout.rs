@@ -2,7 +2,33 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use super::Color;
+use super::{AutoColor, Color};
+
+const FLAG_BOLD: u32 = 1 << 0;
+const FLAG_ITALIC: u32 = 1 << 1;
+const FLAG_UNDERLINE: u32 = 1 << 2;
+const FLAG_BLINK: u32 = 1 << 3;
+const FLAG_REVERSE: u32 = 1 << 4;
+const FLAG_DIM: u32 = 1 << 5;
+const FLAG_STRIKETHROUGH: u32 = 1 << 6;
+const FLAG_WIDE_CONTINUATION: u32 = 1 << 7;
+const AUTO_COLOR_SHIFT: u32 = 8;
+const AUTO_COLOR_MASK: u32 = 0b1111 << AUTO_COLOR_SHIFT;
+const FLAG_LOGICAL_WIDTH_TWO: u32 = 1 << 12;
+
+#[inline]
+const fn flag(meta: u32, mask: u32) -> bool {
+    meta & mask != 0
+}
+
+#[inline]
+const fn set_flag(meta: &mut u32, mask: u32, value: bool) {
+    if value {
+        *meta |= mask;
+    } else {
+        *meta &= !mask;
+    }
+}
 
 /// A logical character stored in the scrollback (without screen layout info).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,17 +36,49 @@ pub(super) struct LogicalCell {
     pub ch: char,
     pub fg: Color,
     pub bg: Color,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub blink: bool,
-    pub reverse: bool,
-    pub dim: bool,
-    pub strikethrough: bool,
-    /// Display width (1 or 2 columns)
-    pub width: usize,
+    meta: u32,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+}
+
+impl LogicalCell {
+    pub(super) fn from_cell(cell: &Cell, width: usize) -> Self {
+        let mut meta = cell.meta & !FLAG_LOGICAL_WIDTH_TWO;
+        set_flag(&mut meta, FLAG_LOGICAL_WIDTH_TWO, width >= 2);
+        Self {
+            ch: cell.ch,
+            fg: cell.fg,
+            bg: cell.bg,
+            meta,
+            hyperlink: cell.hyperlink,
+        }
+    }
+
+    pub(super) fn width(&self) -> usize {
+        if flag(self.meta, FLAG_LOGICAL_WIDTH_TWO) {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn to_cell(self) -> Cell {
+        Cell {
+            ch: self.ch,
+            fg: self.fg,
+            bg: self.bg,
+            meta: self.meta & !FLAG_LOGICAL_WIDTH_TWO,
+            hyperlink: self.hyperlink,
+        }
+    }
+
+    fn continuation(self) -> Cell {
+        let mut cell = self.to_cell();
+        cell.ch = ' ';
+        cell.set_wide_continuation(true);
+        cell.set_auto_color(AutoColor::None);
+        cell
+    }
 }
 
 /// A logical line stored in the scrollback buffer (application-output logical line).
@@ -40,22 +98,91 @@ pub(super) struct VisualSegment {
     pub(super) end: usize,
     pub(super) wrapped: bool,
 }
+
+/// Fixed-size terminal cell with packed style flags and auto-color category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
     pub fg: Color,
     pub bg: Color,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub blink: bool,
-    pub reverse: bool,
-    pub dim: bool,
-    pub strikethrough: bool,
-    /// Second column of a wcwidth=2 character (do not paint separately).
-    pub wide_continuation: bool,
+    pub(super) meta: u32,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+}
+
+impl Cell {
+    pub fn bold(&self) -> bool {
+        flag(self.meta, FLAG_BOLD)
+    }
+    pub fn set_bold(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_BOLD, value);
+    }
+
+    pub fn italic(&self) -> bool {
+        flag(self.meta, FLAG_ITALIC)
+    }
+    pub fn set_italic(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_ITALIC, value);
+    }
+
+    pub fn underline(&self) -> bool {
+        flag(self.meta, FLAG_UNDERLINE)
+    }
+    pub fn set_underline(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_UNDERLINE, value);
+    }
+
+    pub fn blink(&self) -> bool {
+        flag(self.meta, FLAG_BLINK)
+    }
+    pub fn set_blink(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_BLINK, value);
+    }
+
+    pub fn reverse(&self) -> bool {
+        flag(self.meta, FLAG_REVERSE)
+    }
+    pub fn set_reverse(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_REVERSE, value);
+    }
+
+    pub fn dim(&self) -> bool {
+        flag(self.meta, FLAG_DIM)
+    }
+    pub fn set_dim(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_DIM, value);
+    }
+
+    pub fn strikethrough(&self) -> bool {
+        flag(self.meta, FLAG_STRIKETHROUGH)
+    }
+    pub fn set_strikethrough(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_STRIKETHROUGH, value);
+    }
+
+    /// Second column of a wcwidth=2 character (do not paint separately).
+    pub fn wide_continuation(&self) -> bool {
+        flag(self.meta, FLAG_WIDE_CONTINUATION)
+    }
+    pub fn set_wide_continuation(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_WIDE_CONTINUATION, value);
+    }
+
+    /// Stored auto-color category, applied only to default-foreground cells.
+    pub fn auto_color(&self) -> AutoColor {
+        AutoColor::from_bits((self.meta & AUTO_COLOR_MASK) >> AUTO_COLOR_SHIFT)
+    }
+    pub fn set_auto_color(&mut self, color: AutoColor) {
+        self.meta = (self.meta & !AUTO_COLOR_MASK) | (color.bits() << AUTO_COLOR_SHIFT);
+    }
+
+    fn is_plain_blank(&self) -> bool {
+        self.fg == Color::Default
+            && self.bg == Color::Default
+            && self.meta == 0
+            && self.hyperlink == 0
+            && (self.ch == ' ' || self.ch == '\0')
+    }
 }
 
 impl Default for Cell {
@@ -64,14 +191,7 @@ impl Default for Cell {
             ch: ' ',
             fg: Color::Default,
             bg: Color::Default,
-            bold: false,
-            italic: false,
-            underline: false,
-            blink: false,
-            reverse: false,
-            dim: false,
-            strikethrough: false,
-            wide_continuation: false,
+            meta: 0,
             hyperlink: 0,
         }
     }
@@ -91,10 +211,10 @@ pub fn cell_display_width(cells: &[Cell], col: usize) -> usize {
     if col >= cells.len() {
         return 1;
     }
-    if cells[col].wide_continuation {
+    if cells[col].wide_continuation() {
         return 0;
     }
-    if col + 1 < cells.len() && cells[col + 1].wide_continuation {
+    if col + 1 < cells.len() && cells[col + 1].wide_continuation() {
         return 2;
     }
     1
@@ -104,7 +224,7 @@ pub fn cell_display_width(cells: &[Cell], col: usize) -> usize {
 /// length ignoring continuation slots).
 #[allow(dead_code)]
 pub(super) fn count_cells_in_row(cells: &[Cell]) -> usize {
-    cells.iter().filter(|c| !c.wide_continuation).count()
+    cells.iter().filter(|c| !c.wide_continuation()).count()
 }
 
 /// Visible content length of a terminal row.  This deliberately drops trailing
@@ -116,7 +236,7 @@ pub(super) fn trimmed_row_len(cells: &[Cell]) -> usize {
     let mut end = cells.len();
     while end > 0 {
         let c = cells[end - 1];
-        if (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation {
+        if (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation() {
             end -= 1;
         } else {
             break;
@@ -151,7 +271,7 @@ pub(super) fn row_to_logical_cells_with_trim(
     // wide-character wrapping at the right margin.
     while end > 0 {
         let c = row[end - 1];
-        if c.ch == '\0' && !c.wide_continuation {
+        if c.ch == '\0' && !c.wide_continuation() {
             end -= 1;
         } else {
             break;
@@ -161,7 +281,7 @@ pub(super) fn row_to_logical_cells_with_trim(
     if trim_trailing_spaces {
         while end > 0 {
             let c = row[end - 1];
-            if c.ch == ' ' && !c.wide_continuation {
+            if c.ch == ' ' && !c.wide_continuation() {
                 end -= 1;
             } else {
                 break;
@@ -170,7 +290,7 @@ pub(super) fn row_to_logical_cells_with_trim(
     }
 
     // Do not leave a dangling wide-character leader at the logical boundary.
-    if end < row.len() && end > 0 && row[end].wide_continuation {
+    if end < row.len() && end > 0 && row[end].wide_continuation() {
         end -= 1;
     }
 
@@ -179,31 +299,18 @@ pub(super) fn row_to_logical_cells_with_trim(
         let c = row[x];
 
         // Skip continuation slots.
-        if c.wide_continuation {
+        if c.wide_continuation() {
             x += 1;
             continue;
         }
 
-        let width = if x + 1 < end && row[x + 1].wide_continuation {
+        let width = if x + 1 < end && row[x + 1].wide_continuation() {
             2
         } else {
             1
         };
 
-        out.push(LogicalCell {
-            ch: c.ch,
-            fg: c.fg,
-            bg: c.bg,
-            bold: c.bold,
-            italic: c.italic,
-            underline: c.underline,
-            blink: c.blink,
-            reverse: c.reverse,
-            dim: c.dim,
-            strikethrough: c.strikethrough,
-            width,
-            hyperlink: c.hyperlink,
-        });
+        out.push(LogicalCell::from_cell(&c, width));
 
         x += width;
     }
@@ -224,12 +331,10 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
     let mut x = 0usize;
 
     for lc in &line.cells {
-        if lc.width == 0 {
-            continue;
-        }
+        let width = lc.width();
 
         // Need to wrap?
-        if x + lc.width > cols {
+        if x + width > cols {
             // Mark trailing cells that were never written with NUL so reflow
             // does not accumulate extra spaces on repeated shrink/widen cycles.
             for c in row.iter_mut().skip(x) {
@@ -248,41 +353,12 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
             x = 0;
         }
 
-        let cell = Cell {
-            ch: lc.ch,
-            fg: lc.fg,
-            bg: lc.bg,
-            bold: lc.bold,
-            italic: lc.italic,
-            underline: lc.underline,
-            blink: lc.blink,
-            reverse: lc.reverse,
-            dim: lc.dim,
-            strikethrough: lc.strikethrough,
-            wide_continuation: false,
-            hyperlink: lc.hyperlink,
-        };
-
-        row[x] = cell;
-
-        if lc.width == 2 && x + 1 < cols {
-            row[x + 1] = Cell {
-                ch: ' ',
-                fg: lc.fg,
-                bg: lc.bg,
-                bold: lc.bold,
-                italic: lc.italic,
-                underline: lc.underline,
-                blink: lc.blink,
-                reverse: lc.reverse,
-                dim: lc.dim,
-                strikethrough: lc.strikethrough,
-                wide_continuation: true,
-                hyperlink: lc.hyperlink,
-            };
+        row[x] = lc.to_cell();
+        if width == 2 && x + 1 < cols {
+            row[x + 1] = lc.continuation();
         }
 
-        x += lc.width;
+        x += width;
     }
 
     rows.push(row);
@@ -321,11 +397,7 @@ pub(super) fn layout_logical_line_segments(
     let mut first = true;
 
     for (i, lc) in line.cells.iter().enumerate() {
-        if lc.width == 0 {
-            continue;
-        }
-
-        let width = lc.width.max(1);
+        let width = lc.width().max(1);
         if x > 0 && x + width > cols {
             // Mark trailing unwritten cells with NUL to prevent reflow from
             // accumulating extra spaces on repeated shrink/widen cycles.
@@ -344,38 +416,9 @@ pub(super) fn layout_logical_line_segments(
             first = false;
         }
 
-        let cell = Cell {
-            ch: lc.ch,
-            fg: lc.fg,
-            bg: lc.bg,
-            bold: lc.bold,
-            italic: lc.italic,
-            underline: lc.underline,
-            blink: lc.blink,
-            reverse: lc.reverse,
-            dim: lc.dim,
-            strikethrough: lc.strikethrough,
-            wide_continuation: false,
-            hyperlink: lc.hyperlink,
-        };
-
-        row[x] = cell;
-
-        if lc.width == 2 && x + 1 < cols {
-            row[x + 1] = Cell {
-                ch: ' ',
-                fg: lc.fg,
-                bg: lc.bg,
-                bold: lc.bold,
-                italic: lc.italic,
-                underline: lc.underline,
-                blink: lc.blink,
-                reverse: lc.reverse,
-                dim: lc.dim,
-                strikethrough: lc.strikethrough,
-                wide_continuation: true,
-                hyperlink: lc.hyperlink,
-            };
+        row[x] = lc.to_cell();
+        if width == 2 && x + 1 < cols {
+            row[x + 1] = lc.continuation();
             x += 2;
         } else {
             // If cols == 1 and the logical cell is wide, render its leading cell
@@ -394,6 +437,18 @@ pub(super) fn layout_logical_line_segments(
     rows
 }
 
+/// Trim default trailing padding and store a scrollback visual row as an exact
+/// boxed slice. Scrollback lines are usually much shorter than the terminal
+/// width, so avoiding fixed-width row padding saves significant memory.
+pub(super) fn compact_visual_row(mut row: Vec<Cell>) -> Box<[Cell]> {
+    let mut end = row.len();
+    while end > 0 && row[end - 1].is_plain_blank() {
+        end -= 1;
+    }
+    row.truncate(end);
+    row.into_boxed_slice()
+}
+
 /// Logical-cell offset corresponding to a display column inside a physical row.
 pub(super) fn row_logical_offset_for_display_col(row: &[Cell], target_col: usize) -> usize {
     let mut display_col = 0usize;
@@ -401,7 +456,7 @@ pub(super) fn row_logical_offset_for_display_col(row: &[Cell], target_col: usize
     let mut logical = 0usize;
 
     while x < row.len() && display_col < target_col {
-        if row[x].wide_continuation {
+        if row[x].wide_continuation() {
             x += 1;
             continue;
         }
@@ -417,6 +472,6 @@ pub(super) fn row_logical_offset_for_display_col(row: &[Cell], target_col: usize
 pub(super) fn logical_display_col(cells: &[LogicalCell], start: usize, end: usize) -> usize {
     cells[start.min(cells.len())..end.min(cells.len())]
         .iter()
-        .map(|c| c.width.max(1))
+        .map(|c| c.width().max(1))
         .sum()
 }

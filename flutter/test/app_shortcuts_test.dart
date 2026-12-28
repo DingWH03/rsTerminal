@@ -49,7 +49,24 @@ void main() {
     expect(has(ShortcutScope.global, 'app.toggleTaskSwitcher'), isTrue);
     expect(has(ShortcutScope.global, 'app.nextSession'), isTrue);
     expect(has(ShortcutScope.global, 'app.prevSession'), isTrue);
+    AppShortcutRegistry.instance.applyOverrides(const {});
+    expect(
+      AppShortcutRegistry.instance
+          .currentChords('app.nextSession')
+          .map((c) => c.format()),
+      containsAll(['Ctrl+TAB', 'Ctrl+PAGEDOWN']),
+    );
+    expect(
+      AppShortcutRegistry.instance
+          .currentChords('app.prevSession')
+          .map((c) => c.format()),
+      containsAll(['Ctrl+Shift+TAB', 'Ctrl+PAGEUP']),
+    );
     expect(has(ShortcutScope.terminal, 'terminal.copy'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.findNext'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.findPrev'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.scrollPageUp'), isTrue);
+    expect(has(ShortcutScope.terminal, 'terminal.scrollPageDown'), isTrue);
     expect(has(ShortcutScope.terminal, 'terminal.zoomIn'), isTrue);
     expect(has(ShortcutScope.files, 'files.copy'), isTrue);
     expect(has(ShortcutScope.files, 'files.search'), isTrue);

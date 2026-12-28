@@ -121,6 +121,24 @@ class _TerminalPageState extends State<TerminalPage> {
     _jumpToMatch(_searchMatches[next]);
   }
 
+  void _findNextMatch() {
+    if (!_searchVisible) return;
+    if (_searchMatches.isEmpty) {
+      unawaited(_runSearch());
+      return;
+    }
+    _selectMatch(_searchIndex + 1);
+  }
+
+  void _findPrevMatch() {
+    if (!_searchVisible) return;
+    if (_searchMatches.isEmpty) {
+      unawaited(_runSearch());
+      return;
+    }
+    _selectMatch(_searchIndex - 1);
+  }
+
   Future<void> _copy() async {
     if (!_surface.hasSelection) return;
     await _surface.copyToClipboard();
@@ -240,6 +258,15 @@ class _TerminalPageState extends State<TerminalPage> {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
           _closeSearch();
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.f3) {
+          if (HardwareKeyboard.instance.isShiftPressed) {
+            _findPrevMatch();
+          } else {
+            _findNextMatch();
+          }
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
@@ -411,6 +438,8 @@ class _TerminalPageState extends State<TerminalPage> {
                 onCopy: _copy,
                 onPaste: _paste,
                 onFind: _openSearch,
+                onFindNext: _findNextMatch,
+                onFindPrev: _findPrevMatch,
                 onOpenLink: _openLink,
                 searchMatches: searchOpen ? _searchMatches : const [],
                 searchCurrentIndex: _searchIndex,

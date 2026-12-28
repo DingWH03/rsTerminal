@@ -8,6 +8,7 @@ pub(super) fn build_frame(
     term: &ActiveSession,
     profile: &TerminalProfile,
     revision: u64,
+    auto_highlight: bool,
 ) -> TerminalFrame {
     let rows = term.view.grid_rows.max(1);
     let cols = term.view.grid_cols.max(1);
@@ -20,6 +21,13 @@ pub(super) fn build_frame(
         screen.viewport_virtual_start(rows, offset)
     };
     let max_scroll = screen.max_scroll_offset(rows);
+    let bg = screen.bg_override_rgb().unwrap_or((
+        profile.theme.bg.r,
+        profile.theme.bg.g,
+        profile.theme.bg.b,
+    ));
+    let auto_dark = !background_is_light(bg);
+    let auto_highlight = auto_highlight && !screen.in_alternate_screen();
 
     let mut cells = Vec::with_capacity(rows * cols);
     for row in 0..rows {
@@ -31,30 +39,34 @@ pub(super) fn build_frame(
         for col in 0..cols {
             let cell = line.and_then(|l| l.get(col)).copied().unwrap_or_default();
             let (fg, bg) = resolve_colors(screen, &profile.theme, &cell, profile.bold_is_bright);
+            let fg = apply_auto_foreground(fg, &cell, auto_highlight, auto_dark);
             let mut flags = 0u32;
-            if cell.bold {
+            if cell.bold() {
                 flags |= 1 << 0;
             }
-            if cell.italic {
+            if cell.italic() {
                 flags |= 1 << 1;
             }
-            if cell.underline {
+            if cell.underline() {
                 flags |= 1 << 2;
             }
-            if cell.blink {
+            if cell.blink() {
                 flags |= 1 << 3;
             }
-            if cell.reverse {
+            if cell.reverse() {
                 flags |= 1 << 4;
             }
-            if cell.dim {
+            if cell.dim() {
                 flags |= 1 << 5;
             }
-            if cell.strikethrough {
+            if cell.strikethrough() {
                 flags |= 1 << 6;
             }
-            if cell.wide_continuation {
+            if cell.wide_continuation() {
                 flags |= 1 << 7;
+            }
+            if cell.fg == Color::Default {
+                flags |= 1 << 8;
             }
             cells.push(TerminalCellData {
                 code: cell.ch as u32,
@@ -137,7 +149,7 @@ pub(super) fn resolve_colors(
 ) -> (u32, u32) {
     let mut fg = resolve_color(screen, theme, cell.fg, true);
     let mut bg = resolve_color(screen, theme, cell.bg, false);
-    if cell.bold
+    if cell.bold()
         && bold_is_bright
         && let Color::Indexed(i) = cell.fg
         && i < 8
@@ -147,10 +159,10 @@ pub(super) fn resolve_colors(
             .map(rgb_to_argb)
             .unwrap_or_else(|| rgba_to_argb(theme.ansi_color(i + 8)));
     }
-    if cell.dim {
+    if cell.dim() {
         fg = dim(fg);
     }
-    if cell.reverse {
+    if cell.reverse() {
         std::mem::swap(&mut fg, &mut bg);
     }
     (fg, bg)
@@ -229,5 +241,77 @@ pub(super) fn encode_mouse(
         let cx = (col + 33).min(255) as u8;
         let cy = (row + 33).min(255) as u8;
         vec![0x1b, b'M', cb, cx, cy]
+    }
+}
+
+fn apply_auto_foreground(fg: u32, cell: &Cell, enabled: bool, dark: bool) -> u32 {
+    if !enabled
+        || cell.auto_color() == AutoColor::None
+        || cell.fg != Color::Default
+        || cell.reverse()
+        || cell.wide_continuation()
+        || cell.ch == ' '
+        || cell.ch == '\0'
+    {
+        return fg;
+    }
+    auto_color_argb(cell.auto_color(), dark).unwrap_or(fg)
+}
+
+fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
+    fn linear(v: u8) -> f64 {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.5
+}
+
+fn auto_color_argb(kind: AutoColor, dark: bool) -> Option<u32> {
+    let kind = kind.token_kind()?;
+    let palette = if dark {
+        &SyntaxPalette::DARK
+    } else {
+        &SyntaxPalette::LIGHT
+    };
+    Some(palette.color(kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_palette_uses_scoped_categories_in_dark_and_light() {
+        assert!(background_is_light((245, 245, 245)));
+        assert!(!background_is_light((17, 17, 17)));
+        let error_dark = auto_color_argb(AutoColor::LogError, true).unwrap();
+        let error_light = auto_color_argb(AutoColor::LogError, false).unwrap();
+        assert_eq!(error_dark, 0xFFFF6B6B);
+        assert_eq!(error_light, 0xFFDC2626);
+        assert!(auto_color_argb(AutoColor::None, true).is_none());
+    }
+
+    #[test]
+    fn auto_foreground_respects_toggle_and_explicit_colors() {
+        let mut cell = Cell::default();
+        cell.ch = 'E';
+        cell.set_auto_color(AutoColor::LogError);
+        assert_eq!(
+            apply_auto_foreground(0xFFE0E0E0, &cell, true, true),
+            0xFFFF6B6B
+        );
+        assert_eq!(
+            apply_auto_foreground(0xFFE0E0E0, &cell, false, true),
+            0xFFE0E0E0
+        );
+        cell.fg = Color::Indexed(2);
+        assert_eq!(
+            apply_auto_foreground(0xFF00FF00, &cell, true, true),
+            0xFF00FF00
+        );
     }
 }

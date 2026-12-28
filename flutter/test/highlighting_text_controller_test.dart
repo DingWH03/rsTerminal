@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/features/files/syntax/highlighting_text_controller.dart';
 import 'package:rsterm/src/features/files/syntax/syntax_highlighter.dart';
+import 'package:rsterm/src/rust/api/types.dart';
+
+SyntaxPalette _palette() => SyntaxPalette.fromData(
+  const SyntaxPaletteData(
+    keyword: 0xFF112233,
+    typeName: 0xFF223344,
+    string: 0xFF334455,
+    comment: 0xFF445566,
+    number: 0xFF556677,
+    operatorColor: 0xFF667788,
+    bracket: 0xFF778899,
+    key: 0xFF8899AA,
+    logError: 0xFFAA1122,
+    logWarning: 0xFFBB2233,
+    logInfo: 0xFFCC3344,
+    logSuccess: 0xFFDD4455,
+    logDebug: 0xFFEE5566,
+  ),
+);
 
 void main() {
   test('maps backend token kind names', () {
@@ -22,9 +41,12 @@ void main() {
         ),
       ),
     );
+    final palette = _palette();
     final controller = HighlightingTextEditingController(
       text: 'fn main() {}',
       fileName: 'main.rs',
+      lightPalette: palette,
+      darkPalette: palette,
     );
     addTearDown(controller.dispose);
     controller.setSyntaxTokens(const [
@@ -38,7 +60,6 @@ void main() {
     );
     final children = span.children!.cast<TextSpan>().toList();
     final fnSpan = children.firstWhere((child) => child.text == 'fn');
-    final palette = SyntaxPalette.of(Brightness.light);
     expect(fnSpan.style?.color, palette.keyword);
     final mainSpan = children.firstWhere((child) => child.text == 'main');
     expect(mainSpan.style?.color, palette.typeName);
@@ -59,9 +80,12 @@ void main() {
       ),
     );
     const count = 9000;
+    final palette = _palette();
     final controller = HighlightingTextEditingController(
       text: List.filled(count, 'fn ').join(),
       fileName: 'large.log',
+      lightPalette: palette,
+      darkPalette: palette,
     );
     addTearDown(controller.dispose);
     controller.setSyntaxTokens(
@@ -75,7 +99,7 @@ void main() {
       style: const TextStyle(color: Colors.black),
       withComposing: false,
     );
-    final keywordColor = SyntaxPalette.of(Brightness.light).keyword;
+    final keywordColor = palette.keyword;
     final keywordSpans = span.children!
         .cast<TextSpan>()
         .where((child) => child.style?.color == keywordColor)

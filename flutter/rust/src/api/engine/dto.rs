@@ -78,6 +78,7 @@ pub(super) fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         .into(),
         file_show_hidden: p.file_manager.show_hidden,
         terminal_status_bar: p.chrome.terminal_status_bar,
+        terminal_auto_highlight: p.general.terminal_auto_highlight,
         file_drag_mode: match p.file_manager.drag_mode {
             PrefsFileDragMode::Copy => "copy",
             PrefsFileDragMode::Move => "move",
@@ -164,6 +165,7 @@ pub(super) fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData)
         .collect();
     p.chrome.function_pane_width = d.function_pane_width.map(|v| v as f32);
     p.chrome.terminal_status_bar = d.terminal_status_bar;
+    p.general.terminal_auto_highlight = d.terminal_auto_highlight;
     p.shortcuts.overrides = d
         .shortcuts
         .iter()
@@ -593,6 +595,24 @@ pub(super) fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
         net_rx_bps: s.net.as_ref().map(|n| n.rx_bps).unwrap_or(0),
         net_tx_bps: s.net.as_ref().map(|n| n.tx_bps).unwrap_or(0),
         uptime_secs: s.uptime_secs,
+    }
+}
+
+pub(super) fn syntax_palette_to_data(p: &SyntaxPalette) -> SyntaxPaletteData {
+    SyntaxPaletteData {
+        keyword: p.keyword,
+        type_name: p.type_name,
+        string: p.string,
+        comment: p.comment,
+        number: p.number,
+        operator_color: p.operator,
+        bracket: p.bracket,
+        key: p.key,
+        log_error: p.log_error,
+        log_warning: p.log_warning,
+        log_info: p.log_info,
+        log_success: p.log_success,
+        log_debug: p.log_debug,
     }
 }
 

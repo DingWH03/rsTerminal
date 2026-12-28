@@ -29,7 +29,16 @@
 Click **Local Terminal** or use `Ctrl+Shift+T`. It starts your default shell
 (`$SHELL`, or the platform default) in your home directory. Terminal profiles
 and colors are under Settings → Terminal; keyboard, IME, paste, search
-(`Ctrl+Shift+F`), URL links, and mouse reporting are supported. Resize the
+(`Ctrl+Shift+F`, `F3`/`Shift+F3` to cycle matches), URL links, and mouse
+reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
+one page. Main-screen terminal output without ANSI colors can be auto-colored with the
+editor's syntax/log rules: the Rust terminal core batches row tokenization to
+the tick/frame boundary, stores the category on the cell like an ANSI
+foreground, keeps it through scrollback/reflow, and chooses a dark/light
+palette from the terminal background. Only new output written while the
+setting is enabled is colored; earlier history is not retroactively colored and
+alternate-screen UIs (vim/top/htop) stay untouched. Disable it under
+Settings → Terminal → Terminal behavior if you prefer plain text. Resize the
 window or sidebar to reflow the terminal.
 
 ## Connections

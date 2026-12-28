@@ -32,6 +32,8 @@ pub struct TerminalViewState {
     pub size_label_active: bool,
     pub grid_rows: usize,
     pub grid_cols: usize,
+    /// Incremented when terminal content, viewport or active port changes.
+    pub frame_revision: u64,
     pub mouse_motion_last: Option<(usize, usize)>,
     pub font_generation: u32,
 }

@@ -2,7 +2,6 @@ import '../rust/api/types.dart';
 import 'app_controller.dart';
 import 'diagnostics_export.dart';
 import 'diagnostics_format.dart';
-import 'diagnostics_log.dart';
 import 'diagnostics_path.dart';
 import 'platform_info.dart';
 
@@ -80,7 +79,7 @@ String buildDiagnosticsText({
 /// Collects diagnostics from the current controller, including a redacted log
 /// excerpt when the platform exposes the local log file.
 Future<String> collectDiagnostics(AppController controller) async {
-  final logTail = await readDiagnosticsLogTail(controller.configDir);
+  final logTail = await controller.bridge.diagnosticsLogTail();
   return buildDiagnosticsText(
     appVersion: controller.appVersion,
     platform: controller.capabilities.platform,

@@ -23,6 +23,7 @@ void main() {
       filePaneLayout: 'dual',
       fileShowHidden: true,
       terminalStatusBar: false,
+      terminalAutoHighlight: true,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff112233, 0xff445566]),
       functionPaneWidth: 320,
@@ -45,6 +46,7 @@ void main() {
     expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.editorSearchWidth, 280);
     expect(decoded.terminalStatusBar, isFalse);
+    expect(decoded.terminalAutoHighlight, isTrue);
     expect(decoded.fileDragMode, 'move');
     expect(decoded.paneAccentColors.toList(), [0xff112233, 0xff445566]);
     expect(decoded.functionPaneWidth, 320);
@@ -225,6 +227,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 51);
+    expect(checked, 52);
   });
 }

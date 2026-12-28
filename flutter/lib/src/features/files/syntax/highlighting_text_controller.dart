@@ -13,9 +13,42 @@ class _StyledSlice {
 /// Text controller that renders syntax-highlighted spans while preserving the
 /// native editing, selection, IME and undo behavior of [TextField].
 class HighlightingTextEditingController extends TextEditingController {
-  HighlightingTextEditingController({super.text, required this.fileName});
+  HighlightingTextEditingController({
+    super.text,
+    required this.fileName,
+    SyntaxPalette? lightPalette,
+    SyntaxPalette? darkPalette,
+  }) {
+    _lightPalette = lightPalette;
+    _darkPalette = darkPalette;
+  }
 
   final String fileName;
+  SyntaxPalette? _lightPalette;
+  SyntaxPalette? _darkPalette;
+
+  /// Update the palettes supplied by the Rust bootstrap. Clearing cached spans
+  /// keeps theme switches immediate without duplicating color values in Dart.
+  void setSyntaxPalettes({
+    required SyntaxPalette light,
+    required SyntaxPalette dark,
+  }) {
+    if (identical(_lightPalette, light) && identical(_darkPalette, dark)) {
+      return;
+    }
+    _lightPalette = light;
+    _darkPalette = dark;
+    _cacheText = null;
+    _cacheDark = null;
+    _cacheBase = null;
+    _cacheSpans = null;
+    _cacheSearchText = null;
+    _cacheSearchDark = null;
+    _cacheSearchBase = null;
+    _cacheSearchVersion = -1;
+    _cacheSearchSpans = null;
+    notifyListeners();
+  }
 
   static const int maxHighlightChars = 2 * 1024 * 1024;
   static const int maxSyntaxSpans = 250000;
@@ -187,7 +220,10 @@ class HighlightingTextEditingController extends TextEditingController {
         _cacheSpans != null) {
       return _cacheSpans!;
     }
-    final palette = SyntaxPalette.of(dark ? Brightness.dark : Brightness.light);
+    final palette = dark ? _darkPalette : _lightPalette;
+    if (palette == null) {
+      return <InlineSpan>[TextSpan(text: text, style: base)];
+    }
     final spans = <InlineSpan>[];
     var cursor = 0;
     var rendered = 0;

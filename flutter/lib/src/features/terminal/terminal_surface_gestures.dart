@@ -188,6 +188,28 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         case 'terminal.find':
           widget.onFind?.call();
           return true;
+        case 'terminal.findNext':
+          if (!_controller.terminalSearchVisible) return false;
+          widget.onFindNext?.call();
+          return true;
+        case 'terminal.findPrev':
+          if (!_controller.terminalSearchVisible) return false;
+          widget.onFindPrev?.call();
+          return true;
+        case 'terminal.scrollPageUp':
+          _scrollTerminal(
+            f,
+            1,
+            steps: math.max(1, f.rows > 1 ? f.rows - 1 : 1),
+          );
+          return true;
+        case 'terminal.scrollPageDown':
+          _scrollTerminal(
+            f,
+            -1,
+            steps: math.max(1, f.rows > 1 ? f.rows - 1 : 1),
+          );
+          return true;
         case 'terminal.zoomIn':
           _setZoom(_zoom * 1.1);
           return true;

@@ -363,6 +363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SshKeyData dco_decode_ssh_key_data(dynamic raw);
 
   @protected
+  SyntaxPaletteData dco_decode_syntax_palette_data(dynamic raw);
+
+  @protected
   SystemSshKeyData dco_decode_system_ssh_key_data(dynamic raw);
 
   @protected
@@ -837,6 +840,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SshKeyData sse_decode_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  SyntaxPaletteData sse_decode_syntax_palette_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SystemSshKeyData sse_decode_system_ssh_key_data(SseDeserializer deserializer);
@@ -1441,6 +1449,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ssh_key_data(SshKeyData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_syntax_palette_data(
+    SyntaxPaletteData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_system_ssh_key_data(

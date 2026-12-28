@@ -37,6 +37,18 @@ class Bridge extends BridgeContract {
   @override
   Future<BootstrapData> bootstrap() async => engine.bootstrap();
 
+  @override
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async {
+    final remote = _remote;
+    if (remote != null) {
+      return remote.diagnosticsLogTail(maxLines: maxLines, maxBytes: maxBytes);
+    }
+    return engine.diagnosticsLogTail(maxLines: maxLines, maxBytes: maxBytes);
+  }
+
   // ── preferences / catalogue ──
   @override
   Future<OpResult> savePrefs(PrefsData prefs) async {

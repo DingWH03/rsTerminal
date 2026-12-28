@@ -81,6 +81,11 @@ class _EditorConnectGateState extends State<EditorConnectGate> {
       AppLog.installFlutterErrorHandlers();
       AppLog.info('editor process connected', target: 'rsterm::editor');
       final l10n = await L10n.load(prefs.language);
+      final paletteDark = client.initialSyntaxPaletteDark;
+      final paletteLight = client.initialSyntaxPaletteLight;
+      if (paletteDark == null || paletteLight == null) {
+        throw StateError('Editor handshake missing syntax palette');
+      }
       final bootstrap = BootstrapData(
         appVersion: '',
         configDir: prefs.configDir,
@@ -99,6 +104,8 @@ class _EditorConnectGateState extends State<EditorConnectGate> {
         commands: const [],
         users: const [],
         sshKeys: const [],
+        syntaxPaletteDark: paletteDark,
+        syntaxPaletteLight: paletteLight,
         dbEncrypted: false,
       );
       final controller = AppController(

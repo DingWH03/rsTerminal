@@ -101,6 +101,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _virtualMode = false;
   bool _virtualModeInitialized = false;
   bool _suppressTextSync = false;
+  TextEditingValue? _lastObservedValue;
   TextSelection? _virtualSelectionOverride;
   String _virtualText = '';
   String _windowText = '';
@@ -138,6 +139,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
       fileName: _data.name,
     );
     _controller.selection = const TextSelection.collapsed(offset: 0);
+    _lastObservedValue = _controller.value;
     _searchController = TextEditingController();
     _pageInputController = TextEditingController();
     _searchPageController = TextEditingController();
@@ -184,10 +186,12 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncVirtualModeForWrap(
-      AppScope.of(context).prefs.editorWordWrap,
-      notify: false,
+    final app = AppScope.of(context);
+    _controller.setSyntaxPalettes(
+      light: app.syntaxPaletteLight,
+      dark: app.syntaxPaletteDark,
     );
+    _syncVirtualModeForWrap(app.prefs.editorWordWrap, notify: false);
     if (!_highlightInitialized) {
       _highlightInitialized = true;
       _scheduleHighlightRequest(delay: Duration.zero);

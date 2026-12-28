@@ -7,20 +7,48 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
-        let st = self.state.lock_recover();
-        let profile = {
+        let mut st = self.state.lock_recover();
+        let (profile, auto_highlight, view_revision, config_revision) = {
             let term = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Terminal(t) if t.core.id == id => Some(t),
                 _ => None,
             })?;
             let pid = term.view.profile_id.as_str();
-            resolve_profile_or_default(&st.profiles, Some(pid))
+            (
+                resolve_profile_or_default(&st.profiles, Some(pid)),
+                st.prefs.general.terminal_auto_highlight,
+                term.view.frame_revision,
+                st.config_revision,
+            )
         };
-        let term = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-            _ => None,
-        })?;
-        Some(build_frame(term, &profile, st.frame_seq))
+        {
+            let term = st.sessions.iter_mut().find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
+                _ => None,
+            })?;
+            term.core.terminal.screen.flush_auto_colors();
+        }
+        if let Some(cached) = st.frame_cache.get(&id) {
+            if cached.view_revision == view_revision && cached.config_revision == config_revision {
+                return Some(cached.frame.clone());
+            }
+        }
+        let frame = {
+            let term = st.sessions.iter().find_map(|s| match s {
+                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
+                _ => None,
+            })?;
+            build_frame(term, &profile, view_revision, auto_highlight)
+        };
+        st.frame_cache.insert(
+            id,
+            CachedTerminalFrame {
+                view_revision,
+                config_revision,
+                frame: frame.clone(),
+            },
+        );
+        Some(frame)
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -62,7 +90,7 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let mut st = self.state.lock_recover();
-        let resized = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             let rows = rows.max(1) as usize;
             let cols = cols.max(1) as usize;
             if term.view.grid_rows != rows || term.view.grid_cols != cols {
@@ -79,16 +107,9 @@ impl Engine {
                 term.view.scroll_offset = 0;
                 term.view.last_pty_rows = rows as u16;
                 term.view.last_pty_cols = cols as u16;
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
                 term.core.handle.resize(rows as u16, cols as u16);
-                true
-            } else {
-                false
             }
-        } else {
-            false
-        };
-        if resized {
-            st.frame_seq = st.frame_seq.wrapping_add(1);
         }
     }
 
@@ -106,7 +127,7 @@ impl Engine {
         let next = (offset as usize).min(max);
         if next != term.view.scroll_offset {
             term.view.scroll_offset = next;
-            st.frame_seq = st.frame_seq.wrapping_add(1);
+            term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
         }
         next as u32
     }
@@ -117,6 +138,7 @@ impl Engine {
         let switched = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             if term.core.active_port != port as u8 {
                 term.switch_to_port(port as u8);
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
                 true
             } else {
                 false
@@ -125,7 +147,6 @@ impl Engine {
             false
         };
         if switched {
-            st.frame_seq = st.frame_seq.wrapping_add(1);
             st.sessions_dirty = true;
         }
     }
