@@ -15,8 +15,8 @@ can use `Meta`/`Cmd` in the shortcut editor.
 | Open settings | `Ctrl+,` |
 | New local terminal | `Ctrl+Shift+T` |
 | Toggle task switcher | `Ctrl+Shift+P` |
-| Next session | `Ctrl+Tab` |
-| Previous session | `Ctrl+Shift+Tab` |
+| Next session | `Ctrl+Tab` or `Ctrl+PageDown` |
+| Previous session | `Ctrl+Shift+Tab` or `Ctrl+PageUp` |
 | Toggle sidebar | `Ctrl+Shift+B` |
 | Toggle terminal fullscreen | `F11` |
 

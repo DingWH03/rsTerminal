@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/app_shortcuts.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
@@ -261,6 +262,45 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pump();
     expect(bridge.scrollOffsets, isNotEmpty);
+
+    final shortcutOwner = Object();
+    var nextSessionCalls = 0;
+    var prevSessionCalls = 0;
+    AppShortcutRegistry.instance.applyOverrides(const {});
+    AppShortcutRegistry.instance.setGlobalHandlers(shortcutOwner, {
+      'app.nextSession': () => nextSessionCalls++,
+      'app.prevSession': () => prevSessionCalls++,
+    });
+    addTearDown(() {
+      AppShortcutRegistry.instance.clearGlobalHandlers(shortcutOwner);
+      AppShortcutRegistry.instance.applyOverrides(const {});
+    });
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(nextSessionCalls, 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(prevSessionCalls, 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.pageDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.pageDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(nextSessionCalls, 2);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.pageUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.pageUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(prevSessionCalls, 2);
 
     surfaceController.sendVirtualText('a', const TerminalModifiers());
     await tester.pump();

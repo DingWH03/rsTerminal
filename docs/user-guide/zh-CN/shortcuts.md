@@ -9,8 +9,8 @@
 | 打开设置 | `Ctrl+,` |
 | 新建本地终端 | `Ctrl+Shift+T` |
 | 切换任务切换器 | `Ctrl+Shift+P` |
-| 下一个会话 | `Ctrl+Tab` |
-| 上一个会话 | `Ctrl+Shift+Tab` |
+| 下一个会话 | `Ctrl+Tab` 或 `Ctrl+PageDown` |
+| 上一个会话 | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` |
 | 切换侧边栏 | `Ctrl+Shift+B` |
 | 切换终端全屏 | `F11` |
 

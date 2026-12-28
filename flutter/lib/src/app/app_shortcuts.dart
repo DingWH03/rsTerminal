@@ -271,7 +271,10 @@ class AppShortcutRegistry {
       scope: ShortcutScope.global,
       action: 'app.nextSession',
       labelKey: 'shortcut_next_session',
-      defaultChords: [ShortcutChord(LogicalKeyboardKey.tab, ctrl: true)],
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.tab, ctrl: true),
+        ShortcutChord(LogicalKeyboardKey.pageDown, ctrl: true),
+      ],
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.global,
@@ -279,6 +282,7 @@ class AppShortcutRegistry {
       labelKey: 'shortcut_prev_session',
       defaultChords: [
         ShortcutChord(LogicalKeyboardKey.tab, ctrl: true, shift: true),
+        ShortcutChord(LogicalKeyboardKey.pageUp, ctrl: true),
       ],
     ),
     ShortcutActionDefinition(
