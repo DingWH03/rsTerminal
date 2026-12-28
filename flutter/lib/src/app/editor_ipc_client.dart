@@ -239,6 +239,17 @@ class RemoteEditorClient {
     );
   }
 
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async {
+    final result = await _request('diagnostics_log_tail', {
+      'maxLines': maxLines,
+      'maxBytes': maxBytes,
+    });
+    return result as String?;
+  }
+
   Future<EditorSnapshotData> snapshot() async {
     final result = await _request('snapshot');
     final map = Map<dynamic, dynamic>.from(result as Map);

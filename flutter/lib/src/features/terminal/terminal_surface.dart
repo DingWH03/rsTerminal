@@ -195,6 +195,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastControllerRevision = -1;
   AppController? _appController;
   ProfileData? _profileSnapshot;
+  bool? _autoHighlightSnapshot;
 
   AppController get _controller => _appController ?? AppScope.of(context);
 
@@ -460,6 +461,14 @@ class _TerminalSurfaceState extends State<TerminalSurface>
         });
       }
     }
+    final autoHighlight = controller.prefs.terminalAutoHighlight;
+    if (_autoHighlightSnapshot != null &&
+        _autoHighlightSnapshot != autoHighlight) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _poll(force: true);
+      });
+    }
+    _autoHighlightSnapshot = autoHighlight;
     if (profile.terminalFont != _fontPath) {
       _fontPath = profile.terminalFont;
       TerminalFonts.ensure(profile.terminalFont).then((family) {

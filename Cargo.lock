@@ -2104,6 +2104,7 @@ name = "rsterm-logging"
 version = "1.3.2"
 dependencies = [
  "log",
+ "regex",
 ]
 
 [[package]]

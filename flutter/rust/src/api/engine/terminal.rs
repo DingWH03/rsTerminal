@@ -8,7 +8,7 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
         let mut st = self.state.lock_recover();
-        let (profile, auto_highlight, view_revision, config_revision, frame_seq) = {
+        let (profile, auto_highlight, view_revision, config_revision) = {
             let term = st.sessions.iter().find_map(|s| match s {
                 SessionEntry::Terminal(t) if t.core.id == id => Some(t),
                 _ => None,
@@ -19,7 +19,6 @@ impl Engine {
                 st.prefs.general.terminal_auto_highlight,
                 term.view.frame_revision,
                 st.config_revision,
-                st.frame_seq,
             )
         };
         {
@@ -31,9 +30,7 @@ impl Engine {
         }
         if let Some(cached) = st.frame_cache.get(&id) {
             if cached.view_revision == view_revision && cached.config_revision == config_revision {
-                let mut frame = cached.frame.clone();
-                frame.revision = frame_seq;
-                return Some(frame);
+                return Some(cached.frame.clone());
             }
         }
         let frame = {
@@ -41,7 +38,7 @@ impl Engine {
                 SessionEntry::Terminal(t) if t.core.id == id => Some(t),
                 _ => None,
             })?;
-            build_frame(term, &profile, frame_seq, auto_highlight)
+            build_frame(term, &profile, view_revision, auto_highlight)
         };
         st.frame_cache.insert(
             id,
@@ -93,7 +90,7 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let mut st = self.state.lock_recover();
-        let resized = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
             let rows = rows.max(1) as usize;
             let cols = cols.max(1) as usize;
             if term.view.grid_rows != rows || term.view.grid_cols != cols {
@@ -112,15 +109,7 @@ impl Engine {
                 term.view.last_pty_cols = cols as u16;
                 term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
                 term.core.handle.resize(rows as u16, cols as u16);
-                true
-            } else {
-                false
             }
-        } else {
-            false
-        };
-        if resized {
-            st.frame_seq = st.frame_seq.wrapping_add(1);
         }
     }
 
@@ -139,7 +128,6 @@ impl Engine {
         if next != term.view.scroll_offset {
             term.view.scroll_offset = next;
             term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-            st.frame_seq = st.frame_seq.wrapping_add(1);
         }
         next as u32
     }
@@ -159,7 +147,6 @@ impl Engine {
             false
         };
         if switched {
-            st.frame_seq = st.frame_seq.wrapping_add(1);
             st.sessions_dirty = true;
         }
     }

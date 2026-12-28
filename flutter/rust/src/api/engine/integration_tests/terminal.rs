@@ -105,3 +105,33 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
     assert!(alt.alternate_screen);
     assert_ne!(alt.cells[0].fg, error_color);
 }
+
+#[test]
+fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
+    let dir = TempDir::new("terminal-revisions");
+    let engine = test_engine(dir.path());
+    let first = install_terminal(&engine, "terminal-a");
+    let _second = install_terminal(&engine, "terminal-b");
+    // Settle any initial connection/metrics events before recording baselines.
+    engine.tick();
+
+    let a0 = engine.terminal_frame("terminal-a".into()).unwrap().revision;
+    let b0 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
+
+    first
+        .send(ConnIn::Data(b"one".to_vec()))
+        .expect("inject bytes");
+    engine.tick();
+    let a1 = engine.terminal_frame("terminal-a".into()).unwrap().revision;
+    let b1 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
+    assert_ne!(a1, a0, "changed session must advance its own revision");
+    assert_eq!(b1, b0, "unchanged session revision must stay stable");
+
+    let mut prefs = engine.bootstrap().prefs;
+    prefs.terminal_auto_highlight = !prefs.terminal_auto_highlight;
+    assert!(engine.save_prefs(prefs).ok);
+    let a2 = engine.terminal_frame("terminal-a".into()).unwrap().revision;
+    let b2 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
+    assert_ne!(a2, a1);
+    assert_ne!(b2, b1, "config change affects every terminal profile view");
+}

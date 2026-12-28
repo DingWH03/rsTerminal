@@ -309,7 +309,6 @@ impl Engine {
         let State {
             sessions,
             focused,
-            frame_seq,
             sessions_dirty,
             command_finish_seen,
             connections,
@@ -443,7 +442,6 @@ impl Engine {
         }
 
         if any_terminal_changed {
-            *frame_seq = frame_seq.wrapping_add(1);
             *sessions_dirty = true;
         }
 

@@ -106,16 +106,6 @@ class _MonitorViewState extends State<MonitorView> {
     } catch (_) {}
   }
 
-  List<MetricsPoint> _lastMinuteHistory(List<MetricsPoint> history) {
-    if (history.isEmpty) return const [];
-    final latest = history.last.tsMs;
-    final cutoff = latest - BigInt.from(60000);
-    return [
-      for (final point in history)
-        if (point.tsMs >= cutoff) point,
-    ];
-  }
-
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
@@ -148,7 +138,7 @@ class _MonitorViewState extends State<MonitorView> {
       );
     }
     final status = _data.status;
-    final history = _lastMinuteHistory(_data.history);
+    final history = _data.history;
     final latest = history.isEmpty ? null : history.last;
     final List<DiskStatusData> disks;
     if (status == null) {

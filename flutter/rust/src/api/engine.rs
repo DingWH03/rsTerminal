@@ -108,7 +108,6 @@ struct State {
     edit_monitors: HashMap<String, Arc<Mutex<EditMonitor>>>,
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
-    frame_seq: u64,
     /// Changes when prefs or terminal profiles change, invalidating frame caches.
     config_revision: u64,
     /// Last projected visible frame per terminal session.
@@ -125,6 +124,19 @@ struct CachedTerminalFrame {
     view_revision: u64,
     config_revision: u64,
     frame: TerminalFrame,
+}
+
+impl State {
+    /// A terminal profile/theme or auto-color preference changed: every
+    /// terminal's projected frame revision changes even without new output.
+    fn bump_terminal_frame_revisions(&mut self) {
+        self.config_revision = self.config_revision.wrapping_add(1);
+        for entry in &mut self.sessions {
+            if let SessionEntry::Terminal(term) = entry {
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+            }
+        }
+    }
 }
 
 struct PendingHostKeyPrompt {
@@ -229,7 +241,6 @@ pub fn create_engine() -> Engine {
             edit_monitors: HashMap::new(),
             sessions: Vec::new(),
             focused: None,
-            frame_seq: 0,
             config_revision: 0,
             frame_cache: HashMap::new(),
             sessions_dirty: false,
@@ -311,6 +322,16 @@ impl Engine {
             syntax_palette_light: syntax_palette_to_data(&SyntaxPalette::LIGHT),
             db_encrypted: st.persist.encryption_enabled(),
         }
+    }
+
+    /// Read and redact a bounded tail of the active persistent log file.
+    pub fn diagnostics_log_tail(&self, max_lines: u32, max_bytes: u32) -> Option<String> {
+        let config_dir = rsterm_data::config_dir();
+        rsterm_logging::read_redacted_log_tail(
+            config_dir.as_deref(),
+            max_lines as usize,
+            max_bytes as usize,
+        )
     }
 
     /// Forward a UI log message into the process-wide persistent logger.

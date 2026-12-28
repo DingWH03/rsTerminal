@@ -10,6 +10,7 @@ import '../rust/api/types.dart';
 import 'app_log.dart';
 import 'bridge_contract.dart';
 import 'external_url.dart';
+import 'terminal_frame_wire.dart';
 import 'web_json_codec.dart';
 
 /// Flutter web bridge: all UI code reuses the desktop widgets and talks to the
@@ -130,6 +131,18 @@ class Bridge extends BridgeContract {
   @override
   Future<BootstrapData> bootstrap() async =>
       decodeBootstrapData(await _rpc('bootstrap'));
+
+  @override
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async {
+    final raw = await _rpc('diagnosticsLogTail', {
+      'maxLines': maxLines,
+      'maxBytes': maxBytes,
+    });
+    return raw as String?;
+  }
 
   @override
   Future<OpResult> savePrefs(PrefsData prefs) async => decodeOpResult(
@@ -361,7 +374,7 @@ class Bridge extends BridgeContract {
     final frames = map['frames'];
     if (frames is Map) {
       for (final entry in frames.entries) {
-        _frames[entry.key as String] = decodeTerminalFrame(entry.value);
+        _frames[entry.key as String] = decodeWebTerminalFrame(entry.value);
       }
     }
     final terminalFiles = map['terminalFiles'];

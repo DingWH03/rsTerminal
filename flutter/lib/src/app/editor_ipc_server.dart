@@ -306,6 +306,11 @@ class EditorIpcServer {
     if (controller == null) throw StateError('Main not ready');
     final bridge = controller.bridge;
     switch (method) {
+      case 'diagnostics_log_tail':
+        return await bridge.diagnosticsLogTail(
+          maxLines: (params['maxLines'] as num?)?.toInt() ?? 160,
+          maxBytes: (params['maxBytes'] as num?)?.toInt() ?? 16384,
+        );
       case 'snapshot':
         final snap = await bridge.editorSnapshot();
         final docs = [for (final doc in snap.documents) fileOpenToJson(doc)];

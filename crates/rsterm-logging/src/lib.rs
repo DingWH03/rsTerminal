@@ -18,7 +18,7 @@
 #![warn(missing_docs)]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -27,6 +27,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
+use regex::Regex;
 
 /// Severity threshold used by the persistent logger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -608,6 +609,79 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
+/// Resolve the active log file path using the same `RSTERM_LOG_DIR` override
+/// and `<config>/logs/rsterm.log` convention as the logger.
+pub fn active_log_path(config_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    let override_dir = std::env::var("RSTERM_LOG_DIR")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let dir = match override_dir {
+        Some(dir) => PathBuf::from(dir),
+        None => config_dir?.join("logs"),
+    };
+    Some(dir.join("rsterm.log"))
+}
+
+/// Mask common secret values that might appear in log lines.
+pub fn redact_diagnostic_secrets(input: &str) -> String {
+    static PRIVATE_KEY: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static AUTH_HEADER: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static ASSIGNMENT: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let private_key = PRIVATE_KEY.get_or_init(|| {
+        Regex::new(
+            r"(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)",
+        )
+        .expect("private key redaction regex")
+    });
+    let auth_header = AUTH_HEADER.get_or_init(|| {
+        Regex::new(r"(?im)(^|[^A-Za-z0-9_])((?:proxy[-_])?authorization)([ \t]*:[ \t]*)[^\r\n]*")
+            .expect("authorization redaction regex")
+    });
+    let assignment = ASSIGNMENT.get_or_init(|| {
+        Regex::new(
+            r#"(?im)(^|[^A-Za-z0-9_])([A-Za-z0-9_.-]*(?:password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key|access[_-]?key|credential))(["']?[ \t]*(?::=|[:=])[ \t]*|[ \t]+)[^\r\n]*"#,
+        )
+        .expect("assignment redaction regex")
+    });
+    let out = private_key.replace_all(input, "<redacted private key>");
+    let out = auth_header.replace_all(&out, "${1}${2}${3}<redacted>");
+    assignment
+        .replace_all(&out, "${1}${2}${3}<redacted>")
+        .into_owned()
+}
+
+/// Read a bounded tail from the active log file and redact common secrets.
+///
+/// Path resolution follows [`active_log_path`]. Missing/unreadable files
+/// return `None` so diagnostics remain best-effort.
+pub fn read_redacted_log_tail(
+    config_dir: Option<&std::path::Path>,
+    max_lines: usize,
+    max_bytes: usize,
+) -> Option<String> {
+    let path = active_log_path(config_dir)?;
+    let mut file = File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    if length == 0 {
+        return None;
+    }
+    let max_bytes = max_bytes.max(1) as u64;
+    let start = length.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    file.read_to_end(&mut bytes).ok()?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if start > 0
+        && let Some(first_break) = text.find('\n')
+    {
+        text = text[first_break + 1..].to_string();
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let skip = lines.len().saturating_sub(max_lines.max(1));
+    Some(redact_diagnostic_secrets(&lines[skip..].join("\n")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,5 +819,71 @@ mod tests {
         assert_eq!(LogLevel::Error.to_filter(), LevelFilter::Error);
         assert_eq!(LogLevel::Trace.to_filter(), LevelFilter::Trace);
         assert_eq!(Level::from(LogLevel::Debug), Level::Debug);
+    }
+
+    #[test]
+    fn redacts_diagnostic_secrets_and_reads_bounded_tail() {
+        let sample = "Authorization: Bearer abc.def\nProxy-Authorization: Basic xyz\nRSTERM_WEB_TOKEN=tok-123\nRSTERM_DB_PASSWORD=pw-456\nSSH_PASSWORD=ssh-secret\nANDROID_KEY_PASSWORD=\"android secret with spaces\"\nGPG_PASSPHRASE='gpg secret'\nMY_SECRET=multi word secret continues\n{\"password\": \"json secret\"}\nMY_SECRET: \"yaml secret\"\nweb --token=cli-secret\nweb --api-key \"cli quoted secret\" --other value\nSSH passphrase: hunter2\nnormal user=alice line\n";
+        let redacted = redact_diagnostic_secrets(sample);
+        for expected in [
+            "Authorization: <redacted>",
+            "Proxy-Authorization: <redacted>",
+            "RSTERM_WEB_TOKEN=<redacted>",
+            "RSTERM_DB_PASSWORD=<redacted>",
+            "SSH_PASSWORD=<redacted>",
+            "ANDROID_KEY_PASSWORD=<redacted>",
+            "GPG_PASSPHRASE=<redacted>",
+            "MY_SECRET=<redacted>",
+            "\"password\": <redacted>",
+            "--token=<redacted>",
+            "--api-key <redacted>",
+            "normal user=alice line",
+        ] {
+            assert!(
+                redacted.contains(expected),
+                "missing {expected}: {redacted}"
+            );
+        }
+        for secret in [
+            "abc.def",
+            "xyz",
+            "tok-123",
+            "pw-456",
+            "ssh-secret",
+            "android secret",
+            "gpg secret",
+            "multi word",
+            "json secret",
+            "yaml secret",
+            "cli-secret",
+            "cli quoted",
+            "hunter2",
+        ] {
+            assert!(!redacted.contains(secret), "leaked {secret}: {redacted}");
+        }
+        let pem = "before\n-----BEGIN OPENSSH PRIVATE KEY-----\nbody\n-----END OPENSSH PRIVATE KEY-----\nafter\n-----BEGIN RSA PRIVATE KEY-----\ntruncated\n";
+        let redacted = redact_diagnostic_secrets(pem);
+        assert!(redacted.contains("before"));
+        assert!(redacted.contains("after"));
+        assert!(!redacted.contains("body"));
+        assert!(!redacted.contains("truncated"));
+
+        let dir = std::env::temp_dir().join(format!("rsterm-log-tail-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let logs = dir.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("rsterm.log");
+        let content: String = (0..200)
+            .map(|i| format!("line {i} token=secret{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, content).unwrap();
+        let tail = read_redacted_log_tail(Some(&dir), 5, 16384).expect("log tail");
+        let lines: Vec<&str> = tail.lines().collect();
+        assert_eq!(lines.len(), 5);
+        assert!(lines.last().unwrap().contains("line 199"));
+        assert!(tail.contains("token=<redacted>"));
+        assert!(!tail.contains("secret199"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

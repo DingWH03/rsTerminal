@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
-    FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TerminalFrame, TextEditEventData,
+    FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TextEditEventData,
 };
+
+use crate::wire::{CachedTerminalFrame, encode_terminal_frame};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CacheGenerations {
@@ -59,7 +61,7 @@ pub(crate) struct WebCache {
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) session_version: u64,
     pub(crate) focused: Option<String>,
-    pub(crate) frames: HashMap<String, TerminalFrame>,
+    pub(crate) frames: HashMap<String, CachedTerminalFrame>,
     pub(crate) terminal_files: HashMap<String, (u64, SessionFilesData)>,
     pub(crate) files_frames: HashMap<String, (u64, FileManagerFrame)>,
     pub(crate) monitors: HashMap<String, (u64, MonitorData)>,
@@ -234,19 +236,8 @@ pub(crate) fn refresh_cache(
     }
     cache.focused = focused;
     cache.sessions = sessions.clone();
-    for session in sessions.iter().filter(|s| s.kind == "terminal") {
-        let Some(frame) = engine.terminal_frame(session.id.clone()) else {
-            continue;
-        };
-        let frame_changed = cache
-            .frames
-            .get(&session.id)
-            .is_none_or(|old| old.revision != frame.revision);
-        if frame_changed {
-            cache.frames.insert(session.id.clone(), frame);
-            cache.bump_frames();
-            changed = true;
-        }
+    if refresh_terminal_frames(engine, &mut cache) {
+        changed = true;
     }
     let slow = refresh_slow_caches(engine, &mut cache);
     if slow.terminal_files {
@@ -262,6 +253,57 @@ pub(crate) fn refresh_cache(
         changed = true;
     }
     if changed {
+        poll_wake.notify_all();
+    }
+    Ok(())
+}
+
+/// Update one cached terminal frame from the engine projection. Returns true
+/// when the frame's session revision changed and the cache was replaced.
+pub(crate) fn update_cached_terminal_frame(
+    cache: &mut WebCache,
+    frame: &rust_lib_rsterm::api::types::TerminalFrame,
+) -> bool {
+    let changed = cache
+        .frames
+        .get(&frame.session_id)
+        .is_none_or(|old| old.revision != frame.revision);
+    if changed {
+        cache
+            .frames
+            .insert(frame.session_id.clone(), encode_terminal_frame(frame));
+        cache.bump_frames();
+    }
+    changed
+}
+
+fn refresh_terminal_frames(engine: &Engine, cache: &mut WebCache) -> bool {
+    let mut changed = false;
+    let terminal_ids: HashSet<String> = cache
+        .sessions
+        .iter()
+        .filter(|s| s.kind == "terminal")
+        .map(|s| s.id.clone())
+        .collect();
+    for id in &terminal_ids {
+        if let Some(frame) = engine.terminal_frame(id.clone())
+            && update_cached_terminal_frame(cache, &frame)
+        {
+            changed = true;
+        }
+    }
+    cache.frames.retain(|id, _| terminal_ids.contains(id));
+    changed
+}
+
+/// Refresh only terminal frame projections after viewport/input mutations.
+pub(crate) fn refresh_frame_cache(
+    engine: &Engine,
+    cache: &Mutex<WebCache>,
+    poll_wake: &Condvar,
+) -> Result<(), String> {
+    let mut cache = lock_cache(cache)?;
+    if refresh_terminal_frames(engine, &mut cache) {
         poll_wake.notify_all();
     }
     Ok(())

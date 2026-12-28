@@ -25,6 +25,7 @@ mod http;
 mod rpc;
 mod state;
 mod static_files;
+mod wire;
 
 use http::{
     HostPolicy, Request, RequestError, ResponseOptions, normalize_host_input, parse_query,
@@ -34,7 +35,7 @@ use http::{
 use rpc::dispatch_rpc;
 use state::{
     LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
-    sessions_metadata_changed,
+    sessions_metadata_changed, update_cached_terminal_frame,
 };
 use static_files::{discover_web_dir, resolve_static_range};
 
@@ -290,16 +291,10 @@ fn main() {
                 }
             }
             for id in &delta.changed_ids {
-                if let Some(frame) = tick_engine.terminal_frame(id.clone()) {
-                    let frame_changed = cache
-                        .frames
-                        .get(id)
-                        .is_none_or(|old| old.revision != frame.revision);
-                    if frame_changed {
-                        cache.frames.insert(id.clone(), frame);
-                        cache.bump_frames();
-                        changed = true;
-                    }
+                if let Some(frame) = tick_engine.terminal_frame(id.clone())
+                    && update_cached_terminal_frame(&mut cache, &frame)
+                {
+                    changed = true;
                 }
             }
             if cache.has_transfers != delta.has_transfers {
@@ -690,7 +685,7 @@ fn handle_request(
                 if frame.revision == revision {
                     json!({"ok": true, "unchanged": true, "revision": frame.revision})
                 } else {
-                    json!({"ok": true, "unchanged": false, "frame": frame})
+                    json!({"ok": true, "unchanged": false, "frame": frame.value})
                 }
             } else {
                 json!({"ok": true, "unchanged": true, "revision": 0})

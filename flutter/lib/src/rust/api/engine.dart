@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `create_private_temp_dir`, `ensure_platform`, `persist_handle`, `persistence_gate`
+// These functions are ignored because they are not marked as `pub`: `bump_terminal_frame_revisions`, `create_private_temp_dir`, `ensure_platform`, `persist_handle`, `persistence_gate`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedTerminalFrame`, `PendingHostKeyPrompt`, `SessionEntry`, `State`
 
 /// Platform config directory used for local IPC discovery files.
@@ -81,6 +81,12 @@ abstract class Engine implements RustOpaqueInterface {
   Future<OpResult> deleteSshKey({required String id});
 
   Future<OpResult> deleteUser({required String id});
+
+  /// Read and redact a bounded tail of the active persistent log file.
+  Future<String?> diagnosticsLogTail({
+    required int maxLines,
+    required int maxBytes,
+  });
 
   Future<OpResult> disableDatabaseEncryption({required String password});
 
