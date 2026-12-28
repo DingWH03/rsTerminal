@@ -10,6 +10,9 @@ import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/files/sidebar_files_view.dart';
 import 'package:rsterm/src/features/monitor/monitor_view.dart';
 import 'package:rsterm/src/rust/api/types.dart';
+
+import 'test_support.dart';
+
 import 'package:rsterm/src/shared/motion.dart';
 
 class _StatefulProbe extends StatefulWidget {
@@ -105,6 +108,8 @@ BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }

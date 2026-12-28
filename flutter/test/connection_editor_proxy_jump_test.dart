@@ -9,6 +9,8 @@ import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/features/connections/connection_editor.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
+import 'test_support.dart';
+
 class _FakeBridge extends Bridge {
   _FakeBridge(this.bootstrapData);
 
@@ -70,6 +72,8 @@ BootstrapData _bootstrap(List<ConnectionData> connections) {
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }

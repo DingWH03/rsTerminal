@@ -38,6 +38,7 @@ use rsterm_data::prefs::{
 use rsterm_fs::entry_info;
 use rsterm_fs::local as local_fs;
 use rsterm_fs::sftp::{SftpClient, join_remote};
+use rsterm_highlight::SyntaxPalette;
 use rsterm_remote::status::{MetricsEvent, RemoteStatus, SessionMetrics};
 use rsterm_session_core::{
     ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, ExternalOpenState,
@@ -55,10 +56,10 @@ use super::types::{
     FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
     FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
     MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
-    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SystemSshKeyData,
-    TerminalCellData, TerminalFrame, TerminalLinkData, TextEditEventData, TextHighlightData,
-    TextHighlightSpanData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
-    TransferData, TransferTaskData, UserData,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
+    SystemSshKeyData, TerminalCellData, TerminalFrame, TerminalLinkData, TextEditEventData,
+    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
+    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;
@@ -108,12 +109,22 @@ struct State {
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
     frame_seq: u64,
+    /// Changes when prefs or terminal profiles change, invalidating frame caches.
+    config_revision: u64,
+    /// Last projected visible frame per terminal session.
+    frame_cache: HashMap<String, CachedTerminalFrame>,
     sessions_dirty: bool,
     command_finish_seen: HashMap<String, u64>,
     host_key_prompts: Vec<PendingHostKeyPrompt>,
     /// Serializes persisted read-modify-write catalog/key mutations without
     /// holding the main state lock across database or filesystem I/O.
     persistence_gate: Arc<Mutex<()>>,
+}
+
+struct CachedTerminalFrame {
+    view_revision: u64,
+    config_revision: u64,
+    frame: TerminalFrame,
 }
 
 struct PendingHostKeyPrompt {
@@ -219,6 +230,8 @@ pub fn create_engine() -> Engine {
             sessions: Vec::new(),
             focused: None,
             frame_seq: 0,
+            config_revision: 0,
+            frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
             host_key_prompts: Vec::new(),
@@ -294,6 +307,8 @@ impl Engine {
             commands: st.commands.iter().map(command_to_data).collect(),
             users: st.users.iter().map(user_to_data).collect(),
             ssh_keys: st.ssh_keys.iter().map(ssh_key_to_data).collect(),
+            syntax_palette_dark: syntax_palette_to_data(&SyntaxPalette::DARK),
+            syntax_palette_light: syntax_palette_to_data(&SyntaxPalette::LIGHT),
             db_encrypted: st.persist.encryption_enabled(),
         }
     }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/files/editor_state.dart';
+import '../features/files/syntax/syntax_highlighter.dart';
 import '../rust/api/types.dart';
 import 'app_log.dart';
 import 'app_shortcuts.dart';
@@ -42,6 +43,8 @@ class AppController extends ChangeNotifier {
     users = List.of(bootstrap.users);
     sshKeys = List.of(bootstrap.sshKeys);
     capabilities = bootstrap.capabilities;
+    syntaxPaletteDark = SyntaxPalette.fromData(bootstrap.syntaxPaletteDark);
+    syntaxPaletteLight = SyntaxPalette.fromData(bootstrap.syntaxPaletteLight);
     homeDir = bootstrap.homeDir;
     configDir = bootstrap.configDir;
     defaultShell = bootstrap.defaultShell;
@@ -81,6 +84,8 @@ class AppController extends ChangeNotifier {
   late List<UserData> users;
   late List<SshKeyData> sshKeys;
   late AppCapabilities capabilities;
+  late SyntaxPalette syntaxPaletteDark;
+  late SyntaxPalette syntaxPaletteLight;
   late String homeDir;
   late String configDir;
   late String defaultShell;

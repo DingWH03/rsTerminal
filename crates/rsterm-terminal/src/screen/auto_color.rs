@@ -31,6 +31,55 @@ pub enum AutoColor {
 }
 
 impl AutoColor {
+    pub(crate) const fn from_bits(bits: u32) -> Self {
+        match bits {
+            1 => Self::Comment,
+            2 => Self::String,
+            3 => Self::Number,
+            4 => Self::LogError,
+            5 => Self::LogWarning,
+            6 => Self::LogSuccess,
+            7 => Self::LogInfo,
+            8 => Self::LogDebug,
+            9 => Self::Bracket,
+            10 => Self::Operator,
+            _ => Self::None,
+        }
+    }
+
+    pub(crate) const fn bits(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Comment => 1,
+            Self::String => 2,
+            Self::Number => 3,
+            Self::LogError => 4,
+            Self::LogWarning => 5,
+            Self::LogSuccess => 6,
+            Self::LogInfo => 7,
+            Self::LogDebug => 8,
+            Self::Bracket => 9,
+            Self::Operator => 10,
+        }
+    }
+
+    /// Map back to the shared highlight token category for palette lookup.
+    pub const fn token_kind(self) -> Option<TokenKind> {
+        match self {
+            Self::None => None,
+            Self::Comment => Some(TokenKind::Comment),
+            Self::String => Some(TokenKind::String),
+            Self::Number => Some(TokenKind::Number),
+            Self::LogError => Some(TokenKind::LogError),
+            Self::LogWarning => Some(TokenKind::LogWarning),
+            Self::LogSuccess => Some(TokenKind::LogSuccess),
+            Self::LogInfo => Some(TokenKind::LogInfo),
+            Self::LogDebug => Some(TokenKind::LogDebug),
+            Self::Bracket => Some(TokenKind::Bracket),
+            Self::Operator => Some(TokenKind::Operator),
+        }
+    }
+
     fn from_token(kind: TokenKind) -> Option<Self> {
         match kind {
             TokenKind::Comment => Some(Self::Comment),
@@ -50,9 +99,9 @@ impl AutoColor {
 }
 
 fn is_eligible(cell: &Cell) -> bool {
-    !cell.wide_continuation
+    !cell.wide_continuation()
         && cell.fg == Color::Default
-        && !cell.reverse
+        && !cell.reverse()
         && cell.ch != ' '
         && cell.ch != '\0'
 }
@@ -60,13 +109,13 @@ fn is_eligible(cell: &Cell) -> bool {
 /// Recompute and store the auto-color category for every cell in `row`.
 pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
     for cell in row.iter_mut() {
-        cell.auto_color = AutoColor::None;
+        cell.set_auto_color(AutoColor::None);
     }
 
     let mut last_content = None;
     let mut has_eligible = false;
     for (col, cell) in row.iter().enumerate() {
-        if !cell.wide_continuation && cell.ch != ' ' && cell.ch != '\0' {
+        if !cell.wide_continuation() && cell.ch != ' ' && cell.ch != '\0' {
             last_content = Some(col);
         }
         if is_eligible(cell) {
@@ -84,7 +133,7 @@ pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
     let mut eligible: Vec<(u32, u32, usize)> = Vec::new();
     let mut utf16 = 0u32;
     for (col, cell) in row.iter().enumerate().take(last_content + 1) {
-        if cell.wide_continuation {
+        if cell.wide_continuation() {
             continue;
         }
         let ch = if cell.ch == '\0' { ' ' } else { cell.ch };
@@ -110,7 +159,7 @@ pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
         let mut i = cursor;
         while i < eligible.len() && eligible[i].0 < token.end {
             if eligible[i].1 > token.start {
-                row[eligible[i].2].auto_color = kind;
+                row[eligible[i].2].set_auto_color(kind);
             }
             i += 1;
         }

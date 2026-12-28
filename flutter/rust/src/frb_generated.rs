@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -958530796;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 557560292;
 
 // Section: executor
 
@@ -7731,6 +7731,38 @@ fn wire__crate__api__types__ssh_key_data_default_impl(
         },
     )
 }
+fn wire__crate__api__types__syntax_palette_data_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "syntax_palette_data_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::SyntaxPaletteData::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__system_ssh_key_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8321,6 +8353,10 @@ impl SseDecode for crate::api::types::BootstrapData {
         let mut var_commands = <Vec<crate::api::types::CommandData>>::sse_decode(deserializer);
         let mut var_users = <Vec<crate::api::types::UserData>>::sse_decode(deserializer);
         let mut var_sshKeys = <Vec<crate::api::types::SshKeyData>>::sse_decode(deserializer);
+        let mut var_syntaxPaletteDark =
+            <crate::api::types::SyntaxPaletteData>::sse_decode(deserializer);
+        let mut var_syntaxPaletteLight =
+            <crate::api::types::SyntaxPaletteData>::sse_decode(deserializer);
         let mut var_dbEncrypted = <bool>::sse_decode(deserializer);
         return crate::api::types::BootstrapData {
             app_version: var_appVersion,
@@ -8334,6 +8370,8 @@ impl SseDecode for crate::api::types::BootstrapData {
             commands: var_commands,
             users: var_users,
             ssh_keys: var_sshKeys,
+            syntax_palette_dark: var_syntaxPaletteDark,
+            syntax_palette_light: var_syntaxPaletteLight,
             db_encrypted: var_dbEncrypted,
         };
     }
@@ -9725,6 +9763,40 @@ impl SseDecode for crate::api::types::SshKeyData {
     }
 }
 
+impl SseDecode for crate::api::types::SyntaxPaletteData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_keyword = <u32>::sse_decode(deserializer);
+        let mut var_typeName = <u32>::sse_decode(deserializer);
+        let mut var_string = <u32>::sse_decode(deserializer);
+        let mut var_comment = <u32>::sse_decode(deserializer);
+        let mut var_number = <u32>::sse_decode(deserializer);
+        let mut var_operatorColor = <u32>::sse_decode(deserializer);
+        let mut var_bracket = <u32>::sse_decode(deserializer);
+        let mut var_key = <u32>::sse_decode(deserializer);
+        let mut var_logError = <u32>::sse_decode(deserializer);
+        let mut var_logWarning = <u32>::sse_decode(deserializer);
+        let mut var_logInfo = <u32>::sse_decode(deserializer);
+        let mut var_logSuccess = <u32>::sse_decode(deserializer);
+        let mut var_logDebug = <u32>::sse_decode(deserializer);
+        return crate::api::types::SyntaxPaletteData {
+            keyword: var_keyword,
+            type_name: var_typeName,
+            string: var_string,
+            comment: var_comment,
+            number: var_number,
+            operator_color: var_operatorColor,
+            bracket: var_bracket,
+            key: var_key,
+            log_error: var_logError,
+            log_warning: var_logWarning,
+            log_info: var_logInfo,
+            log_success: var_logSuccess,
+            log_debug: var_logDebug,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::SystemSshKeyData {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10587,80 +10659,86 @@ fn pde_ffi_dispatcher_primary_impl(
         158 => {
             wire__crate__api__types__ssh_key_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        159 => wire__crate__api__types__system_ssh_key_data_default_impl(
+        159 => wire__crate__api__types__syntax_palette_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__types__terminal_cell_data_default_impl(
+        160 => wire__crate__api__types__system_ssh_key_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        161 => {
+        161 => wire__crate__api__types__terminal_cell_data_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        162 => {
             wire__crate__api__types__terminal_frame_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        162 => wire__crate__api__types__terminal_link_data_default_impl(
+        163 => wire__crate__api__types__terminal_link_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => wire__crate__api__types__text_edit_event_data_default_impl(
+        164 => wire__crate__api__types__text_edit_event_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        164 => wire__crate__api__types__text_highlight_data_default_impl(
+        165 => wire__crate__api__types__text_highlight_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => wire__crate__api__types__text_highlight_span_data_default_impl(
+        166 => wire__crate__api__types__text_highlight_span_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        166 => {
+        167 => {
             wire__crate__api__types__text_page_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        167 => wire__crate__api__types__text_search_match_data_default_impl(
+        168 => wire__crate__api__types__text_search_match_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        168 => wire__crate__api__types__text_search_result_data_default_impl(
+        169 => wire__crate__api__types__text_search_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        169 => {
+        170 => {
             wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        170 => {
+        171 => {
             wire__crate__api__types__transfer_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        171 => wire__crate__api__types__transfer_file_data_default_impl(
+        172 => wire__crate__api__types__transfer_file_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        172 => wire__crate__api__types__transfer_task_data_default_impl(
+        173 => wire__crate__api__types__transfer_task_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        173 => wire__crate__api__engine__unlock_database_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
+        174 => wire__crate__api__engine__unlock_database_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -10817,6 +10895,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::BootstrapData {
             self.commands.into_into_dart().into_dart(),
             self.users.into_into_dart().into_dart(),
             self.ssh_keys.into_into_dart().into_dart(),
+            self.syntax_palette_dark.into_into_dart().into_dart(),
+            self.syntax_palette_light.into_into_dart().into_dart(),
             self.db_encrypted.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -11722,6 +11802,38 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SshKeyData>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::SyntaxPaletteData {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.keyword.into_into_dart().into_dart(),
+            self.type_name.into_into_dart().into_dart(),
+            self.string.into_into_dart().into_dart(),
+            self.comment.into_into_dart().into_dart(),
+            self.number.into_into_dart().into_dart(),
+            self.operator_color.into_into_dart().into_dart(),
+            self.bracket.into_into_dart().into_dart(),
+            self.key.into_into_dart().into_dart(),
+            self.log_error.into_into_dart().into_dart(),
+            self.log_warning.into_into_dart().into_dart(),
+            self.log_info.into_into_dart().into_dart(),
+            self.log_success.into_into_dart().into_dart(),
+            self.log_debug.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::SyntaxPaletteData
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SyntaxPaletteData>
+    for crate::api::types::SyntaxPaletteData
+{
+    fn into_into_dart(self) -> crate::api::types::SyntaxPaletteData {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::SystemSshKeyData {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -12172,6 +12284,8 @@ impl SseEncode for crate::api::types::BootstrapData {
         <Vec<crate::api::types::CommandData>>::sse_encode(self.commands, serializer);
         <Vec<crate::api::types::UserData>>::sse_encode(self.users, serializer);
         <Vec<crate::api::types::SshKeyData>>::sse_encode(self.ssh_keys, serializer);
+        <crate::api::types::SyntaxPaletteData>::sse_encode(self.syntax_palette_dark, serializer);
+        <crate::api::types::SyntaxPaletteData>::sse_encode(self.syntax_palette_light, serializer);
         <bool>::sse_encode(self.db_encrypted, serializer);
     }
 }
@@ -13111,6 +13225,25 @@ impl SseEncode for crate::api::types::SshKeyData {
         <bool>::sse_encode(self.encrypted, serializer);
         <bool>::sse_encode(self.passphrase_saved, serializer);
         <bool>::sse_encode(self.passphrase_ready, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::SyntaxPaletteData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.keyword, serializer);
+        <u32>::sse_encode(self.type_name, serializer);
+        <u32>::sse_encode(self.string, serializer);
+        <u32>::sse_encode(self.comment, serializer);
+        <u32>::sse_encode(self.number, serializer);
+        <u32>::sse_encode(self.operator_color, serializer);
+        <u32>::sse_encode(self.bracket, serializer);
+        <u32>::sse_encode(self.key, serializer);
+        <u32>::sse_encode(self.log_error, serializer);
+        <u32>::sse_encode(self.log_warning, serializer);
+        <u32>::sse_encode(self.log_info, serializer);
+        <u32>::sse_encode(self.log_success, serializer);
+        <u32>::sse_encode(self.log_debug, serializer);
     }
 }
 

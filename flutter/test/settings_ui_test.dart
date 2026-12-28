@@ -11,6 +11,8 @@ import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/settings/settings_page.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
+import 'test_support.dart';
+
 class _SettingsBridge extends Bridge {
   _SettingsBridge(this.data);
 
@@ -62,6 +64,8 @@ BootstrapData _bootstrap({bool checkUpdates = true}) {
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }

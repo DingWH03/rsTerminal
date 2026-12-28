@@ -10,9 +10,10 @@ import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/features/files/editor_state.dart';
 import 'package:rsterm/src/features/files/syntax/highlighting_text_controller.dart';
-import 'package:rsterm/src/features/files/syntax/syntax_highlighter.dart';
 import 'package:rsterm/src/features/files/text_editor_dialog.dart';
 import 'package:rsterm/src/rust/api/types.dart';
+
+import 'test_support.dart';
 
 class _EditorBridge extends Bridge {
   _EditorBridge(
@@ -204,6 +205,8 @@ BootstrapData _bootstrap({
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }
@@ -433,7 +436,7 @@ void main() {
         spans.any(
           (span) =>
               span.text == 'line' &&
-              span.style?.color == SyntaxPalette.of(Brightness.light).keyword,
+              span.style?.color == controller.syntaxPaletteLight.keyword,
         ),
         isTrue,
       );

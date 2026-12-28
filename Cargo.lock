@@ -2305,6 +2305,7 @@ dependencies = [
  "rsterm-connection",
  "rsterm-data",
  "rsterm-fs",
+ "rsterm-highlight",
  "rsterm-logging",
  "rsterm-platform",
  "rsterm-remote",

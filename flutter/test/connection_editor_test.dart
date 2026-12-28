@@ -8,6 +8,9 @@ import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/features/connections/connection_editor.dart';
 import 'package:rsterm/src/rust/api/types.dart';
+
+import 'test_support.dart';
+
 import 'package:rsterm/src/shared/ui.dart';
 import 'package:rsterm/src/shared/widgets.dart';
 
@@ -79,6 +82,8 @@ BootstrapData _bootstrap(ConnectionData connection) {
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }

@@ -357,7 +357,7 @@ dialog_next_time_hint: "这些设置将在下次打开本地终端时使用。"
 # ---- 设置页面 ----
 settings_section_terminal_behavior: "终端行为"
 settings_terminal_auto_highlight: "自动着色未染色文字"
-settings_terminal_auto_highlight_desc: "对没有 ANSI 颜色的终端文字套用编辑器语法/日志配色规则；结果随字符保存在 Rust 终端缓冲区并像 ANSI 颜色一样复用，关闭后按默认前景色显示。"
+settings_terminal_auto_highlight_desc: "对没有 ANSI 颜色的主屏幕终端文字套用编辑器语法/日志配色规则；仅开启后写入的新输出着色，结果像 ANSI 颜色一样保存在 Rust 单元格中。备用屏幕（vim/top 等）和开启前的历史不参与着色。"
 settings_section_profiles: "配置文件"
 settings_section_profiles_desc: "管理终端主题与键盘等个性化方案"
 settings_current_default: "当前默认："

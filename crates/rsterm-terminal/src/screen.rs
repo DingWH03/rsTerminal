@@ -60,6 +60,9 @@ pub struct Screen {
     pub cells: Vec<Vec<Cell>>,
     /// Rows whose stored auto-color categories need refreshing.
     dirty_auto_rows: Vec<bool>,
+    /// Whether output written to the main screen receives stored auto-colors.
+    /// Disabling does not color existing rows; enabling only affects future output.
+    auto_highlight_enabled: bool,
     pub rows: usize,
     pub cols: usize,
 
@@ -84,7 +87,7 @@ pub struct Screen {
 
     /// Visual layout cache derived from scrollback + current cols.
     /// Rebuilt when cols changes in resize, appended incrementally in scroll_up.
-    visual_cache: Vec<Vec<Cell>>,
+    visual_cache: Vec<Box<[Cell]>>,
     /// visual_starts[i] = index in visual_cache where logical line i's visual rows begin.
     visual_starts: Vec<usize>,
     /// Whether each row in visual_cache is a soft-wrap continuation of the previous visual row.
@@ -241,6 +244,7 @@ impl Screen {
             cols,
             cells,
             dirty_auto_rows: vec![false; rows],
+            auto_highlight_enabled: true,
             cursor_x: 0,
             cursor_y: 0,
             saved_cursor_x: 0,
@@ -311,23 +315,70 @@ impl Screen {
             Color::Indexed(i) if (232..=255).contains(&i) => true,
             _ => false,
         };
-        self.postdisplay_leading_space = self.current_attrs.dim || suggest_fg;
+        self.postdisplay_leading_space = self.current_attrs.dim() || suggest_fg;
     }
 
     fn mark_auto_row_dirty(&mut self, y: usize) {
+        // Alternate-screen TUIs (vim/top/htop) supply their own styling and
+        // never participate in stored auto-coloring.
+        if self.in_alternate_screen() {
+            return;
+        }
         if let Some(dirty) = self.dirty_auto_rows.get_mut(y) {
             *dirty = true;
         }
     }
 
-    /// Recompute stored auto-color categories for rows changed since the last
-    /// flush. Called at the end of output writes and before structural row moves.
-    pub fn flush_auto_colors(&mut self) {
+    fn clear_row_auto_colors(row: &mut [Cell]) {
+        for cell in row {
+            cell.set_auto_color(AutoColor::None);
+        }
+    }
+
+    fn clear_pending_auto_rows(&mut self) {
         let len = self.dirty_auto_rows.len().min(self.cells.len());
         for y in 0..len {
             if self.dirty_auto_rows[y] {
                 self.dirty_auto_rows[y] = false;
-                apply_row_auto_colors(&mut self.cells[y]);
+                Self::clear_row_auto_colors(&mut self.cells[y]);
+            }
+        }
+        for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
+            *dirty = false;
+        }
+    }
+
+    /// Enable or disable auto-coloring for output written from now on.
+    ///
+    /// Enabling never retroactively colors rows already on screen or in
+    /// scrollback. Disabling finalizes pending rows written while enabled, then
+    /// subsequent output is stored without auto-colors.
+    pub fn set_auto_highlight_enabled(&mut self, enabled: bool) {
+        if self.auto_highlight_enabled == enabled {
+            return;
+        }
+        if enabled {
+            self.clear_pending_auto_rows();
+            self.auto_highlight_enabled = enabled;
+        } else {
+            self.flush_auto_colors();
+            self.auto_highlight_enabled = enabled;
+        }
+    }
+
+    /// Recompute stored auto-color categories for rows changed since the last
+    /// flush. Called at frame/tick boundaries and before structural row moves.
+    pub fn flush_auto_colors(&mut self) {
+        let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
+        let len = self.dirty_auto_rows.len().min(self.cells.len());
+        for y in 0..len {
+            if self.dirty_auto_rows[y] {
+                self.dirty_auto_rows[y] = false;
+                if enabled {
+                    apply_row_auto_colors(&mut self.cells[y]);
+                } else {
+                    Self::clear_row_auto_colors(&mut self.cells[y]);
+                }
             }
         }
         for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
@@ -355,7 +406,7 @@ impl Screen {
         for line in &self.scrollback {
             self.visual_starts.push(self.visual_cache.len());
             for segment in layout_logical_line_segments(line, self.cols, false) {
-                self.visual_cache.push(segment.row);
+                self.visual_cache.push(compact_visual_row(segment.row));
                 self.visual_wrapped.push(segment.wrapped);
             }
         }
@@ -367,7 +418,7 @@ impl Screen {
         self.scrollback.push_back(LogicalLine { cells });
         let last = self.scrollback.back().unwrap();
         for segment in layout_logical_line_segments(last, self.cols, false) {
-            self.visual_cache.push(segment.row);
+            self.visual_cache.push(compact_visual_row(segment.row));
             self.visual_wrapped.push(segment.wrapped);
         }
     }
@@ -390,7 +441,7 @@ impl Screen {
             let new_start = self.visual_cache.len();
             self.visual_starts.push(new_start);
             for segment in layout_logical_line_segments(last, self.cols, false) {
-                self.visual_cache.push(segment.row);
+                self.visual_cache.push(compact_visual_row(segment.row));
                 self.visual_wrapped.push(segment.wrapped);
             }
         }
@@ -448,7 +499,7 @@ impl Screen {
     fn row_is_blank(&self, y: usize) -> bool {
         self.cells.get(y).is_some_and(|row| {
             row.iter()
-                .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation)
+                .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation())
         })
     }
 
@@ -462,7 +513,7 @@ impl Screen {
         }
         row[1..]
             .iter()
-            .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation)
+            .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation())
     }
 
     fn clear_row(&mut self, y: usize) {
@@ -486,13 +537,12 @@ impl Screen {
 
     /// Space cell using the active SGR (for EL/ED/clrtoeol in ncurses/htop).
     fn erased_cell_from(&self, attrs: Cell) -> Cell {
-        Cell {
-            ch: ' ',
-            wide_continuation: false,
-            hyperlink: 0,
-            auto_color: AutoColor::None,
-            ..attrs
-        }
+        let mut cell = attrs;
+        cell.ch = ' ';
+        cell.set_wide_continuation(false);
+        cell.hyperlink = 0;
+        cell.set_auto_color(AutoColor::None);
+        cell
     }
 
     fn erased_cell(&self) -> Cell {
@@ -515,10 +565,10 @@ impl Screen {
             // or ends inside its two cells.
             let mut start = x_start.min(row.len());
             let mut end = x_end.min(self.cols).min(row.len());
-            if start > 0 && start < row.len() && row[start].wide_continuation {
+            if start > 0 && start < row.len() && row[start].wide_continuation() {
                 start -= 1;
             }
-            if end > 0 && end < row.len() && row[end].wide_continuation {
+            if end > 0 && end < row.len() && row[end].wide_continuation() {
                 end += 1;
             }
             for cell in row.iter_mut().take(end).skip(start) {
@@ -790,7 +840,7 @@ impl Screen {
                 if row
                     .iter()
                     .take(old_cols.min(row.len()))
-                    .any(|c| c.ch != ' ' || c.wide_continuation)
+                    .any(|c| c.ch != ' ' || c.wide_continuation())
                 {
                     last_content = y;
                 }
@@ -800,7 +850,7 @@ impl Screen {
                 && old_cells.get(cursor_y_bound).is_some_and(|row| {
                     row.iter()
                         .take(old_cols.min(row.len()))
-                        .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation)
+                        .all(|c| (c.ch == ' ' || c.ch == '\0') && !c.wide_continuation())
                 });
             let last = if cursor_on_trailing_blank {
                 last_content
@@ -1030,11 +1080,11 @@ impl Screen {
         // If the resize boundary cuts a wcwidth=2 character between its leading
         // cell and continuation cell, drop the dangling leading cell.  Otherwise
         // the renderer later treats it as a normal-width glyph and columns drift.
-        if copy_len < src.len() && copy_len > 0 && src[copy_len].wide_continuation {
+        if copy_len < src.len() && copy_len > 0 && src[copy_len].wide_continuation() {
             row_cells[copy_len - 1] = Cell::default();
         }
 
-        if row_cells[0].wide_continuation {
+        if row_cells[0].wide_continuation() {
             row_cells[0] = Cell::default();
         }
 
@@ -1053,7 +1103,7 @@ impl Screen {
             row_cells[..src.len()].copy_from_slice(src);
         }
 
-        if !row_cells.is_empty() && row_cells[0].wide_continuation {
+        if !row_cells.is_empty() && row_cells[0].wide_continuation() {
             row_cells[0] = Cell::default();
         }
 
@@ -1157,7 +1207,7 @@ impl Screen {
     }
 
     fn clear_wide_trailer(&mut self, row: usize, col: usize) {
-        if col + 1 < self.cols && self.cells[row][col + 1].wide_continuation {
+        if col + 1 < self.cols && self.cells[row][col + 1].wide_continuation() {
             self.cells[row][col + 1] = Cell::default();
         }
     }
@@ -1235,9 +1285,9 @@ impl Screen {
                 self.clear_wide_trailer(row, col);
                 let mut cell = attrs;
                 cell.ch = ' ';
-                cell.wide_continuation = false;
+                cell.set_wide_continuation(false);
                 cell.hyperlink = self.active_hyperlink;
-                cell.auto_color = AutoColor::None;
+                cell.set_auto_color(AutoColor::None);
                 self.cells[row][col] = cell;
                 self.mark_auto_row_dirty(row);
                 self.pending_wrap = false;
@@ -1262,7 +1312,7 @@ impl Screen {
 
         let row = self.cursor_y;
         let col = self.cursor_x;
-        if col > 0 && self.cells[row][col].wide_continuation {
+        if col > 0 && self.cells[row][col].wide_continuation() {
             // Overwriting the trailing cell of a wide glyph must also clear its
             // leading cell instead of leaving an orphaned half-glyph behind.
             self.cells[row][col - 1] = Cell::default();
@@ -1271,22 +1321,21 @@ impl Screen {
 
         let mut cell = attrs;
         cell.ch = c;
-        cell.wide_continuation = false;
+        cell.set_wide_continuation(false);
         cell.hyperlink = self.active_hyperlink;
-        cell.auto_color = AutoColor::None;
+        cell.set_auto_color(AutoColor::None);
         self.cells[row][col] = cell;
 
         if width == 2 {
-            if col + 2 < self.cols && self.cells[row][col + 2].wide_continuation {
+            if col + 2 < self.cols && self.cells[row][col + 2].wide_continuation() {
                 self.cells[row][col + 2] = Cell::default();
             }
-            self.cells[row][col + 1] = Cell {
-                wide_continuation: true,
-                ch: ' ',
-                hyperlink: self.active_hyperlink,
-                auto_color: AutoColor::None,
-                ..attrs
-            };
+            let mut continuation = attrs;
+            continuation.ch = ' ';
+            continuation.set_wide_continuation(true);
+            continuation.hyperlink = self.active_hyperlink;
+            continuation.set_auto_color(AutoColor::None);
+            self.cells[row][col + 1] = continuation;
         }
         self.mark_auto_row_dirty(row);
 
@@ -1347,7 +1396,7 @@ impl Screen {
         let y = self.cursor_y;
         let row = &self.cells[y];
         let mut x = self.cursor_x - 1;
-        if x > 0 && row.get(x).is_some_and(|c| c.wide_continuation) {
+        if x > 0 && row.get(x).is_some_and(|c| c.wide_continuation()) {
             x -= 1;
         }
         let erase_w = cell_display_width(row, x).max(1);
@@ -1370,7 +1419,7 @@ impl Screen {
         let mut display_col = 0usize;
         let mut col = 0usize;
         while col < self.cursor_x && col < self.cols {
-            if row[col].wide_continuation {
+            if row[col].wide_continuation() {
                 col += 1;
                 continue;
             }
@@ -1391,7 +1440,7 @@ impl Screen {
         let mut display_col = 0usize;
         let mut col = 0usize;
         while col < self.cols {
-            if row[col].wide_continuation {
+            if row[col].wide_continuation() {
                 col += 1;
                 continue;
             }
@@ -1418,7 +1467,8 @@ impl Screen {
     }
 
     fn normalize_cursor_x(&mut self) {
-        if self.cursor_x < self.cols && self.cells[self.cursor_y][self.cursor_x].wide_continuation {
+        if self.cursor_x < self.cols && self.cells[self.cursor_y][self.cursor_x].wide_continuation()
+        {
             self.cursor_x = (self.cursor_x + 1).min(self.cols.saturating_sub(1));
         }
     }
@@ -1504,7 +1554,7 @@ impl Screen {
 
     /// Get the visual row at `index` in scrollback (0 = oldest visible in scrollback).
     pub fn scrollback_row(&self, index: usize) -> Option<&[Cell]> {
-        self.visual_cache.get(index).map(|v| v.as_slice())
+        self.visual_cache.get(index).map(Box::as_ref)
     }
 
     /// Whether the visual scrollback row at `index` is a soft-wrap continuation.
@@ -1535,7 +1585,7 @@ impl Screen {
             if self.cells[y]
                 .iter()
                 .take(self.cols.min(self.cells[y].len()))
-                .any(|c| c.ch != ' ' || c.wide_continuation)
+                .any(|c| c.ch != ' ' || c.wide_continuation())
             {
                 last = last.max(y);
             }
@@ -1618,7 +1668,7 @@ impl Screen {
         }
         let sb = self.visual_cache.len();
         if virtual_line < sb {
-            self.visual_cache.get(virtual_line).map(|v| v.as_slice())
+            self.visual_cache.get(virtual_line).map(Box::as_ref)
         } else if virtual_line < sb + self.rows {
             self.cells.get(virtual_line - sb).map(|r| r.as_slice())
         } else {

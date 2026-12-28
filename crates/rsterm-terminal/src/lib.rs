@@ -87,6 +87,15 @@ impl Terminal {
             self.pending_input.extend_from_slice(data);
             self.drain_pending_input();
         }
+    }
+
+    /// Enable/disable auto-coloring for future main-screen output.
+    pub fn set_auto_highlight_enabled(&mut self, enabled: bool) {
+        self.screen.set_auto_highlight_enabled(enabled);
+    }
+
+    /// Color changed rows at a frame/tick boundary instead of on every write.
+    pub fn flush_auto_colors(&mut self) {
         self.screen.flush_auto_colors();
     }
 

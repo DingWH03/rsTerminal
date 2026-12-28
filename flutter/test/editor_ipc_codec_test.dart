@@ -43,6 +43,25 @@ void main() {
     expect(decoded.shortcuts.single.chord, 'Ctrl+S');
   });
 
+  test('syntax palette codec round-trips all colors', () {
+    final palette = SyntaxPaletteData(
+      keyword: 1,
+      typeName: 2,
+      string: 3,
+      comment: 4,
+      number: 5,
+      operatorColor: 6,
+      bracket: 7,
+      key: 8,
+      logError: 9,
+      logWarning: 10,
+      logInfo: 11,
+      logSuccess: 12,
+      logDebug: 13,
+    );
+    expect(syntaxPaletteFromJson(syntaxPaletteToJson(palette)), palette);
+  });
+
   test('file and page codecs preserve large integer sizes', () {
     final open = FileOpenData(
       kind: 'text',

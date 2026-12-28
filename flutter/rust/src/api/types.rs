@@ -29,8 +29,31 @@ pub struct BootstrapData {
     pub commands: Vec<CommandData>,
     pub users: Vec<UserData>,
     pub ssh_keys: Vec<SshKeyData>,
+    /// Editor/terminal syntax palette for dark themes.
+    pub syntax_palette_dark: SyntaxPaletteData,
+    /// Editor/terminal syntax palette for light themes.
+    pub syntax_palette_light: SyntaxPaletteData,
     /// Whether the local SQLite database is currently encrypted.
     pub db_encrypted: bool,
+}
+
+/// Shared ARGB syntax/log color palette mirrored to the editor UI.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyntaxPaletteData {
+    pub keyword: u32,
+    pub type_name: u32,
+    pub string: u32,
+    pub comment: u32,
+    pub number: u32,
+    pub operator_color: u32,
+    pub bracket: u32,
+    pub key: u32,
+    pub log_error: u32,
+    pub log_warning: u32,
+    pub log_info: u32,
+    pub log_success: u32,
+    pub log_debug: u32,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

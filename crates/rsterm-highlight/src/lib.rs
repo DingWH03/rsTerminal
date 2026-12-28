@@ -6,9 +6,11 @@
 //! append-only cache so the UI can query visible ranges without blocking.
 
 mod builtins;
+mod palette;
 mod worker;
 
 pub use builtins::{RegexSyntaxProvider, register_builtin_providers, tokenize_log_line};
+pub use palette::SyntaxPalette;
 pub use worker::{HighlightHandle, HighlightSnapshot, HighlightSpan};
 
 use std::sync::{Arc, RwLock};

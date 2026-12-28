@@ -45,9 +45,10 @@ impl Engine {
             &ssh_keys,
         ) {
             Ok(opened) => {
-                let active = build_active_session(opened, &config, &profile);
+                let mut active = build_active_session(opened, &config, &profile);
                 let id = active.core.id.clone();
                 let mut st = self.state.lock_recover();
+                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -136,6 +137,7 @@ impl Engine {
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
                 let mut st = self.state.lock_recover();
+                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -187,6 +189,7 @@ impl Engine {
                 }
                 let id = active.core.id.clone();
                 let mut st = self.state.lock_recover();
+                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
                 st.sessions.push(SessionEntry::Terminal(Box::new(active)));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
@@ -246,6 +249,7 @@ impl Engine {
                     st.edit_monitors.remove(&edit_id);
                 }
                 st.sessions.remove(pos);
+                st.frame_cache.remove(&id);
                 st.sessions_dirty = true;
                 if st.focused.as_deref() == Some(id.as_str()) {
                     st.focused = st.sessions.first().map(session_id);
@@ -316,8 +320,10 @@ impl Engine {
             file_open_jobs,
             edit_monitors,
             host_key_prompts,
+            frame_cache,
             ..
         } = &mut *st;
+        let auto_highlight_enabled = prefs.general.terminal_auto_highlight;
         let profiles: &[TerminalProfile] = profiles;
         let mut changed_ids = Vec::new();
         let mut closed_ids = Vec::new();
@@ -370,6 +376,7 @@ impl Engine {
                         .terminal
                         .screen
                         .set_default_theme_colors(fg, bg, cursor, palette);
+                    term.set_auto_highlight_enabled(auto_highlight_enabled);
                     for state in term.core.inactive_port_states.values_mut() {
                         state
                             .terminal
@@ -381,6 +388,9 @@ impl Engine {
                     while drain_connection(term, &mut action) {
                         changed = true;
                     }
+                    // Coalesce visible-row auto-coloring to the tick boundary so
+                    // repeated partial redraws of one row tokenize it only once.
+                    term.core.terminal.screen.flush_auto_colors();
                     match action {
                         ConnectionViewAction::CloseSession => {
                             closed_ids.push(term.core.id.clone());
@@ -409,6 +419,7 @@ impl Engine {
                         command_finish_seen.insert(term.core.id.clone(), finish_seq);
                     }
                     if changed {
+                        term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
                         changed_ids.push(term.core.id.clone());
                         any_terminal_changed = true;
                     }
@@ -446,6 +457,7 @@ impl Engine {
             }
             for id in &closed_ids {
                 command_finish_seen.remove(id);
+                frame_cache.remove(id);
             }
         }
 

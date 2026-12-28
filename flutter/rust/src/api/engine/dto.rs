@@ -598,6 +598,24 @@ pub(super) fn status_to_data(s: &RemoteStatus) -> RemoteStatusData {
     }
 }
 
+pub(super) fn syntax_palette_to_data(p: &SyntaxPalette) -> SyntaxPaletteData {
+    SyntaxPaletteData {
+        keyword: p.keyword,
+        type_name: p.type_name,
+        string: p.string,
+        comment: p.comment,
+        number: p.number,
+        operator_color: p.operator,
+        bracket: p.bracket,
+        key: p.key,
+        log_error: p.log_error,
+        log_warning: p.log_warning,
+        log_info: p.log_info,
+        log_success: p.log_success,
+        log_debug: p.log_debug,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

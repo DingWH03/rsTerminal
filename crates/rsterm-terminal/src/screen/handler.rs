@@ -371,25 +371,25 @@ impl TermHandler for Screen {
                             self.current_attrs = self.default_attrs;
                             self.postdisplay_leading_space = false;
                         }
-                        1 => self.current_attrs.bold = true,
+                        1 => self.current_attrs.set_bold(true),
                         2 => {
-                            self.current_attrs.dim = true;
+                            self.current_attrs.set_dim(true);
                             self.mark_postdisplay_suggest_attrs();
                         }
-                        3 => self.current_attrs.italic = true,
-                        4 => self.current_attrs.underline = true,
-                        5 | 6 => self.current_attrs.blink = true,
-                        7 => self.current_attrs.reverse = true,
-                        9 => self.current_attrs.strikethrough = true,
+                        3 => self.current_attrs.set_italic(true),
+                        4 => self.current_attrs.set_underline(true),
+                        5 | 6 => self.current_attrs.set_blink(true),
+                        7 => self.current_attrs.set_reverse(true),
+                        9 => self.current_attrs.set_strikethrough(true),
                         22 => {
-                            self.current_attrs.bold = false;
-                            self.current_attrs.dim = false;
+                            self.current_attrs.set_bold(false);
+                            self.current_attrs.set_dim(false);
                         }
-                        23 => self.current_attrs.italic = false,
-                        24 => self.current_attrs.underline = false,
-                        25 => self.current_attrs.blink = false,
-                        27 => self.current_attrs.reverse = false,
-                        29 => self.current_attrs.strikethrough = false,
+                        23 => self.current_attrs.set_italic(false),
+                        24 => self.current_attrs.set_underline(false),
+                        25 => self.current_attrs.set_blink(false),
+                        27 => self.current_attrs.set_reverse(false),
+                        29 => self.current_attrs.set_strikethrough(false),
                         30..=37 => {
                             self.current_attrs.fg = Color::Indexed((p - 30) as u8);
                         }

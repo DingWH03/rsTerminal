@@ -107,7 +107,7 @@ fn line_slice_text(
         if col >= cells.len() {
             break;
         }
-        if cells[col].wide_continuation {
+        if cells[col].wide_continuation() {
             col += 1;
             continue;
         }
@@ -152,11 +152,11 @@ pub fn search_screen(
         let mut cols = Vec::new();
         let mut widths = Vec::new();
         for (col, cell) in cells.iter().enumerate().take(screen.cols) {
-            if cell.wide_continuation {
+            if cell.wide_continuation() {
                 continue;
             }
             let ch = if cell.ch == '\0' { ' ' } else { cell.ch };
-            let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation {
+            let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation() {
                 2
             } else {
                 1

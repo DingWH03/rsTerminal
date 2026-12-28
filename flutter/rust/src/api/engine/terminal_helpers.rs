@@ -27,6 +27,7 @@ pub(super) fn build_frame(
         profile.theme.bg.b,
     ));
     let auto_dark = !background_is_light(bg);
+    let auto_highlight = auto_highlight && !screen.in_alternate_screen();
 
     let mut cells = Vec::with_capacity(rows * cols);
     for row in 0..rows {
@@ -40,28 +41,28 @@ pub(super) fn build_frame(
             let (fg, bg) = resolve_colors(screen, &profile.theme, &cell, profile.bold_is_bright);
             let fg = apply_auto_foreground(fg, &cell, auto_highlight, auto_dark);
             let mut flags = 0u32;
-            if cell.bold {
+            if cell.bold() {
                 flags |= 1 << 0;
             }
-            if cell.italic {
+            if cell.italic() {
                 flags |= 1 << 1;
             }
-            if cell.underline {
+            if cell.underline() {
                 flags |= 1 << 2;
             }
-            if cell.blink {
+            if cell.blink() {
                 flags |= 1 << 3;
             }
-            if cell.reverse {
+            if cell.reverse() {
                 flags |= 1 << 4;
             }
-            if cell.dim {
+            if cell.dim() {
                 flags |= 1 << 5;
             }
-            if cell.strikethrough {
+            if cell.strikethrough() {
                 flags |= 1 << 6;
             }
-            if cell.wide_continuation {
+            if cell.wide_continuation() {
                 flags |= 1 << 7;
             }
             if cell.fg == Color::Default {
@@ -148,7 +149,7 @@ pub(super) fn resolve_colors(
 ) -> (u32, u32) {
     let mut fg = resolve_color(screen, theme, cell.fg, true);
     let mut bg = resolve_color(screen, theme, cell.bg, false);
-    if cell.bold
+    if cell.bold()
         && bold_is_bright
         && let Color::Indexed(i) = cell.fg
         && i < 8
@@ -158,10 +159,10 @@ pub(super) fn resolve_colors(
             .map(rgb_to_argb)
             .unwrap_or_else(|| rgba_to_argb(theme.ansi_color(i + 8)));
     }
-    if cell.dim {
+    if cell.dim() {
         fg = dim(fg);
     }
-    if cell.reverse {
+    if cell.reverse() {
         std::mem::swap(&mut fg, &mut bg);
     }
     (fg, bg)
@@ -245,57 +246,17 @@ pub(super) fn encode_mouse(
 
 fn apply_auto_foreground(fg: u32, cell: &Cell, enabled: bool, dark: bool) -> u32 {
     if !enabled
-        || cell.auto_color == AutoColor::None
+        || cell.auto_color() == AutoColor::None
         || cell.fg != Color::Default
-        || cell.reverse
-        || cell.wide_continuation
+        || cell.reverse()
+        || cell.wide_continuation()
         || cell.ch == ' '
         || cell.ch == '\0'
     {
         return fg;
     }
-    auto_color_argb(cell.auto_color, dark).unwrap_or(fg)
+    auto_color_argb(cell.auto_color(), dark).unwrap_or(fg)
 }
-
-struct AutoPalette {
-    comment: u32,
-    string: u32,
-    number: u32,
-    operator: u32,
-    bracket: u32,
-    log_error: u32,
-    log_warning: u32,
-    log_info: u32,
-    log_success: u32,
-    log_debug: u32,
-}
-
-// Keep these palettes aligned with the editor's `SyntaxPalette` in Flutter.
-const AUTO_PALETTE_DARK: AutoPalette = AutoPalette {
-    comment: 0xFF7F8C98,
-    string: 0xFFC3E88D,
-    number: 0xFFF78C6C,
-    operator: 0xFF89DDFF,
-    bracket: 0xFFFFCB6B,
-    log_error: 0xFFFF6B6B,
-    log_warning: 0xFFFFCB6B,
-    log_info: 0xFF82AAFF,
-    log_success: 0xFF7EE787,
-    log_debug: 0xFF9AA7B4,
-};
-
-const AUTO_PALETTE_LIGHT: AutoPalette = AutoPalette {
-    comment: 0xFF6B7280,
-    string: 0xFF15803D,
-    number: 0xFFC2410C,
-    operator: 0xFF0E7490,
-    bracket: 0xFFB45309,
-    log_error: 0xFFDC2626,
-    log_warning: 0xFFB45309,
-    log_info: 0xFF2563EB,
-    log_success: 0xFF15803D,
-    log_debug: 0xFF6B7280,
-};
 
 fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
     fn linear(v: u8) -> f64 {
@@ -310,24 +271,13 @@ fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
 }
 
 fn auto_color_argb(kind: AutoColor, dark: bool) -> Option<u32> {
-    let p = if dark {
-        &AUTO_PALETTE_DARK
+    let kind = kind.token_kind()?;
+    let palette = if dark {
+        &SyntaxPalette::DARK
     } else {
-        &AUTO_PALETTE_LIGHT
+        &SyntaxPalette::LIGHT
     };
-    Some(match kind {
-        AutoColor::None => return None,
-        AutoColor::Comment => p.comment,
-        AutoColor::String => p.string,
-        AutoColor::Number => p.number,
-        AutoColor::Operator => p.operator,
-        AutoColor::Bracket => p.bracket,
-        AutoColor::LogError => p.log_error,
-        AutoColor::LogWarning => p.log_warning,
-        AutoColor::LogInfo => p.log_info,
-        AutoColor::LogSuccess => p.log_success,
-        AutoColor::LogDebug => p.log_debug,
-    })
+    Some(palette.color(kind))
 }
 
 #[cfg(test)]
@@ -347,11 +297,9 @@ mod tests {
 
     #[test]
     fn auto_foreground_respects_toggle_and_explicit_colors() {
-        let mut cell = Cell {
-            ch: 'E',
-            auto_color: AutoColor::LogError,
-            ..Cell::default()
-        };
+        let mut cell = Cell::default();
+        cell.ch = 'E';
+        cell.set_auto_color(AutoColor::LogError);
         assert_eq!(
             apply_auto_foreground(0xFFE0E0E0, &cell, true, true),
             0xFFFF6B6B

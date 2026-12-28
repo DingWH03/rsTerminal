@@ -13,6 +13,8 @@ import 'package:rsterm/src/features/terminal/terminal_input.dart';
 import 'package:rsterm/src/features/terminal/terminal_surface.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
+import 'test_support.dart';
+
 class _TerminalBridge extends Bridge {
   _TerminalBridge(this.frame);
 
@@ -150,6 +152,8 @@ BootstrapData _bootstrap() {
     commands: const [],
     users: const [],
     sshKeys: const [],
+    syntaxPaletteDark: testSyntaxPalette(),
+    syntaxPaletteLight: testSyntaxPalette(),
     dbEncrypted: false,
   );
 }

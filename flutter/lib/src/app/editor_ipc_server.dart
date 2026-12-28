@@ -266,7 +266,15 @@ class EditorIpcServer {
         conn.send({
           'id': id,
           'ok': true,
-          'result': prefsToJson(controller.prefs),
+          'result': {
+            ...prefsToJson(controller.prefs),
+            'syntaxPaletteDark': syntaxPaletteToJson(
+              controller.bootstrap.syntaxPaletteDark,
+            ),
+            'syntaxPaletteLight': syntaxPaletteToJson(
+              controller.bootstrap.syntaxPaletteLight,
+            ),
+          },
         });
         final focus = _pendingFocusEditId;
         if (focus != null) {

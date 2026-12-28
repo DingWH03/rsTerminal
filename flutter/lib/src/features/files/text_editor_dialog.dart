@@ -186,10 +186,12 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncVirtualModeForWrap(
-      AppScope.of(context).prefs.editorWordWrap,
-      notify: false,
+    final app = AppScope.of(context);
+    _controller.setSyntaxPalettes(
+      light: app.syntaxPaletteLight,
+      dark: app.syntaxPaletteDark,
     );
+    _syncVirtualModeForWrap(app.prefs.editorWordWrap, notify: false);
     if (!_highlightInitialized) {
       _highlightInitialized = true;
       _scheduleHighlightRequest(delay: Duration.zero);
