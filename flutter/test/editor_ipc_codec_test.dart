@@ -22,6 +22,7 @@ void main() {
       filePaneLayout: 'dual',
       fileShowHidden: true,
       terminalStatusBar: false,
+      terminalAutoHighlight: true,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff010203]),
       functionPaneWidth: 280,
@@ -36,9 +37,29 @@ void main() {
     expect(decoded.editorSearchWidth, 310);
     expect(decoded.paneAccentColors.toList(), [0xff010203]);
     expect(decoded.functionPaneWidth, 280);
+    expect(decoded.terminalAutoHighlight, isTrue);
     expect(decoded.checkUpdates, isTrue);
     expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.shortcuts.single.chord, 'Ctrl+S');
+  });
+
+  test('syntax palette codec round-trips all colors', () {
+    final palette = SyntaxPaletteData(
+      keyword: 1,
+      typeName: 2,
+      string: 3,
+      comment: 4,
+      number: 5,
+      operatorColor: 6,
+      bracket: 7,
+      key: 8,
+      logError: 9,
+      logWarning: 10,
+      logInfo: 11,
+      logSuccess: 12,
+      logDebug: 13,
+    );
+    expect(syntaxPaletteFromJson(syntaxPaletteToJson(palette)), palette);
   });
 
   test('file and page codecs preserve large integer sizes', () {

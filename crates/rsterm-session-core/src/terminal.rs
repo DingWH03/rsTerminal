@@ -24,9 +24,11 @@ impl PortCoreState {
         rows: usize,
         cols: usize,
         scrollback_lines: usize,
+        auto_highlight_enabled: bool,
     ) -> Self {
         let mut terminal = Terminal::new(rows.max(1), cols.max(1));
         terminal.set_scrollback_limit(scrollback_lines);
+        terminal.set_auto_highlight_enabled(auto_highlight_enabled);
         Self {
             port,
             label: label.into(),
@@ -57,6 +59,7 @@ pub struct TerminalSessionCore {
     pub inactive_port_states: BTreeMap<u8, PortCoreState>,
     pub port_unread: BTreeMap<u8, usize>,
     pub scrollback_lines: usize,
+    pub auto_highlight_enabled: bool,
     pub metrics: rsterm_remote::SessionMetrics,
     /// SSH authentication result shared with the SSH worker thread.
     pub ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
@@ -111,6 +114,15 @@ impl ActiveSession {
         &mut self.core.terminal
     }
 
+    /// Keep the active and inactive port terminals aligned with the preference.
+    pub fn set_auto_highlight_enabled(&mut self, enabled: bool) {
+        self.core.auto_highlight_enabled = enabled;
+        self.core.terminal.set_auto_highlight_enabled(enabled);
+        for state in self.core.inactive_port_states.values_mut() {
+            state.terminal.set_auto_highlight_enabled(enabled);
+        }
+    }
+
     fn port_info(&self, port: u8) -> Option<&ConnectionPort> {
         self.core.ports.iter().find(|p| p.port == port)
     }
@@ -135,12 +147,14 @@ impl ActiveSession {
             self.view.grid_rows,
             self.view.grid_cols,
             self.core.scrollback_lines,
+            self.core.auto_highlight_enabled,
         )
     }
 
     fn take_current_port_core(&mut self) -> PortCoreState {
         let mut placeholder = Terminal::new(self.view.grid_rows.max(1), self.view.grid_cols.max(1));
         placeholder.set_scrollback_limit(self.core.scrollback_lines);
+        placeholder.set_auto_highlight_enabled(self.core.auto_highlight_enabled);
         PortCoreState {
             port: self.core.active_port,
             label: self.port_label(self.core.active_port),

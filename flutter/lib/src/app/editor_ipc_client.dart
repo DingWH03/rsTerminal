@@ -26,6 +26,8 @@ class RemoteEditorClient {
   final Map<int, Completer<dynamic>> _pending = {};
   bool _connected = false;
   PrefsData? _prefs;
+  SyntaxPaletteData? _syntaxPaletteDark;
+  SyntaxPaletteData? _syntaxPaletteLight;
   String? _pendingFocusId;
 
   void Function()? onDocumentsChanged;
@@ -47,6 +49,8 @@ class RemoteEditorClient {
 
   bool get connected => _connected;
   PrefsData? get initialPrefs => _prefs;
+  SyntaxPaletteData? get initialSyntaxPaletteDark => _syntaxPaletteDark;
+  SyntaxPaletteData? get initialSyntaxPaletteLight => _syntaxPaletteLight;
 
   String? takePendingFocus() {
     final id = _pendingFocusId;
@@ -93,7 +97,15 @@ class RemoteEditorClient {
           );
     }
     final result = await _request('hello', {'token': token});
-    _prefs = prefsFromJson(Map<dynamic, dynamic>.from(result as Map));
+    final map = Map<dynamic, dynamic>.from(result as Map);
+    _prefs = prefsFromJson(map);
+    final dark = map['syntaxPaletteDark'];
+    final light = map['syntaxPaletteLight'];
+    if (dark is! Map || light is! Map) {
+      throw StateError('Editor handshake missing syntax palette');
+    }
+    _syntaxPaletteDark = syntaxPaletteFromJson(dark);
+    _syntaxPaletteLight = syntaxPaletteFromJson(light);
     _connected = true;
     return _prefs!;
   }
@@ -225,6 +237,17 @@ class RemoteEditorClient {
         throw TimeoutException('Editor IPC request timed out: $method');
       },
     );
+  }
+
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async {
+    final result = await _request('diagnostics_log_tail', {
+      'maxLines': maxLines,
+      'maxBytes': maxBytes,
+    });
+    return result as String?;
   }
 
   Future<EditorSnapshotData> snapshot() async {

@@ -196,49 +196,50 @@ class _SidebarTabs extends StatelessWidget {
       (SidebarTab.monitor, AppNavGlyph.monitor, l10n.t('sidebar_tab_monitor')),
     ];
     final scheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    // Six compact buttons always fit the minimum sidebar width (6 * 30 +
+    // padding <= 260). Avoid wrapping them in a horizontal scrollable: its
+    // drag gesture could occasionally win the arena and swallow tab taps.
+    return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           for (final (value, glyph, label) in items)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              child: Tooltip(
-                message: label,
-                child: Semantics(
-                  button: true,
-                  selected: tab == value,
-                  label: label,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(AppRadii.pill),
-                      hoverColor: scheme.onSurface.withValues(alpha: .06),
-                      onTap: () => onChanged(value),
-                      child: AnimatedContainer(
-                        duration: kMotionNormal,
-                        curve: kMotionCurve,
-                        width: AppSizes.sidebarTabWidth,
-                        height: AppSizes.sidebarTabHeight,
-                        decoration: BoxDecoration(
-                          // Keep the same RGB with alpha 0 when idle; lerping to
-                          // Colors.transparent (transparent black) darkens the
-                          // pill mid-transition and looks like a dim flash.
+            Tooltip(
+              message: label,
+              child: Semantics(
+                button: true,
+                selected: tab == value,
+                label: label,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: ValueKey('sidebar-tab-${value.name}'),
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
+                    hoverColor: scheme.onSurface.withValues(alpha: .06),
+                    onTap: () => onChanged(value),
+                    child: AnimatedContainer(
+                      duration: kMotionNormal,
+                      curve: kMotionCurve,
+                      width: AppSizes.sidebarTabWidth,
+                      height: AppSizes.sidebarTabHeight,
+                      decoration: BoxDecoration(
+                        // Keep the same RGB with alpha 0 when idle; lerping to
+                        // Colors.transparent (transparent black) darkens the
+                        // pill mid-transition and looks like a dim flash.
+                        color: tab == value
+                            ? scheme.secondaryContainer
+                            : scheme.secondaryContainer.withValues(alpha: 0),
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                      ),
+                      child: Center(
+                        child: AppNavGlyphIcon(
+                          glyph: glyph,
+                          active: tab == value,
+                          size: AppSizes.sidebarTabIcon,
                           color: tab == value
-                              ? scheme.secondaryContainer
-                              : scheme.secondaryContainer.withValues(alpha: 0),
-                          borderRadius: BorderRadius.circular(AppRadii.pill),
-                        ),
-                        child: Center(
-                          child: AppNavGlyphIcon(
-                            glyph: glyph,
-                            active: tab == value,
-                            size: AppSizes.sidebarTabIcon,
-                            color: tab == value
-                                ? scheme.onSecondaryContainer
-                                : scheme.onSurfaceVariant,
-                          ),
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
                     ),

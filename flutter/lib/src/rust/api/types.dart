@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -60,6 +60,12 @@ class BootstrapData {
   final List<UserData> users;
   final List<SshKeyData> sshKeys;
 
+  /// Editor/terminal syntax palette for dark themes.
+  final SyntaxPaletteData syntaxPaletteDark;
+
+  /// Editor/terminal syntax palette for light themes.
+  final SyntaxPaletteData syntaxPaletteLight;
+
   /// Whether the local SQLite database is currently encrypted.
   final bool dbEncrypted;
 
@@ -75,6 +81,8 @@ class BootstrapData {
     required this.commands,
     required this.users,
     required this.sshKeys,
+    required this.syntaxPaletteDark,
+    required this.syntaxPaletteLight,
     required this.dbEncrypted,
   });
 
@@ -94,6 +102,8 @@ class BootstrapData {
       commands.hashCode ^
       users.hashCode ^
       sshKeys.hashCode ^
+      syntaxPaletteDark.hashCode ^
+      syntaxPaletteLight.hashCode ^
       dbEncrypted.hashCode;
 
   @override
@@ -112,6 +122,8 @@ class BootstrapData {
           commands == other.commands &&
           users == other.users &&
           sshKeys == other.sshKeys &&
+          syntaxPaletteDark == other.syntaxPaletteDark &&
+          syntaxPaletteLight == other.syntaxPaletteLight &&
           dbEncrypted == other.dbEncrypted;
 }
 
@@ -1271,6 +1283,10 @@ class PrefsData {
   /// Slim one-line host metrics bar at the bottom of terminal sessions.
   final bool terminalStatusBar;
 
+  /// Auto-color terminal cells without explicit ANSI foreground colors using
+  /// the built-in editor syntax/log highlighting palette.
+  final bool terminalAutoHighlight;
+
   /// `copy` | `move`
   final String fileDragMode;
   final Uint32List paneAccentColors;
@@ -1294,6 +1310,7 @@ class PrefsData {
     required this.filePaneLayout,
     required this.fileShowHidden,
     required this.terminalStatusBar,
+    required this.terminalAutoHighlight,
     required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
@@ -1321,6 +1338,7 @@ class PrefsData {
       filePaneLayout.hashCode ^
       fileShowHidden.hashCode ^
       terminalStatusBar.hashCode ^
+      terminalAutoHighlight.hashCode ^
       fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
@@ -1347,6 +1365,7 @@ class PrefsData {
           filePaneLayout == other.filePaneLayout &&
           fileShowHidden == other.fileShowHidden &&
           terminalStatusBar == other.terminalStatusBar &&
+          terminalAutoHighlight == other.terminalAutoHighlight &&
           fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&
@@ -1862,6 +1881,77 @@ class SshKeyData {
           passphraseReady == other.passphraseReady;
 }
 
+/// Shared ARGB syntax/log color palette mirrored to the editor UI.
+class SyntaxPaletteData {
+  final int keyword;
+  final int typeName;
+  final int string;
+  final int comment;
+  final int number;
+  final int operatorColor;
+  final int bracket;
+  final int key;
+  final int logError;
+  final int logWarning;
+  final int logInfo;
+  final int logSuccess;
+  final int logDebug;
+
+  const SyntaxPaletteData({
+    required this.keyword,
+    required this.typeName,
+    required this.string,
+    required this.comment,
+    required this.number,
+    required this.operatorColor,
+    required this.bracket,
+    required this.key,
+    required this.logError,
+    required this.logWarning,
+    required this.logInfo,
+    required this.logSuccess,
+    required this.logDebug,
+  });
+
+  static Future<SyntaxPaletteData> default_() =>
+      RustLib.instance.api.crateApiTypesSyntaxPaletteDataDefault();
+
+  @override
+  int get hashCode =>
+      keyword.hashCode ^
+      typeName.hashCode ^
+      string.hashCode ^
+      comment.hashCode ^
+      number.hashCode ^
+      operatorColor.hashCode ^
+      bracket.hashCode ^
+      key.hashCode ^
+      logError.hashCode ^
+      logWarning.hashCode ^
+      logInfo.hashCode ^
+      logSuccess.hashCode ^
+      logDebug.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyntaxPaletteData &&
+          runtimeType == other.runtimeType &&
+          keyword == other.keyword &&
+          typeName == other.typeName &&
+          string == other.string &&
+          comment == other.comment &&
+          number == other.number &&
+          operatorColor == other.operatorColor &&
+          bracket == other.bracket &&
+          key == other.key &&
+          logError == other.logError &&
+          logWarning == other.logWarning &&
+          logInfo == other.logInfo &&
+          logSuccess == other.logSuccess &&
+          logDebug == other.logDebug;
+}
+
 /// Candidate key pair discovered under the local `~/.ssh` directory.
 class SystemSshKeyData {
   final String path;
@@ -1912,7 +2002,8 @@ class TerminalCellData {
   final int bg;
 
   /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
-  /// 5 dim, 6 strikethrough, 7 wide continuation.
+  /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
+  /// (eligible for auto syntax coloring).
   final int flags;
 
   const TerminalCellData({

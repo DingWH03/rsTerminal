@@ -16,6 +16,23 @@ class _TerminalSettings extends StatelessWidget {
     return ListView(
       children: [
         AppSection(
+          title: l10n.t('settings_section_terminal_behavior'),
+          icon: Icons.tune,
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppSwitchRow(
+                title: l10n.t('settings_terminal_auto_highlight'),
+                subtitle: l10n.t('settings_terminal_auto_highlight_desc'),
+                value: controller.prefs.terminalAutoHighlight,
+                onChanged: (v) => controller.setTerminalAutoHighlight(v),
+              ),
+            ],
+          ),
+        ),
+        appSectionGap,
+        AppSection(
           title: l10n.t('settings_section_profiles'),
           subtitle: l10n.t('settings_section_profiles_desc'),
           icon: Icons.terminal_outlined,

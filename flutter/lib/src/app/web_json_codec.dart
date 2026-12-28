@@ -52,6 +52,8 @@ BootstrapData decodeBootstrapData(Object? raw) {
     sshKeys: ((m['sshKeys'] as List?) ?? const [])
         .map((e) => decodeSshKeyData(e))
         .toList(growable: false),
+    syntaxPaletteDark: decodeSyntaxPaletteData(m['syntaxPaletteDark']),
+    syntaxPaletteLight: decodeSyntaxPaletteData(m['syntaxPaletteLight']),
     dbEncrypted: (m['dbEncrypted'] as bool? ?? false),
   );
 }
@@ -76,7 +78,44 @@ Map<String, dynamic> encodeBootstrapData(BootstrapData value) => {
   'sshKeys': value.sshKeys
       .map((e) => encodeSshKeyData(e))
       .toList(growable: false),
+  'syntaxPaletteDark': encodeSyntaxPaletteData(value.syntaxPaletteDark),
+  'syntaxPaletteLight': encodeSyntaxPaletteData(value.syntaxPaletteLight),
   'dbEncrypted': value.dbEncrypted,
+};
+
+SyntaxPaletteData decodeSyntaxPaletteData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return SyntaxPaletteData(
+    keyword: ((m['keyword'] as num?)?.toInt() ?? 0),
+    typeName: ((m['typeName'] as num?)?.toInt() ?? 0),
+    string: ((m['string'] as num?)?.toInt() ?? 0),
+    comment: ((m['comment'] as num?)?.toInt() ?? 0),
+    number: ((m['number'] as num?)?.toInt() ?? 0),
+    operatorColor: ((m['operatorColor'] as num?)?.toInt() ?? 0),
+    bracket: ((m['bracket'] as num?)?.toInt() ?? 0),
+    key: ((m['key'] as num?)?.toInt() ?? 0),
+    logError: ((m['logError'] as num?)?.toInt() ?? 0),
+    logWarning: ((m['logWarning'] as num?)?.toInt() ?? 0),
+    logInfo: ((m['logInfo'] as num?)?.toInt() ?? 0),
+    logSuccess: ((m['logSuccess'] as num?)?.toInt() ?? 0),
+    logDebug: ((m['logDebug'] as num?)?.toInt() ?? 0),
+  );
+}
+
+Map<String, dynamic> encodeSyntaxPaletteData(SyntaxPaletteData value) => {
+  'keyword': value.keyword,
+  'typeName': value.typeName,
+  'string': value.string,
+  'comment': value.comment,
+  'number': value.number,
+  'operatorColor': value.operatorColor,
+  'bracket': value.bracket,
+  'key': value.key,
+  'logError': value.logError,
+  'logWarning': value.logWarning,
+  'logInfo': value.logInfo,
+  'logSuccess': value.logSuccess,
+  'logDebug': value.logDebug,
 };
 
 ShortcutData decodeShortcutData(Object? raw) {
@@ -110,6 +149,7 @@ PrefsData decodePrefsData(Object? raw) {
     filePaneLayout: (m['filePaneLayout'] as String? ?? ''),
     fileShowHidden: (m['fileShowHidden'] as bool? ?? false),
     terminalStatusBar: (m['terminalStatusBar'] as bool? ?? false),
+    terminalAutoHighlight: (m['terminalAutoHighlight'] as bool? ?? false),
     fileDragMode: (m['fileDragMode'] as String? ?? ''),
     paneAccentColors: Uint32List.fromList(
       (m['paneAccentColors'] as List? ?? const [])
@@ -142,6 +182,7 @@ Map<String, dynamic> encodePrefsData(PrefsData value) => {
   'filePaneLayout': value.filePaneLayout,
   'fileShowHidden': value.fileShowHidden,
   'terminalStatusBar': value.terminalStatusBar,
+  'terminalAutoHighlight': value.terminalAutoHighlight,
   'fileDragMode': value.fileDragMode,
   'paneAccentColors': value.paneAccentColors.toList(growable: false),
   'functionPaneWidth': value.functionPaneWidth == null

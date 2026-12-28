@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../rust/api/types.dart';
+
 /// Semantic token categories used by built-in highlighters and future LSP /
 /// plugin providers.
 enum SyntaxTokenKind {
@@ -57,40 +59,21 @@ class SyntaxPalette {
   final Color logSuccess;
   final Color logDebug;
 
-  factory SyntaxPalette.of(Brightness brightness) {
-    if (brightness == Brightness.dark) {
-      return const SyntaxPalette(
-        keyword: Color(0xFFC792EA),
-        typeName: Color(0xFF82AAFF),
-        string: Color(0xFFC3E88D),
-        comment: Color(0xFF7F8C98),
-        number: Color(0xFFF78C6C),
-        operator: Color(0xFF89DDFF),
-        bracket: Color(0xFFFFCB6B),
-        key: Color(0xFF82AAFF),
-        logError: Color(0xFFFF6B6B),
-        logWarning: Color(0xFFFFCB6B),
-        logInfo: Color(0xFF82AAFF),
-        logSuccess: Color(0xFF7EE787),
-        logDebug: Color(0xFF9AA7B4),
-      );
-    }
-    return const SyntaxPalette(
-      keyword: Color(0xFF7C3AED),
-      typeName: Color(0xFF1D4ED8),
-      string: Color(0xFF15803D),
-      comment: Color(0xFF6B7280),
-      number: Color(0xFFC2410C),
-      operator: Color(0xFF0E7490),
-      bracket: Color(0xFFB45309),
-      key: Color(0xFF1D4ED8),
-      logError: Color(0xFFDC2626),
-      logWarning: Color(0xFFB45309),
-      logInfo: Color(0xFF2563EB),
-      logSuccess: Color(0xFF15803D),
-      logDebug: Color(0xFF6B7280),
-    );
-  }
+  factory SyntaxPalette.fromData(SyntaxPaletteData data) => SyntaxPalette(
+    keyword: Color(data.keyword),
+    typeName: Color(data.typeName),
+    string: Color(data.string),
+    comment: Color(data.comment),
+    number: Color(data.number),
+    operator: Color(data.operatorColor),
+    bracket: Color(data.bracket),
+    key: Color(data.key),
+    logError: Color(data.logError),
+    logWarning: Color(data.logWarning),
+    logInfo: Color(data.logInfo),
+    logSuccess: Color(data.logSuccess),
+    logDebug: Color(data.logDebug),
+  );
 
   Color colorFor(SyntaxTokenKind kind) => switch (kind) {
     SyntaxTokenKind.keyword => keyword,

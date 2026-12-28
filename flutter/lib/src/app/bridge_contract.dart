@@ -12,6 +12,10 @@ abstract class BridgeContract {
   set onUserInput(void Function()? value);
   Future<void> authenticate();
   Future<BootstrapData> bootstrap();
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  });
   Future<OpResult> savePrefs(PrefsData prefs);
   Future<OpResult> saveConnection(ConnectionData data);
   Future<OpResult> importSshConfig();

@@ -12,7 +12,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::state::{ServerContext, WaitKey, lock_cache, refresh_cache, wait_for_change};
+use crate::state::{
+    ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache, wait_for_change,
+};
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
     params
@@ -104,6 +106,16 @@ pub(crate) fn dispatch_rpc(
     let engine = &ctx.engine;
     let result: Result<Value, String> = match method {
         "bootstrap" => to_value(engine.bootstrap()),
+        "diagnosticsLogTail" => to_value(
+            engine.diagnostics_log_tail(
+                p_u64(params, "maxLines")
+                    .unwrap_or(160)
+                    .min(u32::MAX as u64) as u32,
+                p_u64(params, "maxBytes")
+                    .unwrap_or(16384)
+                    .min(u32::MAX as u64) as u32,
+            ),
+        ),
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
         "importSshConfig" => to_value(engine.import_ssh_config()),
@@ -529,8 +541,13 @@ pub(crate) fn dispatch_rpc(
             | "filesNavigate"
             | "filesRefresh"
             | "savePrefs"
+            | "saveProfile"
+            | "deleteProfile"
+            | "setDefaultProfile"
     ) {
         refresh_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
+    } else if matches!(method, "scroll" | "resize" | "switchPort") {
+        refresh_frame_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
     }
     Ok(result)
 }
@@ -597,14 +614,14 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     // terminal frames and file-manager monitors to save bandwidth on web.
     if !editor_only {
         for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
-            let Some(frame) = cache.frames.get(&session.id).cloned() else {
+            let Some(frame) = cache.frames.get(&session.id) else {
                 continue;
             };
             let previous = cursor.frame_revs.get(&session.id).copied();
             if previous != Some(frame.revision) {
                 cursor.frame_revs.insert(session.id.clone(), frame.revision);
                 changed_ids.push(session.id.clone());
-                frame_values.insert(session.id.clone(), to_value(frame)?);
+                frame_values.insert(session.id.clone(), frame.value.clone());
             }
         }
         let terminal_ids: HashSet<String> = cache

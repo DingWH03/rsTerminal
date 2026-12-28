@@ -15,8 +15,8 @@ can use `Meta`/`Cmd` in the shortcut editor.
 | Open settings | `Ctrl+,` |
 | New local terminal | `Ctrl+Shift+T` |
 | Toggle task switcher | `Ctrl+Shift+P` |
-| Next session | `Ctrl+Tab` |
-| Previous session | `Ctrl+Shift+Tab` |
+| Next session | `Ctrl+Tab` or `Ctrl+PageDown` |
+| Previous session | `Ctrl+Shift+Tab` or `Ctrl+PageUp` |
 | Toggle sidebar | `Ctrl+Shift+B` |
 | Toggle terminal fullscreen | `F11` |
 
@@ -28,6 +28,8 @@ can use `Meta`/`Cmd` in the shortcut editor.
 | Paste | `Ctrl+Shift+V` |
 | Select all | `Ctrl+Shift+A` |
 | Search terminal | `Ctrl+Shift+F` |
+| Next / previous search match | `F3` / `Shift+F3` (search bar open) |
+| Scroll terminal up / down one page | `Shift+PageUp` / `Shift+PageDown` |
 | Zoom in | `Ctrl+=` or `Ctrl+Shift+=` |
 | Zoom out | `Ctrl+-` |
 | Reset zoom | `Ctrl+0` |

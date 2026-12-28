@@ -16,7 +16,7 @@ impl Engine {
         rsterm_data::prefs::save_prefs(&next);
         let mut st = self.state.lock_recover();
         st.prefs = next;
-        st.frame_seq = st.frame_seq.wrapping_add(1);
+        st.bump_terminal_frame_revisions();
         OpResult {
             ok: true,
             message: None,
@@ -378,7 +378,7 @@ impl Engine {
         } else {
             st.profiles.push(profile.clone());
         }
-        st.frame_seq = st.frame_seq.wrapping_add(1);
+        st.bump_terminal_frame_revisions();
         OpResult {
             ok: true,
             message: None,
@@ -396,7 +396,7 @@ impl Engine {
         let profiles = persist.list_profiles();
         let mut st = self.state.lock_recover();
         st.profiles = profiles;
-        st.frame_seq = st.frame_seq.wrapping_add(1);
+        st.bump_terminal_frame_revisions();
         ok_result()
     }
 
@@ -410,7 +410,7 @@ impl Engine {
         let profiles = persist.list_profiles();
         let mut st = self.state.lock_recover();
         st.profiles = profiles;
-        st.frame_seq = st.frame_seq.wrapping_add(1);
+        st.bump_terminal_frame_revisions();
         ok_result()
     }
 

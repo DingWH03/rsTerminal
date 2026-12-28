@@ -6,4 +6,5 @@ description = "VT/ANSI terminal emulator core for rsTerminal"
 license.workspace = true
 
 [dependencies]
+rsterm-highlight = { workspace = true }
 unicode-width = { workspace = true }

@@ -417,7 +417,10 @@ class _RootShellState extends State<RootShell> {
         _terminalFullscreen && controller.focusedSession?.kind == 'terminal';
     final sidebar = _Sidebar(
       tab: _tab,
-      onTabChanged: (t) => setState(() => _tab = t),
+      onTabChanged: (t) {
+        if (t == _tab) return;
+        setState(() => _tab = t);
+      },
       onSessionSelected: () {
         if (_taskSwitcherOpen) _switcherKey.currentState?.dismiss();
       },

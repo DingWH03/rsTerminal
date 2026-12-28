@@ -45,6 +45,10 @@ pub struct GeneralPrefs {
     /// Width of the built-in editor search sidebar in logical pixels.
     #[serde(default = "default_editor_search_width")]
     pub editor_search_width: f32,
+    /// Automatically apply text-editor rule colors to terminal cells that do
+    /// not have an explicit ANSI foreground color.
+    #[serde(default = "default_true")]
+    pub terminal_auto_highlight: bool,
 }
 
 fn default_editor_font_size() -> f32 {
@@ -72,6 +76,7 @@ impl Default for GeneralPrefs {
             editor_show_search: false,
             editor_word_wrap: false,
             editor_search_width: default_editor_search_width(),
+            terminal_auto_highlight: true,
         }
     }
 }

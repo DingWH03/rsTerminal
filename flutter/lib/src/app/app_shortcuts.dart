@@ -271,7 +271,10 @@ class AppShortcutRegistry {
       scope: ShortcutScope.global,
       action: 'app.nextSession',
       labelKey: 'shortcut_next_session',
-      defaultChords: [ShortcutChord(LogicalKeyboardKey.tab, ctrl: true)],
+      defaultChords: [
+        ShortcutChord(LogicalKeyboardKey.tab, ctrl: true),
+        ShortcutChord(LogicalKeyboardKey.pageDown, ctrl: true),
+      ],
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.global,
@@ -279,6 +282,7 @@ class AppShortcutRegistry {
       labelKey: 'shortcut_prev_session',
       defaultChords: [
         ShortcutChord(LogicalKeyboardKey.tab, ctrl: true, shift: true),
+        ShortcutChord(LogicalKeyboardKey.pageUp, ctrl: true),
       ],
     ),
     ShortcutActionDefinition(
@@ -326,6 +330,30 @@ class AppShortcutRegistry {
       defaultChords: [
         ShortcutChord(LogicalKeyboardKey.keyF, ctrl: true, shift: true),
       ],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.findNext',
+      labelKey: 'shortcut_terminal_find_next',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.findPrev',
+      labelKey: 'shortcut_terminal_find_prev',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.f3, shift: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.scrollPageUp',
+      labelKey: 'shortcut_terminal_scroll_page_up',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.pageUp, shift: true)],
+    ),
+    ShortcutActionDefinition(
+      scope: ShortcutScope.terminal,
+      action: 'terminal.scrollPageDown',
+      labelKey: 'shortcut_terminal_scroll_page_down',
+      defaultChords: [ShortcutChord(LogicalKeyboardKey.pageDown, shift: true)],
     ),
     ShortcutActionDefinition(
       scope: ShortcutScope.terminal,

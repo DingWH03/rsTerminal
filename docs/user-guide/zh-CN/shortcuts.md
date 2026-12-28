@@ -9,8 +9,8 @@
 | 打开设置 | `Ctrl+,` |
 | 新建本地终端 | `Ctrl+Shift+T` |
 | 切换任务切换器 | `Ctrl+Shift+P` |
-| 下一个会话 | `Ctrl+Tab` |
-| 上一个会话 | `Ctrl+Shift+Tab` |
+| 下一个会话 | `Ctrl+Tab` 或 `Ctrl+PageDown` |
+| 上一个会话 | `Ctrl+Shift+Tab` 或 `Ctrl+PageUp` |
 | 切换侧边栏 | `Ctrl+Shift+B` |
 | 切换终端全屏 | `F11` |
 
@@ -22,6 +22,8 @@
 | 粘贴 | `Ctrl+Shift+V` |
 | 全选 | `Ctrl+Shift+A` |
 | 终端内搜索 | `Ctrl+Shift+F` |
+| 下一个/上一个搜索结果 | `F3` / `Shift+F3`（搜索栏打开时） |
+| 终端向上/向下翻页 | `Shift+PageUp` / `Shift+PageDown` |
 | 放大 | `Ctrl+=` 或 `Ctrl+Shift+=` |
 | 缩小 | `Ctrl+-` |
 | 重置缩放 | `Ctrl+0` |

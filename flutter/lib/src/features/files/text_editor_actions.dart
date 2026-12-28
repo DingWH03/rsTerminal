@@ -55,7 +55,23 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _onTextChanged() {
-    if (_suppressTextSync) return;
+    final value = _controller.value;
+    if (_suppressTextSync) {
+      _lastObservedValue = value;
+      return;
+    }
+    // Syntax/search highlight updates notify the controller without changing
+    // the editing value. Do not treat them as selection or text edits: doing
+    // so re-centered virtual windows during scrollbar drags whenever search
+    // highlights refreshed for a new window.
+    final previous = _lastObservedValue;
+    if (previous != null &&
+        previous.text == value.text &&
+        previous.selection == value.selection &&
+        previous.composing == value.composing) {
+      return;
+    }
+    _lastObservedValue = value;
     if (_virtualMode) {
       _onVirtualTextChanged();
       return;

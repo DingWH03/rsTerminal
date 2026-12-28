@@ -326,7 +326,7 @@ class _QuickAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 94,
+      height: 104,
       child: Material(
         color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(

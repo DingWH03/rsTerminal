@@ -11,6 +11,7 @@ mod catalog;
 mod concurrency;
 mod files;
 mod lock;
+mod terminal;
 
 /// Unique temp directory removed automatically on drop.
 struct TempDir(PathBuf);
@@ -65,7 +66,8 @@ fn test_engine(config_dir: &Path) -> Engine {
             edit_monitors: HashMap::new(),
             sessions: Vec::new(),
             focused: None,
-            frame_seq: 0,
+            config_revision: 0,
+            frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
             host_key_prompts: Vec::new(),

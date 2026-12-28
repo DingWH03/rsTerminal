@@ -22,6 +22,7 @@ Map<String, dynamic> prefsToJson(PrefsData p) => {
   'filePaneLayout': p.filePaneLayout,
   'fileShowHidden': p.fileShowHidden,
   'terminalStatusBar': p.terminalStatusBar,
+  'terminalAutoHighlight': p.terminalAutoHighlight,
   'fileDragMode': p.fileDragMode,
   'paneAccentColors': p.paneAccentColors.toList(growable: false),
   'functionPaneWidth': p.functionPaneWidth,
@@ -51,6 +52,7 @@ PrefsData prefsFromJson(Map<dynamic, dynamic> m) {
     filePaneLayout: m['filePaneLayout'] as String? ?? 'dual',
     fileShowHidden: m['fileShowHidden'] as bool? ?? false,
     terminalStatusBar: m['terminalStatusBar'] as bool? ?? true,
+    terminalAutoHighlight: m['terminalAutoHighlight'] as bool? ?? true,
     fileDragMode: m['fileDragMode'] as String? ?? 'copy',
     paneAccentColors: Uint32List.fromList(colors),
     functionPaneWidth: (m['functionPaneWidth'] as num?)?.toDouble(),
@@ -238,3 +240,36 @@ TextEditEventData? textEditEventFromMap(Object? raw) {
     message: message is String ? message : null,
   );
 }
+
+Map<String, dynamic> syntaxPaletteToJson(SyntaxPaletteData p) => {
+  'keyword': p.keyword,
+  'typeName': p.typeName,
+  'string': p.string,
+  'comment': p.comment,
+  'number': p.number,
+  'operatorColor': p.operatorColor,
+  'bracket': p.bracket,
+  'key': p.key,
+  'logError': p.logError,
+  'logWarning': p.logWarning,
+  'logInfo': p.logInfo,
+  'logSuccess': p.logSuccess,
+  'logDebug': p.logDebug,
+};
+
+SyntaxPaletteData syntaxPaletteFromJson(Map<dynamic, dynamic> m) =>
+    SyntaxPaletteData(
+      keyword: (m['keyword'] as num?)?.toInt() ?? 0,
+      typeName: (m['typeName'] as num?)?.toInt() ?? 0,
+      string: (m['string'] as num?)?.toInt() ?? 0,
+      comment: (m['comment'] as num?)?.toInt() ?? 0,
+      number: (m['number'] as num?)?.toInt() ?? 0,
+      operatorColor: (m['operatorColor'] as num?)?.toInt() ?? 0,
+      bracket: (m['bracket'] as num?)?.toInt() ?? 0,
+      key: (m['key'] as num?)?.toInt() ?? 0,
+      logError: (m['logError'] as num?)?.toInt() ?? 0,
+      logWarning: (m['logWarning'] as num?)?.toInt() ?? 0,
+      logInfo: (m['logInfo'] as num?)?.toInt() ?? 0,
+      logSuccess: (m['logSuccess'] as num?)?.toInt() ?? 0,
+      logDebug: (m['logDebug'] as num?)?.toInt() ?? 0,
+    );

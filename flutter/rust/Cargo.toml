@@ -21,6 +21,7 @@ rsterm-config = { path = "../../crates/rsterm-config" }
 rsterm-connection = { path = "../../crates/rsterm-connection" }
 rsterm-data = { path = "../../crates/rsterm-data" }
 rsterm-fs = { path = "../../crates/rsterm-fs" }
+rsterm-highlight = { workspace = true }
 rsterm-logging = { workspace = true }
 rsterm-platform = { path = "../../crates/rsterm-platform", default-features = false }
 rsterm-remote = { path = "../../crates/rsterm-remote" }
