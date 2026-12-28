@@ -32,8 +32,11 @@ and colors are under Settings → Terminal; keyboard, IME, paste, search
 (`Ctrl+Shift+F`, `F3`/`Shift+F3` to cycle matches), URL links, and mouse
 reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
 one page. Terminal output without ANSI colors can be auto-colored with the
-editor's syntax/log rules (cached per visible line); disable it under
-Settings → Terminal → Terminal behavior if you prefer plain text. Resize the
+editor's syntax/log rules: the Rust terminal core computes the category once
+when text is written, stores it on the cell like an ANSI foreground, keeps it
+through scrollback/reflow, and chooses a dark/light palette from the terminal
+background. Disable it under Settings → Terminal → Terminal behavior if you
+prefer plain text. Resize the
 window or sidebar to reflow the terminal.
 
 ## Connections

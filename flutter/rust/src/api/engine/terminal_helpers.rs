@@ -8,6 +8,7 @@ pub(super) fn build_frame(
     term: &ActiveSession,
     profile: &TerminalProfile,
     revision: u64,
+    auto_highlight: bool,
 ) -> TerminalFrame {
     let rows = term.view.grid_rows.max(1);
     let cols = term.view.grid_cols.max(1);
@@ -20,6 +21,12 @@ pub(super) fn build_frame(
         screen.viewport_virtual_start(rows, offset)
     };
     let max_scroll = screen.max_scroll_offset(rows);
+    let bg = screen.bg_override_rgb().unwrap_or((
+        profile.theme.bg.r,
+        profile.theme.bg.g,
+        profile.theme.bg.b,
+    ));
+    let auto_dark = !background_is_light(bg);
 
     let mut cells = Vec::with_capacity(rows * cols);
     for row in 0..rows {
@@ -31,6 +38,7 @@ pub(super) fn build_frame(
         for col in 0..cols {
             let cell = line.and_then(|l| l.get(col)).copied().unwrap_or_default();
             let (fg, bg) = resolve_colors(screen, &profile.theme, &cell, profile.bold_is_bright);
+            let fg = apply_auto_foreground(fg, &cell, auto_highlight, auto_dark);
             let mut flags = 0u32;
             if cell.bold {
                 flags |= 1 << 0;
@@ -232,5 +240,130 @@ pub(super) fn encode_mouse(
         let cx = (col + 33).min(255) as u8;
         let cy = (row + 33).min(255) as u8;
         vec![0x1b, b'M', cb, cx, cy]
+    }
+}
+
+fn apply_auto_foreground(fg: u32, cell: &Cell, enabled: bool, dark: bool) -> u32 {
+    if !enabled
+        || cell.auto_color == AutoColor::None
+        || cell.fg != Color::Default
+        || cell.reverse
+        || cell.wide_continuation
+        || cell.ch == ' '
+        || cell.ch == '\0'
+    {
+        return fg;
+    }
+    auto_color_argb(cell.auto_color, dark).unwrap_or(fg)
+}
+
+struct AutoPalette {
+    comment: u32,
+    string: u32,
+    number: u32,
+    operator: u32,
+    bracket: u32,
+    log_error: u32,
+    log_warning: u32,
+    log_info: u32,
+    log_success: u32,
+    log_debug: u32,
+}
+
+// Keep these palettes aligned with the editor's `SyntaxPalette` in Flutter.
+const AUTO_PALETTE_DARK: AutoPalette = AutoPalette {
+    comment: 0xFF7F8C98,
+    string: 0xFFC3E88D,
+    number: 0xFFF78C6C,
+    operator: 0xFF89DDFF,
+    bracket: 0xFFFFCB6B,
+    log_error: 0xFFFF6B6B,
+    log_warning: 0xFFFFCB6B,
+    log_info: 0xFF82AAFF,
+    log_success: 0xFF7EE787,
+    log_debug: 0xFF9AA7B4,
+};
+
+const AUTO_PALETTE_LIGHT: AutoPalette = AutoPalette {
+    comment: 0xFF6B7280,
+    string: 0xFF15803D,
+    number: 0xFFC2410C,
+    operator: 0xFF0E7490,
+    bracket: 0xFFB45309,
+    log_error: 0xFFDC2626,
+    log_warning: 0xFFB45309,
+    log_info: 0xFF2563EB,
+    log_success: 0xFF15803D,
+    log_debug: 0xFF6B7280,
+};
+
+fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
+    fn linear(v: u8) -> f64 {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.5
+}
+
+fn auto_color_argb(kind: AutoColor, dark: bool) -> Option<u32> {
+    let p = if dark {
+        &AUTO_PALETTE_DARK
+    } else {
+        &AUTO_PALETTE_LIGHT
+    };
+    Some(match kind {
+        AutoColor::None => return None,
+        AutoColor::Comment => p.comment,
+        AutoColor::String => p.string,
+        AutoColor::Number => p.number,
+        AutoColor::Operator => p.operator,
+        AutoColor::Bracket => p.bracket,
+        AutoColor::LogError => p.log_error,
+        AutoColor::LogWarning => p.log_warning,
+        AutoColor::LogInfo => p.log_info,
+        AutoColor::LogSuccess => p.log_success,
+        AutoColor::LogDebug => p.log_debug,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_palette_uses_scoped_categories_in_dark_and_light() {
+        assert!(background_is_light((245, 245, 245)));
+        assert!(!background_is_light((17, 17, 17)));
+        let error_dark = auto_color_argb(AutoColor::LogError, true).unwrap();
+        let error_light = auto_color_argb(AutoColor::LogError, false).unwrap();
+        assert_eq!(error_dark, 0xFFFF6B6B);
+        assert_eq!(error_light, 0xFFDC2626);
+        assert!(auto_color_argb(AutoColor::None, true).is_none());
+    }
+
+    #[test]
+    fn auto_foreground_respects_toggle_and_explicit_colors() {
+        let mut cell = Cell {
+            ch: 'E',
+            auto_color: AutoColor::LogError,
+            ..Cell::default()
+        };
+        assert_eq!(
+            apply_auto_foreground(0xFFE0E0E0, &cell, true, true),
+            0xFFFF6B6B
+        );
+        assert_eq!(
+            apply_auto_foreground(0xFFE0E0E0, &cell, false, true),
+            0xFFE0E0E0
+        );
+        cell.fg = Color::Indexed(2);
+        assert_eq!(
+            apply_auto_foreground(0xFF00FF00, &cell, true, true),
+            0xFF00FF00
+        );
     }
 }

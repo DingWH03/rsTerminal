@@ -292,6 +292,7 @@ impl TermHandler for Screen {
             }
             b'L' => {
                 // IL - insert lines
+                self.flush_auto_colors();
                 let n = (def(0, 1) as usize).max(1);
                 for _ in 0..n {
                     self.cells.remove(self.scroll_bottom);
@@ -303,6 +304,7 @@ impl TermHandler for Screen {
             }
             b'M' => {
                 // DL - delete lines
+                self.flush_auto_colors();
                 let n = (def(0, 1) as usize).max(1);
                 for _ in 0..n {
                     self.cells.remove(self.cursor_y);
@@ -320,6 +322,7 @@ impl TermHandler for Screen {
                     row.remove(self.cursor_x);
                     row.push(Cell::default());
                 }
+                self.mark_auto_row_dirty(self.cursor_y);
             }
             b'@' => {
                 // ICH - insert characters
@@ -329,6 +332,7 @@ impl TermHandler for Screen {
                     row.insert(self.cursor_x, Cell::default());
                     row.pop();
                 }
+                self.mark_auto_row_dirty(self.cursor_y);
             }
             b'S' => {
                 // SU - scroll up

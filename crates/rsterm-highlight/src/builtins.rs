@@ -1,6 +1,7 @@
 //! Built-in regex syntax providers matching the editor's original language set.
 
 use regex::{Regex, RegexBuilder};
+use std::sync::OnceLock;
 
 use crate::{SyntaxProvider, SyntaxRegistry, SyntaxToken, TokenKind};
 
@@ -288,6 +289,19 @@ fn provider(
         )
         .expect("built-in syntax pattern must compile"),
     )
+}
+
+/// Tokenize one terminal/log line using the same fallback rules as the
+/// editor's `log` provider (comments, strings, numbers, severity words,
+/// brackets and operators). Used by the terminal core to store per-cell
+/// auto-colors exactly once when a row is written.
+pub fn tokenize_log_line(text: &str, emit: &mut dyn FnMut(SyntaxToken) -> bool) {
+    static LOG_PROVIDER: OnceLock<RegexSyntaxProvider> = OnceLock::new();
+    let provider = LOG_PROVIDER.get_or_init(|| {
+        RegexSyntaxProvider::try_new("log", &["*"], &[], COMMON_C_COMMENT, true, false)
+            .expect("built-in log syntax pattern must compile")
+    });
+    provider.tokenize(text, emit);
 }
 
 /// Register all built-in language providers in priority order.

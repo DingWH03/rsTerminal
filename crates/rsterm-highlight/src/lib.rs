@@ -8,7 +8,7 @@
 mod builtins;
 mod worker;
 
-pub use builtins::{RegexSyntaxProvider, register_builtin_providers};
+pub use builtins::{RegexSyntaxProvider, register_builtin_providers, tokenize_log_line};
 pub use worker::{HighlightHandle, HighlightSnapshot, HighlightSpan};
 
 use std::sync::{Arc, RwLock};

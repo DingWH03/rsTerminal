@@ -33,12 +33,15 @@ const DEFAULT_PALETTE_RGB: [(u8, u8, u8); 16] = [
     (255, 255, 255),
 ];
 
+mod auto_color;
 mod handler;
 mod layout;
 mod osc;
 mod semantic;
 mod termcap;
 
+pub use auto_color::AutoColor;
+use auto_color::*;
 use layout::*;
 pub use layout::{Cell, cell_display_width, char_display_width};
 use semantic::*;
@@ -55,6 +58,8 @@ pub enum Color {
 pub struct Screen {
     /// Visible screen rows (row-major, index 0 = top line)
     pub cells: Vec<Vec<Cell>>,
+    /// Rows whose stored auto-color categories need refreshing.
+    dirty_auto_rows: Vec<bool>,
     pub rows: usize,
     pub cols: usize,
 
@@ -235,6 +240,7 @@ impl Screen {
             rows,
             cols,
             cells,
+            dirty_auto_rows: vec![false; rows],
             cursor_x: 0,
             cursor_y: 0,
             saved_cursor_x: 0,
@@ -306,6 +312,27 @@ impl Screen {
             _ => false,
         };
         self.postdisplay_leading_space = self.current_attrs.dim || suggest_fg;
+    }
+
+    fn mark_auto_row_dirty(&mut self, y: usize) {
+        if let Some(dirty) = self.dirty_auto_rows.get_mut(y) {
+            *dirty = true;
+        }
+    }
+
+    /// Recompute stored auto-color categories for rows changed since the last
+    /// flush. Called at the end of output writes and before structural row moves.
+    pub fn flush_auto_colors(&mut self) {
+        let len = self.dirty_auto_rows.len().min(self.cells.len());
+        for y in 0..len {
+            if self.dirty_auto_rows[y] {
+                self.dirty_auto_rows[y] = false;
+                apply_row_auto_colors(&mut self.cells[y]);
+            }
+        }
+        for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
+            *dirty = false;
+        }
     }
 
     fn blank_scroll_row(&mut self) -> Vec<Cell> {
@@ -454,6 +481,7 @@ impl Screen {
         if let Some(w) = self.wrapped.get_mut(y) {
             *w = false;
         }
+        self.mark_auto_row_dirty(y);
     }
 
     /// Space cell using the active SGR (for EL/ED/clrtoeol in ncurses/htop).
@@ -462,6 +490,7 @@ impl Screen {
             ch: ' ',
             wide_continuation: false,
             hyperlink: 0,
+            auto_color: AutoColor::None,
             ..attrs
         }
     }
@@ -511,6 +540,7 @@ impl Screen {
                 *w = false;
             }
         }
+        self.mark_auto_row_dirty(y);
     }
 
     /// Handle LF from output or from the `\n` in `\r\n`.
@@ -567,9 +597,11 @@ impl Screen {
     }
 
     fn enter_alternate_screen(&mut self, save_cursor: bool) {
+        self.flush_auto_colors();
         if self.saved_main.is_some() {
             // Nested smcup or recovery: clear alternate buffer again.
             self.cells = vec![vec![Cell::default(); self.cols]; self.rows];
+            self.dirty_auto_rows = vec![false; self.rows];
             self.wrapped = vec![false; self.rows];
             self.cursor_x = 0;
             self.cursor_y = 0;
@@ -586,6 +618,7 @@ impl Screen {
             self.postdisplay_leading_space = false;
             return;
         }
+        self.dirty_auto_rows = vec![false; self.rows];
         let snapshot = MainScreenState {
             cells: std::mem::replace(
                 &mut self.cells,
@@ -628,6 +661,7 @@ impl Screen {
             return;
         };
         self.cells = main.cells;
+        self.dirty_auto_rows = vec![false; self.rows];
         self.wrapped = main.wrapped;
         self.current_attrs = main.current_attrs;
         self.active_hyperlink = 0;
@@ -714,6 +748,7 @@ impl Screen {
                         *cell = Cell::default();
                     }
                 }
+                self.mark_auto_row_dirty(self.cursor_y);
             }
             self.cursor_x = 0;
             self.pending_cr = false;
@@ -1064,6 +1099,7 @@ impl Screen {
         if rows == self.rows && cols == self.cols {
             return;
         }
+        self.flush_auto_colors();
 
         let old_rows = self.rows;
         let old_cols = self.cols;
@@ -1109,6 +1145,7 @@ impl Screen {
         self.tab_stops = tab_stops;
 
         self.scroll_scratch.clear();
+        self.dirty_auto_rows = vec![false; rows];
         self.pending_wrap = false;
 
         // Re-layout all logical lines in scrollback when width changes.  Do this
@@ -1147,6 +1184,8 @@ impl Screen {
             // char didn't fit) with NUL so reflow does not interpret them
             // as real space characters.  Otherwise every shrink/widen cycle
             // accumulates extra spaces between CJK characters.
+            let y = self.cursor_y;
+            self.mark_auto_row_dirty(y);
             for col in self.cursor_x..self.cols {
                 self.cells[self.cursor_y][col] = Cell {
                     ch: '\0',
@@ -1198,7 +1237,9 @@ impl Screen {
                 cell.ch = ' ';
                 cell.wide_continuation = false;
                 cell.hyperlink = self.active_hyperlink;
+                cell.auto_color = AutoColor::None;
                 self.cells[row][col] = cell;
+                self.mark_auto_row_dirty(row);
                 self.pending_wrap = false;
                 return;
             }
@@ -1232,6 +1273,7 @@ impl Screen {
         cell.ch = c;
         cell.wide_continuation = false;
         cell.hyperlink = self.active_hyperlink;
+        cell.auto_color = AutoColor::None;
         self.cells[row][col] = cell;
 
         if width == 2 {
@@ -1242,9 +1284,11 @@ impl Screen {
                 wide_continuation: true,
                 ch: ' ',
                 hyperlink: self.active_hyperlink,
+                auto_color: AutoColor::None,
                 ..attrs
             };
         }
+        self.mark_auto_row_dirty(row);
 
         if col + width >= self.cols {
             self.cursor_x = self.cols.saturating_sub(1);
@@ -1312,6 +1356,7 @@ impl Screen {
                 self.cells[y][x + i] = Cell::default();
             }
         }
+        self.mark_auto_row_dirty(y);
         self.cursor_x = x;
         self.pending_wrap = false;
     }
@@ -1390,6 +1435,7 @@ impl Screen {
     }
 
     fn scroll_up(&mut self, n: usize) {
+        self.flush_auto_colors();
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         let start = self.scroll_top;
         let use_scrollback = !self.in_alternate_screen();
@@ -1423,6 +1469,7 @@ impl Screen {
     }
 
     fn scroll_down(&mut self, n: usize) {
+        self.flush_auto_colors();
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         for _ in 0..n {
             let _removed = self.cells.remove(self.scroll_bottom);

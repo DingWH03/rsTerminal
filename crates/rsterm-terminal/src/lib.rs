@@ -87,6 +87,7 @@ impl Terminal {
             self.pending_input.extend_from_slice(data);
             self.drain_pending_input();
         }
+        self.screen.flush_auto_colors();
     }
 
     fn feed_raw(&mut self, data: &[u8]) {

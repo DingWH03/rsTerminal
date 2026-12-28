@@ -1,6 +1,7 @@
 //! Regression tests for terminal output parsing, wrapping, resize and shell integration.
 
 use super::{TermEvent, Terminal};
+use crate::screen::{AutoColor, Color};
 
 fn row_plaintext(term: &Terminal, row: usize) -> String {
     term.screen.cells[row]
@@ -1470,4 +1471,93 @@ fn synchronized_update_start_marker_can_split_across_writes() {
     term.write(b"\x1b[?2026l");
     assert_eq!(row_plaintext(&term, 1), "  x");
     assert_eq!((term.screen.cursor_y, term.screen.cursor_x), (1, 3));
+}
+
+#[test]
+fn auto_colors_store_categories_only_for_default_foreground_cells() {
+    let mut term = Terminal::new(3, 48);
+    term.set_zsh_quirks(false);
+    term.write(b"ERROR failed \"quoted\" 42 // note");
+    let row = &term.screen.cells[0];
+    assert_eq!(row[0].auto_color, AutoColor::LogError);
+    assert_eq!(row[4].auto_color, AutoColor::LogError);
+    assert_eq!(row[14].auto_color, AutoColor::String);
+    assert_eq!(row[23].auto_color, AutoColor::Number);
+    assert_eq!(row[26].auto_color, AutoColor::Comment);
+    // Spaces between tokens stay uncolored.
+    assert_eq!(row[5].auto_color, AutoColor::None);
+
+    let mut explicit = Terminal::new(2, 32);
+    explicit.write(b"\x1b[31mERROR 42\x1b[0m WARN");
+    assert_eq!(explicit.screen.cells[0][0].fg, Color::Indexed(1));
+    assert_eq!(
+        explicit.screen.cells[0][0].auto_color,
+        AutoColor::None,
+        "explicit ANSI foreground must not receive a stored auto color"
+    );
+    assert_eq!(explicit.screen.cells[0][6].auto_color, AutoColor::None);
+    assert_eq!(
+        explicit.screen.cells[0][9].auto_color,
+        AutoColor::LogWarning
+    );
+
+    let mut reverse = Terminal::new(1, 16);
+    reverse.write(b"\x1b[7m42\x1b[27m");
+    assert_eq!(reverse.screen.cells[0][0].auto_color, AutoColor::None);
+}
+
+#[test]
+fn auto_colors_survive_scrollback_and_resize_reflow() {
+    let mut term = Terminal::new(2, 40);
+    term.set_zsh_quirks(false);
+    // Both lines arrive in one write, so the first row is flushed before it is
+    // moved into scrollback.
+    term.write(b"ERROR 12345\nWARN 67890\n");
+    let first = term.screen.scrollback_row(0).expect("first line scrolled");
+    assert_eq!(first[0].auto_color, AutoColor::LogError);
+    assert_eq!(first[6].auto_color, AutoColor::Number);
+
+    term.resize(4, 8);
+    let rows = (0..term.screen.scrollback_lines())
+        .filter_map(|line| term.screen.scrollback_row(line))
+        .chain(term.screen.cells.iter().map(Vec::as_slice));
+    let mut error_cells = 0usize;
+    let mut number_cells = 0usize;
+    for row in rows {
+        error_cells += row
+            .iter()
+            .filter(|cell| cell.auto_color == AutoColor::LogError)
+            .count();
+        number_cells += row
+            .iter()
+            .filter(|cell| cell.auto_color == AutoColor::Number)
+            .count();
+    }
+    assert!(error_cells >= 5, "ERROR tokens lost across reflow");
+    assert!(number_cells >= 10, "number tokens lost across reflow");
+}
+
+#[test]
+fn auto_colors_recompute_when_row_content_is_overwritten() {
+    let mut term = Terminal::new(2, 24);
+    term.set_zsh_quirks(false);
+    term.write(b"42");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::Number);
+    term.write(b"\r  ");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::None);
+    assert_eq!(term.screen.cells[0][1].auto_color, AutoColor::None);
+    term.write(b"\rERROR");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::LogError);
+}
+
+#[test]
+fn auto_colors_follow_alternate_screen_save_and_restore() {
+    let mut term = Terminal::new(2, 24);
+    term.set_zsh_quirks(false);
+    term.write(b"ERROR");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::LogError);
+    term.write(b"\x1b[?1049h12");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::Number);
+    term.write(b"\x1b[?1049l");
+    assert_eq!(term.screen.cells[0][0].auto_color, AutoColor::LogError);
 }

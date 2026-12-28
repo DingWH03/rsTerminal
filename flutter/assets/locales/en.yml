@@ -358,7 +358,7 @@ dialog_next_time_hint: "These settings are used the next time you open a local t
 # ---- Settings Page ----
 settings_section_terminal_behavior: "Terminal behavior"
 settings_terminal_auto_highlight: "Auto-color uncolored terminal text"
-settings_terminal_auto_highlight_desc: "Apply the editor's syntax/log color rules to text without ANSI colors. Colors are cached per visible line; disable to reduce CPU usage."
+settings_terminal_auto_highlight_desc: "Apply the editor's syntax/log color rules to text without ANSI colors. Rust stores the color on each cell like an ANSI foreground; disable to show default foreground colors."
 settings_section_profiles: "Profiles"
 settings_section_profiles_desc: "Manage terminal themes, keyboard and other customization"
 settings_current_default: "Current default:"

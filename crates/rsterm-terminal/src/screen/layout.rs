@@ -2,7 +2,7 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use super::Color;
+use super::{AutoColor, Color};
 
 /// A logical character stored in the scrollback (without screen layout info).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub(super) struct LogicalCell {
     pub width: usize,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+    /// Stored auto-color category (computed once when the row was written).
+    pub auto_color: AutoColor,
 }
 
 /// A logical line stored in the scrollback buffer (application-output logical line).
@@ -56,6 +58,8 @@ pub struct Cell {
     pub wide_continuation: bool,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+    /// Stored auto-color category, applied only to default-foreground cells.
+    pub auto_color: AutoColor,
 }
 
 impl Default for Cell {
@@ -73,6 +77,7 @@ impl Default for Cell {
             strikethrough: false,
             wide_continuation: false,
             hyperlink: 0,
+            auto_color: AutoColor::None,
         }
     }
 }
@@ -203,6 +208,7 @@ pub(super) fn row_to_logical_cells_with_trim(
             strikethrough: c.strikethrough,
             width,
             hyperlink: c.hyperlink,
+            auto_color: c.auto_color,
         });
 
         x += width;
@@ -261,6 +267,7 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
             strikethrough: lc.strikethrough,
             wide_continuation: false,
             hyperlink: lc.hyperlink,
+            auto_color: lc.auto_color,
         };
 
         row[x] = cell;
@@ -279,6 +286,7 @@ pub(super) fn layout_logical_line(line: &LogicalLine, cols: usize) -> Vec<Vec<Ce
                 strikethrough: lc.strikethrough,
                 wide_continuation: true,
                 hyperlink: lc.hyperlink,
+                auto_color: AutoColor::None,
             };
         }
 
@@ -357,6 +365,7 @@ pub(super) fn layout_logical_line_segments(
             strikethrough: lc.strikethrough,
             wide_continuation: false,
             hyperlink: lc.hyperlink,
+            auto_color: lc.auto_color,
         };
 
         row[x] = cell;
@@ -375,6 +384,7 @@ pub(super) fn layout_logical_line_segments(
                 strikethrough: lc.strikethrough,
                 wide_continuation: true,
                 hyperlink: lc.hyperlink,
+                auto_color: AutoColor::None,
             };
             x += 2;
         } else {

@@ -47,7 +47,7 @@ use rsterm_session_core::{
     drain_connection, extract_range_text, tick_session_files,
 };
 use rsterm_terminal::Terminal;
-use rsterm_terminal::screen::{Cell, Color, Screen};
+use rsterm_terminal::screen::{AutoColor, Cell, Color, Screen};
 
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,

@@ -20,7 +20,12 @@ impl Engine {
             SessionEntry::Terminal(t) if t.core.id == id => Some(t),
             _ => None,
         })?;
-        Some(build_frame(term, &profile, st.frame_seq))
+        Some(build_frame(
+            term,
+            &profile,
+            st.frame_seq,
+            st.prefs.general.terminal_auto_highlight,
+        ))
     }
 
     #[flutter_rust_bridge::frb(sync)]
