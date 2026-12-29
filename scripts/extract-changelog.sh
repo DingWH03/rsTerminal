@@ -16,7 +16,7 @@ body="$(awk -v ver="$VERSION" '
   in_section && /^## / { exit }
   in_section { print }
 ' "$ROOT/CHANGELOG.md")"
-if ! printf '%s\n' "$body" | grep -q '[^[:space:]]'; then
+if ! grep -q '[^[:space:]]' <<<"$body"; then
   echo "error: CHANGELOG.md has no non-empty section for $VERSION" >&2
   exit 1
 fi
