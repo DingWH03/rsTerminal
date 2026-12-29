@@ -618,13 +618,26 @@ impl Engine {
             }
             jobs.by_session.remove(id);
         }
+        let neighbor = {
+            let slots = self.sessions.snapshot();
+            slots
+                .iter()
+                .position(|slot| slot.id == id)
+                .and_then(|index| {
+                    if index > 0 {
+                        Some(slots[index - 1].id.clone())
+                    } else {
+                        slots.get(index + 1).map(|slot| slot.id.clone())
+                    }
+                })
+        };
         self.sessions.remove(id);
         self.remove_input_route(id);
         st.sessions_dirty = true;
         st.session_info_cache.remove(id);
         st.command_finish_seen.remove(id);
         if st.focused.as_deref() == Some(id) {
-            st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
+            st.focused = neighbor;
         }
         temp_dirs
     }

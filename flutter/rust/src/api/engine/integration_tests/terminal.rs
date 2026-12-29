@@ -218,6 +218,23 @@ fn session_numbers_are_stable_and_reuse_smallest_free_number() {
     );
 }
 
+/// `ENGINE-TERMINAL-15`: closing the focused session focuses the nearest
+/// session above it; closing the first falls back to the next one.
+#[test]
+fn closing_focused_session_focuses_nearest_above() {
+    let dir = TempDir::new("terminal-close-focus");
+    let engine = test_engine(dir.path());
+    let _a = install_terminal(&engine, "focus-a");
+    let _b = install_terminal(&engine, "focus-b");
+    let _c = install_terminal(&engine, "focus-c");
+    engine.focus_session("focus-b".into());
+    assert_eq!(engine.focused_session_id().as_deref(), Some("focus-b"));
+    assert!(engine.close_session("focus-b".into()).ok);
+    assert_eq!(engine.focused_session_id().as_deref(), Some("focus-a"));
+    assert!(engine.close_session("focus-a".into()).ok);
+    assert_eq!(engine.focused_session_id().as_deref(), Some("focus-c"));
+}
+
 /// `ENGINE-TERMINAL-13`: a clean connection close removes the session in the
 /// same tick and reports the closed id to the UI.
 #[test]
