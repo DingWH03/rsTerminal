@@ -51,7 +51,8 @@ pub struct TerminalSessionCore {
     pub disconnect_message: Option<String>,
     pub saved_conn_id: Option<String>,
     pub name: String,
-    /// Remote host/IP for SSH sessions when known.
+    /// Remote SSH host/IP copied from the connection configuration
+    /// (`ssh_host`), not the local OS hostname.
     pub host: Option<String>,
     pub user_at_host: String,
     pub handle: rsterm_connection::ConnectionHandle,

@@ -176,7 +176,7 @@ rsterm-highlight crate
 - `lib/src/app/`：
   - `app_controller*.dart`：控制器按职责拆分为偏好、会话、编辑器、文件等扩展；只保存 UI 派生状态。`update_checker.dart` 查询 GitHub 最新稳定发布版本，启动后以非侵入式提示展示，关于页可手动检查并打开发布页，不自动下载。
   - `bridge_io.dart` / `bridge_web.dart`：分别实现共享抽象 `BridgeContract`，由 analyzer 校验两端方法签名一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 `flutter/rust/src/api/types.rs` 生成，CI 使用 `--check` 防止漂移。
-  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。`SessionInfo` 提供结构化身份字段：`name` 为稳定会话名，`host` 为可选 SSH 主机/IP，`activity` 为前台命令或非空闲 OSC 标题，`label` 保留旧版动态标签兼容。侧边栏活动页、任务切换器和标题栏第一行显示稳定身份：已填写名称时为 `名称(IP)`，未填写名称的 SSH 会话为 `username@host`（不重复附加主机）；第二行空闲显示工作路径、忙时显示活动名称；空闲/活动判定与 `tab_label()` 共用 Rust 的前台命令与非主机标题规则（串口/BLE 无活动名，空闲回退连接名；本地/SSH 空闲回退 `user@host`）。保存连接的名称允许留空，连接列表与最近连接同样由前端投影回退身份（SSH 为 `username@host`，本地为本地终端，串口/BLE 为端口/设备名），编辑连接时仍可补填名称。
+  - `shell*.dart` / `shell/`：主壳、侧栏、任务切换动画、标题栏与菜单；任务切换器打开时自动将当前会话卡片居中，`app.toggleTaskSwitcher`（默认 `Ctrl+Shift+P`）可配置或清空。`SessionInfo` 提供结构化身份字段：`name` 为稳定会话名，`host` 为可选 SSH 主机/IP（来自连接配置的 `ssh_host`，不读取操作系统主机名或远端终端 OSC 标题），`activity` 为前台命令或非空闲 OSC 标题，`label` 保留旧版动态标签兼容。侧边栏活动页、任务切换器和标题栏第一行显示稳定身份：已填写名称时为 `名称(IP)`，未填写名称的 SSH 会话为 `username@host`（不重复附加主机）；第二行空闲显示工作路径、忙时显示活动名称；空闲/活动判定与 `tab_label()` 共用 Rust 的前台命令与非主机标题规则（串口/BLE 无活动名，空闲回退连接名；本地/SSH 空闲回退 `user@host`）。保存连接的名称允许留空，连接列表与最近连接同样由前端投影回退身份（SSH 为 `username@host`，本地为本地终端，串口/BLE 为端口/设备名），编辑连接时仍可补填名称。
   - `theme.dart` / `platform_info_*.dart`：跨平台主题与平台能力；Web 使用内置 `RsCjkFallback` 字体回退。
   - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart` / `editor_title_bar.dart`：独立编辑器进程与 Web `/editor` 页面。
 - `lib/src/features/`：

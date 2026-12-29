@@ -28,7 +28,8 @@ extension SessionInfoX on SessionInfo {
     return fallback;
   }
 
-  /// Stable identity with the remote host/IP shown once, e.g. `Prod(1.2.3.4)`.
+  /// Stable identity with the configured remote SSH host/IP shown once,
+  /// e.g. `Prod(1.2.3.4)` (from connection config, not OS hostname).
   /// Unnamed sessions already look like `user@host`, so they stay unchanged.
   String displayIdentity(L10n l10n) {
     final base = displayName(l10n);
