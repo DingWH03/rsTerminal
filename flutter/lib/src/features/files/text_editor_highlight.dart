@@ -20,7 +20,8 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
 
   void _scheduleHighlightPoll() {
     if (!mounted || _highlightPollTimer != null) return;
-    _highlightPollTimer = Timer(const Duration(milliseconds: 120), () {
+    final delayMs = math.min(120 * (1 << math.min(_highlightPollFailures, 3)), 1000);
+    _highlightPollTimer = Timer(Duration(milliseconds: delayMs), () {
       _highlightPollTimer = null;
       if (mounted && !_highlightComplete) unawaited(_requestHighlight());
     });
@@ -35,6 +36,7 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     _highlightSyncTimer?.cancel();
     _highlightSyncTimer = null;
     _highlightRequestQueued = false;
+    _highlightPollFailures = 0;
     _highlightSpans = const [];
     _highlightRevision = null;
     _highlightComplete = false;
@@ -78,34 +80,37 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     }
     final pageIndex = _pageIndex;
     final epoch = _highlightEpoch;
-    if (!await _flushPageEdits()) return;
-    if (!mounted || epoch != _highlightEpoch || pageIndex != _pageIndex) {
-      return;
-    }
-    final fullText = _fullText;
-    if (fullText.isEmpty) {
-      final truncatedChanged = _highlightTruncated;
-      _highlightTruncated = false;
-      if (_highlightSpans.isNotEmpty) {
-        _highlightSpans = const [];
-        _applySyntaxTokensToController();
-      }
-      _highlightComplete = true;
-      if (truncatedChanged && mounted) setState(() {});
-      return;
-    }
-    final int start;
-    final int end;
-    if (_virtualMode) {
-      start = _windowStartOffset;
-      end = start + _controller.text.length;
-    } else {
-      start = 0;
-      end = fullText.length;
-    }
-    if (end <= start) return;
+    // Reserve the request slot before awaiting page sync so two callers cannot
+    // both pass the check and race their responses into the same span cache.
     _highlightRequestInFlight = true;
     try {
+      if (!await _flushPageEdits()) return;
+      if (!mounted || epoch != _highlightEpoch || pageIndex != _pageIndex) {
+        return;
+      }
+      final fullText = _fullText;
+      if (fullText.isEmpty) {
+        final truncatedChanged = _highlightTruncated;
+        _highlightTruncated = false;
+        _highlightPollFailures = 0;
+        if (_highlightSpans.isNotEmpty) {
+          _highlightSpans = const [];
+          _applySyntaxTokensToController();
+        }
+        _highlightComplete = true;
+        if (truncatedChanged && mounted) setState(() {});
+        return;
+      }
+      final int start;
+      final int end;
+      if (_virtualMode) {
+        start = _windowStartOffset;
+        end = start + _controller.text.length;
+      } else {
+        start = 0;
+        end = fullText.length;
+      }
+      if (end <= start) return;
       final res = await AppScope.of(context).bridge.filesTextHighlight(
         widget.sessionId,
         _data.editId,
@@ -113,15 +118,18 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
         start,
         end,
       );
-      if (!mounted ||
-          epoch != _highlightEpoch ||
-          pageIndex != _pageIndex ||
-          res.error != null) {
+      if (!mounted || epoch != _highlightEpoch || pageIndex != _pageIndex) {
+        return;
+      }
+      if (res.error != null) {
+        _highlightPollFailures++;
+        if (_highlightPollFailures <= 5) _scheduleHighlightPoll();
         return;
       }
       if (_highlightRevision != null && res.revision < _highlightRevision!) {
         return;
       }
+      _highlightPollFailures = 0;
       _highlightRevision = res.revision;
       _highlightComplete = res.complete;
       final truncatedChanged = _highlightTruncated != res.truncated;
@@ -131,7 +139,10 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
       if (truncatedChanged && mounted) setState(() {});
       if (!res.complete) _scheduleHighlightPoll();
     } catch (_) {
-      // Ignore transient transport failures; the next scroll/edit retriggers.
+      // Transient transport failures retry with bounded backoff, then wait for
+      // the next edit/scroll to trigger another attempt.
+      _highlightPollFailures++;
+      if (_highlightPollFailures <= 5) _scheduleHighlightPoll();
     } finally {
       _highlightRequestInFlight = false;
       if (_highlightRequestQueued && mounted) {

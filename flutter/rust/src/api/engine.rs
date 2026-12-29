@@ -20,12 +20,8 @@ use std::time::{Duration, Instant};
 use rsterm_config::{
     BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
 };
-use rsterm_connection::local;
 use rsterm_connection::sftp_endpoint::SftpProgress;
-use rsterm_connection::{
-    ConnectionHandle, ConnectionPortKind, ConnectionState, LocalConnectParams, ble, enumeration,
-    serial, ssh, ssh_keys,
-};
+use rsterm_connection::{ConnectionPortKind, ConnectionState, enumeration, ssh_keys};
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
     AuthUser, ConnectionType, FavoriteCommand, SavedConnection, SshKey, TerminalProfile,
@@ -39,16 +35,13 @@ use rsterm_fs::entry_info;
 use rsterm_fs::local as local_fs;
 use rsterm_fs::sftp::{SftpClient, join_remote};
 use rsterm_highlight::SyntaxPalette;
-use rsterm_remote::status::{MetricsEvent, RemoteStatus, SessionMetrics};
+use rsterm_remote::status::{MetricsEvent, RemoteStatus};
 use rsterm_session_core::{
     ActiveSession, CellPos, ConflictPolicy, ConnectionViewAction, ExternalOpenState,
     FileActivePane, FileClipboard, FileClipboardMode, FileManagerMode, FileManagerSession,
-    FilePaneState, PasteTarget, TerminalSessionCore, TerminalViewState, TextEditInner,
-    TextEditState, TextSearchCache, TextSearchMatchSpan, apply_transfer_done, connect_params,
-    drain_connection, extract_range_text, tick_session_files,
+    FilePaneState, PasteTarget, TextEditInner, TextEditState, TextSearchCache, apply_transfer_done,
+    connect_params, drain_connection_budgeted, extract_range_text, tick_session_files,
 };
-use rsterm_terminal::Terminal;
-use rsterm_terminal::screen::{AutoColor, Cell, Color, Screen};
 
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData,
@@ -64,6 +57,7 @@ use super::types::{
 };
 
 use crate::lock_recover::LockRecover;
+use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
 
 static PLATFORM_INIT: Once = Once::new();
 
@@ -89,98 +83,55 @@ pub(super) fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// One open session tracked by the engine.
-enum SessionEntry {
-    Terminal(Box<ActiveSession>),
-    Files(Box<FileManagerSession>),
-}
+type CachedTerminalFrame = rsterm_engine::state::CachedTerminalFrame<TerminalFrame>;
+type TerminalEntry = rsterm_engine::state::TerminalEntry<TerminalFrame>;
+type SessionEntry = rsterm_engine::state::SessionEntry<TerminalFrame>;
+type SessionSlot = rsterm_engine::state::SessionSlot<TerminalFrame>;
+type SessionRegistry = rsterm_engine::state::SessionRegistry<TerminalFrame>;
+type RuntimeState = rsterm_engine::state::RuntimeState<SessionInfo>;
+type JobStore = rsterm_engine::state::JobStore<FileOpenJob>;
+type PendingHostKeyPrompt = rsterm_engine::state::PendingPrompt<HostKeyPromptData>;
+type MonitorStore = HashMap<String, Arc<Mutex<EditMonitor>>>;
+type PromptStore = Vec<PendingHostKeyPrompt>;
 
-/// Shared mutable runtime state guarded by [`Engine`]'s mutex.
-struct State {
-    persist: Arc<Persist>,
-    prefs: rsterm_data::prefs::Prefs,
-    profiles: Vec<TerminalProfile>,
-    connections: Vec<SavedConnection>,
-    commands: Vec<FavoriteCommand>,
-    users: Vec<AuthUser>,
-    ssh_keys: Vec<SshKey>,
-    file_open_jobs: HashMap<String, Arc<FileOpenJob>>,
-    file_open_by_session: HashMap<String, String>,
-    edit_monitors: HashMap<String, Arc<Mutex<EditMonitor>>>,
-    sessions: Vec<SessionEntry>,
-    focused: Option<String>,
-    /// Last projected visible frame per terminal session.
-    frame_cache: HashMap<String, CachedTerminalFrame>,
-    sessions_dirty: bool,
-    command_finish_seen: HashMap<String, u64>,
-    host_key_prompts: Vec<PendingHostKeyPrompt>,
-    /// Serializes persisted read-modify-write catalog/key mutations without
-    /// holding the main state lock across database or filesystem I/O.
-    persistence_gate: Arc<Mutex<()>>,
-}
-
-struct CachedTerminalFrame {
-    view_revision: u64,
-    frame: Arc<TerminalFrame>,
-}
+use rsterm_engine::state::Catalog;
+use rsterm_engine::state::CatalogGuard;
 
 fn profile_frame_settings_eq(a: &TerminalProfile, b: &TerminalProfile) -> bool {
     a.theme == b.theme && a.bold_is_bright == b.bold_is_bright
 }
 
-impl State {
-    /// A global terminal frame setting (currently auto-color) changed: every
-    /// terminal's projected frame revision changes even without new output.
-    fn bump_all_terminal_frame_revisions(&mut self) {
-        for entry in &mut self.sessions {
-            if let SessionEntry::Terminal(term) = entry {
-                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-            }
-        }
-    }
+pub(super) use rsterm_engine::input_route::InputRoute;
 
-    /// Invalidate only terminals whose resolved profile's frame-affecting
-    /// settings (palette / bold-is-bright) actually changed.
-    fn bump_terminal_frame_revisions_for_profile_change(
-        &mut self,
-        previous_profiles: &[TerminalProfile],
-    ) {
-        let changed: Vec<bool> = self
-            .sessions
-            .iter()
-            .map(|entry| match entry {
-                SessionEntry::Terminal(term) => {
-                    let before =
-                        resolve_profile_or_default(previous_profiles, Some(&term.view.profile_id));
-                    let after =
-                        resolve_profile_or_default(&self.profiles, Some(&term.view.profile_id));
-                    !profile_frame_settings_eq(&before, &after)
-                }
-                SessionEntry::Files(_) => false,
-            })
-            .collect();
-        for (entry, changed) in self.sessions.iter_mut().zip(changed) {
-            if changed && let SessionEntry::Terminal(term) = entry {
-                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-            }
-        }
-    }
-}
-
-struct PendingHostKeyPrompt {
-    data: HostKeyPromptData,
-    reply: std::sync::mpsc::SyncSender<bool>,
+pub(super) fn input_route_for(session: &ActiveSession) -> InputRoute {
+    InputRoute::new(session.core.handle.sender.clone(), session.core.active_port)
 }
 
 /// Opaque handle to the shared Rust runtime state exposed to Flutter/Web.
 #[flutter_rust_bridge::frb(opaque)]
 pub struct Engine {
-    state: Arc<Mutex<State>>,
+    catalog: Arc<Mutex<Arc<Catalog>>>,
+    runtime: Arc<Mutex<RuntimeState>>,
+    sessions: Arc<SessionRegistry>,
+    jobs: Arc<Mutex<JobStore>>,
+    monitors: Arc<Mutex<MonitorStore>>,
+    prompts: Arc<Mutex<PromptStore>>,
+    input_routes: Arc<Mutex<HashMap<String, InputRoute>>>,
+    /// Serializes complete `tick()` passes while per-session work still runs
+    /// in parallel inside a tick.
+    tick_gate: Arc<Mutex<()>>,
 }
 
 /// All Flutter engines in the same desktop process (main window + detached
 /// editor window) must operate on the same runtime state.
-static SHARED_STATE: OnceLock<Arc<Mutex<State>>> = OnceLock::new();
+static SHARED_CATALOG: OnceLock<Arc<Mutex<Arc<Catalog>>>> = OnceLock::new();
+static SHARED_RUNTIME: OnceLock<Arc<Mutex<RuntimeState>>> = OnceLock::new();
+static SHARED_SESSIONS: OnceLock<Arc<SessionRegistry>> = OnceLock::new();
+static SHARED_JOBS: OnceLock<Arc<Mutex<JobStore>>> = OnceLock::new();
+static SHARED_MONITORS: OnceLock<Arc<Mutex<MonitorStore>>> = OnceLock::new();
+static SHARED_PROMPTS: OnceLock<Arc<Mutex<PromptStore>>> = OnceLock::new();
+static SHARED_INPUT_ROUTES: OnceLock<Arc<Mutex<HashMap<String, InputRoute>>>> = OnceLock::new();
+static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
@@ -234,7 +185,7 @@ pub fn set_data_dir(path: String) {
 /// desktop main window, detached editor and headless server consistent.
 #[flutter_rust_bridge::frb(sync)]
 pub fn create_engine() -> Engine {
-    let state = SHARED_STATE.get_or_init(|| {
+    let catalog = SHARED_CATALOG.get_or_init(|| {
         ensure_platform();
         let log_dir = rsterm_data::config_dir().map(|dir| dir.join("logs"));
         let default_level = if cfg!(debug_assertions) {
@@ -256,7 +207,7 @@ pub fn create_engine() -> Engine {
         migrate_legacy_auth_users(&persist);
         let users = persist.list_auth_users();
         let ssh_keys = persist.list_ssh_keys();
-        Arc::new(Mutex::new(State {
+        Arc::new(Mutex::new(Arc::new(Catalog {
             persist: Arc::new(persist),
             prefs,
             profiles,
@@ -264,27 +215,31 @@ pub fn create_engine() -> Engine {
             commands,
             users,
             ssh_keys,
-            file_open_jobs: HashMap::new(),
-            file_open_by_session: HashMap::new(),
-            edit_monitors: HashMap::new(),
-            sessions: Vec::new(),
+            persistence_gate: Arc::new(Mutex::new(())),
+        })))
+    });
+    let runtime = SHARED_RUNTIME.get_or_init(|| {
+        Arc::new(Mutex::new(RuntimeState {
             focused: None,
-            frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
-            host_key_prompts: Vec::new(),
-            persistence_gate: Arc::new(Mutex::new(())),
+            session_info_cache: HashMap::new(),
+            runtime_wake: Arc::new(RuntimeWake::default()),
         }))
     });
-    let prompt_state = Arc::clone(&state);
+    let sessions = SHARED_SESSIONS.get_or_init(|| Arc::new(SessionRegistry::new()));
+    let jobs = SHARED_JOBS.get_or_init(|| Arc::new(Mutex::new(JobStore::new())));
+    let monitors = SHARED_MONITORS.get_or_init(|| Arc::new(Mutex::new(MonitorStore::new())));
+    let prompts = SHARED_PROMPTS.get_or_init(|| Arc::new(Mutex::new(PromptStore::new())));
+    let prompt_runtime = Arc::clone(prompts);
     let _ = rsterm_connection::host_keys::set_prompt_handler(Arc::new(move |probe| {
         let (reply, wait) = std::sync::mpsc::sync_channel(1);
         let id = uuid::Uuid::new_v4().to_string();
         {
-            let Ok(mut st) = prompt_state.lock() else {
+            let Ok(mut st) = prompt_runtime.lock() else {
                 return false;
             };
-            st.host_key_prompts.push(PendingHostKeyPrompt {
+            st.push(PendingHostKeyPrompt {
                 data: HostKeyPromptData {
                     id: id.clone(),
                     host: probe.host,
@@ -298,32 +253,103 @@ pub fn create_engine() -> Engine {
         match wait.recv_timeout(Duration::from_secs(120)) {
             Ok(accepted) => accepted,
             Err(_) => {
-                if let Ok(mut st) = prompt_state.lock() {
-                    st.host_key_prompts.retain(|prompt| prompt.data.id != id);
+                if let Ok(mut st) = prompt_runtime.lock() {
+                    st.retain(|prompt| prompt.data.id != id);
                 }
                 false
             }
         }
     }));
     Engine {
-        state: Arc::clone(state),
+        catalog: Arc::clone(catalog),
+        runtime: Arc::clone(runtime),
+        sessions: Arc::clone(sessions),
+        jobs: Arc::clone(jobs),
+        monitors: Arc::clone(monitors),
+        prompts: Arc::clone(prompts),
+        input_routes: Arc::clone(
+            SHARED_INPUT_ROUTES.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
+        ),
+        tick_gate: Arc::clone(SHARED_TICK_GATE.get_or_init(|| Arc::new(Mutex::new(())))),
     }
 }
 
 impl Engine {
+    fn catalog(&self) -> CatalogGuard<'_> {
+        CatalogGuard(self.catalog.lock_recover())
+    }
+
+    fn catalog_snapshot(&self) -> Arc<Catalog> {
+        Arc::clone(&self.catalog.lock_recover())
+    }
+
+    /// A global terminal frame setting (currently auto-color) changed: every
+    /// terminal's projected frame revision changes even without new output.
+    fn bump_all_terminal_frame_revisions(&self) {
+        for slot in self.sessions.snapshot() {
+            let mut entry = slot.lock();
+            if let Some(term) = entry.as_terminal_session_mut() {
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+                slot.set_frame_revision(term.view.frame_revision);
+            }
+        }
+    }
+
+    /// Invalidate only terminals whose resolved profile's frame-affecting
+    /// settings (palette / bold-is-bright) actually changed.
+    fn bump_terminal_frame_revisions_for_profile_change(
+        &self,
+        previous_profiles: &[TerminalProfile],
+        current_profiles: &[TerminalProfile],
+    ) {
+        for slot in self.sessions.snapshot() {
+            let mut entry = slot.lock();
+            if let Some(term) = entry.as_terminal_session_mut() {
+                let before =
+                    resolve_profile_or_default(previous_profiles, Some(&term.view.profile_id));
+                let after =
+                    resolve_profile_or_default(current_profiles, Some(&term.view.profile_id));
+                if !profile_frame_settings_eq(&before, &after) {
+                    term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+                    slot.set_frame_revision(term.view.frame_revision);
+                }
+            }
+        }
+    }
+
+    pub(super) fn register_input_route(&self, term: &ActiveSession) {
+        let route = input_route_for(term);
+        let mut routes = self.input_routes.lock_recover();
+        routes.insert(term.core.id.clone(), route);
+    }
+
+    pub(super) fn remove_input_route(&self, id: &str) {
+        let mut routes = self.input_routes.lock_recover();
+        routes.remove(id);
+    }
+
+    pub(crate) fn subscribe_runtime_wake_callback(
+        &self,
+        callback: impl Fn() + Send + Sync + 'static,
+    ) {
+        let wake = Arc::clone(&self.runtime.lock_recover().runtime_wake);
+        wake.subscribe_callback(callback);
+    }
     pub(super) fn persist_handle(&self) -> Arc<Persist> {
-        Arc::clone(&self.state.lock_recover().persist)
+        let catalog = self.catalog();
+        Arc::clone(&catalog.persist)
     }
 
     /// Serialize persisted read-modify-write operations while keeping the
-    /// global runtime state available to reads, terminal ticks and frames.
+    /// runtime state available to reads, terminal ticks and frames.
     pub(super) fn persistence_gate(&self) -> Arc<Mutex<()>> {
-        Arc::clone(&self.state.lock_recover().persistence_gate)
+        let catalog = self.catalog();
+        Arc::clone(&catalog.persistence_gate)
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn bootstrap(&self) -> BootstrapData {
-        let st = self.state.lock_recover();
+        let st = self.catalog_snapshot();
         let caps = rsterm_platform::get();
         BootstrapData {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -349,6 +375,17 @@ impl Engine {
             syntax_palette_light: syntax_palette_to_data(&SyntaxPalette::LIGHT),
             db_encrypted: st.persist.encryption_enabled(),
         }
+    }
+
+    /// Subscribe to coalesced runtime wake signals from connection/background
+    /// threads (terminal output, state changes). Flutter listens and triggers
+    /// an immediate `tick()` instead of waiting for the idle poll interval.
+    pub fn runtime_wake_stream(&self, sink: crate::frb_generated::StreamSink<u32>) {
+        let wake = {
+            let st = self.runtime.lock_recover();
+            Arc::clone(&st.runtime_wake)
+        };
+        crate::runtime_wake::subscribe_stream(&wake, sink);
     }
 
     /// Resolve the active persistent log path using the same rules as the
@@ -584,6 +621,10 @@ mod tests {
         let mut monitor = EditMonitor {
             source_key: "remote:test".into(),
             session_id: "s1".into(),
+            name: "test.txt".into(),
+            path: String::new(),
+            remote: true,
+            client: None,
             last_check: None,
             checking: false,
             observed_sig: Some((10, "t1".into())),

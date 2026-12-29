@@ -10,20 +10,24 @@ use crate::terminal::ActiveSession;
 /// Untagged data and data for the active logical port share the active terminal
 /// stream. All other events retain their original order for stateful handling.
 fn collect_terminal_data(events: Vec<ConnIn>, active_port: u8) -> (Vec<u8>, Vec<ConnIn>) {
-    let mut terminal_data = Vec::new();
+    let mut terminal_data: Option<Vec<u8>> = None;
     let mut remaining = Vec::new();
 
     for event in events {
         match event {
-            ConnIn::Data(data) => terminal_data.extend(data),
-            ConnIn::PortData { port, data } if port == active_port => {
-                terminal_data.extend(data);
-            }
+            ConnIn::Data(data) => match &mut terminal_data {
+                Some(buffer) => buffer.extend_from_slice(&data),
+                None => terminal_data = Some(data),
+            },
+            ConnIn::PortData { port, data } if port == active_port => match &mut terminal_data {
+                Some(buffer) => buffer.extend_from_slice(&data),
+                None => terminal_data = Some(data),
+            },
             event => remaining.push(event),
         }
     }
 
-    (terminal_data, remaining)
+    (terminal_data.unwrap_or_default(), remaining)
 }
 
 /// Outcomes from draining / viewing a terminal connection (handled by the app/UI).
@@ -40,14 +44,39 @@ pub enum ConnectionViewAction {
     Reconnect(String),
 }
 
+/// Result of one bounded connection drain step.
+#[derive(Debug, Default)]
+pub struct DrainOutcome {
+    /// Terminal content, connection state or port state changed.
+    pub changed: bool,
+    /// More queued input remains buffered; the scheduler should run again
+    /// immediately instead of waiting for the idle poll interval.
+    pub more: bool,
+}
+
 /// 从连接中读取待处理的字节并应用到终端仿真器。
 ///
 /// 返回 `true` 表示终端内容、连接状态或端口状态发生变化；metrics 是独立
 /// 于终端帧的监控侧通道，只推进监控 revision，不触发终端帧失效。
 pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionViewAction) -> bool {
+    drain_connection_budgeted(session, action, usize::MAX, usize::MAX).changed
+}
+
+/// Bounded variant used by the Engine tick scheduler so one noisy session
+/// cannot monopolize the shared state lock in a single frame.
+pub fn drain_connection_budgeted(
+    session: &mut ActiveSession,
+    action: &mut ConnectionViewAction,
+    max_bytes: usize,
+    max_events: usize,
+) -> DrainOutcome {
     let mut updated = false;
-    let (pty_data, remaining) =
-        collect_terminal_data(session.core.handle.drain(), session.core.active_port);
+    // Clear the coalescing flag before draining so output arriving while this
+    // tick is processing triggers another immediate UI wake instead of being
+    // dropped until the idle poll timer.
+    session.core.handle.repaint.clear_repaint_pending();
+    let (events, more) = session.core.handle.drain_limited(max_bytes, max_events);
+    let (pty_data, remaining) = collect_terminal_data(events, session.core.active_port);
     for ev in remaining {
         match ev {
             ConnIn::PortsChanged(ports) => {
@@ -84,7 +113,6 @@ pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionView
         session.core.terminal.write(&pty_data);
         updated = true;
     }
-    session.core.handle.repaint.clear_repaint_pending();
     for resp in session.core.terminal.drain_pending() {
         match resp {
             TermEvent::Response(data) => session.send_active(data),
@@ -109,7 +137,10 @@ pub fn drain_connection(session: &mut ActiveSession, action: &mut ConnectionView
         // Metrics events are a side channel for the host monitor. They
         // advance `SessionMetrics::revision`, not the terminal frame.
     }
-    updated
+    DrainOutcome {
+        changed: updated,
+        more,
+    }
 }
 
 #[cfg(test)]

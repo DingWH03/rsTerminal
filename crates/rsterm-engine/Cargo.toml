@@ -1,0 +1,17 @@
+[package]
+name = "rsterm-engine"
+version.workspace = true
+edition.workspace = true
+description = "Headless application service and scheduling core for rsTerminal"
+license.workspace = true
+
+[dependencies]
+rsterm-connection = { workspace = true }
+regex = "1"
+rsterm-data = { workspace = true }
+rsterm-fs = { workspace = true }
+rsterm-platform = { workspace = true }
+rsterm-remote = { workspace = true }
+rsterm-session-core = { workspace = true }
+rsterm-terminal = { workspace = true }
+uuid = { version = "1", features = ["v4"] }

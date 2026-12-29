@@ -13,7 +13,17 @@ pub use builtins::{RegexSyntaxProvider, register_builtin_providers, tokenize_log
 pub use palette::SyntaxPalette;
 pub use worker::{HighlightHandle, HighlightSnapshot, HighlightSpan};
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+fn read_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn write_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Semantic token categories shared with the Flutter palette.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,17 +97,17 @@ impl SyntaxRegistry {
     }
 
     pub fn register(&self, provider: Arc<dyn SyntaxProvider>) {
-        let mut providers = self.providers.write().unwrap();
+        let mut providers = write_recover(&self.providers);
         providers.retain(|existing| existing.id() != provider.id());
         providers.insert(0, provider);
     }
 
     pub fn register_fallback(&self, provider: Arc<dyn SyntaxProvider>) {
-        *self.fallback.write().unwrap() = Some(provider);
+        *write_recover(&self.fallback) = Some(provider);
     }
 
     pub fn register_builtins_if_needed(&self) {
-        let mut registered = self.builtins_registered.write().unwrap();
+        let mut registered = write_recover(&self.builtins_registered);
         if *registered {
             return;
         }
@@ -107,13 +117,13 @@ impl SyntaxRegistry {
 
     pub fn for_file(&self, file_name: &str) -> Option<Arc<dyn SyntaxProvider>> {
         self.register_builtins_if_needed();
-        let providers = self.providers.read().unwrap();
+        let providers = read_recover(&self.providers);
         for provider in providers.iter() {
             if provider.supports(file_name) {
                 return Some(Arc::clone(provider));
             }
         }
-        self.fallback.read().unwrap().clone()
+        read_recover(&self.fallback).clone()
     }
 }
 

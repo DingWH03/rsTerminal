@@ -10,4 +10,5 @@ mod android_ble;
 pub mod api;
 mod frb_generated;
 mod lock_recover;
+mod runtime_wake;
 pub mod server_support;

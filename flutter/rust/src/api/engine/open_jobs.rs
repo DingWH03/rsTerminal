@@ -162,6 +162,10 @@ impl SftpProgress for JobSftpProgress {
 pub(super) struct EditMonitor {
     pub(super) source_key: String,
     pub(super) session_id: String,
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) remote: bool,
+    pub(super) client: Option<Arc<SftpClient>>,
     pub(super) last_check: Option<Instant>,
     pub(super) checking: bool,
     pub(super) observed_sig: Option<(u64, String)>,
@@ -171,12 +175,8 @@ pub(super) struct EditMonitor {
 }
 
 /// Snapshot active async open jobs in stable order without scanning sessions/docs.
-pub(super) fn open_job_snapshots(state: &State) -> Vec<FileOpenJobData> {
-    let mut jobs: Vec<FileOpenJobData> = state
-        .file_open_jobs
-        .values()
-        .map(|job| job.snapshot())
-        .collect();
+pub(super) fn open_job_snapshots(state: &JobStore) -> Vec<FileOpenJobData> {
+    let mut jobs: Vec<FileOpenJobData> = state.jobs.values().map(|job| job.snapshot()).collect();
     jobs.sort_by(|a, b| a.job_id.cmp(&b.job_id));
     jobs
 }
@@ -226,18 +226,20 @@ pub(super) fn text_edit_open_data(
 }
 
 pub(super) fn existing_text_open_data(
-    st: &State,
+    sessions: &SessionRegistry,
+    monitors: &MonitorStore,
     source_key: &str,
     pane: &str,
     name: &str,
 ) -> Option<FileOpenData> {
-    for entry in &st.sessions {
-        let (session_id, edits): (&str, &[TextEditState]) = match entry {
+    for slot in sessions.snapshot() {
+        let entry = slot.lock();
+        let (session_id, edits): (&str, &[TextEditState]) = match &*entry {
             SessionEntry::Files(fm) => (&fm.id, &fm.text_edits),
             SessionEntry::Terminal(term) => (&term.core.id, &term.core.text_edits),
         };
         for edit in edits {
-            let Some(monitor) = st.edit_monitors.get(&edit.id) else {
+            let Some(monitor) = monitors.get(&edit.id) else {
                 continue;
             };
             if monitor.lock_recover().source_key != source_key {
@@ -270,7 +272,7 @@ pub(super) fn existing_text_open_data(
     None
 }
 
-pub(super) fn resolve_text_open_mode(state: &State, mode: &str) -> bool {
+pub(super) fn resolve_text_open_mode(state: &Catalog, mode: &str) -> bool {
     match mode {
         "internal" => true,
         "external" => false,
@@ -279,7 +281,9 @@ pub(super) fn resolve_text_open_mode(state: &State, mode: &str) -> bool {
 }
 
 pub(super) fn begin_file_open_locked(
-    state: &mut State,
+    state: &mut JobStore,
+    sessions: &SessionRegistry,
+    monitors: &MonitorStore,
     session_id: String,
     pane: String,
     name: String,
@@ -298,15 +302,17 @@ pub(super) fn begin_file_open_locked(
     };
     let remote = matches!(source, FileSource::Remote(..));
     let key = file_source_key(&source);
-    if prefer_internal && let Some(data) = existing_text_open_data(state, &key, &pane, &name) {
+    if prefer_internal
+        && let Some(data) = existing_text_open_data(sessions, monitors, &key, &pane, &name)
+    {
         return FileOpenStartData {
             status: "existing".into(),
             data: Some(data),
             ..Default::default()
         };
     }
-    if let Some(job_id) = state.file_open_by_session.get(&session_id)
-        && let Some(job) = state.file_open_jobs.get(job_id).cloned()
+    if let Some(job_id) = state.by_session.get(&session_id)
+        && let Some(job) = state.jobs.get(job_id).cloned()
     {
         return FileOpenStartData {
             status: "busy".into(),
@@ -317,7 +323,7 @@ pub(super) fn begin_file_open_locked(
         };
     }
     if let Some(job) = state
-        .file_open_jobs
+        .jobs
         .values()
         .find(|job| job.source_key == key)
         .cloned()
@@ -332,10 +338,8 @@ pub(super) fn begin_file_open_locked(
     }
     let job = FileOpenJob::new(session_id.clone(), pane, name, remote, false, key);
     let job_id = job.id.clone();
-    state.file_open_jobs.insert(job_id.clone(), job.clone());
-    state
-        .file_open_by_session
-        .insert(session_id, job_id.clone());
+    state.jobs.insert(job_id.clone(), job.clone());
+    state.by_session.insert(session_id, job_id.clone());
     let worker_job = job.clone();
     std::thread::spawn(move || run_open_job(worker_job, source, prefer_internal));
     FileOpenStartData {

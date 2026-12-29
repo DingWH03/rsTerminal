@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::create_engine;
-use rust_lib_rsterm::server_support::terminal_frame_if_changed;
+use rust_lib_rsterm::server_support::{subscribe_runtime_wake, terminal_frame_if_changed};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -41,6 +41,42 @@ use state::{
     sessions_metadata_changed, update_cached_terminal_frame,
 };
 use static_files::{discover_web_dir, resolve_static_range};
+
+/// Wake signal interrupting the Web server tick thread's idle wait.
+#[derive(Default)]
+struct TickWake {
+    generation: Mutex<u64>,
+    signal: Condvar,
+}
+
+impl TickWake {
+    fn current(&self) -> u64 {
+        let guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+
+    fn notify(&self) {
+        let mut guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = guard.wrapping_add(1);
+        self.signal.notify_all();
+    }
+
+    fn wait(&self, seen: u64, timeout: Duration) {
+        let guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *guard == seen {
+            let _ = self.signal.wait_timeout(guard, timeout);
+        }
+    }
+}
 
 fn main() {
     let mut bind = std::env::var("RSTERM_WEB_BIND").unwrap_or_else(|_| "127.0.0.1:7337".into());
@@ -259,15 +295,24 @@ fn main() {
         log::error!("initial web cache refresh failed: {error}");
     }
 
+    let tick_signal = Arc::new(TickWake::default());
+    {
+        let signal = Arc::clone(&tick_signal);
+        subscribe_runtime_wake(&engine, move || signal.notify());
+    }
+
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
-    let tick_wake = Arc::clone(&poll_wake);
+    let tick_poll_wake = Arc::clone(&poll_wake);
+    let tick_engine_wake = Arc::clone(&tick_signal);
     let tick_update_lock = Arc::clone(&update_lock);
     thread::spawn(move || {
         let mut tick_count: u64 = 0;
         let mut last_prompt_ids: Vec<String> = Vec::new();
         let mut last_jobs_signature = String::new();
+        let mut last_slow_refresh = Instant::now();
         loop {
+            let seen = tick_engine_wake.current();
             let apply_guard = match tick_update_lock.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => {
@@ -342,7 +387,9 @@ fn main() {
                 let remove = cache.text_events.len() - 256;
                 cache.text_events.drain(0..remove);
             }
-            if slow_refresh || (!cache.sessions.is_empty() && tick_count.is_multiple_of(10)) {
+            let slow_due = last_slow_refresh.elapsed() >= Duration::from_millis(500);
+            if slow_refresh || (slow_due && !cache.sessions.is_empty()) {
+                last_slow_refresh = Instant::now();
                 let slow = refresh_slow_caches(&tick_engine, &mut cache);
                 if slow.terminal_files {
                     cache.bump_terminal_files();
@@ -374,13 +421,14 @@ fn main() {
                     .retain(|_, cursor| cursor.last_seen.is_none_or(|seen| seen >= cutoff));
             }
             let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
+            let has_transfers = cache.has_transfers;
             tick_count = tick_count.wrapping_add(1);
             if changed {
-                tick_wake.notify_all();
+                tick_poll_wake.notify_all();
             }
             drop(cache);
             drop(apply_guard);
-            thread::sleep(tick_sleep(active));
+            tick_engine_wake.wait(seen, tick_sleep(active, has_transfers));
         }
     });
 
@@ -469,11 +517,13 @@ fn main() {
     }
 }
 
-fn tick_sleep(active: bool) -> Duration {
-    if active {
-        Duration::from_millis(16)
+fn tick_sleep(active: bool, has_transfers: bool) -> Duration {
+    if has_transfers {
+        Duration::from_millis(50)
+    } else if active {
+        Duration::from_millis(200)
     } else {
-        Duration::from_millis(120)
+        Duration::from_millis(1000)
     }
 }
 
@@ -970,8 +1020,22 @@ mod tests {
 
     #[test]
     fn idle_tick_backs_off_when_no_sessions_are_active() {
-        assert_eq!(tick_sleep(true), Duration::from_millis(16));
-        assert_eq!(tick_sleep(false), Duration::from_millis(120));
+        assert_eq!(tick_sleep(true, false), Duration::from_millis(200));
+        assert_eq!(tick_sleep(false, false), Duration::from_millis(1000));
+        assert_eq!(tick_sleep(true, true), Duration::from_millis(50));
+    }
+
+    #[test]
+    fn engine_wake_interrupts_tick_wait() {
+        let wake = TickWake::default();
+        let seen = wake.current();
+        wake.notify();
+        let started = Instant::now();
+        wake.wait(seen, Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "tick wait did not observe a pending wake notification"
+        );
     }
 
     #[test]

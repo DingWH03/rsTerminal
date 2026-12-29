@@ -10,6 +10,7 @@
 //! The emulator has no UI or platform dependency and is unit-tested with real
 //! shell/TUI byte streams.
 
+pub mod frame;
 pub mod parser;
 pub mod screen;
 

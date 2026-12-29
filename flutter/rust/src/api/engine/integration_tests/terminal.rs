@@ -1,10 +1,14 @@
 //! `ENGINE-TERMINAL-*`: frame projection cache, palettes and auto-color toggles.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use rsterm_connection::{ConnIn, ConnectionHandle, RepaintNotifier};
+use rsterm_remote::status::SessionMetrics;
+use rsterm_terminal::screen::AutoColor;
 
 use super::super::session_helpers::{OpenedTerminal, build_active_session};
+use super::super::sessions::TICK_DRAIN_MAX_BYTES;
 use super::super::*;
 use super::{TempDir, test_engine};
 
@@ -21,7 +25,16 @@ fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
     (handle, in_tx)
 }
 
-fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
+pub(super) fn inject_input(engine: &Engine, id: &str, tx: &mpsc::Sender<ConnIn>, event: ConnIn) {
+    tx.send(event).expect("inject terminal input");
+    engine
+        .runtime
+        .lock_recover()
+        .runtime_wake
+        .notify_session(id);
+}
+
+pub(super) fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
     install_terminal_with_profile(engine, id, &TerminalProfile::default())
 }
 
@@ -42,11 +55,124 @@ fn install_terminal_with_profile(
     let mut active = build_active_session(opened, &config, profile, None);
     active.core.id = id.to_string();
     engine
-        .state
-        .lock_recover()
         .sessions
-        .push(SessionEntry::Terminal(Box::new(active)));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
     in_tx
+}
+
+/// `ENGINE-TERMINAL-INPUT-01`: terminal input uses the dedicated route table
+/// and must not wait for `tick()` holding the global state lock.
+#[test]
+fn input_routing_bypasses_state_lock() {
+    let dir = TempDir::new("terminal-input-route");
+    let engine = test_engine(dir.path());
+    let (out_tx, out_rx) = mpsc::channel();
+    let (_in_tx, in_rx) = mpsc::channel();
+    let handle = ConnectionHandle::new(
+        out_tx,
+        in_rx,
+        std::thread::spawn(|| {}),
+        std::thread::spawn(|| {}),
+        RepaintNotifier::default(),
+    );
+    let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &config, &TerminalProfile::default(), None);
+    active.core.id = "fast-input".into();
+    engine.register_input_route(&active);
+    engine
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+
+    let state = Arc::clone(&engine.runtime);
+    let guard = state.lock_recover();
+    let (done_tx, done_rx) = mpsc::channel();
+    let sender = std::thread::spawn(move || {
+        engine.send_bytes("fast-input".into(), b"hi".to_vec());
+        let _ = done_tx.send(());
+    });
+    let finished = done_rx.recv_timeout(std::time::Duration::from_secs(1));
+    drop(guard);
+    assert!(
+        finished.is_ok(),
+        "send_bytes blocked on the global state lock held by tick"
+    );
+    assert!(
+        matches!(
+            out_rx.recv_timeout(std::time::Duration::from_secs(1)),
+            Ok(rsterm_connection::ConnOut::Data(data)) if data == b"hi"
+        ),
+        "input was not routed to the connection sender"
+    );
+    sender.join().expect("input thread");
+}
+
+/// `ENGINE-TERMINAL-07`: a large output burst is drained with a per-tick byte
+/// budget; the backwards-compatible wake notification triggers an immediate
+/// follow-up tick while preserving event order.
+#[test]
+fn bounded_drain_schedules_immediate_wake_for_backlog() {
+    let dir = TempDir::new("terminal-drain-budget");
+    let engine = test_engine(dir.path());
+    let (handle, in_tx) = dummy_handle();
+    let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &config, &TerminalProfile::default(), None);
+    active.core.id = "drain-backlog".into();
+    engine
+        .runtime
+        .lock_recover()
+        .attach_wake("drain-backlog", &active.core.handle.repaint);
+    engine
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wake_count = Arc::clone(&wakes);
+    engine.subscribe_runtime_wake_callback(move || {
+        wake_count.fetch_add(1, Ordering::SeqCst);
+    });
+
+    let chunk = TICK_DRAIN_MAX_BYTES / 2 + 1;
+    in_tx
+        .send(ConnIn::Data(vec![b'a'; chunk]))
+        .expect("enqueue first burst");
+    in_tx
+        .send(ConnIn::Data(vec![b'b'; chunk]))
+        .expect("enqueue second burst");
+    engine
+        .runtime
+        .lock_recover()
+        .runtime_wake
+        .notify_session("drain-backlog");
+
+    let first = engine.tick();
+    assert_eq!(first.changed_ids, vec!["drain-backlog".to_string()]);
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        2,
+        "one initial wake plus one immediate follow-up wake for remaining bytes"
+    );
+
+    let second = engine.tick();
+    assert_eq!(second.changed_ids, vec!["drain-backlog".to_string()]);
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        2,
+        "fully drained session must not keep waking"
+    );
 }
 
 #[test]
@@ -56,9 +182,7 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
     let id = "terminal-frame-test";
     let input = install_terminal(&engine, id);
 
-    input
-        .send(ConnIn::Data(b"ERROR 42".to_vec()))
-        .expect("inject terminal bytes");
+    inject_input(&engine, id, &input, ConnIn::Data(b"ERROR 42".to_vec()));
     engine.tick();
 
     let error_color =
@@ -68,7 +192,17 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
     let frame = engine.terminal_frame(id.to_string()).expect("frame");
     assert_eq!(frame.cells[0].fg, error_color);
     assert_eq!(frame.cells[6].fg, number_color);
-    assert!(engine.state.lock_recover().frame_cache.contains_key(id));
+    assert!(
+        engine
+            .sessions
+            .get(id)
+            .expect("terminal")
+            .lock()
+            .as_terminal_mut()
+            .expect("terminal")
+            .frame_cache
+            .is_some()
+    );
 
     // Repeated reads at the same revision reuse the cached projection.
     let cached = engine.terminal_frame(id.to_string()).expect("cached frame");
@@ -81,32 +215,26 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
     assert!(engine.save_prefs(prefs).ok);
     let hidden = engine.terminal_frame(id.to_string()).expect("hidden frame");
     assert_ne!(hidden.cells[0].fg, error_color);
-    assert_eq!(
-        engine
-            .state
-            .lock_recover()
-            .sessions
-            .iter()
-            .find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-                _ => None,
-            })
-            .expect("terminal")
-            .core
-            .terminal
-            .screen
-            .cells[0][0]
-            .auto_color(),
-        AutoColor::LogError
-    );
+    {
+        let slot = engine.sessions.get(id).expect("terminal");
+        let entry = slot.lock();
+        let term = entry.as_terminal().expect("terminal");
+        assert_eq!(
+            term.core.terminal.screen.cells[0][0].auto_color(),
+            AutoColor::LogError
+        );
+    }
 
     // Alternate-screen TUIs never receive auto-colors even when enabled.
     let mut prefs = engine.bootstrap().prefs;
     prefs.terminal_auto_highlight = true;
     assert!(engine.save_prefs(prefs).ok);
-    input
-        .send(ConnIn::Data(b"\x1b[?1049hERROR".to_vec()))
-        .expect("inject alternate screen");
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::Data(b"\x1b[?1049hERROR".to_vec()),
+    );
     engine.tick();
     let alt = engine.terminal_frame(id.to_string()).expect("alt frame");
     assert!(alt.alternate_screen);
@@ -125,9 +253,7 @@ fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let a0 = engine.terminal_frame("terminal-a".into()).unwrap().revision;
     let b0 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
 
-    first
-        .send(ConnIn::Data(b"one".to_vec()))
-        .expect("inject bytes");
+    inject_input(&engine, "terminal-a", &first, ConnIn::Data(b"one".to_vec()));
     engine.tick();
     let a1 = engine.terminal_frame("terminal-a".into()).unwrap().revision;
     let b1 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
@@ -155,15 +281,9 @@ fn metrics_status_events_do_not_invalidate_terminal_frames() {
         .terminal_frame(id.to_string())
         .expect("baseline frame");
     {
-        let st = engine.state.lock_recover();
-        let term = st
-            .sessions
-            .iter()
-            .find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t),
-                _ => None,
-            })
-            .expect("terminal");
+        let slot = engine.sessions.get(id).expect("terminal");
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut().expect("terminal");
         term.core.metrics.apply_agent_status(RemoteStatus {
             schema: 1,
             ts_ms: 9_999_999,
@@ -272,7 +392,7 @@ fn profile_changes_invalidate_only_terminals_using_that_profile() {
         });
         assert!(saved.ok, "{:?}", saved.message);
     }
-    let profiles = engine.state.lock_recover().profiles.clone();
+    let profiles = engine.catalog_snapshot().profiles.clone();
     let profile_a = profiles
         .iter()
         .find(|p| p.id == "profile-a")
@@ -339,16 +459,11 @@ fn resize_clamps_terminal_dimensions() {
     let _input = install_terminal(&engine, id);
     engine.resize(id.to_string(), 0, 0);
     engine.resize(id.to_string(), 1_000_000, 1_000_000);
-    let rows = engine
-        .state
-        .lock_recover()
-        .sessions
-        .iter()
-        .find_map(|s| match s {
-            SessionEntry::Terminal(t) if t.core.id == id => Some(t.view.grid_rows),
-            _ => None,
-        })
-        .unwrap();
+    let rows = {
+        let slot = engine.sessions.get(id).expect("terminal");
+        let entry = slot.lock();
+        entry.as_terminal().expect("terminal").view.grid_rows
+    };
     assert_eq!(rows, 1000);
 }
 
@@ -375,10 +490,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     active.core.id = "session-info-test".into();
     active.core.terminal.screen.title = "vim main.rs".into();
     engine
-        .state
-        .lock_recover()
         .sessions
-        .push(SessionEntry::Terminal(Box::new(active)));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
 
     let sessions = engine.sessions();
     let info = sessions
@@ -391,15 +504,12 @@ fn session_info_exposes_stable_identity_and_activity() {
     assert_eq!(info.label, "vim main.rs");
 
     {
-        let mut st = engine.state.lock_recover();
-        let term = st
+        let slot = engine
             .sessions
-            .iter_mut()
-            .find_map(|entry| match entry {
-                SessionEntry::Terminal(term) if term.core.id == "session-info-test" => Some(term),
-                _ => None,
-            })
+            .get("session-info-test")
             .expect("terminal session");
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut().expect("terminal session");
         term.core.terminal.screen.title.clear();
     }
     let idle = engine
@@ -414,15 +524,12 @@ fn session_info_exposes_stable_identity_and_activity() {
     // A remote shell title with another hostname must not replace the
     // configured connection host or become a false activity label.
     {
-        let mut st = engine.state.lock_recover();
-        let term = st
+        let slot = engine
             .sessions
-            .iter_mut()
-            .find_map(|entry| match entry {
-                SessionEntry::Terminal(term) if term.core.id == "session-info-test" => Some(term),
-                _ => None,
-            })
+            .get("session-info-test")
             .expect("terminal session");
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut().expect("terminal session");
         term.core.terminal.screen.title = "root@other-host: ~".into();
     }
     let remote_title = engine
@@ -450,10 +557,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     let mut active = build_active_session(opened, &unnamed, &profile, None);
     active.core.id = "session-info-default-name".into();
     engine
-        .state
-        .lock_recover()
         .sessions
-        .push(SessionEntry::Terminal(Box::new(active)));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
     let default_name = engine
         .sessions()
         .into_iter()
@@ -481,10 +586,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     let mut active = build_active_session(opened, &auth_config, &profile, Some(&auth_user));
     active.core.id = "session-info-auth-user-name".into();
     engine
-        .state
-        .lock_recover()
         .sessions
-        .push(SessionEntry::Terminal(Box::new(active)));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
     let auth_name = engine
         .sessions()
         .into_iter()
@@ -507,14 +610,182 @@ fn session_info_exposes_stable_identity_and_activity() {
     let mut active = build_active_session(opened, &serial, &profile, None);
     active.core.id = "session-info-serial-name".into();
     engine
-        .state
-        .lock_recover()
         .sessions
-        .push(SessionEntry::Terminal(Box::new(active)));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
     let serial_name = engine
         .sessions()
         .into_iter()
         .find(|s| s.id == "session-info-serial-name")
         .expect("serial session info");
     assert_eq!(serial_name.name, "/dev/ttyUSB0");
+}
+
+/// `ENGINE-TERMINAL-08`: session locks are per-session. Holding one terminal's
+/// lock must not block frame projection for another terminal.
+#[test]
+fn session_locks_are_independent() {
+    let dir = TempDir::new("terminal-session-locks");
+    let engine = Arc::new(test_engine(dir.path()));
+    let _a = install_terminal(&engine, "lock-a");
+    let _b = install_terminal(&engine, "lock-b");
+    let slot_a = engine.sessions.get("lock-a").expect("session a");
+    let guard = slot_a.lock();
+    let (tx, rx) = mpsc::channel();
+    let worker = Arc::clone(&engine);
+    std::thread::spawn(move || {
+        let frame = worker.terminal_frame("lock-b".into());
+        let _ = tx.send(frame.is_some());
+    });
+    let got_frame = rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("terminal frame for another session blocked on unrelated session lock");
+    drop(guard);
+    assert!(got_frame);
+}
+
+/// `ENGINE-TERMINAL-09`: parallel tick advances all dirty terminals and returns
+/// changes in stable session order even when worker threads complete out of order.
+#[test]
+fn parallel_tick_advances_multiple_dirty_terminals() {
+    let dir = TempDir::new("terminal-parallel-tick");
+    let engine = test_engine(dir.path());
+    let input_a = install_terminal(&engine, "terminal-a");
+    let input_b = install_terminal(&engine, "terminal-b");
+    inject_input(
+        &engine,
+        "terminal-a",
+        &input_a,
+        ConnIn::Data(b"alpha".to_vec()),
+    );
+    inject_input(
+        &engine,
+        "terminal-b",
+        &input_b,
+        ConnIn::Data(b"beta".to_vec()),
+    );
+    let delta = engine.tick();
+    assert_eq!(
+        delta.changed_ids,
+        vec!["terminal-a".to_string(), "terminal-b".to_string()]
+    );
+    let frame_a = engine.terminal_frame("terminal-a".into()).expect("frame a");
+    let frame_b = engine.terminal_frame("terminal-b".into()).expect("frame b");
+    assert!(frame_a.revision > 0);
+    assert!(frame_b.revision > 0);
+    assert_eq!(frame_a.session_id, "terminal-a");
+    assert_eq!(frame_b.session_id, "terminal-b");
+}
+
+/// `ENGINE-TERMINAL-10`: while one terminal lock is held, a parallel tick still
+/// advances other dirty terminals instead of serializing the whole engine.
+#[test]
+fn parallel_tick_does_not_wait_for_busy_unrelated_session() {
+    let dir = TempDir::new("terminal-parallel-tick-lock");
+    let engine = Arc::new(test_engine(dir.path()));
+    let _input_a = install_terminal(&engine, "terminal-a");
+    let input_b = install_terminal(&engine, "terminal-b");
+    inject_input(
+        &engine,
+        "terminal-b",
+        &input_b,
+        ConnIn::Data(b"beta".to_vec()),
+    );
+
+    let slot_a = engine.sessions.get("terminal-a").expect("session a");
+    let guard = slot_a.lock();
+    let worker = Arc::clone(&engine);
+    let tick = std::thread::spawn(move || worker.tick());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut advanced = false;
+    while std::time::Instant::now() < deadline {
+        if let Some(frame) = engine.terminal_frame("terminal-b".into())
+            && frame.revision > 0
+        {
+            advanced = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    drop(guard);
+    let delta = tick.join().expect("tick thread");
+    assert!(
+        advanced,
+        "terminal-b did not advance while terminal-a was locked"
+    );
+    assert_eq!(delta.changed_ids, vec!["terminal-b".to_string()]);
+}
+
+/// `ENGINE-TERMINAL-11`: once a frame snapshot is published, repeated reads
+/// return it without waiting for the session mutex.
+#[test]
+fn published_frame_snapshot_read_bypasses_session_lock() {
+    let dir = TempDir::new("terminal-frame-snapshot");
+    let engine = Arc::new(test_engine(dir.path()));
+    let input = install_terminal(&engine, "snapshot");
+    inject_input(
+        &engine,
+        "snapshot",
+        &input,
+        ConnIn::Data(b"snapshot frame".to_vec()),
+    );
+    engine.tick();
+    let first = engine
+        .terminal_frame("snapshot".into())
+        .expect("first frame");
+
+    let slot = engine.sessions.get("snapshot").expect("session");
+    let guard = slot.lock();
+    let (tx, rx) = mpsc::channel();
+    let worker = Arc::clone(&engine);
+    std::thread::spawn(move || {
+        let frame = worker.terminal_frame("snapshot".into());
+        let _ = tx.send(frame);
+    });
+    let second = rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("published snapshot read blocked on session lock")
+        .expect("snapshot frame");
+    drop(guard);
+    assert_eq!(second.revision, first.revision);
+    assert_eq!(second.cells.len(), first.cells.len());
+}
+
+/// `ENGINE-TERMINAL-12`: row projection cache reuses unchanged rows when only
+/// one visible row changes.
+#[test]
+fn dirty_row_projection_reuses_unchanged_rows() {
+    let dir = TempDir::new("terminal-row-cache");
+    let engine = test_engine(dir.path());
+    let input = install_terminal(&engine, "row-cache");
+    inject_input(
+        &engine,
+        "row-cache",
+        &input,
+        ConnIn::Data(b"first row\r\nsecond row\r\nthird row".to_vec()),
+    );
+    engine.tick();
+    let before = engine
+        .terminal_frame("row-cache".into())
+        .expect("first frame");
+
+    inject_input(
+        &engine,
+        "row-cache",
+        &input,
+        ConnIn::Data(b"\x1b[1;1HX".to_vec()),
+    );
+    engine.tick();
+    let after = engine
+        .terminal_frame("row-cache".into())
+        .expect("second frame");
+    assert_ne!(before.cells[0].code, after.cells[0].code);
+    let slot = engine.sessions.get("row-cache").expect("session");
+    let mut entry = slot.lock();
+    let term = entry.as_terminal_mut().expect("terminal");
+    assert!(
+        term.row_cache.last_reused_rows >= (before.rows as usize).saturating_sub(1),
+        "expected unchanged rows to be reused, got {}",
+        term.row_cache.last_reused_rows
+    );
 }

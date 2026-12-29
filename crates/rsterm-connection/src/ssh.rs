@@ -184,7 +184,11 @@ pub fn connect_ssh_session(
     let ssh_repaint = repaint.clone();
 
     let thread = std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread()
+        // A small multi-thread runtime keeps the shared PTY read loop
+        // independent from spawned SFTP/forward tasks so bulk file work does
+        // not stall interactive terminal output on the same connection.
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
             .enable_all()
             .build()
         {

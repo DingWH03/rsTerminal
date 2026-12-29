@@ -200,6 +200,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   CellPos? _lastTapCell;
   Timer? _blinkTimer;
   Timer? _retryTimer;
+  bool _polling = false;
+  bool _pollPending = false;
+  bool _pollPendingForce = false;
   Timer? _labelTimer;
   Timer? _bellTimer;
   bool _mouseDown = false;

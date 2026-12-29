@@ -43,6 +43,9 @@ jobs:
       - name: Check generated FRB bindings
         run: ./scripts/check-frb-generated.sh
 
+      - name: Check headless engine boundary
+        run: ./scripts/check-engine-boundary.sh
+
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:

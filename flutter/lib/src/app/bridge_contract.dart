@@ -1,6 +1,7 @@
 // Shared contract for the native and Web bridges.
 // Both bridge_io.dart and bridge_web.dart extend this class so analyzer checks
 // that method names, parameters and return types stay in sync.
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../rust/api/types.dart';
@@ -11,6 +12,11 @@ abstract class BridgeContract {
   void Function()? get onUserInput;
   set onUserInput(void Function()? value);
   void Function(String message)? onTransportError;
+
+  /// Optional push stream fired when the backend receives new session output
+  /// or state changes. Native bridges use this to wake the runtime loop
+  /// immediately; the Web bridge keeps its long-poll model and returns null.
+  Stream<void>? get runtimeWakeEvents => null;
   Future<void> authenticate();
   Future<BootstrapData> bootstrap();
   Future<String?> diagnosticsLogPath();
@@ -82,6 +88,12 @@ abstract class BridgeContract {
   Future<OpResult> duplicateSession(String id);
   Future<RuntimeDelta> tick({bool editorOnly = false});
   TerminalFrame? terminalFrame(String id);
+
+  /// Async frame fetch for the main terminal surface so frame projection and
+  /// copying can run off the UI isolate. Defaults to the sync bridge method
+  /// for lightweight/test implementations.
+  Future<TerminalFrame?> terminalFrameAsync(String id) async =>
+      terminalFrame(id);
   int terminalFilesRevision(String id);
   void sendBytes(String id, Uint8List bytes);
   void sendText(String id, String text);

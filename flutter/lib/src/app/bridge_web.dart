@@ -40,6 +40,7 @@ class Bridge extends BridgeContract {
   final Map<String, MonitorData> _monitorData = {};
 
   Uri get _endpoint => Uri.base.resolve('/api/rpc');
+  final http.Client _httpClient = http.Client();
 
   String? _sessionToken;
   final Map<String, Future<void>> _fireQueues = {};
@@ -58,7 +59,7 @@ class Bridge extends BridgeContract {
     final token = _token;
     if (token == null) return;
     _sessionToken = token;
-    final response = await http
+    final response = await _httpClient
         .post(
           Uri.base.resolve('/api/login'),
           headers: {
@@ -93,7 +94,7 @@ class Bridge extends BridgeContract {
     final headers = <String, String>{'Content-Type': 'application/json'};
     final token = _token;
     if (token != null) headers['X-Rsterm-Token'] = token;
-    final response = await http
+    final response = await _httpClient
         .post(
           _endpoint,
           headers: headers,
@@ -443,6 +444,8 @@ class Bridge extends BridgeContract {
 
   @override
   TerminalFrame? terminalFrame(String id) => _frames[id];
+  @override
+  Future<TerminalFrame?> terminalFrameAsync(String id) async => _frames[id];
   @override
   int terminalFilesRevision(String id) => _terminalFilesRevisions[id] ?? 0;
 
