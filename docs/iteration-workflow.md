@@ -43,7 +43,7 @@
 开始任何修改前必须：
 
 1. 执行 `git status --short` 和 `git log -5 --oneline`，确认当前分支、最近提交、是否存在用户未提交的文档或其他改动。
-2. 阅读 `README.md`、`docs/development.md`、`docs/architecture.md` 与相关 crate/widget 源码；涉及计划项时阅读 `docs/iteration-plan.md`。
+2. 阅读 `README.md`、`docs/development.md`、`docs/architecture.md` 与相关 crate/widget 源码；涉及计划项时阅读 `docs/roadmap.md`；查看已完成能力阅读 `docs/features.md`。
 3. 用户报告缺陷时，优先定位真实原因，不直接猜补丁。至少确认：
    - 现象在哪个层产生（Rust 状态、DTO/API、Flutter 渲染、平台差异）；
    - 是否有配置/数据前置条件（如自动换行、权限、旧数据库 schema、连接字段）；
@@ -270,7 +270,7 @@ bash -n crates/rsterm-remote/src/agent.sh
 | 用户要求“提交” | 先跑门禁；按特性拆分 commit；再汇报哈希；不 push/tag |
 | 用户要求“分特性提交并打包” | 按特性提交后构建并生成标准产物；核对版本与产物 |
 | 用户指出 changelog 写错章节 | 修正到 `VERSION` 对应章节；若文档已在最新 commit，用 amend/rebase 并入 |
-| 用户要求“把文档写进去” | 更新相关 docs/architecture/use-cases/ADR/iteration-workflow + CHANGELOG；按用户要求决定是否暂不提交 |
+| 用户要求“把文档写进去” | 更新相关 docs/architecture/use-cases/security-model/protocols/ADR/features/roadmap + CHANGELOG；按用户要求决定是否暂不提交 |
 | 用户要求“审阅后再提交” | 文档改动留工作区未提交；等用户确认后再提交 |
 | 修复后需要用户测试 | 可只重打用户需要的产物（如仅 AppImage）；汇报路径与验证结果 |
 | 依赖工具/平台缺失 | 不伪造产物/结果；说明缺少工具或需在 Windows/Android/真实 SSH 环境验证 |

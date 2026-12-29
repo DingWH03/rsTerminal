@@ -1,8 +1,10 @@
 # ADR-0009: 迭代协作规范与文档治理
 
-- 状态：Accepted
+- 状态：Superseded in part by [ADR-0010](0010-documentation-information-architecture.md)
 - 日期：2026-12-27
-- 相关文档：`docs/README.md`、`docs/development.md`、`docs/iteration-workflow.md`、`docs/iteration-plan.md`、`docs/iteration-history.md`、`docs/feature-roadmap.md`、`CHANGELOG.md`
+- 相关文档：`docs/README.md`、`docs/development.md`、`docs/iteration-workflow.md`、`docs/features.md`、`docs/roadmap.md`、`docs/archive/`、`CHANGELOG.md`
+
+> 说明：本 ADR 的迭代协作规范仍然有效；其中旧迭代文档结构（`iteration-plan.md`/`iteration-history.md`/`feature-roadmap.md`）已由 ADR-0010 取代并归档。
 
 ## 背景
 

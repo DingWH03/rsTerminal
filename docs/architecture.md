@@ -1,6 +1,6 @@
 # rsTerminal 架构说明
 
-本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，每轮迭代协作规范见 [iteration-workflow.md](iteration-workflow.md)，角色与用例见 [use-cases.md](use-cases.md)，关键设计决策见 [adr/README.md](adr/README.md)，路线与待办见 [iteration-plan.md](iteration-plan.md)。
+本文描述当前仓库的代码结构、核心数据流与安全边界，内容随实现同步维护；发布与开发流程见 [development.md](development.md)，每轮迭代协作规范见 [iteration-workflow.md](iteration-workflow.md)，角色与用例见 [use-cases.md](use-cases.md)，关键设计决策见 [adr/README.md](adr/README.md)，已实现能力见 [features.md](features.md)，路线与待办见 [roadmap.md](roadmap.md)，安全边界见 [security-model.md](security-model.md)，接口协议见 [protocols.md](protocols.md)。
 
 ## 目录
 
