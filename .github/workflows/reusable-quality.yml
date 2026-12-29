@@ -78,6 +78,10 @@ jobs:
         working-directory: flutter
         run: flutter --no-version-check analyze
 
+      - name: Build Web app
+        working-directory: flutter
+        run: flutter --no-version-check build web -t lib/main_web.dart --release --no-pub --no-wasm-dry-run --no-web-resources-cdn
+
       - name: Flutter test
         working-directory: flutter
         run: flutter --no-version-check test
