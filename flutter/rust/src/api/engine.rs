@@ -317,6 +317,7 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn register_input_route(&self, term: &ActiveSession) {
         let route = input_route_for(term);
         let mut routes = self.input_routes.lock_recover();

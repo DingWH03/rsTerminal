@@ -14,6 +14,7 @@ SessionInfo _session({
   String? cwd = '/tmp/work',
 }) => SessionInfo(
   id: 's1',
+  number: 1,
   kind: kind,
   label: label,
   name: name ?? label,

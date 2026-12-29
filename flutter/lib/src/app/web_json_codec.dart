@@ -525,6 +525,7 @@ SessionInfo decodeSessionInfo(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return SessionInfo(
     id: (m['id'] as String? ?? ''),
+    number: ((m['number'] as num?)?.toInt() ?? 0),
     kind: (m['kind'] as String? ?? ''),
     label: (m['label'] as String? ?? ''),
     name: (m['name'] as String? ?? ''),
@@ -556,6 +557,7 @@ SessionInfo decodeSessionInfo(Object? raw) {
 
 Map<String, dynamic> encodeSessionInfo(SessionInfo value) => {
   'id': value.id,
+  'number': value.number,
   'kind': value.kind,
   'label': value.label,
   'name': value.name,

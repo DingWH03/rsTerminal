@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-use rsterm_connection::{ConnIn, ConnectionHandle, RepaintNotifier};
+use rsterm_connection::{ConnIn, ConnectionHandle, ConnectionState, RepaintNotifier};
 use rsterm_remote::status::SessionMetrics;
 use rsterm_terminal::screen::AutoColor;
 
@@ -56,7 +56,8 @@ fn install_terminal_with_profile(
     active.core.id = id.to_string();
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
     in_tx
 }
 
@@ -88,7 +89,8 @@ fn input_routing_bypasses_state_lock() {
     engine.register_input_route(&active);
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
 
     let state = Arc::clone(&engine.runtime);
     let guard = state.lock_recover();
@@ -137,7 +139,8 @@ fn bounded_drain_schedules_immediate_wake_for_backlog() {
         .attach_wake("drain-backlog", &active.core.handle.repaint);
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
 
     let wakes = Arc::new(AtomicUsize::new(0));
     let wake_count = Arc::clone(&wakes);
@@ -173,6 +176,67 @@ fn bounded_drain_schedules_immediate_wake_for_backlog() {
         2,
         "fully drained session must not keep waking"
     );
+}
+
+/// `ENGINE-TERMINAL-14`: session numbers are stable, close frees a slot, and
+/// the next created session reuses the smallest free number.
+#[test]
+fn session_numbers_are_stable_and_reuse_smallest_free_number() {
+    let dir = TempDir::new("terminal-numbers");
+    let engine = test_engine(dir.path());
+    let _a = install_terminal(&engine, "num-a");
+    let _b = install_terminal(&engine, "num-b");
+    let _c = install_terminal(&engine, "num-c");
+    let numbers = |engine: &Engine| -> Vec<(String, u32)> {
+        engine
+            .sessions()
+            .into_iter()
+            .map(|info| (info.id, info.number))
+            .collect()
+    };
+    assert_eq!(
+        numbers(&engine),
+        vec![
+            ("num-a".to_string(), 1),
+            ("num-b".to_string(), 2),
+            ("num-c".to_string(), 3),
+        ]
+    );
+    assert!(engine.close_session("num-b".into()).ok);
+    assert_eq!(
+        numbers(&engine),
+        vec![("num-a".to_string(), 1), ("num-c".to_string(), 3)]
+    );
+    let _d = install_terminal(&engine, "num-d");
+    assert_eq!(
+        numbers(&engine),
+        vec![
+            ("num-a".to_string(), 1),
+            ("num-c".to_string(), 3),
+            ("num-d".to_string(), 2),
+        ]
+    );
+}
+
+/// `ENGINE-TERMINAL-13`: a clean connection close removes the session in the
+/// same tick and reports the closed id to the UI.
+#[test]
+fn closed_connection_removes_session_and_reports_closed_id() {
+    let dir = TempDir::new("terminal-close");
+    let engine = test_engine(dir.path());
+    let id = "closing-terminal";
+    let input = install_terminal(&engine, id);
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::StateChanged(ConnectionState::Closed),
+    );
+    let delta = engine.tick();
+    assert!(delta.sessions_changed);
+    assert_eq!(delta.closed_ids, vec![id.to_string()]);
+    assert!(delta.sessions.is_empty());
+    assert!(engine.sessions.get(id).is_none());
 }
 
 #[test]
@@ -491,7 +555,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     active.core.terminal.screen.title = "vim main.rs".into();
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
 
     let sessions = engine.sessions();
     let info = sessions
@@ -558,7 +623,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     active.core.id = "session-info-default-name".into();
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
     let default_name = engine
         .sessions()
         .into_iter()
@@ -587,7 +653,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     active.core.id = "session-info-auth-user-name".into();
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
     let auth_name = engine
         .sessions()
         .into_iter()
@@ -611,7 +678,8 @@ fn session_info_exposes_stable_identity_and_activity() {
     active.core.id = "session-info-serial-name".into();
     engine
         .sessions
-        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
     let serial_name = engine
         .sessions()
         .into_iter()
