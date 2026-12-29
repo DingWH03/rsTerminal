@@ -92,6 +92,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-TERMINAL-12` | `dirty_row_projection_reuses_unchanged_rows` | `terminal.rs` | 仅修改一行时行级投影缓存复用其余未变化行，输出内容正确 |
 | `ENGINE-TERMINAL-13` | `closed_connection_removes_session_and_reports_closed_id` | `terminal.rs` | 连接 Clean Close 后同一 tick 移除会话并上报 `closed_ids`，会话列表更新为空 |
 | `ENGINE-TERMINAL-14` | `session_numbers_are_stable_and_reuse_smallest_free_number` | `terminal.rs` | 已打开会话编号保持不变；关闭中间编号后新会话复用最小空闲编号 |
+| `ENGINE-TERMINAL-15` | `closing_focused_session_focuses_nearest_above` | `terminal.rs` | 关闭当前聚焦会话后焦点落到相邻上方会话；关闭第一个会话时落到下一个会话 |
 | `ENGINE-PERF-01` | `parallel_tick_smoke_measures_four_terminals` | `perf.rs` | 4 个脏终端并行 tick 均按稳定顺序返回变化，并输出本地耗时快照 |
 | `ENGINE-LOCK-03` | `metadata_stores_do_not_depend_on_runtime_lock` | `lock.rs` | 持有 Runtime 锁时，文件打开任务与主机密钥提示读取仍可立即完成 |
 
