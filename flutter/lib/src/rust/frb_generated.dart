@@ -8790,26 +8790,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionInfo dco_decode_session_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return SessionInfo(
       id: dco_decode_String(arr[0]),
-      kind: dco_decode_String(arr[1]),
-      label: dco_decode_String(arr[2]),
-      name: dco_decode_String(arr[3]),
-      host: dco_decode_opt_String(arr[4]),
-      activity: dco_decode_opt_String(arr[5]),
-      connType: dco_decode_String(arr[6]),
-      savedConnectionId: dco_decode_opt_String(arr[7]),
-      profileId: dco_decode_opt_String(arr[8]),
-      state: dco_decode_String(arr[9]),
-      disconnectMessage: dco_decode_opt_String(arr[10]),
-      unread: dco_decode_u_32(arr[11]),
-      ports: dco_decode_list_port_info(arr[12]),
-      activePort: dco_decode_u_32(arr[13]),
-      cwd: dco_decode_opt_String(arr[14]),
-      title: dco_decode_String(arr[15]),
-      keyInstallCommand: dco_decode_opt_String(arr[16]),
+      number: dco_decode_u_32(arr[1]),
+      kind: dco_decode_String(arr[2]),
+      label: dco_decode_String(arr[3]),
+      name: dco_decode_String(arr[4]),
+      host: dco_decode_opt_String(arr[5]),
+      activity: dco_decode_opt_String(arr[6]),
+      connType: dco_decode_String(arr[7]),
+      savedConnectionId: dco_decode_opt_String(arr[8]),
+      profileId: dco_decode_opt_String(arr[9]),
+      state: dco_decode_String(arr[10]),
+      disconnectMessage: dco_decode_opt_String(arr[11]),
+      unread: dco_decode_u_32(arr[12]),
+      ports: dco_decode_list_port_info(arr[13]),
+      activePort: dco_decode_u_32(arr[14]),
+      cwd: dco_decode_opt_String(arr[15]),
+      title: dco_decode_String(arr[16]),
+      keyInstallCommand: dco_decode_opt_String(arr[17]),
     );
   }
 
@@ -10770,6 +10771,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionInfo sse_decode_session_info(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
+    var var_number = sse_decode_u_32(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_label = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
@@ -10788,6 +10790,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_keyInstallCommand = sse_decode_opt_String(deserializer);
     return SessionInfo(
       id: var_id,
+      number: var_number,
       kind: var_kind,
       label: var_label,
       name: var_name,
@@ -12582,6 +12585,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_session_info(SessionInfo self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
+    sse_encode_u_32(self.number, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_String(self.label, serializer);
     sse_encode_String(self.name, serializer);

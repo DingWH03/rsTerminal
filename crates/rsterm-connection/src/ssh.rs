@@ -15,7 +15,7 @@ use crate::sftp_endpoint::{
 use crate::sftp_mux;
 use crate::{
     ConnIn, ConnOut, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
-    PortForwardSpec, RepaintNotifier, SshConnectParams, emit_conn_data,
+    PortForwardSpec, RepaintNotifier, SshConnectParams, emit_conn_data, emit_conn_state,
     ssh_auth::{ResolvedSshAuth, SshAuthOutcome, SshAuthState, authenticate_handle},
 };
 use rsterm_remote::agent_script_lf;
@@ -197,7 +197,7 @@ pub fn connect_ssh_session(
                 let msg = format!("Failed to start SSH runtime: {error}");
                 mark_error(&sftp_status_thread, msg.clone());
                 auth_state_thread.fail(msg.clone());
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
+                emit_conn_state(&from_tx, &ssh_repaint, ConnectionState::Error(msg));
                 return;
             }
         };
@@ -700,9 +700,10 @@ async fn run_ssh_session(
             }
         };
 
-    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Connected));
+    emit_conn_state(&from_tx, &repaint, ConnectionState::Connected);
 
     let mut clean_close = false;
+    let mut shell_exit_status: Option<u32> = None;
     let mut sftp_session = sftp_session;
     let mut sftp_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     let mut agent_exit: Option<u32> = None;
@@ -717,11 +718,22 @@ async fn run_ssh_session(
                     Some(ChannelMsg::ExtendedData { data, .. }) => {
                         emit_conn_data(&from_tx, &repaint, data.to_vec());
                     }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => {
+                        shell_exit_status = Some(exit_status);
+                    }
+                    Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
+                        log::warn!("remote shell terminated by signal: {signal_name:?}");
+                        clean_close = true;
+                        break;
+                    }
                     Some(ChannelMsg::Eof) => {
                         clean_close = true;
                         break;
                     }
-                    Some(ChannelMsg::Close) | None => break,
+                    Some(ChannelMsg::Close) | None => {
+                        clean_close = shell_exit_status.is_some();
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -814,6 +826,15 @@ async fn run_ssh_session(
         }
     }
 
+    // Publish the terminal state before best-effort network/SFTP cleanup so a
+    // slow or unresponsive peer cannot hold the closed session open.
+    let end = if clean_close {
+        ConnectionState::Closed
+    } else {
+        ConnectionState::Lost("Connection lost.".into())
+    };
+    emit_conn_state(&from_tx, &repaint, end);
+
     for task in forward_tasks {
         task.abort();
     }
@@ -843,12 +864,6 @@ async fn run_ssh_session(
             .disconnect(Disconnect::ByApplication, "", "English")
             .await;
     }
-    let end = if clean_close {
-        ConnectionState::Closed
-    } else {
-        ConnectionState::Lost("Connection lost.".into())
-    };
-    let _ = from_tx.send(ConnIn::StateChanged(end));
     Ok(())
 }
 

@@ -212,6 +212,16 @@ pub fn emit_conn_port_data(
     }
 }
 
+pub fn emit_conn_state(
+    from: &std::sync::mpsc::Sender<ConnIn>,
+    repaint: &RepaintNotifier,
+    state: ConnectionState,
+) {
+    if from.send(ConnIn::StateChanged(state)).is_ok() {
+        repaint.request_repaint();
+    }
+}
+
 pub fn emit_conn_ports_changed(
     from: &std::sync::mpsc::Sender<ConnIn>,
     repaint: &RepaintNotifier,

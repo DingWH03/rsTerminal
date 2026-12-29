@@ -113,6 +113,7 @@ void main() {
       controller.sessions = const [
         SessionInfo(
           id: 's1',
+          number: 1,
           kind: 'terminal',
           label: 'local',
           name: 'local',
@@ -154,6 +155,7 @@ void main() {
       controller.sessions = const [
         SessionInfo(
           id: 's1',
+          number: 1,
           kind: 'terminal',
           label: 'local',
           name: 'local',

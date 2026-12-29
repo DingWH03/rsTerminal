@@ -10275,6 +10275,7 @@ impl SseDecode for crate::api::types::SessionInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_number = <u32>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
         let mut var_label = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
@@ -10293,6 +10294,7 @@ impl SseDecode for crate::api::types::SessionInfo {
         let mut var_keyInstallCommand = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::SessionInfo {
             id: var_id,
+            number: var_number,
             kind: var_kind,
             label: var_label,
             name: var_name,
@@ -12436,6 +12438,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SessionInfo {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.id.into_into_dart().into_dart(),
+            self.number.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.label.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
@@ -13996,6 +13999,7 @@ impl SseEncode for crate::api::types::SessionInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
+        <u32>::sse_encode(self.number, serializer);
         <String>::sse_encode(self.kind, serializer);
         <String>::sse_encode(self.label, serializer);
         <String>::sse_encode(self.name, serializer);

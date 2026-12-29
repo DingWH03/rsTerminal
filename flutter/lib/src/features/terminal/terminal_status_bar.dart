@@ -91,8 +91,20 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final session = controller.sessionById(widget.sessionId);
+    final profile = controller.profileById(session?.profileId);
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
+    // Follow the active terminal profile instead of the Material surface
+    // container so the monitor strip blends with the terminal background in
+    // dark and light themes alike.
+    final terminalBg = profile != null
+        ? Color(profile.theme.bg)
+        : scheme.surface;
+    final terminalFg = profile != null
+        ? Color(profile.theme.fg)
+        : scheme.onSurface;
+    final terminalDark =
+        ThemeData.estimateBrightnessForColor(terminalBg) == Brightness.dark;
     final status = _data.available ? _data.status : null;
     final host = (status?.hostname?.isNotEmpty ?? false)
         ? status!.hostname!
@@ -101,11 +113,11 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     spans.add(
       TextSpan(
         text: host,
-        style: TextStyle(color: scheme.onSurface, fontWeight: FontWeight.w600),
+        style: TextStyle(color: terminalFg, fontWeight: FontWeight.w600),
       ),
     );
 
-    final colors = AppColors.of(context);
+    final colors = terminalDark ? AppColors.dark : AppColors.light;
     final cpuColor = colors.info;
     final memColor = colors.success;
     final diskColor = colors.warning;
@@ -116,7 +128,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         TextSpan(
           text: ' | ',
           style: TextStyle(
-            color: scheme.onSurfaceVariant.withValues(alpha: .55),
+            color: terminalFg.withValues(alpha: .55),
           ),
         ),
       );
@@ -125,7 +137,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
           TextSpan(
             text: '$label ',
             style: TextStyle(
-              color: scheme.onSurfaceVariant.withValues(alpha: .9),
+              color: terminalFg.withValues(alpha: .72),
             ),
           ),
         );
@@ -134,7 +146,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         TextSpan(
           text: value,
           style: TextStyle(
-            color: color ?? scheme.onSurface,
+            color: color ?? terminalFg,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -176,7 +188,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         final used = disk.total - disk.avail;
         final ratio = used.toDouble() / disk.total.toDouble();
         final color = ratio >= .9
-            ? scheme.error
+            ? colors.danger
             : ratio >= .75
             ? colors.warning
             : diskColor;
@@ -198,16 +210,16 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       addSegment(
         '',
         l10n.t('statusbar_waiting'),
-        color: scheme.onSurfaceVariant,
+        color: terminalFg.withValues(alpha: .7),
       );
     }
 
     return Container(
       height: 19,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
+        color: terminalBg,
         border: Border(
-          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .6)),
+          top: BorderSide(color: terminalFg.withValues(alpha: .12)),
         ),
       ),
       child: ScrollConfiguration(
@@ -229,7 +241,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
                       fontSize: 10.0,
                       height: 1.0,
                       fontFamily: 'RsTerminalMono',
-                      color: scheme.onSurfaceVariant.withValues(alpha: .9),
+                      color: terminalFg.withValues(alpha: .72),
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                     children: spans,

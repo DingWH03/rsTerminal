@@ -119,7 +119,9 @@ impl Engine {
                 .set_wake(move || wake.notify_session(&session_id));
             st.runtime_wake.notify_session(&id);
         }
-        self.sessions.push(SessionEntry::Files(Box::new(fm)));
+        if let Err(e) = self.sessions.push(SessionEntry::Files(Box::new(fm))) {
+            return err_result(e);
+        }
         st.focused = Some(id.clone());
         st.sessions_dirty = true;
         OpResult {

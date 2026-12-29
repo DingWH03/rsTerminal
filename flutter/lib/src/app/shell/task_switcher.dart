@@ -556,7 +556,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
                           previewKey: _previewKeys[sessions[i].id]!,
                           controller: controller,
                           session: sessions[i],
-                          number: i + 1,
+                          number: sessions[i].number,
                           active: sessions[i].id == activeId,
                           showClose: showClose,
                           preview: _previewFor(sessions[i], controller),

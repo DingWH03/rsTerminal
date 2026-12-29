@@ -9,9 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `as_files_mut`, `as_files`, `as_terminal_mut`, `as_terminal_session_mut`, `as_terminal`, `attach_wake`, `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `create_private_temp_dir`, `ensure_platform`, `frame_revision`, `frame_wanted`, `get`, `id`, `id`, `is_local_terminal`, `lock`, `new`, `new`, `new`, `new`, `new`, `note_frame_request`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `publish_frame`, `published_frame`, `push`, `register_input_route`, `remove_input_route`, `remove`, `send`, `set_frame_revision`, `set_local_terminal`, `snapshot`, `subscribe_runtime_wake_callback`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedTerminalFrame`, `CatalogGuard`, `Catalog`, `InputRoute`, `JobStore`, `PendingHostKeyPrompt`, `RuntimeState`, `SessionEntry`, `SessionRegistry`, `SessionSlot`, `TerminalEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `deref_mut`, `deref_mut`, `deref`, `deref`
+// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `create_private_temp_dir`, `ensure_platform`, `input_route_for`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `register_input_route`, `remove_input_route`, `subscribe_runtime_wake_callback`
 
 /// Platform config directory used for local IPC discovery files.
 String configDirPath() => RustLib.instance.api.crateApiEngineConfigDirPath();

@@ -283,6 +283,11 @@ pub struct PortInfo {
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
+    /// Stable 1-based session number assigned at creation (1..=255).
+    ///
+    /// Existing sessions keep their number for their entire lifetime; closed
+    /// numbers are reused by the next newly created session.
+    pub number: u32,
     /// `terminal` | `files`
     pub kind: String,
     /// Backward-compatible dynamic label (activity when busy, otherwise name).

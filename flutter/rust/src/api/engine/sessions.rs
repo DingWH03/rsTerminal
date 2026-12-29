@@ -259,7 +259,7 @@ fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> S
     }
     let info = if changed {
         let entry = slot.lock();
-        Some(Box::new(session_info(&entry)))
+        Some(Box::new(session_info(&entry, slot.number())))
     } else {
         None
     };
@@ -362,10 +362,15 @@ impl Engine {
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
                 active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
-                self.register_input_route(&active);
+                let route = input_route_for(&active);
                 let mut st = self.runtime.lock_recover();
-                self.sessions
-                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+                if let Err(e) = self
+                    .sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+                {
+                    return err_result(e);
+                }
+                self.input_routes.lock_recover().insert(id.clone(), route);
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
                 st.attach_wake(&id, &repaint);
@@ -455,10 +460,15 @@ impl Engine {
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
                 active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
-                self.register_input_route(&active);
+                let route = input_route_for(&active);
                 let mut st = self.runtime.lock_recover();
-                self.sessions
-                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+                if let Err(e) = self
+                    .sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+                {
+                    return err_result(e);
+                }
+                self.input_routes.lock_recover().insert(id.clone(), route);
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
                 st.attach_wake(&id, &repaint);
@@ -512,10 +522,15 @@ impl Engine {
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
                 active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
-                self.register_input_route(&active);
+                let route = input_route_for(&active);
                 let mut st = self.runtime.lock_recover();
-                self.sessions
-                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
+                if let Err(e) = self
+                    .sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+                {
+                    return err_result(e);
+                }
+                self.input_routes.lock_recover().insert(id.clone(), route);
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
                 st.attach_wake(&id, &repaint);
@@ -536,7 +551,7 @@ impl Engine {
             .iter()
             .map(|slot| {
                 let entry = slot.lock();
-                session_info(&entry)
+                session_info(&entry, slot.number())
             })
             .collect()
     }
@@ -553,72 +568,79 @@ impl Engine {
         self.runtime.lock_recover().focused.clone()
     }
 
+    /// Remove a session and its dependent resources while the caller holds
+    /// the runtime metadata lock. Shared by explicit close and shell exit.
+    fn remove_session_state(&self, id: &str, st: &mut RuntimeState) -> Vec<PathBuf> {
+        let mut edit_ids = Vec::new();
+        let mut temp_dirs = Vec::new();
+        if let Some(slot) = self.sessions.get(id) {
+            let entry = slot.lock();
+            match &*entry {
+                SessionEntry::Terminal(t) => {
+                    t.core.handle.close();
+                    for open in &t.core.external_opens {
+                        if !open.temp_dir.as_os_str().is_empty() {
+                            temp_dirs.push(open.temp_dir.clone());
+                        }
+                    }
+                    edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
+                }
+                SessionEntry::Files(fm) => {
+                    for open in &fm.external_opens {
+                        if !open.temp_dir.as_os_str().is_empty() {
+                            temp_dirs.push(open.temp_dir.clone());
+                        }
+                    }
+                    edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
+                }
+            }
+        }
+        if !edit_ids.is_empty() {
+            let mut monitors = self.monitors.lock_recover();
+            for edit_id in edit_ids {
+                monitors.remove(&edit_id);
+            }
+        }
+        {
+            let mut jobs = self.jobs.lock_recover();
+            let job_ids: Vec<String> = jobs
+                .jobs
+                .iter()
+                .filter(|(_, job)| job.session_id == id)
+                .map(|(job_id, _)| job_id.clone())
+                .collect();
+            for job_id in job_ids {
+                if let Some(job) = jobs.jobs.remove(&job_id)
+                    && let Some(dir) = job.discard()
+                {
+                    temp_dirs.push(dir);
+                }
+            }
+            jobs.by_session.remove(id);
+        }
+        self.sessions.remove(id);
+        self.remove_input_route(id);
+        st.sessions_dirty = true;
+        st.session_info_cache.remove(id);
+        st.command_finish_seen.remove(id);
+        if st.focused.as_deref() == Some(id) {
+            st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
+        }
+        temp_dirs
+    }
+
     pub fn close_session(&self, id: String) -> OpResult {
-        let (result, temp_dirs) = {
+        let temp_dirs = {
             let mut st = self.runtime.lock_recover();
-            let Some(slot) = self.sessions.get(&id) else {
+            if self.sessions.get(&id).is_none() {
                 return err_result("session not found");
-            };
-            let mut edit_ids = Vec::new();
-            let mut temp_dirs = Vec::new();
-            {
-                let entry = slot.lock();
-                match &*entry {
-                    SessionEntry::Terminal(t) => {
-                        t.core.handle.close();
-                        for open in &t.core.external_opens {
-                            if !open.temp_dir.as_os_str().is_empty() {
-                                temp_dirs.push(open.temp_dir.clone());
-                            }
-                        }
-                        edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
-                    }
-                    SessionEntry::Files(fm) => {
-                        for open in &fm.external_opens {
-                            if !open.temp_dir.as_os_str().is_empty() {
-                                temp_dirs.push(open.temp_dir.clone());
-                            }
-                        }
-                        edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
-                    }
-                }
             }
-            {
-                let mut monitors = self.monitors.lock_recover();
-                for edit_id in edit_ids {
-                    monitors.remove(&edit_id);
-                }
-            }
-            {
-                let mut jobs = self.jobs.lock_recover();
-                let job_ids: Vec<String> = jobs
-                    .jobs
-                    .iter()
-                    .filter(|(_, job)| job.session_id == id)
-                    .map(|(job_id, _)| job_id.clone())
-                    .collect();
-                for job_id in job_ids {
-                    if let Some(job) = jobs.jobs.remove(&job_id)
-                        && let Some(dir) = job.discard()
-                    {
-                        temp_dirs.push(dir);
-                    }
-                }
-                jobs.by_session.remove(&id);
-            }
-            self.sessions.remove(&id);
-            self.remove_input_route(&id);
-            st.sessions_dirty = true;
-            st.session_info_cache.remove(&id);
-            if st.focused.as_deref() == Some(id.as_str()) {
-                st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
-            }
-            (ok_result(), temp_dirs)
+            self.remove_session_state(&id, &mut st)
         };
         for dir in temp_dirs {
             let _ = std::fs::remove_dir_all(dir);
         }
-        result
+        ok_result()
     }
 
     pub fn duplicate_session(&self, id: String) -> OpResult {
@@ -787,20 +809,9 @@ impl Engine {
                 st.sessions_dirty = true;
             }
             if !closed_ids.is_empty() {
-                let mut routes = self.input_routes.lock_recover();
                 for id in &closed_ids {
-                    self.sessions.remove(id);
-                    st.session_info_cache.remove(id);
-                    routes.remove(id);
-                }
-                st.sessions_dirty = true;
-                if let Some(current) = st.focused.clone()
-                    && closed_ids.contains(&current)
-                {
-                    st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
-                }
-                for id in &closed_ids {
-                    st.command_finish_seen.remove(id);
+                    let mut temp = self.remove_session_state(id, &mut st);
+                    stale_temp_dirs.append(&mut temp);
                 }
             }
             let sessions_changed = st.sessions_dirty;
@@ -813,7 +824,7 @@ impl Engine {
                         data.push(info.clone());
                     } else {
                         let entry = slot.lock();
-                        let info = session_info(&entry);
+                        let info = session_info(&entry, slot.number());
                         st.session_info_cache
                             .insert(slot.id().to_string(), info.clone());
                         data.push(info);

@@ -4,7 +4,7 @@
 //! transport boundary (`rust_lib_rsterm` or a headless host), while session
 //! scheduling, locking and lifecycle live here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -112,8 +112,16 @@ impl<F> SessionEntry<F> {
 
 /// Locking a session slot only locks that session; other sessions and the
 /// global runtime/config locks are unaffected.
+/// Maximum number of concurrently open numbered sessions.
+pub const MAX_SESSION_NUMBER: u32 = 255;
+
+fn next_session_number(used: &HashSet<u32>) -> Option<u32> {
+    (1..=MAX_SESSION_NUMBER).find(|number| !used.contains(number))
+}
+
 pub struct SessionSlot<F> {
     pub id: String,
+    number: u32,
     /// Cached metadata for lock-free scheduling decisions.
     local_terminal: AtomicBool,
     /// Latest published immutable frame snapshot for lock-free readers.
@@ -127,7 +135,7 @@ pub struct SessionSlot<F> {
 }
 
 impl<F: Send> SessionSlot<F> {
-    pub fn new(entry: SessionEntry<F>) -> Arc<Self> {
+    pub fn new(entry: SessionEntry<F>, number: u32) -> Arc<Self> {
         let id = entry.id().to_string();
         let local_terminal = matches!(
             &entry,
@@ -135,6 +143,7 @@ impl<F: Send> SessionSlot<F> {
         );
         Arc::new(Self {
             id,
+            number,
             local_terminal: AtomicBool::new(local_terminal),
             frame_snapshot: Mutex::new(None),
             frame_revision: AtomicU64::new(0),
@@ -145,6 +154,11 @@ impl<F: Send> SessionSlot<F> {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Stable 1-based session number assigned at creation; never renumbered.
+    pub fn number(&self) -> u32 {
+        self.number
     }
 
     pub fn is_local_terminal(&self) -> bool {
@@ -228,10 +242,17 @@ impl<F: Send> SessionRegistry<F> {
         lock_recover(&self.inner).clone()
     }
 
-    pub fn push(&self, entry: SessionEntry<F>) -> Arc<SessionSlot<F>> {
-        let slot = SessionSlot::new(entry);
-        lock_recover(&self.inner).push(Arc::clone(&slot));
-        slot
+    pub fn push(&self, entry: SessionEntry<F>) -> Result<Arc<SessionSlot<F>>, String> {
+        let mut inner = lock_recover(&self.inner);
+        let used: HashSet<u32> = inner.iter().map(|slot| slot.number).collect();
+        let Some(number) = next_session_number(&used) else {
+            return Err(format!(
+                "Maximum {MAX_SESSION_NUMBER} terminal sessions reached"
+            ));
+        };
+        let slot = SessionSlot::new(entry, number);
+        inner.push(Arc::clone(&slot));
+        Ok(slot)
     }
 
     pub fn remove(&self, id: &str) -> Option<Arc<SessionSlot<F>>> {
@@ -338,4 +359,24 @@ impl<J> JobStore<J> {
 pub struct PendingPrompt<D> {
     pub data: D,
     pub reply: std::sync::mpsc::SyncSender<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_numbers_allocate_smallest_free_and_cap_at_255() {
+        let mut used = HashSet::new();
+        assert_eq!(next_session_number(&used), Some(1));
+        used.insert(1);
+        used.insert(2);
+        used.insert(4);
+        assert_eq!(next_session_number(&used), Some(3));
+        // Closing #1 frees it and the next session reuses the smallest gap.
+        used.remove(&1);
+        assert_eq!(next_session_number(&used), Some(1));
+        let full: HashSet<u32> = (1..=255).collect();
+        assert_eq!(next_session_number(&full), None);
+    }
 }
