@@ -87,10 +87,17 @@ bool _constantTimeEquals(String left, String right) {
 }
 
 class _PendingClientClose {
-  _PendingClientClose({required this.remaining});
-  int remaining;
+  _PendingClientClose(Iterable<_EditorConnection> clients)
+    : clients = Set.of(clients);
+  final Set<_EditorConnection> clients;
   bool allowed = true;
   final Completer<bool> completer = Completer<bool>();
+
+  void completeIfDone() {
+    if (clients.isEmpty && !completer.isCompleted) {
+      completer.complete(allowed);
+    }
+  }
 }
 
 /// Local loopback JSON-lines server run by the main app for the standalone
@@ -188,14 +195,18 @@ class EditorIpcServer {
     String? sessionId,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    if (_clients.isEmpty) return true;
+    final targets = _clients.where((client) => !client.closed).toList();
+    if (targets.isEmpty) return true;
     final requestId = ++_nextRequestId;
-    final pending = _PendingClientClose(remaining: _clients.length);
+    final pending = _PendingClientClose(targets);
     _pendingClientCloses[requestId] = pending;
-    _broadcast({
-      'event': 'close_documents_request',
-      'params': {'requestId': requestId, 'sessionId': sessionId},
-    });
+    for (final client in targets) {
+      client.send({
+        'event': 'close_documents_request',
+        'params': {'requestId': requestId, 'sessionId': sessionId},
+      });
+    }
+    pending.completeIfDone();
     try {
       return await pending.completer.future.timeout(
         timeout,
@@ -206,15 +217,15 @@ class EditorIpcServer {
     }
   }
 
-  void _handleClientCloseResult(Map<dynamic, dynamic> params) {
+  void _handleClientCloseResult(
+    _EditorConnection conn,
+    Map<dynamic, dynamic> params,
+  ) {
     final requestId = (params['requestId'] as num?)?.toInt();
     final pending = requestId == null ? null : _pendingClientCloses[requestId];
-    if (pending == null) return;
+    if (pending == null || !pending.clients.remove(conn)) return;
     if (params['ok'] != true) pending.allowed = false;
-    pending.remaining--;
-    if (pending.remaining <= 0 && !pending.completer.isCompleted) {
-      pending.completer.complete(pending.allowed);
-    }
+    pending.completeIfDone();
   }
 
   void _accept(Socket socket) {
@@ -238,6 +249,12 @@ class EditorIpcServer {
 
   void _onClosed(_EditorConnection conn) {
     conn.closed = true;
+    for (final pending in _pendingClientCloses.values) {
+      if (pending.clients.remove(conn)) {
+        pending.allowed = false;
+        pending.completeIfDone();
+      }
+    }
     final wasRegistered = _clients.remove(conn);
     if (wasRegistered && _clients.isEmpty) {
       _scheduleOrphanCleanup();
@@ -282,7 +299,7 @@ class EditorIpcServer {
         : <dynamic, dynamic>{};
     if (id == null) {
       if (conn.authenticated && method == 'close_documents_result') {
-        _handleClientCloseResult(params);
+        _handleClientCloseResult(conn, params);
         return;
       }
       if (conn.authenticated && method == 'log_message') {
@@ -378,19 +395,10 @@ class EditorIpcServer {
           (params['pageIndex'] as num).toInt(),
         );
         return textPageToJson(page);
-      case 'update_page':
-        final res = await bridge.filesTextUpdatePage(
-          params['id'] as String,
-          params['editId'] as String,
-          (params['pageIndex'] as num).toInt(),
-          params['content'] as String,
-        );
-        return opResultToJson(res);
       case 'apply_edit':
-        final rawRevision = params['expectedRevision'];
-        final expectedRevision = rawRevision == null
-            ? BigInt.zero
-            : BigInt.parse('$rawRevision');
+        final expectedRevision = parseExpectedRevision(
+          params['expectedRevision'],
+        );
         final res = await bridge.filesTextApplyEdit(
           params['id'] as String,
           params['editId'] as String,
@@ -398,6 +406,19 @@ class EditorIpcServer {
           (params['start'] as num).toInt(),
           (params['end'] as num).toInt(),
           params['replacement'] as String,
+          expectedRevision: expectedRevision,
+        );
+        return textEditApplyResultToJson(res);
+      case 'apply_edits':
+        final expectedRevision = parseExpectedRevision(
+          params['expectedRevision'],
+        );
+        final edits = textEditOperationsFromJson(params['edits']);
+        final res = await bridge.filesTextApplyEdits(
+          params['id'] as String,
+          params['editId'] as String,
+          (params['pageIndex'] as num).toInt(),
+          edits,
           expectedRevision: expectedRevision,
         );
         return textEditApplyResultToJson(res);

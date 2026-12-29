@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 417947231;
+  int get rustContentHash => -6542493;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -429,6 +429,15 @@ abstract class RustLibApi extends BaseApi {
     required BigInt expectedRevision,
   });
 
+  Future<TextEditApplyResultData> crateApiEngineEngineFilesTextApplyEdits({
+    required Engine that,
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required List<TextEditOperationData> edits,
+    required BigInt expectedRevision,
+  });
+
   OpResult crateApiEngineEngineFilesTextClose({
     required Engine that,
     required String id,
@@ -499,14 +508,6 @@ abstract class RustLibApi extends BaseApi {
     required int rangeStart,
     required int rangeEnd,
     required int limit,
-  });
-
-  Future<OpResult> crateApiEngineEngineFilesTextUpdatePage({
-    required Engine that,
-    required String id,
-    required String editId,
-    required int pageIndex,
-    required String content,
   });
 
   OpResult crateApiEngineEngineFilesTransferCancel({
@@ -939,6 +940,8 @@ abstract class RustLibApi extends BaseApi {
   Future<TextEditApplyResultData> crateApiTypesTextEditApplyResultDataDefault();
 
   Future<TextEditEventData> crateApiTypesTextEditEventDataDefault();
+
+  Future<TextEditOperationData> crateApiTypesTextEditOperationDataDefault();
 
   Future<TextHighlightData> crateApiTypesTextHighlightDataDefault();
 
@@ -3170,6 +3173,59 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<TextEditApplyResultData> crateApiEngineEngineFilesTextApplyEdits({
+    required Engine that,
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required List<TextEditOperationData> edits,
+    required BigInt expectedRevision,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_String(editId, serializer);
+          sse_encode_u_32(pageIndex, serializer);
+          sse_encode_list_text_edit_operation_data(edits, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_text_edit_apply_result_data,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEngineEngineFilesTextApplyEditsConstMeta,
+        argValues: [that, id, editId, pageIndex, edits, expectedRevision],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineEngineFilesTextApplyEditsConstMeta =>
+      const TaskConstMeta(
+        debugName: "Engine_files_text_apply_edits",
+        argNames: [
+          "that",
+          "id",
+          "editId",
+          "pageIndex",
+          "edits",
+          "expectedRevision",
+        ],
+      );
+
+  @override
   OpResult crateApiEngineEngineFilesTextClose({
     required Engine that,
     required String id,
@@ -3185,7 +3241,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(id, serializer);
           sse_encode_String(editId, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_op_result,
@@ -3229,7 +3285,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 56,
             port: port_,
           );
         },
@@ -3276,7 +3332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 57,
             port: port_,
           );
         },
@@ -3318,7 +3374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 58,
             port: port_,
           );
         },
@@ -3358,7 +3414,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 59,
             port: port_,
           );
         },
@@ -3404,7 +3460,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 60,
             port: port_,
           );
         },
@@ -3467,7 +3523,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 61,
             port: port_,
           );
         },
@@ -3548,7 +3604,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 62,
             port: port_,
           );
         },
@@ -3591,50 +3647,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "rangeEnd",
           "limit",
         ],
-      );
-
-  @override
-  Future<OpResult> crateApiEngineEngineFilesTextUpdatePage({
-    required Engine that,
-    required String id,
-    required String editId,
-    required int pageIndex,
-    required String content,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEngine(
-            that,
-            serializer,
-          );
-          sse_encode_String(id, serializer);
-          sse_encode_String(editId, serializer);
-          sse_encode_u_32(pageIndex, serializer);
-          sse_encode_String(content, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 62,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_op_result,
-          decodeErrorData: null,
-        ),
-        constMeta: kCrateApiEngineEngineFilesTextUpdatePageConstMeta,
-        argValues: [that, id, editId, pageIndex, content],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiEngineEngineFilesTextUpdatePageConstMeta =>
-      const TaskConstMeta(
-        debugName: "Engine_files_text_update_page",
-        argNames: ["that", "id", "editId", "pageIndex", "content"],
       );
 
   @override
@@ -7254,7 +7266,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<TextHighlightData> crateApiTypesTextHighlightDataDefault() {
+  Future<TextEditOperationData> crateApiTypesTextEditOperationDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -7263,6 +7275,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 172,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_text_edit_operation_data,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTypesTextEditOperationDataDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesTextEditOperationDataDefaultConstMeta =>
+      const TaskConstMeta(
+        debugName: "text_edit_operation_data_default",
+        argNames: [],
+      );
+
+  @override
+  Future<TextHighlightData> crateApiTypesTextHighlightDataDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 173,
             port: port_,
           );
         },
@@ -7292,7 +7334,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 173,
+            funcId: 174,
             port: port_,
           );
         },
@@ -7322,7 +7364,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 174,
+            funcId: 175,
             port: port_,
           );
         },
@@ -7349,7 +7391,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 175,
+            funcId: 176,
             port: port_,
           );
         },
@@ -7379,7 +7421,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 176,
+            funcId: 177,
             port: port_,
           );
         },
@@ -7409,7 +7451,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 177,
+            funcId: 178,
             port: port_,
           );
         },
@@ -7436,7 +7478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 178,
+            funcId: 179,
             port: port_,
           );
         },
@@ -7463,7 +7505,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 179,
+            funcId: 180,
             port: port_,
           );
         },
@@ -7493,7 +7535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 180,
+            funcId: 181,
             port: port_,
           );
         },
@@ -7524,7 +7566,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 181,
+            funcId: 182,
             port: port_,
           );
         },
@@ -7551,7 +7593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 182,
+            funcId: 183,
             port: port_,
           );
         },
@@ -7968,8 +8010,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FileOpenData dco_decode_file_open_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return FileOpenData(
       kind: dco_decode_String(arr[0]),
       sessionId: dco_decode_String(arr[1]),
@@ -7984,7 +8026,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       editId: dco_decode_String(arr[10]),
       pageCount: dco_decode_u_32(arr[11]),
       pageSize: dco_decode_u_32(arr[12]),
-      message: dco_decode_opt_String(arr[13]),
+      pageRevision: dco_decode_u_64(arr[13]),
+      message: dco_decode_opt_String(arr[14]),
     );
   }
 
@@ -8298,6 +8341,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<TextEditEventData> dco_decode_list_text_edit_event_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_text_edit_event_data).toList();
+  }
+
+  @protected
+  List<TextEditOperationData> dco_decode_list_text_edit_operation_data(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_text_edit_operation_data)
+        .toList();
   }
 
   @protected
@@ -8637,23 +8690,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionInfo dco_decode_session_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return SessionInfo(
       id: dco_decode_String(arr[0]),
       kind: dco_decode_String(arr[1]),
       label: dco_decode_String(arr[2]),
-      connType: dco_decode_String(arr[3]),
-      savedConnectionId: dco_decode_opt_String(arr[4]),
-      profileId: dco_decode_opt_String(arr[5]),
-      state: dco_decode_String(arr[6]),
-      disconnectMessage: dco_decode_opt_String(arr[7]),
-      unread: dco_decode_u_32(arr[8]),
-      ports: dco_decode_list_port_info(arr[9]),
-      activePort: dco_decode_u_32(arr[10]),
-      cwd: dco_decode_opt_String(arr[11]),
-      title: dco_decode_String(arr[12]),
-      keyInstallCommand: dco_decode_opt_String(arr[13]),
+      name: dco_decode_String(arr[3]),
+      host: dco_decode_opt_String(arr[4]),
+      activity: dco_decode_opt_String(arr[5]),
+      connType: dco_decode_String(arr[6]),
+      savedConnectionId: dco_decode_opt_String(arr[7]),
+      profileId: dco_decode_opt_String(arr[8]),
+      state: dco_decode_String(arr[9]),
+      disconnectMessage: dco_decode_opt_String(arr[10]),
+      unread: dco_decode_u_32(arr[11]),
+      ports: dco_decode_list_port_info(arr[12]),
+      activePort: dco_decode_u_32(arr[13]),
+      cwd: dco_decode_opt_String(arr[14]),
+      title: dco_decode_String(arr[15]),
+      keyInstallCommand: dco_decode_opt_String(arr[16]),
     );
   }
 
@@ -8813,6 +8869,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: dco_decode_String(arr[2]),
       kind: dco_decode_String(arr[3]),
       message: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  TextEditOperationData dco_decode_text_edit_operation_data(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TextEditOperationData(
+      start: dco_decode_u_32(arr[0]),
+      end: dco_decode_u_32(arr[1]),
+      replacement: dco_decode_String(arr[2]),
     );
   }
 
@@ -9507,6 +9576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_editId = sse_decode_String(deserializer);
     var var_pageCount = sse_decode_u_32(deserializer);
     var var_pageSize = sse_decode_u_32(deserializer);
+    var var_pageRevision = sse_decode_u_64(deserializer);
     var var_message = sse_decode_opt_String(deserializer);
     return FileOpenData(
       kind: var_kind,
@@ -9522,6 +9592,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       editId: var_editId,
       pageCount: var_pageCount,
       pageSize: var_pageSize,
+      pageRevision: var_pageRevision,
       message: var_message,
     );
   }
@@ -10065,6 +10136,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TextEditOperationData> sse_decode_list_text_edit_operation_data(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TextEditOperationData>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_text_edit_operation_data(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<TextHighlightSpanData> sse_decode_list_text_highlight_span_data(
     SseDeserializer deserializer,
   ) {
@@ -10572,6 +10657,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_label = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_host = sse_decode_opt_String(deserializer);
+    var var_activity = sse_decode_opt_String(deserializer);
     var var_connType = sse_decode_String(deserializer);
     var var_savedConnectionId = sse_decode_opt_String(deserializer);
     var var_profileId = sse_decode_opt_String(deserializer);
@@ -10587,6 +10675,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       kind: var_kind,
       label: var_label,
+      name: var_name,
+      host: var_host,
+      activity: var_activity,
       connType: var_connType,
       savedConnectionId: var_savedConnectionId,
       profileId: var_profileId,
@@ -10804,6 +10895,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       kind: var_kind,
       message: var_message,
+    );
+  }
+
+  @protected
+  TextEditOperationData sse_decode_text_edit_operation_data(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_start = sse_decode_u_32(deserializer);
+    var var_end = sse_decode_u_32(deserializer);
+    var var_replacement = sse_decode_String(deserializer);
+    return TextEditOperationData(
+      start: var_start,
+      end: var_end,
+      replacement: var_replacement,
     );
   }
 
@@ -11476,6 +11582,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.editId, serializer);
     sse_encode_u_32(self.pageCount, serializer);
     sse_encode_u_32(self.pageSize, serializer);
+    sse_encode_u_64(self.pageRevision, serializer);
     sse_encode_opt_String(self.message, serializer);
   }
 
@@ -11934,6 +12041,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_text_edit_operation_data(
+    List<TextEditOperationData> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_text_edit_operation_data(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_text_highlight_span_data(
     List<TextHighlightSpanData> self,
     SseSerializer serializer,
@@ -12324,6 +12443,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_String(self.label, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.host, serializer);
+    sse_encode_opt_String(self.activity, serializer);
     sse_encode_String(self.connType, serializer);
     sse_encode_opt_String(self.savedConnectionId, serializer);
     sse_encode_opt_String(self.profileId, serializer);
@@ -12467,6 +12589,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_opt_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_text_edit_operation_data(
+    TextEditOperationData self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.start, serializer);
+    sse_encode_u_32(self.end, serializer);
+    sse_encode_String(self.replacement, serializer);
   }
 
   @protected
@@ -13177,6 +13310,25 @@ class EngineImpl extends RustOpaque implements Engine {
     expectedRevision: expectedRevision,
   );
 
+  /// Apply a batch of incremental UTF-16 edits to a page working copy and
+  /// return compact page metrics. The batch is atomic and bumps the page
+  /// revision once, avoiding repeated full-page scans/highlight restarts for
+  /// queued keystrokes.
+  Future<TextEditApplyResultData> filesTextApplyEdits({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required List<TextEditOperationData> edits,
+    required BigInt expectedRevision,
+  }) => RustLib.instance.api.crateApiEngineEngineFilesTextApplyEdits(
+    that: this,
+    id: id,
+    editId: editId,
+    pageIndex: pageIndex,
+    edits: edits,
+    expectedRevision: expectedRevision,
+  );
+
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId}) =>
       RustLib.instance.api.crateApiEngineEngineFilesTextClose(
@@ -13304,20 +13456,6 @@ class EngineImpl extends RustOpaque implements Engine {
     rangeStart: rangeStart,
     rangeEnd: rangeEnd,
     limit: limit,
-  );
-
-  /// Update one page in the working copy (not written to disk until save).
-  Future<OpResult> filesTextUpdatePage({
-    required String id,
-    required String editId,
-    required int pageIndex,
-    required String content,
-  }) => RustLib.instance.api.crateApiEngineEngineFilesTextUpdatePage(
-    that: this,
-    id: id,
-    editId: editId,
-    pageIndex: pageIndex,
-    content: content,
   );
 
   OpResult filesTransferCancel({required String id}) => RustLib.instance.api

@@ -58,6 +58,25 @@ fn p_u64(params: &Value, name: &str) -> Result<u64, String> {
     }
 }
 
+fn p_required_positive_u64(params: &Value, name: &str) -> Result<u64, String> {
+    let Some(raw) = params.get(name) else {
+        return Err(format!("missing positive integer parameter: {name}"));
+    };
+    let parsed = match raw {
+        Value::Number(n) => n
+            .as_u64()
+            .ok_or_else(|| format!("invalid positive integer parameter: {name}"))?,
+        Value::String(s) => s
+            .parse::<u64>()
+            .map_err(|_| format!("invalid positive integer parameter: {name}"))?,
+        _ => return Err(format!("invalid positive integer parameter: {name}")),
+    };
+    if parsed == 0 {
+        return Err(format!("positive integer parameter required: {name}"));
+    }
+    Ok(parsed)
+}
+
 fn p_i32(params: &Value, name: &str) -> i32 {
     params
         .get(name)
@@ -503,12 +522,6 @@ pub(crate) fn dispatch_rpc(
             p_str(params, "editId")?,
             p_u32(params, "pageIndex")?,
         )),
-        "filesTextUpdatePage" => to_value(engine.files_text_update_page(
-            p_str(params, "id")?,
-            p_str(params, "editId")?,
-            p_u32(params, "pageIndex")?,
-            p_str(params, "content")?,
-        )),
         "filesTextApplyEdit" => to_value(engine.files_text_apply_edit(
             p_str(params, "id")?,
             p_str(params, "editId")?,
@@ -516,8 +529,21 @@ pub(crate) fn dispatch_rpc(
             p_u32(params, "start")?,
             p_u32(params, "end")?,
             p_str(params, "replacement")?,
-            p_u64(params, "expectedRevision").unwrap_or(0),
+            p_required_positive_u64(params, "expectedRevision")?,
         )),
+        "filesTextApplyEdits" => {
+            let edits: Vec<TextEditOperationData> = p_json(params, "edits")?;
+            if edits.is_empty() {
+                return Err("edits must not be empty".into());
+            }
+            to_value(engine.files_text_apply_edits(
+                p_str(params, "id")?,
+                p_str(params, "editId")?,
+                p_u32(params, "pageIndex")?,
+                edits,
+                p_required_positive_u64(params, "expectedRevision")?,
+            ))
+        }
         "filesTextSearchHighlights" => to_value(engine.files_text_search_highlights(
             p_str(params, "id")?,
             p_str(params, "editId")?,
@@ -852,5 +878,23 @@ mod tests {
         assert!(p_str(&params, "missing").is_err());
         assert_eq!(parse_wait_ms(&json!({"waitMs": "25000"})).unwrap(), 25_000);
         assert!(parse_wait_ms(&json!({"waitMs": 25.5})).is_err());
+        assert_eq!(
+            p_required_positive_u64(&json!({"rev": "7"}), "rev").unwrap(),
+            7
+        );
+        assert!(p_required_positive_u64(&json!({}), "rev").is_err());
+        assert!(p_required_positive_u64(&json!({"rev": 0}), "rev").is_err());
+        assert!(p_required_positive_u64(&json!({"rev": -1}), "rev").is_err());
+        assert!(p_required_positive_u64(&json!({"rev": 1.5}), "rev").is_err());
+        let ops: Vec<TextEditOperationData> = p_json(
+            &json!({"edits": [{"start": 0, "end": 0, "replacement": "x"}]}),
+            "edits",
+        )
+        .unwrap();
+        assert_eq!(ops.len(), 1);
+        assert!(
+            p_json::<Vec<TextEditOperationData>>(&json!({"edits": [{"start": "bad"}]}), "edits")
+                .is_err()
+        );
     }
 }

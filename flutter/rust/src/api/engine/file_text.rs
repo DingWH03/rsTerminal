@@ -212,12 +212,12 @@ pub(super) fn utf16_offset_to_byte(text: &str, offset: u32) -> Option<usize> {
     (units == target).then_some(text.len())
 }
 
-pub(super) fn apply_text_edit(
-    text: &str,
+pub(super) fn apply_text_edit_in_place(
+    text: &mut String,
     start_utf16: u32,
     end_utf16: u32,
     replacement: &str,
-) -> Result<String, String> {
+) -> Result<(), String> {
     if start_utf16 > end_utf16 {
         return Err("edit start is after end".into());
     }
@@ -228,10 +228,33 @@ pub(super) fn apply_text_edit(
     if start > end || end > text.len() {
         return Err("edit range is out of bounds".into());
     }
-    let mut out = String::with_capacity(text.len() - (end - start) + replacement.len());
-    out.push_str(&text[..start]);
-    out.push_str(replacement);
-    out.push_str(&text[end..]);
+    text.replace_range(start..end, replacement);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn apply_text_edit(
+    text: &str,
+    start_utf16: u32,
+    end_utf16: u32,
+    replacement: &str,
+) -> Result<String, String> {
+    let mut out = text.to_owned();
+    apply_text_edit_in_place(&mut out, start_utf16, end_utf16, replacement)?;
+    Ok(out)
+}
+
+pub(super) fn apply_text_edits(
+    text: &str,
+    edits: &[TextEditOperationData],
+) -> Result<String, String> {
+    if edits.is_empty() {
+        return Err("edit list is empty".into());
+    }
+    let mut out = text.to_owned();
+    for edit in edits {
+        apply_text_edit_in_place(&mut out, edit.start, edit.end, &edit.replacement)?;
+    }
     Ok(out)
 }
 

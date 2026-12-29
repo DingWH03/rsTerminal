@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_icons.dart';
+import '../../app/models.dart';
 import '../../app/app_tokens.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/ui.dart';
@@ -59,7 +60,10 @@ class _ConnectionsViewState extends State<ConnectionsView> {
           if (_filter != null && c.connType != _filter) return false;
           if (_query.trim().isEmpty) return true;
           final q = _query.toLowerCase();
-          return c.name.toLowerCase().contains(q) ||
+          return c
+                  .displayName(l10n, controller.users)
+                  .toLowerCase()
+                  .contains(q) ||
               (c.sshHost ?? '').toLowerCase().contains(q) ||
               (c.serialPort ?? '').toLowerCase().contains(q) ||
               (c.bleDevice ?? '').toLowerCase().contains(q);
@@ -68,7 +72,10 @@ class _ConnectionsViewState extends State<ConnectionsView> {
           if (fav != 0) return fav;
           final last = (b.lastConnected ?? '').compareTo(a.lastConnected ?? '');
           if (last != 0) return last;
-          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return a
+              .displayName(l10n, controller.users)
+              .toLowerCase()
+              .compareTo(b.displayName(l10n, controller.users).toLowerCase());
         });
 
     return Column(
@@ -136,6 +143,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final c = filtered[index];
+                    final title = c.displayName(l10n, controller.users);
                     final color = connectionColor(context, c.connType);
                     List<AnchoredMenuEntry> buildEntries() => [
                       AnchoredMenuItem(
@@ -167,7 +175,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                           final ok = await confirm(
                             context,
                             title: l10n.t('delete'),
-                            message: c.name,
+                            message: title,
                             danger: true,
                             confirmLabel: l10n.t('delete'),
                           );
@@ -191,7 +199,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                         icon: connectionIcon(c.connType),
                         color: color,
                       ),
-                      title: c.name,
+                      title: title,
                       subtitle: connectionSubtitle(c),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

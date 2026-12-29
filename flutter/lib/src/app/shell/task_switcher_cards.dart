@@ -49,7 +49,6 @@ class _TaskCardState extends State<_TaskCard> {
     final kindColor = session.kind == 'files'
         ? scheme.primary
         : connectionColor(context, session.connType);
-    final disconnected = isSessionDisconnected(session);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -115,7 +114,7 @@ class _TaskCardState extends State<_TaskCard> {
                               const SizedBox(width: 5),
                               Expanded(
                                 child: Text(
-                                  '${widget.number}. ${session.displayLabel(l10n)}',
+                                  '${widget.number}. ${session.displayIdentity(l10n)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -153,9 +152,13 @@ class _TaskCardState extends State<_TaskCard> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            disconnected
-                                ? l10n.t('disconnected')
-                                : (session.cwd ?? session.connType),
+                            session.state == 'connected'
+                                ? session.sessionSubtitle()
+                                : l10n.t(
+                                    session.state == 'connecting'
+                                        ? 'connecting'
+                                        : 'disconnected',
+                                  ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

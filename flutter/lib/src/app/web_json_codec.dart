@@ -527,6 +527,9 @@ SessionInfo decodeSessionInfo(Object? raw) {
     id: (m['id'] as String? ?? ''),
     kind: (m['kind'] as String? ?? ''),
     label: (m['label'] as String? ?? ''),
+    name: (m['name'] as String? ?? ''),
+    host: m['host'] == null ? null : ((m['host'] as String? ?? '')),
+    activity: m['activity'] == null ? null : ((m['activity'] as String? ?? '')),
     connType: (m['connType'] as String? ?? ''),
     savedConnectionId: m['savedConnectionId'] == null
         ? null
@@ -555,6 +558,9 @@ Map<String, dynamic> encodeSessionInfo(SessionInfo value) => {
   'id': value.id,
   'kind': value.kind,
   'label': value.label,
+  'name': value.name,
+  'host': value.host == null ? null : (value.host),
+  'activity': value.activity == null ? null : (value.activity),
   'connType': value.connType,
   'savedConnectionId': value.savedConnectionId == null
       ? null
@@ -887,6 +893,7 @@ FileOpenData decodeFileOpenData(Object? raw) {
     editId: (m['editId'] as String? ?? ''),
     pageCount: ((m['pageCount'] as num?)?.toInt() ?? 0),
     pageSize: ((m['pageSize'] as num?)?.toInt() ?? 0),
+    pageRevision: BigInt.parse('${m['pageRevision'] ?? 0}'),
     message: m['message'] == null ? null : ((m['message'] as String? ?? '')),
   );
 }
@@ -905,6 +912,7 @@ Map<String, dynamic> encodeFileOpenData(FileOpenData value) => {
   'editId': value.editId,
   'pageCount': value.pageCount,
   'pageSize': value.pageSize,
+  'pageRevision': value.pageRevision.toString(),
   'message': value.message == null ? null : (value.message),
 };
 
@@ -997,6 +1005,18 @@ Map<String, dynamic> encodeTextEditEventData(TextEditEventData value) => {
   'kind': value.kind,
   'message': value.message == null ? null : (value.message),
 };
+
+TextEditOperationData decodeTextEditOperationData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TextEditOperationData(
+    start: ((m['start'] as num?)?.toInt() ?? 0),
+    end: ((m['end'] as num?)?.toInt() ?? 0),
+    replacement: (m['replacement'] as String? ?? ''),
+  );
+}
+
+Map<String, dynamic> encodeTextEditOperationData(TextEditOperationData value) =>
+    {'start': value.start, 'end': value.end, 'replacement': value.replacement};
 
 TextEditApplyResultData decodeTextEditApplyResultData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);

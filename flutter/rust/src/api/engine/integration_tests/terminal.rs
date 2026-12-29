@@ -39,7 +39,7 @@ fn install_terminal_with_profile(
         ssh_auth: None,
         install_key_public_key: None,
     };
-    let mut active = build_active_session(opened, &config, profile);
+    let mut active = build_active_session(opened, &config, profile, None);
     active.core.id = id.to_string();
     engine
         .state
@@ -350,4 +350,148 @@ fn resize_clamps_terminal_dimensions() {
         })
         .unwrap();
     assert_eq!(rows, 1000);
+}
+
+/// `ENGINE-TERMINAL-06`: session metadata exposes stable identity, host,
+/// activity and unnamed/device fallbacks.
+#[test]
+fn session_info_exposes_stable_identity_and_activity() {
+    let dir = TempDir::new("terminal-session-info");
+    let engine = test_engine(dir.path());
+    let profile = TerminalProfile::default();
+    let (handle, _in_tx) = dummy_handle();
+    let mut config = SavedConnection::new_local("Prod", Some("/bin/sh"));
+    config.conn_type = ConnectionType::Ssh;
+    config.ssh_host = Some("10.0.0.5".into());
+    config.ssh_user = Some("root".into());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &config, &profile, None);
+    active.core.id = "session-info-test".into();
+    active.core.terminal.screen.title = "vim main.rs".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+
+    let sessions = engine.sessions();
+    let info = sessions
+        .iter()
+        .find(|s| s.id == "session-info-test")
+        .expect("session info");
+    assert_eq!(info.name, "Prod");
+    assert_eq!(info.host.as_deref(), Some("10.0.0.5"));
+    assert_eq!(info.activity.as_deref(), Some("vim main.rs"));
+    assert_eq!(info.label, "vim main.rs");
+
+    {
+        let mut st = engine.state.lock_recover();
+        let term = st
+            .sessions
+            .iter_mut()
+            .find_map(|entry| match entry {
+                SessionEntry::Terminal(term) if term.core.id == "session-info-test" => Some(term),
+                _ => None,
+            })
+            .expect("terminal session");
+        term.core.terminal.screen.title.clear();
+    }
+    let idle = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-test")
+        .expect("idle session info");
+    assert_eq!(idle.name, "Prod");
+    assert_eq!(idle.activity, None);
+    assert_eq!(idle.label, "Prod");
+
+    // Unnamed temporary SSH sessions fall back to username@host.
+    let (handle, _in_tx) = dummy_handle();
+    let mut unnamed = SavedConnection::new_local("", Some("/bin/sh"));
+    unnamed.conn_type = ConnectionType::Ssh;
+    unnamed.ssh_host = Some("10.0.0.9".into());
+    unnamed.ssh_user = Some("alice".into());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &unnamed, &profile, None);
+    active.core.id = "session-info-default-name".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+    let default_name = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-default-name")
+        .expect("default-name session info");
+    assert_eq!(default_name.name, "alice@10.0.0.9");
+    assert_eq!(default_name.host.as_deref(), Some("10.0.0.9"));
+    assert_eq!(default_name.label, "alice@10.0.0.9");
+
+    // A stored auth user overrides the legacy username for unnamed SSH sessions.
+    let auth_user = AuthUser::new("Alice", "alice", None, None);
+    let (handle, _in_tx) = dummy_handle();
+    let mut auth_config = SavedConnection::new_local("", Some("/bin/sh"));
+    auth_config.conn_type = ConnectionType::Ssh;
+    auth_config.ssh_host = Some("10.0.0.7".into());
+    auth_config.ssh_user = Some("legacy".into());
+    auth_config.auth_user_id = Some(auth_user.id.clone());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &auth_config, &profile, Some(&auth_user));
+    active.core.id = "session-info-auth-user-name".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+    let auth_name = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-auth-user-name")
+        .expect("auth-user session info");
+    assert_eq!(auth_name.name, "alice@10.0.0.7");
+
+    // Serial/BLE saved sessions use the port/device when no name is set.
+    let (handle, _in_tx) = dummy_handle();
+    let mut serial = SavedConnection::new_local("", Some("/bin/sh"));
+    serial.conn_type = ConnectionType::Serial;
+    serial.serial_port = Some("/dev/ttyUSB0".into());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &serial, &profile, None);
+    active.core.id = "session-info-serial-name".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+    let serial_name = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-serial-name")
+        .expect("serial session info");
+    assert_eq!(serial_name.name, "/dev/ttyUSB0");
 }

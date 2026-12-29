@@ -293,26 +293,6 @@ class RemoteEditorClient {
     return textPageFromJson(Map<dynamic, dynamic>.from(result as Map));
   }
 
-  Future<OpResult> updatePage(
-    String id,
-    String editId,
-    int pageIndex,
-    String content,
-  ) async {
-    final result = await _request('update_page', {
-      'id': id,
-      'editId': editId,
-      'pageIndex': pageIndex,
-      'content': content,
-    });
-    final map = Map<dynamic, dynamic>.from(result as Map);
-    return OpResult(
-      ok: map['ok'] as bool? ?? false,
-      message: map['message'] as String?,
-      id: map['id'] as String?,
-    );
-  }
-
   Future<FileSaveResultData> save(
     String id,
     String editId, {
@@ -339,6 +319,7 @@ class RemoteEditorClient {
     String replacement, {
     BigInt? expectedRevision,
   }) async {
+    final revision = parseExpectedRevision(expectedRevision);
     final result = await _request('apply_edit', {
       'id': id,
       'editId': editId,
@@ -346,17 +327,27 @@ class RemoteEditorClient {
       'start': start,
       'end': end,
       'replacement': replacement,
-      'expectedRevision': (expectedRevision ?? BigInt.zero).toString(),
+      'expectedRevision': revision.toString(),
     });
-    final m = Map<dynamic, dynamic>.from(result as Map);
-    return TextEditApplyResultData(
-      ok: m['ok'] as bool? ?? false,
-      revision: BigInt.parse('${m['revision'] ?? 0}'),
-      lineCount: (m['lineCount'] as num?)?.toInt() ?? 0,
-      newlines: (m['newlines'] as num?)?.toInt() ?? 0,
-      maxColumns: (m['maxColumns'] as num?)?.toInt() ?? 0,
-      error: m['error'] as String?,
-    );
+    return textEditApplyResultFromJson(result);
+  }
+
+  Future<TextEditApplyResultData> applyEdits(
+    String id,
+    String editId,
+    int pageIndex,
+    List<TextEditOperationData> edits, {
+    BigInt? expectedRevision,
+  }) async {
+    final revision = parseExpectedRevision(expectedRevision);
+    final result = await _request('apply_edits', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'edits': textEditOperationsToJson(edits),
+      'expectedRevision': revision.toString(),
+    });
+    return textEditApplyResultFromJson(result);
   }
 
   Future<List<TextHighlightSpanData>> searchHighlights(

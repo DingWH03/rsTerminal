@@ -38,27 +38,92 @@ impl Engine {
         }
     }
 
-    /// Update one page in the working copy (not written to disk until save).
-    pub fn files_text_update_page(
+    /// Apply a batch of incremental UTF-16 edits to a page working copy and
+    /// return compact page metrics. The batch is atomic and bumps the page
+    /// revision once, avoiding repeated full-page scans/highlight restarts for
+    /// queued keystrokes.
+    pub fn files_text_apply_edits(
         &self,
         id: String,
         edit_id: String,
         page_index: u32,
-        content: String,
-    ) -> OpResult {
+        edits: Vec<TextEditOperationData>,
+        expected_revision: u64,
+    ) -> TextEditApplyResultData {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
-            return err_result("text edit session not found");
+            return TextEditApplyResultData {
+                ok: false,
+                error: Some("text edit session not found".into()),
+                ..Default::default()
+            };
         };
+        if edits.is_empty() {
+            return TextEditApplyResultData {
+                ok: false,
+                error: Some("edit list is empty".into()),
+                ..Default::default()
+            };
+        }
         let mut inner = handle.inner.lock_recover();
         let index = page_index as usize;
-        if index >= inner.pages.len() {
-            return err_result("page out of range");
+        let current_revision = inner.page_revisions.get(index).copied().unwrap_or(0);
+        let Some(page) = inner.pages.get(index) else {
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some("page out of range".into()),
+                ..Default::default()
+            };
+        };
+        if expected_revision == 0 {
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some("expected revision is required".into()),
+                ..Default::default()
+            };
         }
-        if !inner.set_page(index, content) {
-            return ok_result();
+        if expected_revision != current_revision {
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some("edit conflict: page revision changed".into()),
+                ..Default::default()
+            };
         }
-        inner.start_page_highlight(index, &handle.name);
-        ok_result()
+        let next = match apply_text_edits(page, &edits) {
+            Ok(next) => next,
+            Err(error) => {
+                return TextEditApplyResultData {
+                    ok: false,
+                    revision: current_revision,
+                    error: Some(error),
+                    ..Default::default()
+                };
+            }
+        };
+        let (line_count, max_columns) = text_line_metrics(&next);
+        let newlines = line_count.saturating_sub(1);
+        let changed = inner.replace_page(index, next, newlines);
+        if changed {
+            inner.start_page_highlight(index, &handle.name);
+        }
+        TextEditApplyResultData {
+            ok: true,
+            revision: if changed {
+                inner
+                    .page_revisions
+                    .get(index)
+                    .copied()
+                    .unwrap_or(current_revision)
+            } else {
+                current_revision
+            },
+            line_count,
+            newlines,
+            max_columns,
+            error: None,
+        }
     }
 
     /// Apply one incremental UTF-16 edit to a page working copy and return
@@ -74,57 +139,17 @@ impl Engine {
         replacement: String,
         expected_revision: u64,
     ) -> TextEditApplyResultData {
-        let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
-            return TextEditApplyResultData {
-                ok: false,
-                error: Some("text edit session not found".into()),
-                ..Default::default()
-            };
-        };
-        let mut inner = handle.inner.lock_recover();
-        let index = page_index as usize;
-        let current_revision = inner.page_revisions.get(index).copied().unwrap_or(0);
-        let Some(page) = inner.pages.get(index) else {
-            return TextEditApplyResultData {
-                ok: false,
-                revision: current_revision,
-                error: Some("page out of range".into()),
-                ..Default::default()
-            };
-        };
-        if expected_revision != 0 && expected_revision != current_revision {
-            return TextEditApplyResultData {
-                ok: false,
-                revision: current_revision,
-                error: Some("edit conflict: page revision changed".into()),
-                ..Default::default()
-            };
-        }
-        let next = match apply_text_edit(page, start, end, &replacement) {
-            Ok(next) => next,
-            Err(error) => {
-                return TextEditApplyResultData {
-                    ok: false,
-                    revision: current_revision,
-                    error: Some(error),
-                    ..Default::default()
-                };
-            }
-        };
-        let changed = inner.set_page(index, next);
-        if changed {
-            inner.start_page_highlight(index, &handle.name);
-        }
-        let page = &inner.pages[index];
-        let (line_count, max_columns) = text_line_metrics(page);
-        TextEditApplyResultData {
-            ok: true,
-            revision: inner.page_revisions.get(index).copied().unwrap_or(1),
-            line_count,
-            newlines: inner.page_newlines.get(index).copied().unwrap_or(0),
-            max_columns,
-            error: None,
-        }
+        self.files_text_apply_edits(
+            id,
+            edit_id,
+            page_index,
+            vec![TextEditOperationData {
+                start,
+                end,
+                replacement,
+            }],
+            expected_revision,
+        )
     }
 
     /// Compute search highlight spans on a page range in Rust (same regex

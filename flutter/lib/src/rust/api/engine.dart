@@ -333,6 +333,18 @@ abstract class Engine implements RustOpaqueInterface {
     required BigInt expectedRevision,
   });
 
+  /// Apply a batch of incremental UTF-16 edits to a page working copy and
+  /// return compact page metrics. The batch is atomic and bumps the page
+  /// revision once, avoiding repeated full-page scans/highlight restarts for
+  /// queued keystrokes.
+  Future<TextEditApplyResultData> filesTextApplyEdits({
+    required String id,
+    required String editId,
+    required int pageIndex,
+    required List<TextEditOperationData> edits,
+    required BigInt expectedRevision,
+  });
+
   /// Release a Rust text edit session (working copies are discarded).
   OpResult filesTextClose({required String id, required String editId});
 
@@ -404,14 +416,6 @@ abstract class Engine implements RustOpaqueInterface {
     required int rangeStart,
     required int rangeEnd,
     required int limit,
-  });
-
-  /// Update one page in the working copy (not written to disk until save).
-  Future<OpResult> filesTextUpdatePage({
-    required String id,
-    required String editId,
-    required int pageIndex,
-    required String content,
   });
 
   OpResult filesTransferCancel({required String id});

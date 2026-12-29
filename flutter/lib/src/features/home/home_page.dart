@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
+import '../../app/models.dart';
 import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -19,13 +20,17 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
+    final l10n = controller.l10n;
     final connections = [...controller.connections]
       ..sort((a, b) {
         final fav = b.favorite.toString().compareTo(a.favorite.toString());
         if (fav != 0) return fav;
         final last = (b.lastConnected ?? '').compareTo(a.lastConnected ?? '');
         if (last != 0) return last;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return a
+            .displayName(l10n, controller.users)
+            .toLowerCase()
+            .compareTo(b.displayName(l10n, controller.users).toLowerCase());
       });
     if (embedded) return _EmbeddedHome(connections: connections);
     return _WorkspaceHome(controller: controller, connections: connections);
@@ -510,6 +515,7 @@ class _ConnectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
+    final title = connection.displayName(l10n, controller.users);
     final scheme = Theme.of(context).colorScheme;
     final color = connectionColor(context, connection.connType);
     final radius = BorderRadius.circular(compact ? 8 : 12);
@@ -542,7 +548,7 @@ class _ConnectionCard extends StatelessWidget {
           final ok = await confirm(
             context,
             title: l10n.t('delete'),
-            message: connection.name,
+            message: title,
             danger: true,
             confirmLabel: l10n.t('delete'),
           );
@@ -598,7 +604,7 @@ class _ConnectionCard extends StatelessWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              connection.name,
+                              title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

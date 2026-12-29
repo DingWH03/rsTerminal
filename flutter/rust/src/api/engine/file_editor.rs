@@ -65,6 +65,7 @@ impl Engine {
                                     edit_id,
                                     page_count,
                                     page_size: TEXT_PAGE_BYTES as u32,
+                                    page_revision: 1,
                                     ..Default::default()
                                 };
                             }
@@ -101,6 +102,7 @@ impl Engine {
                                     edit_id,
                                     page_count,
                                     page_size: TEXT_PAGE_BYTES as u32,
+                                    page_revision: 1,
                                     ..Default::default()
                                 };
                             }
@@ -254,6 +256,7 @@ impl Engine {
                     edit_id: String::new(),
                     page_count: 0,
                     page_size: 0,
+                    page_revision: 0,
                     message: None,
                 }
             }

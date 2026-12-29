@@ -127,6 +127,7 @@ void main() {
       editId: 'e1',
       pageCount: 4,
       pageSize: 131072,
+      pageRevision: BigInt.from(5),
       message: null,
     );
     expect(decodeFileOpenData(encodeFileOpenData(open)), open);
@@ -228,6 +229,6 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 54);
+    expect(checked, 55);
   });
 }

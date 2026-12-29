@@ -65,13 +65,71 @@ Future<void> _runAppStartup(List<String> args) async {
   NativePlatform.instance.init();
   await RustLib.init();
   if (args.contains('--smoke-test')) {
-    final engine = createEngine();
-    final bootstrap = engine.bootstrap();
+    final bridge = Bridge(createEngine());
+    final bootstrap = await bridge.bootstrap();
     if (bootstrap.appVersion.isEmpty) {
       throw StateError('smoke test bootstrap returned empty version');
     }
-    stdout.writeln('RSTERM_SMOKE_OK');
-    exit(0);
+    final l10n = await L10n.load(bootstrap.prefs.language);
+    final externalEditor = desktopWindow.platformSupported;
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bootstrap,
+      l10n: l10n,
+      editorUiHost: !externalEditor,
+      managesOpenJobs: true,
+      runtimeTicker: false,
+    );
+    AppLog.configure(
+      sink: (level, target, message) {
+        unawaited(
+          bridge
+              .logMessage(level: level.name, target: target, message: message)
+              .catchError((_) {}),
+        );
+      },
+    );
+    AppLog.installFlutterErrorHandlers();
+    FlutterError.onError = (details) {
+      stderr.writeln(
+        'RsTerminal smoke test Flutter error: ${details.exceptionAsString()}',
+      );
+      if (details.stack != null) {
+        stderr.writeln(details.stack);
+      }
+      exit(1);
+    };
+    WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+      stderr.writeln('RsTerminal smoke test uncaught error: $error');
+      stderr.writeln(stack);
+      exit(1);
+    };
+    await desktopWindow.init(
+      maxInitialWidth: 640,
+      maxInitialHeight: 480,
+      minimumSize: const Size(320, 240),
+      title: 'RsTerminal Smoke Test',
+    );
+    if (externalEditor) {
+      try {
+        await EditorIpcServer.instance.start(controller);
+      } catch (error) {
+        AppLog.warn(
+          'editor IPC unavailable: $error',
+          target: 'rsterm::startup',
+        );
+      }
+    }
+    NativePlatform.instance.onNotificationExit = () {
+      unawaited(controller.exitFromNotification());
+    };
+    runApp(
+      _SmokeTestApp(
+        controller: controller,
+        markerPath: _argAfter(args, '--smoke-test-marker'),
+      ),
+    );
+    return;
   }
   if (_isEditorMode(args)) {
     AppLog.installFlutterErrorHandlers();
@@ -150,4 +208,75 @@ Future<void> _runAppStartup(List<String> args) async {
     unawaited(controller.exitFromNotification());
   };
   runApp(AppScope(controller: controller, child: const RsTermApp()));
+}
+
+class _SmokeTestApp extends StatefulWidget {
+  const _SmokeTestApp({required this.controller, this.markerPath});
+
+  final AppController controller;
+  final String? markerPath;
+
+  @override
+  State<_SmokeTestApp> createState() => _SmokeTestAppState();
+}
+
+class _SmokeTestAppState extends State<_SmokeTestApp> {
+  Timer? _fallback;
+  bool _completed = false;
+
+  void _finish(String mode) {
+    if (_completed) return;
+    _completed = true;
+    _fallback?.cancel();
+    unawaited(_completeSmokeTest(widget.markerPath, mode));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _finish('first-frame');
+    });
+    _fallback = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      // Headless CI display servers may not deliver a GPU frame; reaching the
+      // running event loop after runApp still proves startup/UI tree succeeded.
+      _finish('headless-fallback');
+    });
+  }
+
+  @override
+  void dispose() {
+    _fallback?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(controller: widget.controller, child: const RsTermApp());
+  }
+}
+
+Future<void> _completeSmokeTest(String? markerPath, String mode) async {
+  const message = 'RSTERM_SMOKE_OK';
+  try {
+    if (markerPath != null && markerPath.isNotEmpty) {
+      await File(markerPath).writeAsString('$message\n', flush: true);
+    }
+    try {
+      stderr.writeln('RsTerminal smoke test completed ($mode)');
+    } catch (_) {}
+    try {
+      stdout.writeln(message);
+      await stdout.flush();
+    } catch (_) {}
+    exit(0);
+  } catch (error, stackTrace) {
+    try {
+      stderr.writeln('RsTerminal smoke test completion failed: $error');
+      stderr.writeln(stackTrace);
+    } catch (_) {}
+    exit(1);
+  }
 }

@@ -375,6 +375,7 @@ extension AppControllerEditorExtension on AppController {
             editId: meta.editId,
             pageCount: page.pageCount,
             pageSize: meta.pageSize,
+            pageRevision: page.revision,
             message: null,
           );
           _addDocument(
