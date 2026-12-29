@@ -8,9 +8,7 @@ void main() {
     // back to UNKNOWN when metadata cannot be resolved (for example an
     // offline cache missing a platform dependency). Shipping that fallback
     // makes RustLib.init() fail before runApp(), leaving a windowless process.
-    final source = File(
-      'lib/src/rust/frb_generated.dart',
-    ).readAsStringSync();
+    final source = File('lib/src/rust/frb_generated.dart').readAsStringSync();
     expect(source, contains("stem: 'rust_lib_rsterm'"));
     expect(source, isNot(contains("stem: 'UNKNOWN'")));
     expect(source, isNot(contains("ioDirectory: 'UNKNOWN'")));

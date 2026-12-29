@@ -2,7 +2,7 @@
 
 ## First steps
 
-1. Update to the latest supported release (`1.3.x`) for your platform.
+1. Update to the latest supported release (`1.3.4` or newer; do **not** use `v1.3.2`/`v1.3.3`, which cannot open on desktop/Android).
 2. Check [SUPPORT.md](../../SUPPORT.md) for platform/version policy.
 3. Collect diagnostics from **Settings → About → Diagnostics → Copy diagnostics**
    or **Export diagnostic file**, then review/remove sensitive paths or

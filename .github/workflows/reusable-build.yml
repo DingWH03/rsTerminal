@@ -59,16 +59,21 @@ jobs:
       - name: Build Linux bundle
         working-directory: flutter
         run: |
-          flutter --no-version-check pub get
+          flutter --no-version-check pub get --enforce-lockfile
           flutter --no-version-check build linux --release
+      - name: Smoke test Linux bundle
+        run: |
+          set -euo pipefail
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/rsterm-smoke-config"
+          rm -rf "$XDG_CONFIG_HOME"
+          mkdir -p "$XDG_CONFIG_HOME"
+          timeout 30s xvfb-run -a ./flutter/build/linux/x64/release/bundle/rsterm --smoke-test
       - name: Build Linux portable tarball
         run: ./packaging/linux/build-tarball.sh x64
       - name: Build AppImage
         run: ./packaging/linux/build-appimage.sh x64
       - name: Build Arch Linux package
         run: ./packaging/linux/build-arch.sh x64 x86_64
-      - name: Build Debian package
-        run: ./packaging/linux/build-deb.sh amd64 x64
       - name: Install rpmbuild
         run: |
           sudo apt-get update
@@ -87,7 +92,6 @@ jobs:
             dist/rsTerminal_*_linux-x64.tar.gz
             dist/rsTerminal_*_linux-x86_64.AppImage
             dist/rsterm-*-x86_64.pkg.tar.zst
-            dist/*.deb
             dist/*.rpm
             dist/rsTerminal-web_*_linux-x64.tar.gz
             dist/rsTerminal-web-server_*_linux-x86_64.AppImage
@@ -111,8 +115,18 @@ jobs:
       - name: Build Windows bundle
         working-directory: flutter
         run: |
-          flutter --no-version-check pub get
+          flutter --no-version-check pub get --enforce-lockfile
           flutter --no-version-check build windows --release
+      - name: Smoke test Windows bundle
+        shell: pwsh
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'rsterm-smoke-appdata'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
+          $exe = Resolve-Path 'flutter\build\windows\x64\runner\Release\rsterm.exe'
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory (Split-Path $exe) -PassThru -Wait
+          if ($p.ExitCode -ne 0) {
+            throw "Windows smoke test failed with exit code $($p.ExitCode)"
+          }
       - name: Package Windows installer and portable builds
         shell: pwsh
         run: ./packaging/windows/build-windows.ps1
@@ -184,7 +198,7 @@ jobs:
           cp packaging/android/gradle-init.gradle "$HOME/.gradle/init.d/rsTerminal-repositories.gradle"
       - name: Flutter pub get
         working-directory: flutter
-        run: flutter --no-version-check pub get
+        run: flutter --no-version-check pub get --enforce-lockfile
       - name: Build APK
         working-directory: flutter
         shell: bash
@@ -255,6 +269,40 @@ jobs:
           for apk in "${apks[@]}"; do
             ./scripts/check-apk-btleplug-java.sh "$apk"
           done
+      - name: Verify APK native libraries, loader, version and signature
+        shell: bash
+        env:
+          ANDROID_RELEASE: ${{ inputs.android_release }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          suffix="debug"
+          if [[ "${ANDROID_RELEASE}" == "true" ]]; then
+            suffix="release"
+          fi
+          apks=(flutter/build/app/outputs/flutter-apk/app-*-${suffix}.apk)
+          if [[ ${#apks[@]} -eq 0 ]]; then
+            echo "no ${suffix} APKs found for content check" >&2
+            exit 1
+          fi
+          ./scripts/check-apk-contents.sh "${apks[@]}"
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)"
+          aapt="$build_tools/aapt"
+          apksigner="$build_tools/apksigner"
+          [[ -x "$aapt" ]] || { echo "aapt not found under $build_tools" >&2; exit 1; }
+          version="$(tr -d '[:space:]' < VERSION)"
+          for apk in "${apks[@]}"; do
+            badging="$("$aapt" dump badging "$apk")"
+            if ! grep -q "versionName='${version}'" <<<"$badging"; then
+              echo "APK versionName mismatch in $apk (expected $version)" >&2
+              exit 1
+            fi
+            if [[ "${ANDROID_RELEASE}" == "true" ]]; then
+              [[ -x "$apksigner" ]] || { echo "apksigner not found under $build_tools" >&2; exit 1; }
+              "$apksigner" verify --print-certs "$apk" >/dev/null
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
@@ -281,7 +329,7 @@ jobs:
       - name: Build Linux bundle
         working-directory: flutter
         run: |
-          flutter --no-version-check pub get
+          flutter --no-version-check pub get --enforce-lockfile
           flutter --no-version-check build linux --release
       - name: Build .deb
         run: ./packaging/linux/build-deb.sh amd64 x64

@@ -250,6 +250,49 @@ extension AppControllerEditorExtension on AppController {
     unawaited(bridge.cancelFileOpen(jobId));
   }
 
+  bool get hasDirtyEditorDocuments =>
+      editorDocuments.values.any((handle) => handle.dirty.value);
+
+  Future<void> closeEditorDocumentsBestEffort() async {
+    for (final handle in editorDocuments.values.toList(growable: false)) {
+      try {
+        await handle.flushForClose?.call();
+      } catch (_) {}
+      try {
+        await bridge.filesTextClose(handle.data.sessionId, handle.editId);
+      } catch (_) {}
+    }
+  }
+
+  /// Ask the editor surface to close documents for one session (or all when
+  /// [sessionId] is null). Returns false when the user cancels a save/close
+  /// confirmation.
+  Future<bool> requestCloseDocumentsForSession(String? sessionId) async {
+    if (!editorUiHost) {
+      return EditorIpcServer.instance.requestCloseDocuments(
+        sessionId: sessionId,
+      );
+    }
+    final handles = editorDocuments.values
+        .where(
+          (handle) => sessionId == null || handle.data.sessionId == sessionId,
+        )
+        .toList(growable: false);
+    for (final handle in handles) {
+      if (_disposed) return false;
+      if (!editorDocuments.containsKey(handle.editId)) continue;
+      final future = handle.requestClose?.call();
+      if (future != null) {
+        await future;
+      } else {
+        await bridge.filesTextClose(handle.data.sessionId, handle.editId);
+        removeEditorDocument(handle.editId);
+      }
+      if (editorDocuments.containsKey(handle.editId)) return false;
+    }
+    return true;
+  }
+
   /// Close every open editor tab, prompting for unsaved documents. Returns
   /// true when everything was closed.
   Future<bool> closeAllEditorDocuments() async {
@@ -347,6 +390,8 @@ extension AppControllerEditorExtension on AppController {
       if (seq == _editorMutationSeq) {
         for (final id in editorDocuments.keys.toList()) {
           if (presentIds.contains(id)) continue;
+          final existing = editorDocuments[id];
+          if (existing != null && existing.dirty.value) continue;
           _editorMutationSeq++;
           final handle = editorDocuments.remove(id);
           _removeTabKey(_docTabKey(id), notify: false);

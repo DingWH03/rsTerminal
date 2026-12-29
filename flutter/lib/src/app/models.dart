@@ -6,6 +6,15 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import '../rust/api/types.dart';
 import 'l10n.dart';
 
+class _Unset {
+  const _Unset();
+}
+
+const Object _unset = _Unset();
+
+T? _nullableField<T>(Object? value, T? current) =>
+    identical(value, _unset) ? current : value as T?;
+
 extension SessionInfoX on SessionInfo {
   /// Files sessions opened without a saved connection are the built-in local
   /// file manager; their first-line name follows the active UI language.
@@ -23,44 +32,44 @@ extension ConnectionDataX on ConnectionData {
     String? name,
     String? connType,
     bool? favorite,
-    String? lastConnected,
-    String? shell,
-    String? workingDir,
-    String? sshHost,
-    int? sshPort,
-    String? sshUser,
-    String? proxyJump,
+    Object? lastConnected = _unset,
+    Object? shell = _unset,
+    Object? workingDir = _unset,
+    Object? sshHost = _unset,
+    Object? sshPort = _unset,
+    Object? sshUser = _unset,
+    Object? proxyJump = _unset,
     List<PortForwardData>? portForwards,
-    String? sshPassword,
+    Object? sshPassword = _unset,
     bool? hasSshPassword,
-    String? authUserId,
-    String? profileId,
+    Object? authUserId = _unset,
+    Object? profileId = _unset,
     List<EnvVarData>? envVars,
-    String? serialPort,
-    int? serialBaud,
-    String? bleDevice,
+    Object? serialPort = _unset,
+    Object? serialBaud = _unset,
+    Object? bleDevice = _unset,
   }) {
     return ConnectionData(
       id: id ?? this.id,
       name: name ?? this.name,
       connType: connType ?? this.connType,
       favorite: favorite ?? this.favorite,
-      lastConnected: lastConnected ?? this.lastConnected,
-      shell: shell ?? this.shell,
-      workingDir: workingDir ?? this.workingDir,
-      sshHost: sshHost ?? this.sshHost,
-      sshPort: sshPort ?? this.sshPort,
-      sshUser: sshUser ?? this.sshUser,
-      proxyJump: proxyJump ?? this.proxyJump,
+      lastConnected: _nullableField<String>(lastConnected, this.lastConnected),
+      shell: _nullableField<String>(shell, this.shell),
+      workingDir: _nullableField<String>(workingDir, this.workingDir),
+      sshHost: _nullableField<String>(sshHost, this.sshHost),
+      sshPort: _nullableField<int>(sshPort, this.sshPort),
+      sshUser: _nullableField<String>(sshUser, this.sshUser),
+      proxyJump: _nullableField<String>(proxyJump, this.proxyJump),
       portForwards: portForwards ?? this.portForwards,
-      sshPassword: sshPassword ?? this.sshPassword,
+      sshPassword: _nullableField<String>(sshPassword, this.sshPassword),
       hasSshPassword: hasSshPassword ?? this.hasSshPassword,
-      authUserId: authUserId ?? this.authUserId,
-      profileId: profileId ?? this.profileId,
+      authUserId: _nullableField<String>(authUserId, this.authUserId),
+      profileId: _nullableField<String>(profileId, this.profileId),
       envVars: envVars ?? this.envVars,
-      serialPort: serialPort ?? this.serialPort,
-      serialBaud: serialBaud ?? this.serialBaud,
-      bleDevice: bleDevice ?? this.bleDevice,
+      serialPort: _nullableField<String>(serialPort, this.serialPort),
+      serialBaud: _nullableField<int>(serialBaud, this.serialBaud),
+      bleDevice: _nullableField<String>(bleDevice, this.bleDevice),
     );
   }
 }
@@ -168,17 +177,17 @@ extension UserDataX on UserData {
     String? id,
     String? name,
     String? username,
-    String? password,
+    Object? password = _unset,
     bool? hasPassword,
-    String? sshKeyId,
+    Object? sshKeyId = _unset,
   }) {
     return UserData(
       id: id ?? this.id,
       name: name ?? this.name,
       username: username ?? this.username,
-      password: password ?? this.password,
+      password: _nullableField<String>(password, this.password),
       hasPassword: hasPassword ?? this.hasPassword,
-      sshKeyId: sshKeyId ?? this.sshKeyId,
+      sshKeyId: _nullableField<String>(sshKeyId, this.sshKeyId),
     );
   }
 }

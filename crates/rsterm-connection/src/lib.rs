@@ -42,6 +42,8 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+type ResizeSlot = Arc<Mutex<Option<(u16, u16)>>>;
+
 #[derive(Debug, Clone)]
 pub enum ConnectionState {
     Connecting,
@@ -226,8 +228,8 @@ pub struct ConnectionHandle {
     pub repaint: RepaintNotifier,
     /// Local PTY shell PID (for tab foreground process label).
     pub shell_pid: Option<u32>,
-    /// Local PTY: blocks until the writer thread applies `TIOCSWINSZ` (keeps SIGWINCH before emulator resize).
-    blocking_resize: Option<std::sync::mpsc::SyncSender<(u16, u16)>>,
+    /// Local PTY: latest pending resize consumed by the writer thread without blocking callers.
+    resize_slot: Option<ResizeSlot>,
     _reader_thread: Option<std::thread::JoinHandle<()>>,
     _writer_thread: Option<std::thread::JoinHandle<()>>,
     _pty_child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
@@ -247,7 +249,7 @@ impl ConnectionHandle {
             state: ConnectionState::Connecting,
             repaint,
             shell_pid: None,
-            blocking_resize: None,
+            resize_slot: None,
             _reader_thread: Some(reader_thread),
             _writer_thread: Some(writer_thread),
             _pty_child: None,
@@ -260,8 +262,8 @@ impl ConnectionHandle {
         self
     }
 
-    pub fn with_blocking_resize(mut self, tx: std::sync::mpsc::SyncSender<(u16, u16)>) -> Self {
-        self.blocking_resize = Some(tx);
+    pub fn with_resize_slot(mut self, slot: ResizeSlot) -> Self {
+        self.resize_slot = Some(slot);
         self
     }
 
@@ -278,15 +280,13 @@ impl ConnectionHandle {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
-        if let Some(tx) = &self.blocking_resize {
-            // blocking_resize is a rendezvous SyncSender.  If the writer thread has exited
-            // (e.g. reconnect), fall back to the best-effort sender.
-            if tx.send((rows, cols)).is_err() {
-                let _ = self.sender.send(ConnOut::Resize(rows, cols));
-            }
-        } else {
-            let _ = self.sender.send(ConnOut::Resize(rows, cols));
+        if let Some(slot) = &self.resize_slot
+            && let Ok(mut pending) = slot.lock()
+        {
+            *pending = Some((rows, cols));
+            return;
         }
+        let _ = self.sender.send(ConnOut::Resize(rows, cols));
     }
 
     /// Ask the PTY writer to signal SIGWINCH again (htop/ncurses may need this after the grid catches up).
@@ -316,5 +316,28 @@ impl Drop for ConnectionHandle {
         // Do not join I/O threads here: blocking read/write on PTY/SSH can freeze UI shutdown.
         drop(self._writer_thread.take());
         drop(self._reader_thread.take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_slot_is_non_blocking_and_keeps_latest_value() {
+        let (out_tx, _out_rx) = std::sync::mpsc::channel();
+        let (_in_tx, in_rx) = std::sync::mpsc::channel();
+        let slot = Arc::new(Mutex::new(None));
+        let handle = ConnectionHandle::new(
+            out_tx,
+            in_rx,
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| {}),
+            RepaintNotifier::default(),
+        )
+        .with_resize_slot(Arc::clone(&slot));
+        handle.resize(24, 80);
+        handle.resize(30, 120);
+        assert_eq!(*slot.lock().unwrap(), Some((30, 120)));
     }
 }

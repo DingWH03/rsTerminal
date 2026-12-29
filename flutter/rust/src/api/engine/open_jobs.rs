@@ -43,6 +43,7 @@ pub(super) struct FileOpenJob {
     pub(super) done: AtomicBool,
     pub(super) error: Mutex<Option<String>>,
     pub(super) payload: Mutex<Option<OpenJobPayload>>,
+    pub(super) created_at: Instant,
 }
 
 impl FileOpenJob {
@@ -69,6 +70,7 @@ impl FileOpenJob {
             done: AtomicBool::new(false),
             error: Mutex::new(None),
             payload: Mutex::new(None),
+            created_at: Instant::now(),
         })
     }
 
@@ -100,6 +102,19 @@ impl FileOpenJob {
         *self.payload.lock_recover() = Some(payload);
         self.stage.store(JOB_STAGE_DONE, Ordering::Relaxed);
         self.done.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) fn discard(&self) -> Option<PathBuf> {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.payload
+            .lock_recover()
+            .take()
+            .and_then(|payload| match payload {
+                OpenJobPayload::External { temp_dir, .. } if !temp_dir.as_os_str().is_empty() => {
+                    Some(temp_dir)
+                }
+                _ => None,
+            })
     }
 
     pub(super) fn snapshot(&self) -> FileOpenJobData {
@@ -390,6 +405,10 @@ pub(super) fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_in
             if bytes.is_empty() && looks_binary_bytes(&buf[..n]) {
                 binary = true;
                 break;
+            }
+            if bytes.len().saturating_add(n) as u64 > MAX_TEXT_FILE_BYTES {
+                job.fail("File is too large to open".to_string());
+                return;
             }
             bytes.extend_from_slice(&buf[..n]);
             job.bytes_done.store(bytes.len() as u64, Ordering::Relaxed);

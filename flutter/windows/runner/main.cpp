@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <cwctype>
 #include <string>
 
 #include "flutter_window.h"
@@ -26,8 +28,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   wchar_t executable_path[MAX_PATH];
   if (::GetModuleFileNameW(nullptr, executable_path, MAX_PATH) > 0) {
     std::wstring executable_name = executable_path;
-    if (executable_name.find(L"Editor") != std::wstring::npos ||
-        executable_name.find(L"editor") != std::wstring::npos) {
+    const auto slash = executable_name.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+      executable_name.erase(0, slash + 1);
+    }
+    std::transform(executable_name.begin(), executable_name.end(),
+                   executable_name.begin(),
+                   [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
+    if (executable_name == L"rsterminaleditor.exe" ||
+        executable_name == L"rsterminaleditor") {
       command_line_arguments.insert(command_line_arguments.begin(), "--editor");
     }
   }

@@ -35,6 +35,7 @@ class RemoteEditorClient {
   void Function(TextEditEventData event)? onTextEditEvent;
   void Function(PrefsData prefs)? onPrefsChanged;
   void Function()? onDisconnected;
+  Future<bool> Function(String? sessionId)? onCloseDocumentsRequested;
   void Function()? _onShowSettings;
   bool _pendingShowSettings = false;
 
@@ -198,6 +199,24 @@ class RemoteEditorClient {
         } else {
           _pendingShowSettings = true;
         }
+      case 'close_documents_request':
+        final requestId = map['requestId'];
+        final sessionId = map['sessionId'] as String?;
+        unawaited(() async {
+          var ok = false;
+          try {
+            final callback = onCloseDocumentsRequested;
+            ok = callback == null ? true : await callback(sessionId);
+          } catch (_) {
+            ok = false;
+          }
+          try {
+            _send({
+              'method': 'close_documents_result',
+              'params': {'requestId': requestId, 'ok': ok},
+            });
+          } catch (_) {}
+        }());
       case 'main_closed':
         _handleDisconnect();
     }
@@ -317,8 +336,9 @@ class RemoteEditorClient {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  ) async {
+    String replacement, {
+    BigInt? expectedRevision,
+  }) async {
     final result = await _request('apply_edit', {
       'id': id,
       'editId': editId,
@@ -326,6 +346,7 @@ class RemoteEditorClient {
       'start': start,
       'end': end,
       'replacement': replacement,
+      'expectedRevision': (expectedRevision ?? BigInt.zero).toString(),
     });
     final m = Map<dynamic, dynamic>.from(result as Map);
     return TextEditApplyResultData(

@@ -119,6 +119,9 @@ class _EditorConnectGateState extends State<EditorConnectGate> {
       final pendingFocus = client.takePendingFocus();
       if (pendingFocus != null) controller.focusEditorDocument(pendingFocus);
       controller.startEditorWindowSync();
+      client.onCloseDocumentsRequested = (sessionId) async {
+        return controller.requestCloseDocumentsForSession(sessionId);
+      };
       if (!mounted) {
         client.dispose();
         return;

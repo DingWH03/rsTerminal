@@ -37,7 +37,7 @@ Version support:
 1. Check the [User Guide](docs/user-guide/README.md) and
    [Troubleshooting](docs/user-guide/troubleshooting.md).
 2. Search existing issues to avoid duplicates.
-3. Update to the latest release for your platform if possible.
+3. Update to the latest supported release for your platform (`v1.3.4` or newer); do **not** use `v1.3.2`/`v1.3.3`, which have a startup regression on desktop/Android.
 4. Collect diagnostics from **Settings → About → Diagnostics** (copy or export)
    and review it before sharing. It contains app/runtime info, paths, and a
    recent log excerpt with common secrets redacted, but may still include local

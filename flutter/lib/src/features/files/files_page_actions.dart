@@ -448,7 +448,13 @@ extension _FilesPageActions on _FilesPageState {
     String openMode = 'default',
   }) async {
     if (standaloneEditorPageSupported && _opensInInternalEditor(openMode)) {
-      openStandaloneEditorPage();
+      if (!openStandaloneEditorPage()) {
+        showAppToast(
+          context,
+          AppScope.of(context).l10n.t('editor_popup_blocked'),
+          kind: AppToastKind.error,
+        );
+      }
     }
     await _controller.openFilesEntry(
       widget.sessionId,

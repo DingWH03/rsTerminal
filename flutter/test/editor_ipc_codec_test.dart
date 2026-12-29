@@ -84,6 +84,7 @@ void main() {
       index: 3,
       pageCount: 9,
       content: 'page-3',
+      revision: BigInt.from(7),
       size: BigInt.parse('9876543210123'),
       modified: '1700000001',
       error: null,

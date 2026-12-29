@@ -426,6 +426,7 @@ abstract class RustLibApi extends BaseApi {
     required int start,
     required int end,
     required String replacement,
+    required BigInt expectedRevision,
   });
 
   OpResult crateApiEngineEngineFilesTextClose({
@@ -3109,6 +3110,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int start,
     required int end,
     required String replacement,
+    required BigInt expectedRevision,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3124,6 +3126,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(start, serializer);
           sse_encode_u_32(end, serializer);
           sse_encode_String(replacement, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3136,7 +3139,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiEngineEngineFilesTextApplyEditConstMeta,
-        argValues: [that, id, editId, pageIndex, start, end, replacement],
+        argValues: [
+          that,
+          id,
+          editId,
+          pageIndex,
+          start,
+          end,
+          replacement,
+          expectedRevision,
+        ],
         apiImpl: this,
       ),
     );
@@ -3153,6 +3165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "start",
           "end",
           "replacement",
+          "expectedRevision",
         ],
       );
 
@@ -8566,8 +8579,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RuntimeDelta dco_decode_runtime_delta(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return RuntimeDelta(
       sessions: dco_decode_list_session_info(arr[0]),
       sessionsChanged: dco_decode_bool(arr[1]),
@@ -8578,6 +8591,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileOpenJobs: dco_decode_list_file_open_job_data(arr[6]),
       textEditEvents: dco_decode_list_text_edit_event_data(arr[7]),
       hostKeyPrompts: dco_decode_list_host_key_prompt_data(arr[8]),
+      focusedSessionId: dco_decode_opt_String(arr[9]),
     );
   }
 
@@ -8835,15 +8849,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TextPageData dco_decode_text_page_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return TextPageData(
       index: dco_decode_u_32(arr[0]),
       pageCount: dco_decode_u_32(arr[1]),
       content: dco_decode_String(arr[2]),
-      size: dco_decode_u_64(arr[3]),
-      modified: dco_decode_String(arr[4]),
-      error: dco_decode_opt_String(arr[5]),
+      revision: dco_decode_u_64(arr[3]),
+      size: dco_decode_u_64(arr[4]),
+      modified: dco_decode_String(arr[5]),
+      error: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -10500,6 +10515,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fileOpenJobs = sse_decode_list_file_open_job_data(deserializer);
     var var_textEditEvents = sse_decode_list_text_edit_event_data(deserializer);
     var var_hostKeyPrompts = sse_decode_list_host_key_prompt_data(deserializer);
+    var var_focusedSessionId = sse_decode_opt_String(deserializer);
     return RuntimeDelta(
       sessions: var_sessions,
       sessionsChanged: var_sessionsChanged,
@@ -10510,6 +10526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileOpenJobs: var_fileOpenJobs,
       textEditEvents: var_textEditEvents,
       hostKeyPrompts: var_hostKeyPrompts,
+      focusedSessionId: var_focusedSessionId,
     );
   }
 
@@ -10832,6 +10849,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_index = sse_decode_u_32(deserializer);
     var var_pageCount = sse_decode_u_32(deserializer);
     var var_content = sse_decode_String(deserializer);
+    var var_revision = sse_decode_u_64(deserializer);
     var var_size = sse_decode_u_64(deserializer);
     var var_modified = sse_decode_String(deserializer);
     var var_error = sse_decode_opt_String(deserializer);
@@ -10839,6 +10857,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       index: var_index,
       pageCount: var_pageCount,
       content: var_content,
+      revision: var_revision,
       size: var_size,
       modified: var_modified,
       error: var_error,
@@ -12265,6 +12284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_file_open_job_data(self.fileOpenJobs, serializer);
     sse_encode_list_text_edit_event_data(self.textEditEvents, serializer);
     sse_encode_list_host_key_prompt_data(self.hostKeyPrompts, serializer);
+    sse_encode_opt_String(self.focusedSessionId, serializer);
   }
 
   @protected
@@ -12480,6 +12500,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.index, serializer);
     sse_encode_u_32(self.pageCount, serializer);
     sse_encode_String(self.content, serializer);
+    sse_encode_u_64(self.revision, serializer);
     sse_encode_u_64(self.size, serializer);
     sse_encode_String(self.modified, serializer);
     sse_encode_opt_String(self.error, serializer);
@@ -13144,6 +13165,7 @@ class EngineImpl extends RustOpaque implements Engine {
     required int start,
     required int end,
     required String replacement,
+    required BigInt expectedRevision,
   }) => RustLib.instance.api.crateApiEngineEngineFilesTextApplyEdit(
     that: this,
     id: id,
@@ -13152,6 +13174,7 @@ class EngineImpl extends RustOpaque implements Engine {
     start: start,
     end: end,
     replacement: replacement,
+    expectedRevision: expectedRevision,
   );
 
   /// Release a Rust text edit session (working copies are discarded).

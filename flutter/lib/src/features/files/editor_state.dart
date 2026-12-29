@@ -30,6 +30,7 @@ class EditorDocumentHandle {
   Future<void> Function()? requestClose;
   Future<bool> Function()? reloadFromDisk;
   Future<bool> Function()? save;
+  Future<void> Function()? flushForClose;
   VoidCallback? undo;
   VoidCallback? redo;
   VoidCallback? cut;

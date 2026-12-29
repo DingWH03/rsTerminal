@@ -66,6 +66,13 @@ the browser.
 
 ## Download & install
 
+> **Warning:** **v1.3.2 and v1.3.3 are affected by a critical startup
+> regression (the app stays running with no window/UI on desktop and Android).
+> Do not download or use those releases.** Use **v1.3.4 or newer** (or a
+> verified build from an earlier working release). The v1.3.2/v1.3.3 GitHub
+> Release notes also carry this warning while the old assets remain visible
+> for history.
+
 Go to [GitHub Releases](https://github.com/DingWH03/rsterm/releases), download
 the asset for your platform, and verify `SHA256SUMS` when available. Quick
 instructions:

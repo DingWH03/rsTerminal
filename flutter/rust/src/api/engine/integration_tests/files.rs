@@ -177,12 +177,31 @@ fn incremental_text_edit_syncs_and_backend_search_highlights() {
         fm.text_edits.push(edit);
     }
 
-    let applied =
-        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 6, 9, "bar".into());
+    let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
+    assert_eq!(page.revision, 1);
+    let applied = engine.files_text_apply_edit(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        6,
+        9,
+        "bar".into(),
+        1,
+    );
     assert!(applied.ok, "{:?}", applied.error);
     assert_eq!(applied.revision, 2);
     assert_eq!(applied.line_count, 2);
     assert_eq!(applied.newlines, 1);
+    let conflict =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 0, 1, "X".into(), 1);
+    assert!(!conflict.ok);
+    assert_eq!(conflict.revision, 2);
+    assert!(
+        conflict
+            .error
+            .unwrap_or_default()
+            .contains("revision changed")
+    );
     let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
     assert_eq!(page.content, "Hello bar 中\r\nsecond foo");
 
@@ -225,7 +244,7 @@ fn incremental_text_edit_syncs_and_backend_search_highlights() {
     );
 
     let invalid =
-        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 99, 1, "x".into());
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 99, 1, "x".into(), 0);
     assert!(!invalid.ok);
     assert!(invalid.error.is_some());
 }

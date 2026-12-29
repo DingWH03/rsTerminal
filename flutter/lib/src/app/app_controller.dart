@@ -51,6 +51,7 @@ class AppController extends ChangeNotifier {
     appVersion = bootstrap.appVersion;
     _syncShortcuts();
     bridge.onUserInput = wakeRuntime;
+    bridge.onTransportError = _fail;
     final remote = bridge.remoteClient;
     if (remote != null) {
       remote.onDocumentsChanged = _kickEditorSnapshot;
@@ -433,6 +434,13 @@ class AppController extends ChangeNotifier {
         _applySessions(delta.sessions);
         shouldNotify = true;
       }
+      final focusedId = delta.focusedSessionId;
+      if (focusedId != null &&
+          focusedId != _focusedId &&
+          sessionById(focusedId) != null) {
+        _focusedId = focusedId;
+        shouldNotify = true;
+      }
       if (managesOpenJobs) {
         if (_applyOpenJobs(delta.fileOpenJobs)) {
           shouldNotify = true;
@@ -532,6 +540,8 @@ class AppController extends ChangeNotifier {
       _fail('$e');
     }
   }
+
+  void reportError(String message) => _fail(message);
 
   void _fail(String message) {
     AppLog.error(message, target: 'rsterm::controller');

@@ -164,15 +164,61 @@ fn request_host(value: &str) -> Option<String> {
     Some(value.to_ascii_lowercase())
 }
 
-fn origin_host(origin: &str) -> Option<String> {
+fn origin_authority(origin: &str) -> Option<(String, u16)> {
     let origin = origin.trim();
-    let rest = origin
-        .strip_prefix("http://")
-        .or_else(|| origin.strip_prefix("https://"))?;
-    if rest.contains('/') {
+    let (rest, default_port) = if let Some(rest) = origin.strip_prefix("http://") {
+        (rest, 80)
+    } else {
+        (origin.strip_prefix("https://")?, 443)
+    };
+    if rest.is_empty() || rest.contains('/') {
         return None;
     }
-    request_host(rest)
+    let (host, port) = split_authority(rest)?;
+    Some((host, port.unwrap_or(default_port)))
+}
+
+fn split_authority(value: &str) -> Option<(String, Option<u16>)> {
+    let value = value.trim();
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\' | '@'))
+    {
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = &rest[..end];
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        let after = &rest[end + 1..];
+        let port = if after.is_empty() {
+            None
+        } else {
+            let port = after.strip_prefix(':')?;
+            if port.is_empty() || !port.chars().all(|ch| ch.is_ascii_digit()) {
+                return None;
+            }
+            Some(port.parse::<u16>().ok()?)
+        };
+        return Some((host.to_ascii_lowercase(), port));
+    }
+    if let Some((host, port)) = value.rsplit_once(':') {
+        if host.is_empty()
+            || host.contains(':')
+            || port.is_empty()
+            || !port.chars().all(|ch| ch.is_ascii_digit())
+        {
+            return None;
+        }
+        return Some((host.to_ascii_lowercase(), Some(port.parse::<u16>().ok()?)));
+    }
+    if value.contains(':') {
+        return None;
+    }
+    Some((value.to_ascii_lowercase(), None))
 }
 
 /// Allowed Host/Origin names used to block DNS-rebinding requests.
@@ -211,10 +257,27 @@ impl HostPolicy {
             return false;
         }
         if let Some(origin) = request.headers.get("origin") {
-            let Some(host) = origin_host(origin) else {
+            let Some((origin_host, origin_port)) = origin_authority(origin) else {
                 return false;
             };
-            if !self.allows_host(&host) {
+            if !self.allows_host(&origin_host) {
+                return false;
+            }
+            let Some((host_name, host_port)) = split_authority(host) else {
+                return false;
+            };
+            if host_name != origin_host {
+                return false;
+            }
+            // A Host header without a port only matches the origin's default
+            // port for http/https; an explicit port must match exactly.
+            let default_host_port = if origin_port == 443 || origin_port == 80 {
+                origin_port
+            } else {
+                0
+            };
+            let host_port = host_port.unwrap_or(default_host_port);
+            if host_port != origin_port {
                 return false;
             }
         }
@@ -346,21 +409,32 @@ pub fn parse_query(query: &str) -> HashMap<String, String> {
 }
 
 pub fn url_decode(value: &str) -> String {
+    url_decode_impl(value, true)
+}
+
+/// Decode a URL path: percent escapes are decoded, but `+` stays literal.
+pub fn url_decode_path(value: &str) -> String {
+    url_decode_impl(value, false)
+}
+
+fn url_decode_impl(value: &str, plus_as_space: bool) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'%' if i + 2 < bytes.len() => {
-                if let Ok(byte) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                    out.push(byte);
+                let high = (bytes[i + 1] as char).to_digit(16);
+                let low = (bytes[i + 2] as char).to_digit(16);
+                if let (Some(high), Some(low)) = (high, low) {
+                    out.push(((high << 4) | low) as u8);
                     i += 3;
                 } else {
                     out.push(bytes[i]);
                     i += 1;
                 }
             }
-            b'+' => {
+            b'+' if plus_as_space => {
                 out.push(b' ');
                 i += 1;
             }
@@ -559,6 +633,10 @@ mod tests {
         assert!(!params.contains_key("flag"));
         assert_eq!(url_decode("a+b%2Fc"), "a b/c");
         assert_eq!(url_decode("%ZZ"), "%ZZ");
+        assert_eq!(url_decode_path("a+b%2Fc%E4%B8%AD"), "a+b/c中");
+        assert_eq!(url_decode("%E4%B8%AD"), "中");
+        assert_eq!(url_decode("%"), "%");
+        assert_eq!(url_decode("%你"), "%你");
     }
 
     #[test]
@@ -661,6 +739,14 @@ mod tests {
             Some("https://evil.example")
         )));
         assert!(!policy.allows_request(&request(None, None)));
+        assert!(!policy.allows_request(&request(
+            Some("localhost:7337"),
+            Some("http://localhost:9999")
+        )));
+        assert!(!policy.allows_request(&request(Some("localhost:7337"), Some("http://localhost"))));
+        assert!(policy.allows_request(&request(Some("localhost"), Some("https://localhost"))));
+        assert!(policy.allows_request(&request(Some("localhost:443"), Some("https://localhost"))));
+        assert!(!policy.allows_request(&request(Some("localhost:7337"), Some("null"))));
         let ip_policy = HostPolicy::new(["localhost".into()], true);
         assert!(ip_policy.allows_host("192.168.1.10:7337"));
         assert!(!ip_policy.allows_host("evil.example:7337"));

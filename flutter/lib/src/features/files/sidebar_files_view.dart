@@ -110,7 +110,9 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       final mode = openMode == 'default'
           ? controller.prefs.textOpenMode
           : openMode;
-      if (mode != 'external') openStandaloneEditorPage();
+      if (mode != 'external' && !openStandaloneEditorPage()) {
+        _showError(AppScope.of(context).l10n.t('editor_popup_blocked'));
+      }
     }
     await controller.openTerminalFile(sessionId, name, openMode: openMode);
     if (mounted) _poll();

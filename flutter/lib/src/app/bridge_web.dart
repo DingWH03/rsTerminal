@@ -42,6 +42,7 @@ class Bridge extends BridgeContract {
   Uri get _endpoint => Uri.base.resolve('/api/rpc');
 
   String? _sessionToken;
+  final Map<String, Future<void>> _fireQueues = {};
 
   String? get _token {
     final stored = _sessionToken;
@@ -112,20 +113,41 @@ class Bridge extends BridgeContract {
   }
 
   void _fire(String method, Map<String, dynamic> params) {
-    unawaited(
-      _rpc(method, params).then<void>(
-        (_) {},
-        onError: (Object error) {
-          if (method != 'logMessage') {
+    if (method == 'logMessage') {
+      unawaited(
+        _rpc(method, params).then<void>(
+          (_) {},
+          onError: (Object error) {
             AppLog.warn(
               'web RPC $method failed: $error',
               target: 'rsterm::web_bridge',
             );
-          }
-        },
-      ),
+          },
+        ),
+      );
+      return;
+    }
+    onUserInput?.call();
+    final key = params['id'] as String? ?? 'global';
+    final previous = _fireQueues[key] ?? Future<void>.value();
+    late final Future<void> task;
+    task = previous.then((_) async {
+      try {
+        await _rpc(method, params);
+      } catch (error) {
+        AppLog.warn(
+          'web RPC $method failed: $error',
+          target: 'rsterm::web_bridge',
+        );
+        onTransportError?.call('Web request $method failed: $error');
+      }
+    });
+    _fireQueues[key] = task;
+    unawaited(
+      task.whenComplete(() {
+        if (identical(_fireQueues[key], task)) _fireQueues.remove(key);
+      }),
     );
-    if (method != 'logMessage') onUserInput?.call();
   }
 
   @override
@@ -166,17 +188,13 @@ class Bridge extends BridgeContract {
   Future<OpResult> openExternalUrl(String url) async {
     final error = validateExternalUrl(url);
     if (error != null) return OpResult(ok: false, message: error);
-    final opened = web.window.open(
+    // With `noopener` the browser returns null even on success, so do not
+    // treat a null handle as a popup-blocked failure.
+    web.window.open(
       normalizedExternalUrl(url),
       '_blank',
       'noopener,noreferrer',
     );
-    if (opened == null) {
-      return const OpResult(
-        ok: false,
-        message: 'The browser blocked opening the link',
-      );
-    }
     return const OpResult(ok: true);
   }
 
@@ -1000,8 +1018,9 @@ class Bridge extends BridgeContract {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  ) async => decodeTextEditApplyResultData(
+    String replacement, {
+    BigInt? expectedRevision,
+  }) async => decodeTextEditApplyResultData(
     await _rpc('filesTextApplyEdit', {
       'id': id,
       'editId': editId,
@@ -1009,6 +1028,7 @@ class Bridge extends BridgeContract {
       'start': start,
       'end': end,
       'replacement': replacement,
+      'expectedRevision': (expectedRevision ?? BigInt.zero).toString(),
     }),
   );
   @override

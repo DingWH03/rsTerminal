@@ -73,12 +73,12 @@
 | [R4-3](#r4-3) | P0 | 进行中 | 文件/编辑器 | 本地复制/编辑器保存原子化、符号链接递归与跨平台路径名校验 | 独立架构与开源成熟度检视（v1.2.8）；补强 R3-1 |
 | [R4-4](#r4-4) | P0 | 进行中 | 安全/发布 | 凭据删除残留、临时文件/IPC 权限与 Android 发布安全 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R3-1 |
 | [ISSUE-008](#issue-008) | P0 | 待验收 | 发布/启动 | FRB 动态库加载名回退 `UNKNOWN` 导致桌面端/Android 启动无窗口 | 用户反馈（1.3.2/1.3.3 Windows）；修复归入 1.3.4 |
-| [ISSUE-009](#issue-009) | P0 | 待办 | 编辑器/数据 | 编辑器增量同步失败丢弃队列并可能保存旧内容 | 2026-12-29 全量检视（v1.3.4）；关联 R4-3/R4-5 |
-| [ISSUE-010](#issue-010) | P0 | 待办 | 编辑器/生命周期 | 关闭会话/退出应用/独立编辑器未保护未保存文档 | 2026-12-29 全量检视（v1.3.4）；关联 R4-6/ISSUE-019 |
-| [ISSUE-011](#issue-011) | P0 | 待办 | 文件/安全 | SFTP READDIR 与拖拽名称路径遍历可任意写本地文件 | 2026-12-29 全量检视（v1.3.4）；关联 R3-1/R4-3 |
-| [ISSUE-012](#issue-012) | P0 | 待办 | 终端/资源 | CSI 超大数值参数导致终端 CPU 占用或溢出 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-5 |
-| [ISSUE-013](#issue-013) | P0 | 待办 | 启动/健壮性 | 启动期异常无可见错误界面且 EditorIpcServer 失败阻断主界面 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-1 |
-| [ISSUE-014](#issue-014) | P0 | 待办 | 发布/门禁 | 发布产物缺 FRB/动态库/启动校验且下载入口仍指向坏版本 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-9/R4-11 |
+| [ISSUE-009](#issue-009) | P0 | 待验收 | 编辑器/数据 | 编辑器增量同步失败丢弃队列并可能保存旧内容 | 2026-12-29 全量检视（v1.3.4）；关联 R4-3/R4-5 |
+| [ISSUE-010](#issue-010) | P0 | 待验收 | 编辑器/生命周期 | 关闭会话/退出应用/独立编辑器未保护未保存文档 | 2026-12-29 全量检视（v1.3.4）；关联 R4-6/ISSUE-019 |
+| [ISSUE-011](#issue-011) | P0 | 待验收 | 文件/安全 | SFTP READDIR 与拖拽名称路径遍历可任意写本地文件 | 2026-12-29 全量检视（v1.3.4）；关联 R3-1/R4-3 |
+| [ISSUE-012](#issue-012) | P0 | 待验收 | 终端/资源 | CSI 超大数值参数导致终端 CPU 占用或溢出 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-5 |
+| [ISSUE-013](#issue-013) | P0 | 待验收 | 启动/健壮性 | 启动期异常无可见错误界面且 EditorIpcServer 失败阻断主界面 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-1 |
+| [ISSUE-014](#issue-014) | P0 | 待验收 | 发布/门禁 | 发布产物缺 FRB/动态库/启动校验且下载入口仍指向坏版本 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-9/R4-11 |
 | [R2-2](#r2-2) | P1 | 进行中 | 架构/并发 | Engine 锁治理与 panic 中毒防护 | 第二轮检视（v1.2.7）；R3-7a、R4-5 继续扩展 |
 | [R2-3](#r2-3) | P1 | 待办 | 安全/数据 | 凭据系统收尾（系统 keyring 与关闭自动解锁） | 第二轮检视（v1.2.7）；R3-7b、R4-1 继续扩展 |
 | [R2-8](#r2-8) | P1 | 待办 | 数据/持久化 | 数据库写入去抖与合并落盘 | 第二轮检视（v1.2.7）；R3-7c、R4-1 |
@@ -97,16 +97,16 @@
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
 | [ISSUE-001](#issue-001) | P1 | 待验收 | 终端/性能 | 终端帧 revision 失效粒度过粗与重复整帧克隆 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-11 |
 | [ISSUE-003](#issue-003) | P1 | 待办 | 发布/治理 | 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致 | 本轮深度检视（v1.3.2）；关联 R4-9/R4-10/R4-12 |
-| [ISSUE-015](#issue-015) | P1 | 待办 | Windows/编辑器 | Windows 路径含 Editor 误判编辑器模式且独立编辑器入口不可用 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010 |
-| [ISSUE-016](#issue-016) | P1 | 待办 | 终端/并发 | PTY resize 持锁阻塞与 rows/cols 无上限 | 2026-12-29 全量检视（v1.3.4）；关联 R4-5/R4-6 |
-| [ISSUE-017](#issue-017) | P1 | 待办 | Web/安全 | Origin 校验忽略端口/协议且 RPC 缺 Content-Type 校验 | 2026-12-29 全量检视（v1.3.4）；关联 R3-8/R4-7 |
-| [ISSUE-018](#issue-018) | P1 | 待办 | Web/终端 | Web 输入/滚动/resize fire-and-forget 乱序与静默丢失 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/ISSUE-004 |
-| [ISSUE-019](#issue-019) | P1 | 待办 | Web/编辑器 | /editor 窗口复用两次导航丢编辑且关闭不清理文档 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010/R4-6 |
-| [ISSUE-020](#issue-020) | P1 | 待办 | Web/服务端 | 长轮询限流绕过、打开任务忙轮询、投影陈旧与缓存竞态 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/R4-6/R4-7 |
-| [ISSUE-021](#issue-021) | P1 | 待办 | 编辑器/并发 | 同一 editId 多客户端编辑无 revision 冲突保护 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-009/ISSUE-019 |
-| [ISSUE-022](#issue-022) | P1 | 待办 | 连接/配置 | ConnectionData/UserData copyWith 无法清空 nullable 字段 | 2026-12-29 全量检视（v1.3.4）；关联 R2-3 |
-| [ISSUE-023](#issue-023) | P1 | 待办 | 发布/治理 | Release notes/tag 来源/生成物/锁文件门禁缺失 | 2026-12-29 全量检视（v1.3.4）；关联 R4-9/ISSUE-003/R4-8 |
-| [ISSUE-024](#issue-024) | P1 | 待办 | 解析/输入边界 | 主题颜色/HTTP 解码/RPC 截断/选区超大范围 panic 或空转 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-7/ISSUE-006 |
+| [ISSUE-015](#issue-015) | P1 | 待验收 | Windows/编辑器 | Windows 路径含 Editor 误判编辑器模式且独立编辑器入口不可用 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010 |
+| [ISSUE-016](#issue-016) | P1 | 待验收 | 终端/并发 | PTY resize 持锁阻塞与 rows/cols 无上限 | 2026-12-29 全量检视（v1.3.4）；关联 R4-5/R4-6 |
+| [ISSUE-017](#issue-017) | P1 | 待验收 | Web/安全 | Origin 校验忽略端口/协议且 RPC 缺 Content-Type 校验 | 2026-12-29 全量检视（v1.3.4）；关联 R3-8/R4-7 |
+| [ISSUE-018](#issue-018) | P1 | 待验收 | Web/终端 | Web 输入/滚动/resize fire-and-forget 乱序与静默丢失 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/ISSUE-004 |
+| [ISSUE-019](#issue-019) | P1 | 待验收 | Web/编辑器 | /editor 窗口复用两次导航丢编辑且关闭不清理文档 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010/R4-6 |
+| [ISSUE-020](#issue-020) | P1 | 待验收 | Web/服务端 | 长轮询限流绕过、打开任务忙轮询、投影陈旧与缓存竞态 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/R4-6/R4-7 |
+| [ISSUE-021](#issue-021) | P1 | 待验收 | 编辑器/并发 | 同一 editId 多客户端编辑无 revision 冲突保护 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-009/ISSUE-019 |
+| [ISSUE-022](#issue-022) | P1 | 待验收 | 连接/配置 | ConnectionData/UserData copyWith 无法清空 nullable 字段 | 2026-12-29 全量检视（v1.3.4）；关联 R2-3 |
+| [ISSUE-023](#issue-023) | P1 | 待验收 | 发布/治理 | Release notes/tag 来源/生成物/锁文件门禁缺失 | 2026-12-29 全量检视（v1.3.4）；关联 R4-9/ISSUE-003/R4-8 |
+| [ISSUE-024](#issue-024) | P1 | 待验收 | 解析/输入边界 | 主题颜色/HTTP 解码/RPC 截断/选区超大范围 panic 或空转 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-7/ISSUE-006 |
 | [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
 | [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
 | [R3-10](#r3-10) | P2 | 进行中 | 连接/转发 | 端口转发路由键/连接校验、失败可见性与 SOCKS5 边界 | 第三轮检视（v1.2.8）；端口转发/SOCKS5 后续 |
@@ -269,9 +269,10 @@
 
 <a id="issue-009"></a>
 ### ISSUE-009 编辑器增量同步失败丢弃待同步队列并可能保存旧内容
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并本地测试：`_flushPageEdits` 仅在后端确认成功后移除队列前缀，失败/异常保留未确认编辑并阻止保存，页面重载/切页时重置确认状态；补充多页/编辑同步失败回归测试。
 - **关联**：`R4-3`、`R4-5`
 - **现状**：
   - `text_editor_actions.dart:503-561` 在发送前清空 `_pendingPageEdits`，任一 `filesTextApplyEdit` 返回 `!ok` 或抛异常就丢弃失败及其后的排队编辑；`queued.isEmpty && _pageHasUnsyncedEdits` 分支还会直接把未同步状态清为 false。
@@ -283,9 +284,10 @@
 
 <a id="issue-010"></a>
 ### ISSUE-010 关闭会话/退出应用/独立编辑器未保护未保存文档
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：关闭会话/批量关闭/退出/独立编辑器 IPC 增加未保存文档确认握手（取消则中止关闭，不静默 kill），快照刷新不静默移除 dirty 文档；`requestCloseDocuments` 与编辑器回调已接通。
 - **关联**：`R4-6`、`ISSUE-019`
 - **现状**：
   - 主窗口关闭与系统退出直接 `EditorIpcServer.stop()`（`shell.dart:378-382`、`app.dart:132-149`）；Windows 连接 `process.kill()` 无保存确认（`editor_ipc_server.dart:65-72,151-158`），Linux/macOS 编辑器进程成为孤儿且未收到 `main_closed`。
@@ -297,9 +299,10 @@
 
 <a id="issue-011"></a>
 ### ISSUE-011 SFTP READDIR 与拖拽名称路径遍历可任意写本地文件
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：SFTP READDIR 名称与 `files_prepare_drag` 统一单段名校验，拒绝绝对路径/分隔符/`.`/`..`/NUL；递归下载与目录大小遍历拒绝恶意名称。
 - **关联**：`R3-1`、`R4-3`
 - **现状**：
   - `crates/rsterm-connection/src/sftp_mux.rs:753-783` 递归下载直接 `local.join(entry.file_name())`，恶意 SFTP 服务端返回 `../../` 或绝对路径可逃逸目标目录。
@@ -310,9 +313,10 @@
 
 <a id="issue-012"></a>
 ### ISSUE-012 终端 CSI 超大数值参数导致 CPU 占用或溢出
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：CSI 计数参数按屏幕行列/区域上限 clamp，光标与擦除运算使用饱和算术；新增 `u64::MAX`、负数及超大 `L/M/P/@/S/T` 回归测试。
 - **关联**：`R4-2`、`R4-5`
 - **现状**：
   - `parser.rs:51-55,367-371` 只限制参数数量/缓冲区，不限制单个 CSI 数值；`screen/handler.rs:169-221` 多个光标运算直接与 `n` 相加，`handler.rs:293-336` 的 `L/M/P/@` 按参数值直接循环。
@@ -323,9 +327,10 @@
 
 <a id="issue-013"></a>
 ### ISSUE-013 启动期异常无可见错误界面且 EditorIpcServer 失败阻断主界面
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：`main()` 顶层捕获启动异常并渲染最小 `StartupErrorApp`；`EditorIpcServer.start` 失败降级为主界面可用；新增隐藏 `--smoke-test` 启动检查。
 - **关联**：`ISSUE-008`、`R4-1`
 - **现状**：
   - `flutter/lib/main.dart:44-121` 在 `runApp()` 前依次 `await RustLib.init()`、`desktopWindow.init()`、`L10n.load()`、`createEngine()/bootstrap`、`EditorIpcServer.start()`，没有顶层 try/catch；Windows/Linux runner 只有首帧回调才显示窗口，任一异常会留下无窗口进程或空白界面。
@@ -337,9 +342,10 @@
 
 <a id="issue-014"></a>
 ### ISSUE-014 发布产物缺 FRB/动态库/启动校验且下载入口仍指向坏版本
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：`check-release-assets.sh` 绑定 VERSION 并校验 tar/zip/deb/APK 内动态库、FRB loader/UNKNOWN 字符串与 APK 内容；CI 抽取/检查发布资产并增加 Linux/Windows 启动冒烟；README/安装/排障/SUPPORT 已加 1.3.2/1.3.3 禁止下载提示与 1.3.4 说明。
 - **关联**：`ISSUE-008`、`R4-9`、`R4-11`
 - **现状**：
   - 1.3.2/1.3.3 坏包通过全部质量/构建/发布门禁：`frb_loader_config_test` 只检查源码字符串；`check-release-assets.sh:24-80` 只校验文件名模式与存在；`reusable-build.yml:239-257` 只检查 APK btleplug 类；无产物内 `UNKNOWN.dll`/`libUNKNOWN.so`、动态库存在性、资产完整性或最小启动冒烟。
@@ -701,9 +707,10 @@
 
 <a id="issue-015"></a>
 ### ISSUE-015 Windows 路径含 Editor 误判编辑器模式且独立编辑器入口不可用
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：Windows runner 改为 basename 精确匹配编辑器可执行名；移除不可用的 Windows 独立编辑器快捷方式与复制 exe，文档同步；Linux 独立编辑器入口保留。
 - **关联**：`ISSUE-010`
 - **现状**：
   - `flutter/windows/runner/main.cpp:26-33` 对完整可执行路径做 `Editor`/`editor` 子串匹配，路径如 `C:\Users\editor\...\rsterm.exe` 会强制加 `--editor` 进入连接失败页，无法打开主界面；Dart `editor_launch.dart` 只匹配 basename。
@@ -714,9 +721,10 @@
 
 <a id="issue-016"></a>
 ### ISSUE-016 PTY resize 持锁阻塞与 rows/cols 无上限
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：PTY resize 改为非阻塞最新值槽，不再在 Engine 锁内等待 writer；rows/cols 限制 1..=1000，Web RPC 超限返回错误；新增连接层非阻塞测试与引擎 clamp 测试。
 - **关联**：`R4-5`、`R4-6`
 - **现状**：
   - `crates/rsterm-connection/src/lib.rs:118,280-289` 用 `sync_channel(0)`，`resize()` 阻塞发送；`local.rs:250-287` writer 线程在 `write_all` 阻塞时无法消费 resize；`engine/terminal.rs:121-144` 持全局 `state` 锁调用，可能冻结整个 Engine/Web server。
@@ -727,9 +735,10 @@
 
 <a id="issue-017"></a>
 ### ISSUE-017 Origin 校验忽略端口/协议且 RPC 缺 Content-Type 校验
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：Origin 按 scheme+主机+端口与 Host authority 精确比较（拒绝同主机跨端口/跨协议/缺失 Origin 的异常），`/api/rpc`/`/api/login` 要求 `application/json` Content-Type；新增黑盒测试。
 - **关联**：`R3-8`、`R4-7`
 - **现状**：
   - `crates/rsterm-server/src/http.rs:127-176` `request_host` 剥离端口，`origin_host` 复用该逻辑；`HostPolicy::allows_request` 只比较主机名。`SameSite=Strict` Cookie 不区分端口，`/api/rpc` 不校验 `Content-Type`（`main.rs:750-786`）。
@@ -740,9 +749,10 @@
 
 <a id="issue-018"></a>
 ### ISSUE-018 Web 输入/滚动/resize fire-and-forget 乱序与静默丢失
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：Web bridge 按会话串行化 `_fire` RPC（FIFO 队列），失败通过 `onTransportError` 上报到控制器 toast；runCommand/IME/resize/scroll 顺序得到保证。
 - **关联**：`R3-5`、`ISSUE-004`
 - **现状**：
   - `flutter/lib/src/app/bridge_web.dart:114-129` `_fire` 直接 `unawaited(_rpc(...))`，`432-505` 的 sendBytes/sendText/paste/resize/scroll/sendMouse/sendWheel 各自并发 HTTP 请求，无队列/序号/背压。
@@ -753,9 +763,10 @@
 
 <a id="issue-019"></a>
 ### ISSUE-019 /editor 窗口复用两次导航丢编辑且关闭不清理文档
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：Web `/editor` 复用已有窗口不再导航重载，改用 localStorage/storage 事件传递焦点；页面 `pagehide` 尽力释放文档，popup 拦截给出提示，关闭清理。
 - **关联**：`ISSUE-010`、`R4-6`
 - **现状**：
   - `standalone_editor_page_web.dart:7-9` 固定 `window.open(..., 'rsterm-editor')` 复用同名窗口导致导航/重载，且忽略返回值；`sidebar_files_view.dart:109-116`/`files_page_actions.dart:446-458` 先同步打开一次，`app_controller_editor.dart:12-19` 任务完成后带 `editId` 再打开一次，造成两次导航。
@@ -767,9 +778,10 @@
 
 <a id="issue-020"></a>
 ### ISSUE-020 长轮询限流绕过、打开任务忙轮询、投影陈旧与缓存竞态
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：waitMs 在入口与 RPC 共用严格解析，字符串/浮点/溢出不可绕过限流；打开任务按签名变化唤醒并支持 TTL/关闭/取消清理；SessionInfo 全字段比较与 focusedSessionId 增量；缓存更新加互斥锁、锁中毒恢复、客户端游标上限。
 - **关联**：`R3-5`、`R4-6`、`R4-7`
 - **现状**：
   - `main.rs:769-785` 用 `Value::as_u64` 判断 waitMs 是否占用 LongPollLimiter，而 `rpc.rs:43-55` 的 `p_u64` 接受字符串/浮点；`waitMs:"25000"` 可绕过限流进入长等待。
@@ -781,9 +793,10 @@
 
 <a id="issue-021"></a>
 ### ISSUE-021 同一 editId 多客户端编辑无 revision 冲突保护
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：`files_text_page` 返回页面 revision，`files_text_apply_edit` 增加 expectedRevision 校验；Flutter 保存/同步期望 revision，冲突保持 dirty 并阻止保存；Rust 回归测试覆盖过期 revision 拒绝。
 - **关联**：`ISSUE-009`、`ISSUE-019`
 - **现状**：
   - 多个 `/editor` 标签或 IPC 客户端可打开同一 `editId`（`editor_snapshot` 全局返回文档，`editor_ipc_server.dart:426-430` 广播），`files_text_apply_edit` 不接收期望 revision（`file_text_editor.rs:64-116`），Flutter 只按本地旧文本计算偏移。
@@ -794,9 +807,10 @@
 
 <a id="issue-022"></a>
 ### ISSUE-022 ConnectionData/UserData copyWith 无法清空 nullable 字段
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：ConnectionData/UserData copyWith 对 nullable 字段使用未设置 sentinel，显式 `null` 可清空；新增模型回归测试。
 - **关联**：`R2-3`
 - **现状**：`flutter/lib/src/app/models.dart:20-65,166-184` 的 `copyWith` 对 nullable 字段使用 `value ?? this.value`；`connection_editor.dart:514-522,954-970` 选择认证用户“无”或清空 Shell/WorkingDir/SSH User/BLE 设备时传入 null 无效，保存仍保留旧值，可能继续使用错误认证凭据。
 - **目标**：为 nullable 字段提供显式 sentinel/清除标记，或在编辑器收集草稿时直接构造完整对象；同步检查 UserData；保存后刷新本地列表并验证 payload 与表单一致。
@@ -805,9 +819,10 @@
 
 <a id="issue-023"></a>
 ### ISSUE-023 Release notes/tag 来源/生成物/锁文件门禁缺失
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现：新增 `extract-changelog.sh`、FRB 生成物校验、lockfile 同步/校验脚本；Release workflow 校验稳定 tag 与 master 祖先、生成 CHANGELOG 发布说明、创建 draft Release；质量/构建门禁加 `--locked`/`--enforce-lockfile`。
 - **关联**：`R4-9`、`ISSUE-003`、`R4-8`
 - **现状**：
   - `.github/workflows/release.yml:89-93` 仅用 `generate_release_notes: true` 自动 PR 列表，未从 `CHANGELOG.md` 提取当前版本说明；`check-version.sh:51-55` 只查标题存在不查非空/内容。
@@ -819,9 +834,10 @@
 
 <a id="issue-024"></a>
 ### ISSUE-024 主题颜色/HTTP 解码/RPC 截断/选区超大范围 panic 或空转
-- **状态**：待办
+- **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
+- **进展（1.3.4）**：已实现并测试：主题颜色仅接受 ASCII 十六进制；HTTP URL 解码按字节解析并区分路径 `+`；RPC 整数参数严格校验溢出/浮点/负值；超大选区范围按屏幕虚拟行 clamp。
 - **关联**：`R4-2`、`R4-7`、`ISSUE-006`
 - **现状**：
   - `crates/rsterm-config/src/theme_import.rs:49-75` 对颜色字符串按字节切片前仅检查长度，非 ASCII 主题颜色可 panic；`readTerminalTheme` 可经 Web RPC 读取任意上传/本地主题。

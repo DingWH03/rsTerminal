@@ -54,8 +54,6 @@ New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 
 # Copy the whole Flutter release directory, preserving the data/ directory.
 Copy-Item -Path (Join-Path $BundleDir "*") -Destination $appDir -Recurse -Force
-# Standalone editor launcher: same engine bundle, separate executable name.
-Copy-Item -LiteralPath $exe -Destination (Join-Path $appDir "rsTerminalEditor.exe") -Force
 
 # License and third-party notices travel with the portable/SFX/installer payloads.
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $appDir "LICENSE") -Force
@@ -95,6 +93,9 @@ if (Test-Path -LiteralPath $vsWhere) {
             }
         }
     }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $appDir "vcruntime140.dll"))) {
+    throw "Missing vcruntime140.dll in Windows bundle; MSVC redistributable was not bundled"
 }
 
 # Portable ZIP (preserves rsterm.exe + DLLs + data/ structure).
