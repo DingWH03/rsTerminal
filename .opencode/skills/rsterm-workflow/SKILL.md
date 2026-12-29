@@ -13,6 +13,7 @@ description: Use for any task in the RsTerminal repository (implementation, code
 - 只有用户明确要求时才执行 `git push`、创建/合并 PR、打 tag、创建 GitHub Release。默认只做本地 commit（甚至保持未提交，取决于用户要求）。
 - 用户要求“提交”时：先跑完整验证门禁，再按特性拆分 Conventional Commits；提交后汇报 commit hash、测试结果、变更摘要与未验证平台。不得声称未验证的 Windows/IME/真实 SSH/Android 设备结果已验证。
 - 用户偏好：直接汇报结论、根因/证据、改动、验证、提交；问题按风险/价值排优先级；涉及范围、发布策略、治理规则变更等不确定点时先给出选项/问题让用户决定，不偷偷扩 scope。
+- CHANGELOG 风格：保持简洁，按主题归纳用户可见变化，每条 1–2 句；避免逐文件、逐测试或大段实现细节，Release notes 直接复用精炼后的 CHANGELOG。
 - 不要手工修改生成文件：`flutter/lib/src/rust/**`、`flutter/rust/src/frb_generated.rs`、`flutter/lib/src/app/web_json_codec.dart`。通过代码生成工具重新生成并一起提交。
 - 文档中不写个人绝对路径、密钥、token；测试不访问真实外网、真实 SSH 主机或真实 `~/.ssh`，使用临时目录/临时端口/可注入 mock。
 - **版本归属**：当前 `VERSION=1.3.4`，1.3.3 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.4**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.3 或更早 tag。
@@ -110,7 +111,7 @@ python3 scripts/generate_web_codec.py
 - 架构/流程/安全默认值/难以回退的设计变化：更新 `docs/architecture.md`，必要时在 `docs/adr/NNNN-*.md` 新增 ADR 并更新 `docs/adr/README.md` 索引。
 - 新问题统一登记到 `docs/iteration-plan.md`（唯一活跃问题入口）：按现有 `ISSUE-NNN` 递增（当前下一个 `ISSUE-008`），更新总表、P0/P1/P2 详情与推荐顺序；完成后归档到 `docs/iteration-history.md`。
 - 文档修改尽量与代码改动同轮完成；不能实现/验收的差距要写进文档的现状与关联条目，不能保留与实现矛盾的过度声明（见 `R4-12` 与 `ISSUE-001`～`ISSUE-007`）。
-- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节。
+- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节，并遵循上述简洁风格。
 - 不在文档写死个人路径；相对路径从仓库根/文档目录正确解析。
 
 ## 5. 当前检视基线与问题摘要（续作时先读）
