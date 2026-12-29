@@ -68,7 +68,6 @@
 | ID | 优先级 | 状态 | 领域 | 概述 | 来源 / 关联 |
 |----|--------|------|------|------|-------------|
 | [R3-1](#r3-1) | P0 | 进行中 | 文件/传输 | SFTP 断点续传身份校验、原子覆盖与全局并发上限 | 第三轮检视（v1.2.8）；新增 |
-| [R3-2](#r3-2) | P0 | 待验收 | 连接/安全 | ProxyJump 跳板认证隔离（含 none 与 SSH config 别名） | 第三轮检视（v1.2.8）；新增 |
 | [R4-1](#r4-1) | P0 | 进行中 | 数据/安全 | 持久化 fail-closed、事务迁移/备份、跨进程锁与加密库解锁 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R2-8/R3-7 |
 | [R4-2](#r4-2) | P0 | 待验收 | 终端/安全 | 终端解析器 DCS/CSI 等缓冲区硬上限与 fuzz | 独立架构与开源成熟度检视（v1.2.8）；新增 |
 | [R4-3](#r4-3) | P0 | 进行中 | 文件/编辑器 | 本地复制/编辑器保存原子化、符号链接递归与跨平台路径名校验 | 独立架构与开源成熟度检视（v1.2.8）；补强 R3-1 |
@@ -88,11 +87,9 @@
 | [R4-7](#r4-7) | P1 | 进行中 | Web/运维 | Web slowloris、静态资源流式响应、安全头与部署边界 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R3-5/R3-8 |
 | [R4-8](#r4-8) | P1 | 待办 | 架构/协议 | 依赖倒置清理、headless Engine、协议版本与 codec 门禁 | 独立架构与开源成熟度检视（v1.2.8）；扩展 P1-4/R3-7 |
 | [R4-9](#r4-9) | P1 | 进行中 | CI/发布 | CI 矩阵/发布签名、供应链与许可证合规 | 独立架构与开源成熟度检视（v1.2.8）；扩展 CI-1 |
-| [R4-10](#r4-10) | P1 | 待验收 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
 | [R4-11](#r4-11) | P1 | 进行中 | 测试/可观测性 | 测试矩阵、覆盖率、可观测性与 200 MiB/锁竞争基准 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-9 |
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
 | [ISSUE-001](#issue-001) | P1 | 待验收 | 终端/性能 | 终端帧 revision 失效粒度过粗与重复整帧克隆 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-11 |
-| [ISSUE-002](#issue-002) | P1 | 待验收 | 文件/编辑器 | 大文本编辑器前端整页 O(N) 指标/折行、Dart 搜索高亮与整页回写 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-12 |
 | [ISSUE-003](#issue-003) | P1 | 待办 | 发布/治理 | 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致 | 本轮深度检视（v1.3.2）；关联 R4-9/R4-10/R4-12 |
 | [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
 | [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
@@ -109,11 +106,11 @@
 
 | 阶段 | 条目 | 完成标志 |
 |------|------|----------|
-| 阶段 1（P0 输入与数据安全） | `R4-2`、`R4-1`、`R3-1`、`R3-2`、`R4-3`、`R4-4` | 解析器有界；持久化 fail-closed/可恢复；覆盖/保存/路径安全、SFTP 续传与跳板认证隔离均有回归测试 |
-| 阶段 2（P1 架构与并发） | `R4-5`、`R2-2`、`R3-7`、`R3-3`、`R3-4`、`R3-6`、`ISSUE-001`、`ISSUE-002` | UI 不再被锁内重活阻塞；帧失效按会话/内容收敛；编辑器页面级工作不再整页阻塞 UI 或与后端搜索语义漂移；锁/高亮/SFTP 任务/prompt 生命周期与并发问题可验证 |
+| 阶段 1（P0 输入与数据安全） | `R4-2`、`R4-1`、`R3-1`、`R4-3`、`R4-4` | 解析器有界；持久化 fail-closed/可恢复；覆盖/保存/路径安全、SFTP 续传均有回归测试 |
+| 阶段 2（P1 架构与并发） | `R4-5`、`R2-2`、`R3-7`、`R3-3`、`R3-4`、`R3-6`、`ISSUE-001` | UI 不再被锁内重活阻塞；帧失效按会话/内容收敛；锁/高亮/SFTP 任务/prompt 生命周期与并发问题可验证 |
 | 阶段 3（P1 凭据、存储与资源） | `R2-3`、`R2-8`、`R4-6` | keyring/自动解锁策略明确；写入去抖；会话/任务/远程打开资源有上限与清理 |
 | 阶段 4（P1 Web 与测试） | `R3-5`、`R4-7`、`R2-9` | 长轮询限流/按域唤醒；Web 安全头/slowloris/部署边界；回归测试补齐并稳定 |
-| 阶段 5（P1 工程/治理与文档） | `R4-8`、`R4-9`、`R4-10`、`R4-11`、`R4-12`、`ISSUE-003` | 依赖/协议/codec 门禁；CI/发布/许可证；社区/用户文档；测试可观测性；分支保护/DCO/发布流程与文档对齐；文档与实现一致 |
+| 阶段 5（P1 工程/治理与文档） | `R4-8`、`R4-9`、`R4-11`、`R4-12`、`ISSUE-003` | 依赖/协议/codec 门禁；CI/发布/许可证；测试可观测性；分支保护/DCO/发布流程与文档对齐；文档与实现一致 |
 | 阶段 6（P2 边界） | `R3-8`、`R3-9`、`R3-10`、`R3-11`、`ISSUE-004`、`ISSUE-005`、`ISSUE-006`、`ISSUE-007` | Web Cookie/认证边界、更新检查隐私、端口转发/SOCKS5、监视/标题边界、Web 帧/诊断/选区与预览预取改进及测试通过 |
 
 > 同阶段内可按依赖并行/拆分提交；每次完成实现后按 `iteration-workflow.md` 执行完整 Rust/Flutter/Web 与版本检查。文档/CHANGELOG 变更按用户审阅要求保持未提交，不自行 push/tag。
@@ -145,29 +142,6 @@
   - 测试使用临时目录与本地 mock/嵌入式 SFTP 路径，不依赖真实 SSH 主机。
   - 覆盖旧 part 无身份信息、源文件大小/mtime 变化后重传、下载远端元数据变化/大小不符时不误判完成、覆盖失败保留原目标、取消/失败后临时文件清理、目录嵌套并发峰值不超过 4、远端到远端失败/取消临时目录清理。
   - 现有冲突策略 `skip/rename/overwrite`、续传与进度测试不回归。
-
-<a id="r3-2"></a>
-### R3-2 ProxyJump 跳板认证隔离
-- **状态**：待验收
-- **优先级**：P0
-- **来源**：第三轮检视（v1.2.8）
-- **关联**：新增
-- **进展**：已完成后端独立认证解析（裸地址不继承目标凭据、支持 `none` 与 SSH config 别名）、编辑器已有连接有序多选（禁止自身/重复/循环并提示旧条目）及 SSH config 导入引用映射；新增 Rust 单测与 Flutter widget 测试。
-
-- **现状**：
-  - `connect_params.rs` 的 `ssh_jump_hosts` 对裸 ProxyJump 条目（如 `bastion.example`、`ops@jump.example:2222`）直接复制 `target_auth`，会把目标连接的用户名/密码/私钥及口令发送给跳板机；同时 `none` 会被当作普通主机解析。
-  - 跳板解析只查已保存连接，不处理 SSH config 中尚未导入的别名配置。
-- **目标**：
-  1. 每跳独立解析认证，优先级明确：已保存 SSH 连接（按 id/name）使用该连接自己的 host/port/auth；未导入的 SSH config 别名按该别名解析 host/port/user/identity 等配置；裸 `[user@]host[:port]` 仅使用显式用户名（缺省为本地用户名）与默认密钥/agent，不得继承目标连接的密码、私钥或私钥口令。
-  2. 支持 `ProxyJump none` 表示不启用跳板；处理跳板别名/递归引用与格式错误，避免循环或静默回退到目标凭据。
-  3. 认证信息只在对应跳板/目标握手时使用；目标连接密码/私钥不能出现在跳板认证流程中。
-  4. 编辑器 UI 主路径仅允许按顺序选择已保存的 SSH 连接作为跳板（禁止自身、重复与循环引用）；旧数据中的裸地址/别名仅作兼容读取并提示迁移；`~/.ssh/config` 导入时把可解析的 ProxyJump 引用转换为已保存连接 ID。
-- **涉及文件**：`crates/rsterm-session-core/src/connect_params.rs`、`crates/rsterm-connection/src/{ssh.rs,ssh_config.rs,ssh_auth.rs,params.rs}`、`flutter/lib/src/features/connections/connection_editor.dart`、`flutter/rust/src/api/engine/catalog.rs`、`flutter/assets/locales/{en,zh-CN}.yml`。
-- **验收标准**：
-  - 新增“不同跳板使用不同凭据、目标密码不会发往跳板”的测试（使用 mock/本地传输捕获认证尝试，不依赖真实主机）。
-  - 覆盖已保存跳板、裸地址、显式用户名覆盖、`ProxyJump none`、SSH config 未导入别名、非法/循环引用。
-  - 编辑器仅可选已保存连接并序列化为连接 ID，旧条目有提示，循环/重复/自身校验有 widget 测试。
-  - 现有 ProxyJump 多级链路与会话连接测试保持兼容。
 
 <a id="r4-1"></a>
 ### R4-1 持久化打开/迁移/加密与多进程可靠性
@@ -521,26 +495,6 @@
 - **涉及文件**：`.github/workflows/**`、`.github/dependabot.yml`、`packaging/**`、`scripts/{check-release-assets,check-third-party-notices,copy-notices}.sh`、`deny.toml`、`third_party/**`、`flutter/assets/{fonts,licenses}/**`、`flutter/web/fonts/**`、`flutter/android/**`、`docs/release-process.md`。
 - **验收标准**：workflow 语法/最小权限检查；本地可模拟的脚本测试；release 缺 Android Secrets 时失败、debug APK 不进入 Release；GPG/Windows 未签名状态明确；许可证清单覆盖全部发行资产；后续 tag/SBOM/覆盖率项按各自验收补充。
 
-<a id="r4-10"></a>
-### R4-10 开源社区治理与用户文档
-- **状态**：待验收
-- **优先级**：P1
-- **来源**：独立架构与开源成熟度检视（v1.2.8）
-- **关联**：扩展 D-1/文档体系
-- **进展（本轮第一批）**：
-  - 新增根目录 `CONTRIBUTING.md`（外部贡献、DCO、环境与检查）、`SECURITY.md`（私密披露、支持版本、范围）、`CODE_OF_CONDUCT.md`（Contributor Covenant 2.1，公开邮箱联系）、`SUPPORT.md`（平台/版本/支持渠道）、`GOVERNANCE.md`（维护者 DingVero/@DingWH03、决策与发布）、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`README.zh-CN.md`；新增 `.github/CODEOWNERS`、Issue 模板（Bug/Feature/安全私密入口）、PR 模板。
-  - 重写 `README.md`：CI/Release/License/Platforms badges、产品定位、功能、平台矩阵（明确 macOS/iOS 不支持）、下载安装入口、隐私/更新检查 opt-in、文档分层、截图（`docs/images/*.png`）、MIT 与第三方声明。
-  - 新增 `docs/user-guide/` 英文完整手册与 `docs/user-guide/zh-CN/` 中文镜像：安装/升级/卸载、快速开始、数据与备份（含实际路径/加密/找回密码限制）、权限、快捷键、排障/诊断、无障碍/翻译；新增 `docs/release-process.md`（含 Android 签名 Secrets 配置步骤、GPG/Windows 当前未签名状态、AppImage 版本固定、notices 打包）。
-  - 更新 `docs/README.md` 索引与语言分工、`docs/development.md`（Rust 滚动 stable、DCO、release 签名）、`flutter/README.md` 与 ADR-0008/use-cases 的默认值说明；关于页新增链接/许可证/诊断复制与导出、运行环境日志路径与加密状态；Android 权限页补充拒绝影响与隐私说明；更新检查改为首次启动询问 opt-in；新增 locale 文案与对应测试。
-- **现状**：
-  - 第一批公开文档、治理文件、用户手册与关于/权限 UI 已实现；维护者已启用 Private Vulnerability Reporting；Android release keystore 与 Secrets 值已生成（待导入 GitHub Secrets 并执行一次真实 Release 验收）；R4-12 的其余历史不一致项继续按实现修复同步。
-- **目标**：
-  1. 维护最小开源治理文件与模板，保持安全披露/贡献流程与实际 CI/分支模型一致；维护者信息与行为准则举报渠道可用。
-  2. 维护用户文档：安装/升级/卸载、数据/日志/加密恢复位置、备份恢复/诊断导出/重置、权限、快捷键/FAQ 排障、Web 部署与安全加固、无障碍/多语言贡献；中英文核心内容同步。
-  3. 保持 `docs/README.md` 索引、README 截图/链接与 CHANGELOG 同步；相对链接可解析、locale key 集合对齐。
-- **涉及文件**：根 `README*.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、`SUPPORT.md`、`GOVERNANCE.md`、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`.github/{CODEOWNERS,ISSUE_TEMPLATE/**,PULL_REQUEST_TEMPLATE.md}`、`docs/**`、`flutter/assets/locales/*`、`flutter/lib/src/features/settings/**`。
-- **验收标准**：相对链接全部可解析；locale key 集合对齐测试通过；关于页/权限页/更新提示测试通过；用户能按文档完成构建、部署、备份与升级；维护者完成 GitHub 仓库设置（Private Vulnerability Reporting、Android Secrets）后做一次真实流程验收。
-
 <a id="r4-11"></a>
 ### R4-11 测试矩阵、基准与可观测性
 - **状态**：进行中
@@ -601,31 +555,6 @@
   - `save_prefs` 保存无关偏好（语言、文件视图模式、更新检查提示等）或相同值不改变终端 revision；切换 `terminal_auto_highlight` 或保存 profile 后受影响终端 revision 变化并重算颜色。
   - Web 缓存测试/RPC 计数断言：`refresh_cache`/`filesNavigate` 等未使帧 revision 变化时不触发整帧编码与客户端帧推送；不依赖真实外网/SSH。
   - 更新 `docs/architecture.md` 中对当前失效与克隆行为的描述，并记录测量结果或后续基准项。
-
-<a id="issue-002"></a>
-### ISSUE-002 大文本编辑器前端整页 O(N) 指标/折行、Dart 搜索高亮与整页回写
-- **状态**：待验收
-- **优先级**：P1
-- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
-- **关联**：`R4-5`、`R4-12`、`docs/adr/0004-large-file-virtual-editor.md`
-- **进展（1.3.3）**：已实现并本地测试：新增 `EditorPageMetrics` 仅在受影响行片段上更新行首/列宽/最大列；`EditorWrapMetrics` 按行缓存折行 row 数并用 Fenwick 树 O(log n) 查询/更新行顶（宽度/字号/换页才整页重算）；Rust 新增 `files_text_apply_edit`（增量 UTF-16 编辑、UTF-8 边界校验、返回 revision/lineCount/maxColumns）与 `files_text_search_highlights`（与搜索共用 Rust regex/选项、裁剪可见窗口、Rust 单测覆盖 `(?i)` 内联标志）；Flutter 编辑器改为排队并防抖 flush 增量编辑（保存/搜索/翻页/重载前），不再经 `filesTextUpdatePage` 整页回写；搜索高亮异步从 Rust 获取，删除 Dart/JS 正则高亮副本；文档 §2.4/ADR-0004 已同步。验证：`incremental_text_edit_handles_utf16_boundaries_and_metrics`、`ENGINE-FILES-03`、`editor_page_metrics_test`（512 KiB 页码单键扫描 136 code units、约 173 µs 本机 Dart VM）、`text_editor_virtual_test`、Rust/Flutter 全量门禁通过；Web/编辑器 IPC 新方法已接通。
-
-- **现状**：
-  - 事实：`flutter/lib/src/features/files/text_editor_actions.dart:110-120,133-155` 在每次文本变化（含虚拟模式）调用 `_measureMetrics`，扫描整页 `text.length` 个 code unit 并构造全部 `lineStarts`；虚拟模式每次编辑在 `text_editor_virtual.dart:242-246,317-326` 先 `replaceRange` 整页字符串再 `_measureText(nextFull)` 扫描整页。页大小上限 512 KiB，因此与 200 MiB 总文件大小脱钩，但仍是 UI isolate 上的整页 O(N) 工作。
-  - 事实：开启自动换行时，`text_editor_actions.dart:241-300` 的 `_computeWrapMetrics` 在构建路径（`text_editor_layout.dart:62`）对 `_fullText` 执行 `split('\n')` 并逐行扫描全部 code unit，长行/宽字符/Tab 还需 `TextPainter` 布局；缓存键为文本身份/宽度/字号（`249-253,294-299`），每次编辑都会使整页重算。
-  - 事实：`flutter/lib/src/features/files/text_editor_search.dart:16-60` 与 `editor_search_utils.dart:16-46` 在 Flutter 侧用 Dart/JS `RegExp` 重算当前文本全部搜索高亮区间；Rust 搜索在 `flutter/rust/src/api/engine/file_text.rs:212-227` 使用 `regex` crate（默认大小写不敏感时加 `(?i)`，线性时间）。已知语义漂移：Rust 接受的 `(?i)`/`(?m)`/`(?s)` 内联标志在 Dart `RegExp` 中会抛错，`findSearchHighlightRanges` 捕获后返回空区间（搜索结果存在但当前页不高亮）；反向的话 Dart 支持而 Rust 拒绝的 lookaround/反向引用将使 Rust 搜索失败；Unicode 大小写与词边界行为也可能不同。Dart `RegExp` 在部分模式上存在回溯，长文本/病态表达式可能卡住 UI isolate（推测，需回归测试验证）。
-  - 事实：`text_editor_highlight.dart:46-67` 在每次编辑防抖 220ms 后调用 `filesTextUpdatePage(..., _fullText)` 把完整页（最大 512 KiB）字符串回传 Rust；`text_editor_actions.dart:471-487` 的保存/搜索/翻页 flush 也发送整页。Web 走 JSON-RPC、独立编辑器走 JSON Lines，都会线性传输整页。
-  - 文档冲突：`docs/architecture.md` §2.4 声称“任何单帧工作都与文件总大小脱钩”“所有耗时路径……都在 Rust”，`docs/adr/0004` 声称“分词/UTF-16 偏移换算/缓存都在 Rust，Flutter 主线程不阻塞”，高于当前实现。
-- **目标**：
-  1. 在 Rust 页式状态提供每页/增量的行指标（行数、最大列、lineStarts、换行计数）或接受行级编辑偏移，Flutter 仅对受影响区间增量更新；折行度量按行/增量缓存或由 Rust 提供确定度量结果，避免每次按键扫描整页与构建路径 TextPainter 全量重排。
-  2. 搜索高亮区间由 Rust 搜索/高亮接口返回（可复用结果缓存或按页窗口返回紧凑 UTF-16 span），Flutter 只绘制 token/区间，不再用另一套正则引擎重算；确保与后端匹配语义一致、病态正则不在 UI 线程回溯。
-  3. 编辑器页同步改为增量编辑操作（或分片/带版本的有界同步），避免每次防抖回传整页字符串；保存、冲突检测与最终拼接仍在 Rust。
-  4. 修正 `docs/architecture.md` §2.4 与 ADR-0004 中与实现不符的承诺，并补充编辑/高亮/Web 传输基准。
-- **涉及文件**：`flutter/lib/src/features/files/{text_editor_actions.dart,text_editor_virtual.dart,text_editor_layout.dart,text_editor_dialog.dart,text_editor_highlight.dart,text_editor_search.dart,editor_search_utils.dart}`、`flutter/rust/src/api/engine/{file_text.rs,file_text_editor.rs}`、`crates/rsterm-session-core/src/file_manager.rs`、`docs/architecture.md`、`docs/adr/0004-large-file-virtual-editor.md`。
-- **验收标准**：
-  - 新增/扩展 Flutter 与 Rust 测试：编辑 512 KiB 页（含长行、宽字符、Tab、自动换行）时单次按键的 Dart 扫描量与页面大小脱钩（或提供有界基准证明），构建不再整页扫描；搜索模式包含 Rust 接受但 Dart 不支持的表达式（如 `(?i)foo`）时高亮与后端结果一致，非法表达式/长文本病态表达式不阻塞 UI 线程。
-  - 编辑器页同步请求载荷不随整页大小线性增长（采用增量/分片）或明确有界并记录基准；Web/独立编辑器路径均覆盖。
-  - 现有虚拟编辑器、跨页行号、滚动条、200 MiB 场景与高亮/截断测试不回归。
 
 <a id="issue-003"></a>
 ### ISSUE-003 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致
