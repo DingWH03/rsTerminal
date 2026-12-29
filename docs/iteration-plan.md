@@ -345,7 +345,7 @@
 - **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
-- **进展（1.3.4）**：已实现：`check-release-assets.sh` 绑定 VERSION 并校验 tar/zip/deb/APK 内动态库、FRB loader/UNKNOWN 字符串与 APK 内容；CI 抽取/检查发布资产并增加 Linux/Windows 启动冒烟；README/安装/排障/SUPPORT 已加 1.3.2/1.3.3 禁止下载提示与 1.3.4 说明。
+- **进展（1.3.4）**：已实现：`check-release-assets.sh` 绑定 VERSION 并校验 tar/zip/deb/APK 内动态库、FRB loader/UNKNOWN 字符串与 APK 内容；CI 抽取/检查发布资产；README/安装/排障/SUPPORT 已加 1.3.2/1.3.3 禁止下载提示与 1.3.4 说明。1.3.4 发布后补强：运行时冒烟仅在 Release 开启，覆盖 Linux bundle/tarball/AppImage/deb、Windows bundle/portable zip/静默安装、Web tarball/AppImage 的首次窗口帧/标记与 HTTP 登录/RPC 检查。
 - **关联**：`ISSUE-008`、`R4-9`、`R4-11`
 - **现状**：
   - 1.3.2/1.3.3 坏包通过全部质量/构建/发布门禁：`frb_loader_config_test` 只检查源码字符串；`check-release-assets.sh:24-80` 只校验文件名模式与存在；`reusable-build.yml:239-257` 只检查 APK btleplug 类；无产物内 `UNKNOWN.dll`/`libUNKNOWN.so`、动态库存在性、资产完整性或最小启动冒烟。

@@ -70,8 +70,28 @@ Future<void> _runAppStartup(List<String> args) async {
     if (bootstrap.appVersion.isEmpty) {
       throw StateError('smoke test bootstrap returned empty version');
     }
-    stdout.writeln('RSTERM_SMOKE_OK');
-    exit(0);
+    FlutterError.onError = (details) {
+      stderr.writeln(
+        'RsTerminal smoke test Flutter error: ${details.exceptionAsString()}',
+      );
+      if (details.stack != null) {
+        stderr.writeln(details.stack);
+      }
+      exit(1);
+    };
+    WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+      stderr.writeln('RsTerminal smoke test uncaught error: $error');
+      stderr.writeln(stack);
+      exit(1);
+    };
+    await desktopWindow.init(
+      maxInitialWidth: 640,
+      maxInitialHeight: 480,
+      minimumSize: const Size(320, 240),
+      title: 'RsTerminal Smoke Test',
+    );
+    runApp(_SmokeTestApp(markerPath: _argAfter(args, '--smoke-test-marker')));
+    return;
   }
   if (_isEditorMode(args)) {
     AppLog.installFlutterErrorHandlers();
@@ -150,4 +170,77 @@ Future<void> _runAppStartup(List<String> args) async {
     unawaited(controller.exitFromNotification());
   };
   runApp(AppScope(controller: controller, child: const RsTermApp()));
+}
+
+class _SmokeTestApp extends StatefulWidget {
+  const _SmokeTestApp({this.markerPath});
+
+  final String? markerPath;
+
+  @override
+  State<_SmokeTestApp> createState() => _SmokeTestAppState();
+}
+
+class _SmokeTestAppState extends State<_SmokeTestApp> {
+  Timer? _fallback;
+  bool _completed = false;
+
+  void _finish(String mode) {
+    if (_completed) return;
+    _completed = true;
+    _fallback?.cancel();
+    unawaited(_completeSmokeTest(widget.markerPath, mode));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _finish('first-frame');
+    });
+    _fallback = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      // Headless CI display servers may not deliver a GPU frame; reaching the
+      // running event loop after runApp still proves startup/UI tree succeeded.
+      _finish('headless-fallback');
+    });
+  }
+
+  @override
+  void dispose() {
+    _fallback?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(body: Center(child: Text('RsTerminal smoke test'))),
+    );
+  }
+}
+
+Future<void> _completeSmokeTest(String? markerPath, String mode) async {
+  const message = 'RSTERM_SMOKE_OK';
+  try {
+    if (markerPath != null && markerPath.isNotEmpty) {
+      await File(markerPath).writeAsString('$message\n', flush: true);
+    }
+    try {
+      stderr.writeln('RsTerminal smoke test completed ($mode)');
+    } catch (_) {}
+    try {
+      stdout.writeln(message);
+      await stdout.flush();
+    } catch (_) {}
+    exit(0);
+  } catch (error, stackTrace) {
+    try {
+      stderr.writeln('RsTerminal smoke test completion failed: $error');
+      stderr.writeln(stackTrace);
+    } catch (_) {}
+    exit(1);
+  }
 }

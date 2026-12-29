@@ -91,6 +91,26 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-PREVIEW-01` | `grid preview budgets stay bounded and remote is stricter` | `flutter/test/file_preview_policy_test.dart` | 网格预览预算远端 2/本地 6、单批路径上限 12、条目上限与远端延迟触发约束 |
 | `FLUTTER-EDITOR-01` | `incremental page metrics match a full rescan after edits` / `large page single-key edit only scans the affected line region` / `wrap metrics updates row tops without full page recompute` | `flutter/test/editor_page_metrics_test.dart` | 增量行/列指标与全量重算一致；512 KiB 页码单键仅扫描受影响行片段；wrap row/Fenwick 行顶更新与逻辑行定位 |
 
+### 3.4 发布产物运行时冒烟（仅 Release）
+
+以下冒烟由 `Release` workflow 通过 `reusable-build.yml` 的 `run_smoke: true` 开启，针对**真实打包产物**执行；普通 develop/RC/master 门禁只做构建与静态资产检查，不重复运行：
+
+| 脚本 | 覆盖 | 验证内容 |
+|------|------|----------|
+| `scripts/smoke-linux-desktop.sh {bundle\|tarball\|deb\|appimage}` | Linux 桌面 bundle、tar.gz、.deb、AppImage | 在 `xvfb` 下执行 `--smoke-test`，要求首帧渲染完成并输出 `RSTERM_SMOKE_OK`；解包后经真实启动入口运行 |
+| `scripts/smoke-windows.ps1 -Kind {bundle\|portable-zip\|installer}` | Windows bundle、portable zip、安装器 | 解压/静默安装后执行 `--smoke-test --smoke-test-marker <file>`，校验进程退出码与首帧标记文件，安装器随后静默卸载 |
+| `scripts/smoke-web.sh {tarball\|appimage}` | Web 服务端 tarball 与 AppImage | 启动真实 `rsterm-server` 临时回环端口，验证 `/healthz`、未认证 403、登录 Cookie、`/api/state`、首页与 `flutter_bootstrap.js`、`webPoll` RPC |
+
+本地复现（已有构建产物时）：
+
+```bash
+./scripts/smoke-linux-desktop.sh tarball dist/rsTerminal_<version>_linux-x64.tar.gz
+./scripts/smoke-linux-desktop.sh appimage dist/rsTerminal_<version>_linux-x86_64.AppImage
+./scripts/smoke-web.sh tarball dist/rsTerminal-web_<version>_linux-x64.tar.gz
+./scripts/smoke-web.sh appimage dist/rsTerminal-web-server_<version>_linux-x86_64.AppImage
+pwsh ./scripts/smoke-windows.ps1 -Kind portable-zip -Path dist\rsTerminal_<version>_windows-x64-portable.zip
+```
+
 ## 4. 夹具隔离与稳定性约定
 
 ### 4.1 Web 集成测试

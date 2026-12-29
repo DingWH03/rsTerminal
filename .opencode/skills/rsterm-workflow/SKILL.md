@@ -151,6 +151,7 @@ done
   - 保持 develop/RC/master 一致：master 新增改动后同步到 develop（例如 `git merge --no-ff origin/master -m "merge: 同步 master 到 develop"` 并 push），再创建 `develop → RC` PR 和必要时的 `RC → master` 同步 PR；最后核对三个 tree hash 相同。
   - 发布：先确认 `VERSION`/`CHANGELOG`/`scripts/check-version.sh vX.Y.Z`，完成门禁；在 master 上创建并 push `vX.Y.Z` tag（`git tag -a vX.Y.Z -m "RsTerminal vX.Y.Z"`，push 后 Release workflow 触发）；监控 `gh run list --workflow Release`，workflow 成功只代表已创建 **draft** Release，不要提前声称已发布。
   - Draft 发布流程：Release workflow 使用 `draft: true`，先把构建产物、`SHA256SUMS` 和 CHANGELOG 发布说明放进草稿；全部 job 通过后用 `gh release view vX.Y.Z --json isDraft,assets,body` 核对资产数量/名称/说明，确认无误后执行 `gh release edit vX.Y.Z --draft=false --latest`，再次验证 `isDraft=false`、`publishedAt` 存在且成为 Latest。草稿对普通访问者不可见，不算已发布。
+  - 运行时冒烟只在 Release 开启：`release.yml` 传入 `run_smoke: true`，覆盖 Linux bundle/tarball/AppImage/deb、Windows bundle/portable zip/installer、Web tarball/AppImage；脚本为 `scripts/smoke-linux-desktop.sh`、`scripts/smoke-web.sh`、`scripts/smoke-windows.ps1`。develop/RC/master 门禁不需要重复运行这些冒烟。
   - 当前 Release workflow 使用 Android secrets（`ANDROID_KEYSTORE_BASE64` 等已配置）与可选 GPG secrets（未配置时发布无 `.asc` 签名并告警）；`download-artifact`/`upload-artifact` 已同步新版本；发布后检查 assets/SHA256SUMS/签名说明与 `docs/release-process.md` 一致。
   - 坏版本处理：已发布版本发现严重问题且需保留历史时，不删除资产，先在对应 GitHub Release 顶部加中英文“请勿下载”警告，再发布修复版本并设为 Latest。
   - 当前 1.3.2 快照：tag `v1.3.2` 已推送，Release run `52338596968` 当时仍在进行构建阶段（Linux/deb 已过、Windows/Android 尚在进行，GitHub Release 尚未出现）；继续之前先用 `gh run view 52338596968` 和 `gh release view v1.3.2` 查实时状态，不要把该快照当永久事实。
