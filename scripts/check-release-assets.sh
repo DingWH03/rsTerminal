@@ -104,11 +104,12 @@ fi
 
 # Web bundle tarball
 web_tar="$DIR/rsTerminal-web_${VERSION}_linux-x64.tar.gz"
-if ! tar -tzf "$web_tar" | grep -q '/rsterm-server$'; then
-  fail "Web tarball missing rsterm-server"
-fi
-if ! tar -tzf "$web_tar" | grep -q '/web/index\.html$'; then
-  fail "Web tarball missing web/index.html"
+web_list="$TMP/web-tarball.txt"
+if tar -tzf "$web_tar" > "$web_list"; then
+  grep -q '/rsterm-server$' "$web_list" || fail "Web tarball missing rsterm-server"
+  grep -q '/web/index\.html$' "$web_list" || fail "Web tarball missing web/index.html"
+else
+  fail "cannot list Web tarball"
 fi
 
 # Debian package
