@@ -289,7 +289,8 @@ pub struct SessionInfo {
     pub label: String,
     /// Stable session identity shown on the first UI line.
     pub name: String,
-    /// Remote host/IP shown beside the stable name when applicable.
+    /// Remote SSH host/IP from the connection configuration (`ssh_host`),
+    /// not read from the local OS hostname or remote terminal title.
     pub host: Option<String>,
     /// Foreground command or meaningful terminal title while active.
     pub activity: Option<String>,

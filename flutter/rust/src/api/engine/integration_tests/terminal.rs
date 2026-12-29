@@ -411,6 +411,29 @@ fn session_info_exposes_stable_identity_and_activity() {
     assert_eq!(idle.activity, None);
     assert_eq!(idle.label, "Prod");
 
+    // A remote shell title with another hostname must not replace the
+    // configured connection host or become a false activity label.
+    {
+        let mut st = engine.state.lock_recover();
+        let term = st
+            .sessions
+            .iter_mut()
+            .find_map(|entry| match entry {
+                SessionEntry::Terminal(term) if term.core.id == "session-info-test" => Some(term),
+                _ => None,
+            })
+            .expect("terminal session");
+        term.core.terminal.screen.title = "root@other-host: ~".into();
+    }
+    let remote_title = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-test")
+        .expect("remote-title session info");
+    assert_eq!(remote_title.name, "Prod");
+    assert_eq!(remote_title.host.as_deref(), Some("10.0.0.5"));
+    assert_eq!(remote_title.activity, None);
+
     // Unnamed temporary SSH sessions fall back to username@host.
     let (handle, _in_tx) = dummy_handle();
     let mut unnamed = SavedConnection::new_local("", Some("/bin/sh"));
