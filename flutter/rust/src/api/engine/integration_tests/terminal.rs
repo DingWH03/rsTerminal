@@ -352,6 +352,8 @@ fn resize_clamps_terminal_dimensions() {
     assert_eq!(rows, 1000);
 }
 
+/// `ENGINE-TERMINAL-06`: session metadata exposes stable identity, host,
+/// activity and unnamed/device fallbacks.
 #[test]
 fn session_info_exposes_stable_identity_and_activity() {
     let dir = TempDir::new("terminal-session-info");

@@ -67,6 +67,7 @@ flutter/rust/src/api/engine/integration_tests/
 | 用例 ID | 测试函数 | 文件 | 验证内容 |
 |---------|----------|------|----------|
 | `ENGINE-CATALOG-01` | `catalog_mutations_persist_and_preserve_secrets_across_reopen` | `catalog.rs` | 连接/配置/用户/命令的保存、更新、删除在重开数据库后保持；更新连接/用户未传密码时保留既有凭据；DTO 不返回明文密码；删除命令不残留 |
+| `ENGINE-CATALOG-02` | `unnamed_connection_persists_without_a_name` | `catalog.rs` | 保存连接允许空名称，bootstrap 与重开数据库后名称保持为空 |
 | `ENGINE-FILES-01` | `local_file_operations_update_filesystem_and_close_cleans_temp` | `files.rs` | 本地右栏创建/重命名/删除真实生效并递增 revision；路径穿越名被拒绝；关闭会话清理 external-open 临时目录并移除会话，后续操作报 not found |
 | `ENGINE-FILES-02` | `preview_children_is_bounded_and_reports_counts` | `files.rs` | 批量目录预览去重、按过滤/排序返回名称与总数、limit 截断标记、缺失目录错误，且路径数受 12 上限约束 |
 | `ENGINE-FILES-03` | `incremental_text_edit_syncs_and_backend_search_highlights` | `files.rs` | 页级增量 UTF-16 编辑应用到 Rust 页副本并更新 revision/行指标；`(?i)` 内联标志高亮与 Rust 搜索语义一致；非法 regex 返回空；越界编辑报错 |
@@ -79,6 +80,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-TERMINAL-03` | `metrics_status_events_do_not_invalidate_terminal_frames` | `terminal.rs` | 注入 load/mem/cwd 变化的 metrics `Status` 后 tick 不产生 `changed_ids`/`sessions_changed`，帧 revision 不推进且共享帧投影按无变化跳过 |
 | `ENGINE-TERMINAL-04` | `save_prefs_only_invalidates_frames_when_auto_highlight_changes` | `terminal.rs` | 保存语言/文件视图/更新偏好或相同配置不改变终端 revision；`terminal_auto_highlight` 实际变化才推进全部终端 |
 | `ENGINE-TERMINAL-05` | `profile_changes_invalidate_only_terminals_using_that_profile` | `terminal.rs` | 相同 profile 保存不失效；修改 palette 只推进解析该 profile 的会话 revision，其他 profile 会话稳定 |
+| `ENGINE-TERMINAL-06` | `session_info_exposes_stable_identity_and_activity` | `terminal.rs` | `SessionInfo` 暴露稳定名称、SSH 主机、活动命令/标题；空闲/未命名 SSH 回退 `username@host`（优先认证用户），串口未命名回退端口 |
 
 > 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚、Web 帧缓存复用/80x200 紧凑编码、选区软换行/滚动缓冲等），全量门禁仍必须执行 `cargo test --workspace`。
 
@@ -94,6 +96,8 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-EDITOR-02` | `first batched edit uses the revision from FileOpenData` / `failed edit sync keeps queue dirty and blocks save` | `flutter/test/text_editor_virtual_test.dart` | 重新附着的编辑器使用 `FileOpenData.pageRevision` 作为首个批量编辑期望值；批量同步失败保留队列并阻止保存，成功后清 dirty |
 | `FLUTTER-EXIT-01` | `notification exit closes sessions and exits when no documents dirty` / `notification exit stays running when dirty document close is cancelled` / `notification exit proceeds after dirty document is confirmed closed` | `flutter/test/notification_exit_test.dart` | Android 通知退出走未保存文档确认；取消时保持 `shuttingDown=false` 且不退出，确认关闭后才关闭会话并退出 |
 | `FLUTTER-IPC-01` | `closing editor connection finishes pending close-handshake immediately` | `flutter/test/editor_ipc_lifecycle_test.dart` | 编辑器在主端等待关闭确认期间断连时，握手立即按取消完成，不阻塞到 30 秒超时 |
+| `FLUTTER-SESSION-01` | `session identity shows host once and never shows a dynamic activity` / `secondary line prefers activity when busy and cwd when idle` / `unnamed connection titles use username@host fallback` / `saving a connection allows an empty name` | `flutter/test/session_label_test.dart`、`connection_editor_test.dart` | 会话首行稳定身份 `Name(IP)`/`username@host`、第二行活动优先/空闲路径；未命名连接列表回退；保存连接可留空名称；Activity 页与任务切换器同步展示 |
+| `FLUTTER-TERMINAL-01` | `wide fallback glyphs are centered without horizontal stretching` / `oversized glyphs are compressed to stay inside their cells` | `flutter/test/terminal_glyph_layout_test.dart` | 宽 CJK 字形保持自然比例居中、仅超宽字形按需压缩 |
 
 ### 3.4 发布产物运行时冒烟（仅 Release）
 
