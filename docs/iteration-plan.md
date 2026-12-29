@@ -287,7 +287,7 @@
 - **状态**：待验收
 - **优先级**：P0
 - **来源**：2026-12-29 全量检视（v1.3.4）
-- **进展（1.3.4）**：已实现：关闭会话/批量关闭/退出/独立编辑器 IPC 增加未保存文档确认握手（取消则中止关闭，不静默 kill），快照刷新不静默移除 dirty 文档；`requestCloseDocuments` 与编辑器回调已接通。
+- **进展（1.3.4）**：已实现：关闭会话/批量关闭/退出/独立编辑器 IPC 增加未保存文档确认握手（取消则中止关闭，不静默 kill），快照刷新不静默移除 dirty 文档；`requestCloseDocuments` 与编辑器回调已接通。后续补强：Android 通知栏退出 `exitFromNotification` 也先走统一未保存文档确认（取消保持运行），并增加 IPC 断连快速结束握手测试。
 - **关联**：`R4-6`、`ISSUE-019`
 - **现状**：
   - 主窗口关闭与系统退出直接 `EditorIpcServer.stop()`（`shell.dart:378-382`、`app.dart:132-149`）；Windows 连接 `process.kill()` 无保存确认（`editor_ipc_server.dart:65-72,151-158`），Linux/macOS 编辑器进程成为孤儿且未收到 `main_closed`。
@@ -796,7 +796,7 @@
 - **状态**：待验收
 - **优先级**：P1
 - **来源**：2026-12-29 全量检视（v1.3.4）
-- **进展（1.3.4）**：已实现：`files_text_page` 返回页面 revision，`files_text_apply_edit` 增加 expectedRevision 校验；Flutter 保存/同步期望 revision，冲突保持 dirty 并阻止保存；Rust 回归测试覆盖过期 revision 拒绝。
+- **进展（1.3.4）**：已实现：`files_text_page` 返回页面 revision，`files_text_apply_edit` 增加 expectedRevision 校验；Flutter 保存/同步期望 revision，冲突保持 dirty 并阻止保存；Rust 回归测试覆盖过期 revision 拒绝。后续补强：`FileOpenData.pageRevision` 贯穿打开/快照/重连/重载，`replace_pages` 保持 revision 单调递增；Web RPC/编辑器 IPC/Engine 要求正整数 expectedRevision 并拒绝缺省/非法值，移除旧 `filesTextUpdatePage` 入口；新增批量 `files_text_apply_edits` 原子应用并单次扫描/启动高亮，新增 Web 黑盒与 Engine/Flutter 回归测试。
 - **关联**：`ISSUE-009`、`ISSUE-019`
 - **现状**：
   - 多个 `/editor` 标签或 IPC 客户端可打开同一 `editId`（`editor_snapshot` 全局返回文档，`editor_ipc_server.dart:426-430` 广播），`files_text_apply_edit` 不接收期望 revision（`file_text_editor.rs:64-116`），Flutter 只按本地旧文本计算偏移。
@@ -1067,11 +1067,11 @@
 - **优先级**：P2
 - **来源**：2026-12-29 全量检视（v1.3.4）
 - **关联**：`R4-4`、`R4-9`、`R4-11`
+- **进展（1.3.4 后）**：已修复 Linux job 重复构建 deb（仅保留独立 `deb` job）、tarball 增加 `rsTerminal` 符号链接与桌面入口、RPM/DEB 依赖补齐、Windows MSVC runtime 缺失 fail-closed、Gradle 插件镜像顺序与 Gradle Dependabot、GPG passphrase-file 安全传参。
 - **现状**：
-  - `reusable-build.yml:70-71` Linux job 始终构建 deb，`:265-293` 另有 `deb` job，RC/Master/Release 重复构建并用 `merge-multiple` 覆盖同名文件；`develop-ci.yml` 的 `build_deb:false` 与实际不符。
   - `flutter/pubspec.yaml` 自 1.3.0 起 versionCode 恒为 `+1`，`set-version.sh` 不递增，`build.gradle.kts` 直接使用 Flutter versionCode，侧载升级元数据不递增。
-  - `build-tarball.sh` 安装 `rsTerminal.desktop` 但 `Exec=rsTerminal`，tar 内只有 `rsterm`；`build-rpm.sh` 关闭 `AutoReqProv` 且硬编码 `libxkbcommon0`（Fedora 包名不同），DEB/RPM 依赖未在最小容器验证；Windows MSVC runtime 复制 best-effort 可能静默缺失。
-  - `security.yml:29-33` `cargo install cargo-audit --locked` 未固定版本；`gradle-init.gradle:8-18` 第三方镜像优先级/Dependabot 无 gradle；GPG passphrase 通过命令行参数传递；缺少 actionlint/shellcheck 等 workflow/脚本静态检查。
+  - `security.yml:29-33` `cargo install cargo-audit --locked` 仍未固定版本；DEB/RPM 依赖与桌面入口尚未在目标发行版最小环境做安装验证；仍缺少 actionlint/shellcheck 等 workflow/脚本静态检查。
+  - `build-rpm.sh` 仍关闭 `AutoReqProv`，依赖列表维护成本较高，需要后续按目标发行版验证或收敛。
 - **目标**：统一 deb 构建路径并同步文档；发布版本自动递增/校验 Android build number；修正 tarball desktop/AppImage/deb/rpm/Windows 依赖与 MSVC redist fail-closed 并在最小环境冒烟；固定 cargo-audit/镜像信任边界，补 gradle 更新与静态检查，GPG 改安全传参。
 - **涉及文件**：`.github/workflows/{reusable-build.yml,security.yml}`、`scripts/set-version.sh`、`flutter/pubspec.yaml`、`flutter/android/app/build.gradle.kts`、`packaging/linux/{build-tarball.sh,build-rpm.sh,build-deb.sh}`、`packaging/common/rsTerminal.desktop`、`packaging/windows/build-windows.ps1`、`packaging/android/gradle-init.gradle`、`.github/dependabot.yml`。
 - **验收标准**：工作流只构建一次 deb 且 artifact 不冲突；连续版本 APK versionCode 严格递增；tarball 桌面入口可启动、RPM/DEB 在目标发行版依赖解析通过、Windows 缺 CRT 时明确失败而非静默跳过；供应链/静态检查任务通过。

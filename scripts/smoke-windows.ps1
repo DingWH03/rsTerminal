@@ -36,7 +36,10 @@ function Invoke-Smoke([string]$exe, [string]$workDir) {
             Remove-Item -LiteralPath $file -Force
         }
     }
-    $arguments = @('--smoke-test', '--smoke-test-marker', $marker)
+    # Start-Process joins -ArgumentList elements with spaces without quoting;
+    # keep the marker as one explicitly quoted argument so temp paths with
+    # spaces survive argument parsing.
+    $arguments = "--smoke-test --smoke-test-marker `"$marker`""
     $process = Start-Process -FilePath $exe -ArgumentList $arguments `
         -WorkingDirectory $workDir -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr

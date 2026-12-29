@@ -268,6 +268,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TextEditEventData> dco_decode_list_text_edit_event_data(dynamic raw);
 
   @protected
+  List<TextEditOperationData> dco_decode_list_text_edit_operation_data(
+    dynamic raw,
+  );
+
+  @protected
   List<TextHighlightSpanData> dco_decode_list_text_highlight_span_data(
     dynamic raw,
   );
@@ -388,6 +393,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextEditEventData dco_decode_text_edit_event_data(dynamic raw);
+
+  @protected
+  TextEditOperationData dco_decode_text_edit_operation_data(dynamic raw);
 
   @protected
   TextHighlightData dco_decode_text_highlight_data(dynamic raw);
@@ -740,6 +748,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TextEditOperationData> sse_decode_list_text_edit_operation_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TextHighlightSpanData> sse_decode_list_text_highlight_span_data(
     SseDeserializer deserializer,
   );
@@ -884,6 +897,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TextEditEventData sse_decode_text_edit_event_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TextEditOperationData sse_decode_text_edit_operation_data(
     SseDeserializer deserializer,
   );
 
@@ -1340,6 +1358,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_text_edit_operation_data(
+    List<TextEditOperationData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_text_highlight_span_data(
     List<TextHighlightSpanData> self,
     SseSerializer serializer,
@@ -1522,6 +1546,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_text_edit_event_data(
     TextEditEventData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_edit_operation_data(
+    TextEditOperationData self,
     SseSerializer serializer,
   );
 

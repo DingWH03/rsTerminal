@@ -667,25 +667,6 @@ class Bridge extends BridgeContract {
   }
 
   @override
-  Future<OpResult> filesTextUpdatePage(
-    String id,
-    String editId,
-    int pageIndex,
-    String content,
-  ) async {
-    final remote = _remote;
-    if (remote != null) {
-      return remote.updatePage(id, editId, pageIndex, content);
-    }
-    return engine.filesTextUpdatePage(
-      id: id,
-      editId: editId,
-      pageIndex: pageIndex,
-      content: content,
-    );
-  }
-
-  @override
   Future<TextEditApplyResultData> filesTextApplyEdit(
     String id,
     String editId,
@@ -695,7 +676,7 @@ class Bridge extends BridgeContract {
     String replacement, {
     BigInt? expectedRevision,
   }) async {
-    final expected = expectedRevision ?? BigInt.zero;
+    final expected = requireExpectedRevision(expectedRevision);
     final remote = _remote;
     if (remote != null) {
       return remote.applyEdit(
@@ -715,6 +696,34 @@ class Bridge extends BridgeContract {
       start: start,
       end: end,
       replacement: replacement,
+      expectedRevision: expected,
+    );
+  }
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdits(
+    String id,
+    String editId,
+    int pageIndex,
+    List<TextEditOperationData> edits, {
+    BigInt? expectedRevision,
+  }) async {
+    final expected = requireExpectedRevision(expectedRevision);
+    final remote = _remote;
+    if (remote != null) {
+      return remote.applyEdits(
+        id,
+        editId,
+        pageIndex,
+        edits,
+        expectedRevision: expected,
+      );
+    }
+    return engine.filesTextApplyEdits(
+      id: id,
+      editId: editId,
+      pageIndex: pageIndex,
+      edits: edits,
       expectedRevision: expected,
     );
   }

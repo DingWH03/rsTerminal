@@ -493,6 +493,8 @@ pub struct FileOpenData {
     /// Number of 128 KiB pages in the text edit session.
     pub page_count: u32,
     pub page_size: u32,
+    /// Revision of the first page in the text edit session (0 for non-text).
+    pub page_revision: u64,
     pub message: Option<String>,
 }
 
@@ -544,7 +546,16 @@ pub struct TextEditEventData {
     pub message: Option<String>,
 }
 
-/// Result of applying one incremental UTF-16 edit to a page working copy.
+/// One incremental UTF-16 edit operation relative to the evolving page text.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEditOperationData {
+    pub start: u32,
+    pub end: u32,
+    pub replacement: String,
+}
+
+/// Result of applying incremental UTF-16 edits to a page working copy.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextEditApplyResultData {

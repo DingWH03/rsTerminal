@@ -167,6 +167,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _virtualText = _data.content;
     _size = _data.size;
     _modified = _data.modified;
+    _pageRevision = _data.pageRevision > BigInt.zero
+        ? _data.pageRevision
+        : BigInt.one;
     _pageCount = _data.pageCount <= 0 ? 1 : _data.pageCount;
     _syncPageInput();
     _syncSearchPageInput();

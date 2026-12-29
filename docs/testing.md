@@ -70,6 +70,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-FILES-01` | `local_file_operations_update_filesystem_and_close_cleans_temp` | `files.rs` | 本地右栏创建/重命名/删除真实生效并递增 revision；路径穿越名被拒绝；关闭会话清理 external-open 临时目录并移除会话，后续操作报 not found |
 | `ENGINE-FILES-02` | `preview_children_is_bounded_and_reports_counts` | `files.rs` | 批量目录预览去重、按过滤/排序返回名称与总数、limit 截断标记、缺失目录错误，且路径数受 12 上限约束 |
 | `ENGINE-FILES-03` | `incremental_text_edit_syncs_and_backend_search_highlights` | `files.rs` | 页级增量 UTF-16 编辑应用到 Rust 页副本并更新 revision/行指标；`(?i)` 内联标志高亮与 Rust 搜索语义一致；非法 regex 返回空；越界编辑报错 |
+| `ENGINE-FILES-04` | `batched_edits_and_reload_keep_revisions_monotonic` | `files.rs` | 批量 UTF-16 编辑原子应用且只推进一次 revision；过期/缺失 revision 拒绝且页面不变；重载后页 revision 单调递增，旧客户端冲突、新 revision 可继续编辑，快照携带正确 `pageRevision` |
 | `ENGINE-DIAG-01` | `diagnostics_log_path_and_tail_follow_override_and_redact` | `diagnostics.rs` | `RSTERM_LOG_DIR` 覆盖下 Engine 返回解析日志路径；尾部按 maxLines/maxBytes 截断并脱敏密码/PEM；缺失日志返回 None |
 | `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使状态锁中毒后，保存连接与 bootstrap 仍可恢复执行，落盘数据在重开数据库后存在 |
 | `ENGINE-CONCURRENCY-01` | `concurrent_catalog_writes_are_serialized_without_lost_updates` | `concurrency.rs` | 多线程并发切换同一连接收藏状态不丢更新（偶数次后仍未收藏）；并发保存多个不同连接全部同时存在于内存与磁盘 |
@@ -90,6 +91,9 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-DIAG-01` | diagnostics 文案/导出/编辑器 IPC 往返 | `flutter/test/diagnostics_test.dart` | 诊断路径/脱敏尾部来自后端的结果展示、无摘录提示、私有导出权限/唯一命名、编辑器 IPC `diagnostics_log_path`/`diagnostics_log_tail` 往返 |
 | `FLUTTER-PREVIEW-01` | `grid preview budgets stay bounded and remote is stricter` | `flutter/test/file_preview_policy_test.dart` | 网格预览预算远端 2/本地 6、单批路径上限 12、条目上限与远端延迟触发约束 |
 | `FLUTTER-EDITOR-01` | `incremental page metrics match a full rescan after edits` / `large page single-key edit only scans the affected line region` / `wrap metrics updates row tops without full page recompute` | `flutter/test/editor_page_metrics_test.dart` | 增量行/列指标与全量重算一致；512 KiB 页码单键仅扫描受影响行片段；wrap row/Fenwick 行顶更新与逻辑行定位 |
+| `FLUTTER-EDITOR-02` | `first batched edit uses the revision from FileOpenData` / `failed edit sync keeps queue dirty and blocks save` | `flutter/test/text_editor_virtual_test.dart` | 重新附着的编辑器使用 `FileOpenData.pageRevision` 作为首个批量编辑期望值；批量同步失败保留队列并阻止保存，成功后清 dirty |
+| `FLUTTER-EXIT-01` | `notification exit closes sessions and exits when no documents dirty` / `notification exit stays running when dirty document close is cancelled` / `notification exit proceeds after dirty document is confirmed closed` | `flutter/test/notification_exit_test.dart` | Android 通知退出走未保存文档确认；取消时保持 `shuttingDown=false` 且不退出，确认关闭后才关闭会话并退出 |
+| `FLUTTER-IPC-01` | `closing editor connection finishes pending close-handshake immediately` | `flutter/test/editor_ipc_lifecycle_test.dart` | 编辑器在主端等待关闭确认期间断连时，握手立即按取消完成，不阻塞到 30 秒超时 |
 
 ### 3.4 发布产物运行时冒烟（仅 Release）
 
@@ -97,8 +101,8 @@ flutter/rust/src/api/engine/integration_tests/
 
 | 脚本 | 覆盖 | 验证内容 |
 |------|------|----------|
-| `scripts/smoke-linux-desktop.sh {bundle\|tarball\|deb\|appimage}` | Linux 桌面 bundle、tar.gz、.deb、AppImage | 在 `xvfb` 下执行 `--smoke-test`，要求首帧渲染完成并输出 `RSTERM_SMOKE_OK`；解包后经真实启动入口运行 |
-| `scripts/smoke-windows.ps1 -Kind {bundle\|portable-zip\|installer}` | Windows bundle、portable zip、安装器 | 解压/静默安装后执行 `--smoke-test --smoke-test-marker <file>`，校验进程退出码与首帧标记文件，安装器随后静默卸载 |
+| `scripts/smoke-linux-desktop.sh {bundle\|tarball\|deb\|appimage}` | Linux 桌面 bundle、tar.gz、.deb、AppImage | 在 `xvfb` 下启动真实应用壳（初始化 Rust/Engine、locale、controller、主界面、编辑器 IPC），首帧或 5 秒无头显示回退后输出 `RSTERM_SMOKE_OK`；`.deb` 额外校验 `/usr/bin/rsTerminal` 启动脚本与 `.desktop` 入口后运行二进制 |
+| `scripts/smoke-windows.ps1 -Kind {bundle\|portable-zip\|installer}` | Windows bundle、portable zip、安装器 | 解压/静默安装后执行 `--smoke-test --smoke-test-marker <file>`，校验进程退出码与启动标记文件（参数正确引用含空格路径），安装器随后静默卸载 |
 | `scripts/smoke-web.sh {tarball\|appimage}` | Web 服务端 tarball 与 AppImage | 启动真实 `rsterm-server` 临时回环端口，验证 `/healthz`、未认证 403、登录 Cookie、`/api/state`、首页与 `flutter_bootstrap.js`、`webPoll` RPC |
 
 本地复现（已有构建产物时）：

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -718,6 +718,9 @@ class FileOpenData {
   /// Number of 128 KiB pages in the text edit session.
   final int pageCount;
   final int pageSize;
+
+  /// Revision of the first page in the text edit session (0 for non-text).
+  final BigInt pageRevision;
   final String? message;
 
   const FileOpenData({
@@ -734,6 +737,7 @@ class FileOpenData {
     required this.editId,
     required this.pageCount,
     required this.pageSize,
+    required this.pageRevision,
     this.message,
   });
 
@@ -755,6 +759,7 @@ class FileOpenData {
       editId.hashCode ^
       pageCount.hashCode ^
       pageSize.hashCode ^
+      pageRevision.hashCode ^
       message.hashCode;
 
   @override
@@ -775,6 +780,7 @@ class FileOpenData {
           editId == other.editId &&
           pageCount == other.pageCount &&
           pageSize == other.pageSize &&
+          pageRevision == other.pageRevision &&
           message == other.message;
 }
 
@@ -2234,7 +2240,7 @@ class TerminalLinkData {
           url == other.url;
 }
 
-/// Result of applying one incremental UTF-16 edit to a page working copy.
+/// Result of applying incremental UTF-16 edits to a page working copy.
 class TextEditApplyResultData {
   final bool ok;
   final BigInt revision;
@@ -2315,6 +2321,34 @@ class TextEditEventData {
           name == other.name &&
           kind == other.kind &&
           message == other.message;
+}
+
+/// One incremental UTF-16 edit operation relative to the evolving page text.
+class TextEditOperationData {
+  final int start;
+  final int end;
+  final String replacement;
+
+  const TextEditOperationData({
+    required this.start,
+    required this.end,
+    required this.replacement,
+  });
+
+  static Future<TextEditOperationData> default_() =>
+      RustLib.instance.api.crateApiTypesTextEditOperationDataDefault();
+
+  @override
+  int get hashCode => start.hashCode ^ end.hashCode ^ replacement.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextEditOperationData &&
+          runtimeType == other.runtimeType &&
+          start == other.start &&
+          end == other.end &&
+          replacement == other.replacement;
 }
 
 /// Incremental syntax-highlight snapshot for a visible page range.

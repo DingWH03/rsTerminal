@@ -284,12 +284,6 @@ abstract class BridgeContract {
   });
   Future<List<ExternalOpenData>> filesPollExternal(String id);
   Future<TextPageData> filesTextPage(String id, String editId, int pageIndex);
-  Future<OpResult> filesTextUpdatePage(
-    String id,
-    String editId,
-    int pageIndex,
-    String content,
-  );
   Future<TextEditApplyResultData> filesTextApplyEdit(
     String id,
     String editId,
@@ -297,6 +291,13 @@ abstract class BridgeContract {
     int start,
     int end,
     String replacement, {
+    BigInt? expectedRevision,
+  });
+  Future<TextEditApplyResultData> filesTextApplyEdits(
+    String id,
+    String editId,
+    int pageIndex,
+    List<TextEditOperationData> edits, {
     BigInt? expectedRevision,
   });
   Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
@@ -359,4 +360,17 @@ abstract class BridgeContract {
     required String target,
     required String message,
   });
+}
+
+/// Validates that a page revision is present and positive before it crosses
+/// any bridge boundary. Zero is never a valid page revision.
+BigInt requireExpectedRevision(BigInt? revision) {
+  if (revision == null || revision <= BigInt.zero) {
+    throw ArgumentError.value(
+      revision,
+      'expectedRevision',
+      'must be a positive page revision',
+    );
+  }
+  return revision;
 }

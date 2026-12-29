@@ -65,11 +65,31 @@ Future<void> _runAppStartup(List<String> args) async {
   NativePlatform.instance.init();
   await RustLib.init();
   if (args.contains('--smoke-test')) {
-    final engine = createEngine();
-    final bootstrap = engine.bootstrap();
+    final bridge = Bridge(createEngine());
+    final bootstrap = await bridge.bootstrap();
     if (bootstrap.appVersion.isEmpty) {
       throw StateError('smoke test bootstrap returned empty version');
     }
+    final l10n = await L10n.load(bootstrap.prefs.language);
+    final externalEditor = desktopWindow.platformSupported;
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bootstrap,
+      l10n: l10n,
+      editorUiHost: !externalEditor,
+      managesOpenJobs: true,
+      runtimeTicker: false,
+    );
+    AppLog.configure(
+      sink: (level, target, message) {
+        unawaited(
+          bridge
+              .logMessage(level: level.name, target: target, message: message)
+              .catchError((_) {}),
+        );
+      },
+    );
+    AppLog.installFlutterErrorHandlers();
     FlutterError.onError = (details) {
       stderr.writeln(
         'RsTerminal smoke test Flutter error: ${details.exceptionAsString()}',
@@ -90,7 +110,25 @@ Future<void> _runAppStartup(List<String> args) async {
       minimumSize: const Size(320, 240),
       title: 'RsTerminal Smoke Test',
     );
-    runApp(_SmokeTestApp(markerPath: _argAfter(args, '--smoke-test-marker')));
+    if (externalEditor) {
+      try {
+        await EditorIpcServer.instance.start(controller);
+      } catch (error) {
+        AppLog.warn(
+          'editor IPC unavailable: $error',
+          target: 'rsterm::startup',
+        );
+      }
+    }
+    NativePlatform.instance.onNotificationExit = () {
+      unawaited(controller.exitFromNotification());
+    };
+    runApp(
+      _SmokeTestApp(
+        controller: controller,
+        markerPath: _argAfter(args, '--smoke-test-marker'),
+      ),
+    );
     return;
   }
   if (_isEditorMode(args)) {
@@ -173,8 +211,9 @@ Future<void> _runAppStartup(List<String> args) async {
 }
 
 class _SmokeTestApp extends StatefulWidget {
-  const _SmokeTestApp({this.markerPath});
+  const _SmokeTestApp({required this.controller, this.markerPath});
 
+  final AppController controller;
   final String? markerPath;
 
   @override
@@ -215,10 +254,7 @@ class _SmokeTestAppState extends State<_SmokeTestApp> {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(body: Center(child: Text('RsTerminal smoke test'))),
-    );
+    return AppScope(controller: widget.controller, child: const RsTermApp());
   }
 }
 

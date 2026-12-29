@@ -9,4 +9,5 @@ mod auth;
 mod diagnostics;
 mod long_poll;
 mod persistence;
+mod rpc;
 mod support;

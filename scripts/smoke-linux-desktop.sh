@@ -70,6 +70,20 @@ case "$kind" in
       echo "error: .deb missing executable usr/lib/rsTerminal/rsterm" >&2
       exit 1
     }
+    entry="$TMP/deb/usr/bin/rsTerminal"
+    [[ -x "$entry" ]] || {
+      echo "error: .deb missing/executable usr/bin/rsTerminal" >&2
+      exit 1
+    }
+    grep -q 'exec /usr/lib/rsTerminal/rsterm "\$@"' "$entry" || {
+      echo "error: .deb usr/bin/rsTerminal launcher has unexpected target" >&2
+      exit 1
+    }
+    desktop="$TMP/deb/usr/share/applications/rsTerminal.desktop"
+    [[ -s "$desktop" ]] && grep -q '^Exec=rsTerminal$' "$desktop" || {
+      echo "error: .deb missing or invalid rsTerminal.desktop entry" >&2
+      exit 1
+    }
     run_smoke "Linux deb" "$launcher"
     ;;
   appimage)
