@@ -13,6 +13,10 @@ class EditorIpcServer {
 
   Future<void> start(AppController controller) async {}
   Future<void> stop() async {}
+  Future<bool> requestCloseDocuments({
+    String? sessionId,
+    Duration timeout = const Duration(seconds: 30),
+  }) async => true;
   void notifyDocumentsChanged({String? focusEditId}) {}
   void notifyFocus(String? editId) {}
   void notifyPrefs(PrefsData prefs) {}
