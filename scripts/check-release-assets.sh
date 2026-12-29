@@ -11,9 +11,11 @@ ALLOW_DEBUG_APK="${RSTERM_ALLOW_DEBUG_APK:-0}"
 if [[ "$ALLOW_DEBUG_APK" == "1" ]]; then
   APK_SUFFIX="debug"
   APK_LABEL="debug-signed CI APK"
+  ANDROID_RELEASE="false"
 else
   APK_SUFFIX="release"
   APK_LABEL="signed release APK"
+  ANDROID_RELEASE="true"
 fi
 
 if [[ ! -d "$DIR" ]]; then
@@ -139,7 +141,7 @@ else
 fi
 
 # Android APKs
-"$ROOT/scripts/check-apk-contents.sh" \
+ANDROID_RELEASE="$ANDROID_RELEASE" "$ROOT/scripts/check-apk-contents.sh" \
   "$DIR/app-arm64-v8a-${APK_SUFFIX}.apk" \
   "$DIR/app-armeabi-v7a-${APK_SUFFIX}.apk" \
   "$DIR/app-x86_64-${APK_SUFFIX}.apk" || status=1
