@@ -51,6 +51,10 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
       : AppColors.light;
   return base.copyWith(
     extensions: [colors],
+    // Android defaults to the shader-based InkSparkle splash, which has shown
+    // rendering corruption on some Android GPU/Impeller combinations. Use the
+    // canvas-safe ripple consistently across platforms.
+    splashFactory: InkRipple.splashFactory,
     scaffoldBackgroundColor: scheme.surface,
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
