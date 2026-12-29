@@ -5,7 +5,7 @@ pub(super) use rsterm_engine::session_helpers::*;
 
 // ───────────────────────────── session helpers ─────────────────────────────
 
-pub(super) fn session_info(entry: &SessionEntry) -> SessionInfo {
+pub(super) fn session_info(entry: &SessionEntry, number: u32) -> SessionInfo {
     match entry {
         SessionEntry::Terminal(t) => {
             let state = match &t.core.handle.state {
@@ -28,6 +28,7 @@ pub(super) fn session_info(entry: &SessionEntry) -> SessionInfo {
             let label = activity.clone().unwrap_or_else(|| t.idle_label());
             SessionInfo {
                 id: t.core.id.clone(),
+                number,
                 kind: "terminal".into(),
                 label,
                 name: {
@@ -79,6 +80,7 @@ pub(super) fn session_info(entry: &SessionEntry) -> SessionInfo {
             let name = f.tab_label();
             SessionInfo {
                 id: f.id.clone(),
+                number,
                 kind: "files".into(),
                 label: name.clone(),
                 name,

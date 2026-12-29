@@ -6,8 +6,8 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize};
 
 use crate::LocalConnectParams;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data, pty_burst,
-    winchg,
+    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data,
+    emit_conn_state, pty_burst, winchg,
 };
 
 fn pty_size(rows: u16, cols: u16) -> PtySize {
@@ -106,6 +106,16 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
         return;
     }
     cmd.arg("-l");
+}
+
+#[cfg(unix)]
+fn is_pty_read_eof(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(libc::EIO)
+}
+
+#[cfg(not(unix))]
+fn is_pty_read_eof(_err: &std::io::Error) -> bool {
+    false
 }
 
 pub fn connect_local(
@@ -220,9 +230,9 @@ pub fn connect_local(
     let mut reader = master.try_clone_reader().map_err(|e| e.to_string())?;
     let mut writer = master.take_writer().map_err(|e| e.to_string())?;
 
-    let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Connected));
-
     let repaint = RepaintNotifier::default();
+    emit_conn_state(&from_conn_tx, &repaint, ConnectionState::Connected);
+
     let reader_from_tx = from_conn_tx.clone();
     let reader_repaint = repaint.clone();
     let reader_thread = std::thread::spawn(move || {
@@ -230,7 +240,7 @@ pub fn connect_local(
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => {
-                    let _ = reader_from_tx.send(ConnIn::StateChanged(ConnectionState::Closed));
+                    emit_conn_state(&reader_from_tx, &reader_repaint, ConnectionState::Closed);
                     return;
                 }
                 Ok(n) => {
@@ -242,9 +252,19 @@ pub fn connect_local(
                     }
                     emit_conn_data(&reader_from_tx, &reader_repaint, chunk);
                 }
+                Err(e) if is_pty_read_eof(&e) => {
+                    // Linux PTY masters report EIO (not EOF) once the child
+                    // closes the last slave fd. Treat that as a normal shell
+                    // exit so the session can close cleanly.
+                    emit_conn_state(&reader_from_tx, &reader_repaint, ConnectionState::Closed);
+                    return;
+                }
                 Err(e) => {
-                    let _ = reader_from_tx
-                        .send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(
+                        &reader_from_tx,
+                        &reader_repaint,
+                        ConnectionState::Error(e.to_string()),
+                    );
                     return;
                 }
             }
@@ -252,7 +272,9 @@ pub fn connect_local(
     });
 
     let writer_from_tx = from_conn_tx;
+    let writer_repaint = repaint.clone();
     let writer_thread = std::thread::spawn(move || {
+        let repaint = writer_repaint;
         loop {
             let pending_resize = writer_resize_slot
                 .lock()
@@ -265,9 +287,11 @@ pub fn connect_local(
             match to_conn_rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(ConnOut::Data(data)) | Ok(ConnOut::PortData { port: 0, data }) => {
                     if writer.write_all(&data).is_err() {
-                        let _ = writer_from_tx.send(ConnIn::StateChanged(ConnectionState::Lost(
-                            "Connection lost.".into(),
-                        )));
+                        emit_conn_state(
+                            &writer_from_tx,
+                            &repaint,
+                            ConnectionState::Lost("Connection lost.".into()),
+                        );
                         return;
                     }
                     let _ = writer.flush();
@@ -282,7 +306,7 @@ pub fn connect_local(
                     signal_winch_if_needed(&*master, shell_pid);
                 }
                 Ok(ConnOut::Close) => {
-                    let _ = writer_from_tx.send(ConnIn::StateChanged(ConnectionState::Closed));
+                    emit_conn_state(&writer_from_tx, &repaint, ConnectionState::Closed);
                     return;
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -300,4 +324,46 @@ pub fn connect_local(
     )
     .with_pty_child(child)
     .with_resize_slot(resize_slot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_eio_read_is_treated_as_shell_exit() {
+        assert!(is_pty_read_eof(&std::io::Error::from_raw_os_error(
+            libc::EIO
+        )));
+        assert!(!is_pty_read_eof(&std::io::Error::from_raw_os_error(
+            libc::EPIPE
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_shell_exit_emits_closed_state() {
+        use std::time::{Duration, Instant};
+        let params = LocalConnectParams {
+            shell: Some("/bin/sh".into()),
+            working_dir: None,
+            env_vars: std::collections::HashMap::new(),
+        };
+        let mut handle = connect_local(&params, 24, 80).expect("spawn local shell");
+        handle.send(b"exit\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            for event in handle.drain() {
+                if matches!(event, ConnIn::StateChanged(ConnectionState::Closed)) {
+                    return;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "local shell exit did not produce ConnectionState::Closed"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

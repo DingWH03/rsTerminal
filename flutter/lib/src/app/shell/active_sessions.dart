@@ -179,7 +179,7 @@ class ActiveSessionsView extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${index + 1}. ${s.displayIdentity(l10n)}',
+                            s.displayNumberedIdentity(l10n),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

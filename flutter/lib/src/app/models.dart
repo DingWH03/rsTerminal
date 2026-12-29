@@ -48,6 +48,13 @@ extension SessionInfoX on SessionInfo {
     return '$base($remoteHost)';
   }
 
+  /// Stable numbered identity (number is assigned by the Rust engine and
+  /// never changes while the session stays open).
+  String displayNumberedIdentity(L10n l10n) {
+    final identity = displayIdentity(l10n);
+    return number > 0 ? '$number. $identity' : identity;
+  }
+
   /// Backward-compatible helper used by older call sites/tests.
   String displayLabel(L10n l10n) => displayName(l10n);
 

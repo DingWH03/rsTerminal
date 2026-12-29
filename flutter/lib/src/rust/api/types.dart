@@ -1774,6 +1774,12 @@ class SessionFilesData {
 class SessionInfo {
   final String id;
 
+  /// Stable 1-based session number assigned at creation (1..=255).
+  ///
+  /// Existing sessions keep their number for their entire lifetime; closed
+  /// numbers are reused by the next newly created session.
+  final int number;
+
   /// `terminal` | `files`
   final String kind;
 
@@ -1810,6 +1816,7 @@ class SessionInfo {
 
   const SessionInfo({
     required this.id,
+    required this.number,
     required this.kind,
     required this.label,
     required this.name,
@@ -1834,6 +1841,7 @@ class SessionInfo {
   @override
   int get hashCode =>
       id.hashCode ^
+      number.hashCode ^
       kind.hashCode ^
       label.hashCode ^
       name.hashCode ^
@@ -1857,6 +1865,7 @@ class SessionInfo {
       other is SessionInfo &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          number == other.number &&
           kind == other.kind &&
           label == other.label &&
           name == other.name &&

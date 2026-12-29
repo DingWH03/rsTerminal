@@ -116,6 +116,7 @@ BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
 
 SessionInfo _localSession() => const SessionInfo(
   id: 's1',
+  number: 1,
   kind: 'terminal',
   label: 'local',
   name: 'local',
@@ -206,6 +207,7 @@ void main() {
           ..sessions = [
             const SessionInfo(
               id: 's1',
+              number: 1,
               kind: 'terminal',
               label: 'server',
               name: 'server',
@@ -378,6 +380,7 @@ void main() {
           ..sessions = [
             const SessionInfo(
               id: 's1',
+              number: 1,
               kind: 'terminal',
               label: 'vim main.rs',
               name: 'Prod',
@@ -394,6 +397,7 @@ void main() {
             ),
             const SessionInfo(
               id: 's2',
+              number: 2,
               kind: 'terminal',
               label: 'Dev',
               name: 'Dev',
@@ -445,6 +449,7 @@ void main() {
           ..sessions = [
             const SessionInfo(
               id: 's1',
+              number: 1,
               kind: 'terminal',
               label: 'vim main.rs',
               name: 'Prod',
@@ -461,6 +466,7 @@ void main() {
             ),
             const SessionInfo(
               id: 's2',
+              number: 2,
               kind: 'terminal',
               label: 'Dev',
               name: 'Dev',
