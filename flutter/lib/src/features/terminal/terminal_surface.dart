@@ -15,6 +15,7 @@ import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'terminal_fonts.dart';
+import 'terminal_glyph_layout.dart';
 import 'terminal_input.dart';
 import 'virtual_keyboard.dart';
 
