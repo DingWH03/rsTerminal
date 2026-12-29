@@ -15,7 +15,7 @@ description: Use for any task in the RsTerminal repository (implementation, code
 - 用户偏好：直接汇报结论、根因/证据、改动、验证、提交；问题按风险/价值排优先级；涉及范围、发布策略、治理规则变更等不确定点时先给出选项/问题让用户决定，不偷偷扩 scope。
 - 不要手工修改生成文件：`flutter/lib/src/rust/**`、`flutter/rust/src/frb_generated.rs`、`flutter/lib/src/app/web_json_codec.dart`。通过代码生成工具重新生成并一起提交。
 - 文档中不写个人绝对路径、密钥、token；测试不访问真实外网、真实 SSH 主机或真实 `~/.ssh`，使用临时目录/临时端口/可注入 mock。
-- **版本归属**：截至当前上下文快照，`VERSION=1.3.2`，用户已明确“从现在开始，后面的改动属于 **1.3.3** 版本”。后续功能/修复/文档改进默认归入 1.3.3；升版本时使用 `./scripts/set-version.sh 1.3.3` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 的 `## 1.3.3` 章节。不要再把新改动混入已发布的 1.3.2 tag。
+- **版本归属**：当前 `VERSION=1.3.4`，1.3.3 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.4**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.3 或更早 tag。
 
 ## 1. 架构边界与代码规范
 
@@ -101,7 +101,7 @@ docker run --rm --network none \
 python3 scripts/generate_web_codec.py
 ```
 
-- 生成后的 `flutter/lib/src/rust/frb_generated.dart` 可能因方法插入导致大段 diff（函数 ID 位移），这是 FRB 正常生成结果，不要手改；只提交工具输出。
+- 生成后的 `flutter/lib/src/rust/frb_generated.dart` 可能因方法插入导致大段 diff（函数 ID 位移），这是 FRB 正常生成结果，不要手改；只提交工具输出。必须确认 `stem: 'rust_lib_rsterm'` 且 `ioDirectory` 不为 `UNKNOWN`：FRB 依赖 `cargo metadata` 推导库名，离线缓存不完整时会静默回退 `UNKNOWN`（1.3.2/1.3.3 曾因此启动时找不到 `UNKNOWN.dll`/`libUNKNOWN.so`，进程无窗口）；`flutter/test/frb_loader_config_test.dart` 会拦截。
 - 涉及共享 API/核心状态时，Rust workspace 全量测试与 Flutter 全量测试都必须接受；不要只跑新增测试。涉及真实平台/外部环境无法本地验证时在汇报中明确说明。
 - `flutter` 命令一律带 `--no-version-check`，避免容器网络阻塞。
 

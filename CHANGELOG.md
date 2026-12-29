@@ -2,6 +2,10 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.4
+
+- 修复 1.3.2/1.3.3 桌面端（Windows/Linux）与 Android 启动失败、进程驻留但无窗口/界面的问题：重新生成 FRB 绑定，将动态库加载 stem 从 `cargo metadata` 失败时的 `UNKNOWN` 回退恢复为 `rust_lib_rsterm`（1.3.2 起 `RustLib.init()` 因而查找 `UNKNOWN.dll`/`libUNKNOWN.so`，在 `runApp()` 前抛错留下无窗口进程）；新增生成绑定回归测试并在质量门禁执行。
+
 ## 1.3.3
 
 - 终端帧性能：metrics 状态采样不再误触发终端帧失效/会话列表重建；无关偏好与未变化的保存不使全部终端失效，Profile 变更仅影响相关会话；Web 多客户端共享预序列化列式帧（`Arc<RawValue>`），`webPoll` 不再逐客户端深拷贝整帧，Flutter Web 使用列式 TypedData 存储并避免逐 cell 对象分配与启用绘制。

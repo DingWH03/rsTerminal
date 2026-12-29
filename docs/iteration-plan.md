@@ -73,6 +73,7 @@
 | [R4-2](#r4-2) | P0 | 待验收 | 终端/安全 | 终端解析器 DCS/CSI 等缓冲区硬上限与 fuzz | 独立架构与开源成熟度检视（v1.2.8）；新增 |
 | [R4-3](#r4-3) | P0 | 进行中 | 文件/编辑器 | 本地复制/编辑器保存原子化、符号链接递归与跨平台路径名校验 | 独立架构与开源成熟度检视（v1.2.8）；补强 R3-1 |
 | [R4-4](#r4-4) | P0 | 进行中 | 安全/发布 | 凭据删除残留、临时文件/IPC 权限与 Android 发布安全 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R3-1 |
+| [ISSUE-008](#issue-008) | P0 | 待验收 | 发布/启动 | FRB 动态库加载名回退 `UNKNOWN` 导致桌面端/Android 启动无窗口 | 用户反馈（1.3.2/1.3.3 Windows）；修复归入 1.3.4 |
 | [R2-2](#r2-2) | P1 | 进行中 | 架构/并发 | Engine 锁治理与 panic 中毒防护 | 第二轮检视（v1.2.7）；R3-7a、R4-5 继续扩展 |
 | [R2-3](#r2-3) | P1 | 待办 | 安全/数据 | 凭据系统收尾（系统 keyring 与关闭自动解锁） | 第二轮检视（v1.2.7）；R3-7b、R4-1 继续扩展 |
 | [R2-8](#r2-8) | P1 | 待办 | 数据/持久化 | 数据库写入去抖与合并落盘 | 第二轮检视（v1.2.7）；R3-7c、R4-1 |
@@ -242,6 +243,20 @@
   3. Android 明确关闭/排除自动备份敏感数据，复核并说明敏感权限用途；release 无正式签名配置时失败或显式阻止发布，不使用 debug 签名冒充正式版；CI 运行 APK 内容/btleplug 检查脚本（依赖配置按用户确认）。
 - **涉及文件**：`crates/rsterm-data/src/persist/**`、`crates/rsterm-fs/src/**`、`crates/rsterm-connection/src/local.rs`、`flutter/rust/src/api/engine/**`、`flutter/lib/src/app/editor_ipc_server.dart`、`flutter/android/**`、`.github/workflows/**`。
 - **验收标准**：删除凭据后原始 db 字节无旧明文残留测试；临时文件权限/符号链接/O_EXCL/清理测试；IPC 权限与无相对路径回退测试；Android manifest/gradle/CI 配置检查；跨平台待验证项如实标注。
+
+<a id="issue-008"></a>
+### ISSUE-008 FRB 动态库加载名回退 `UNKNOWN` 导致桌面端/Android 启动无窗口
+- **状态**：待验收
+- **优先级**：P0
+- **来源**：用户反馈（1.3.2/1.3.3 Windows 进程驻留无界面）
+- **关联**：`R4-9`（CI/发布门禁）、`R4-10`（文档/发布流程）
+- **进展（1.3.4）**：已定位并修复：1.3.1 的生成绑定 `stem: 'rust_lib_rsterm'` 正常；`805108a` 起 FRB codegen 在 `cargo metadata` 失败/离线缓存缺平台 crate 时静默回退 `stem: 'UNKNOWN'`（v1.3.2/v1.3.3 发布包 `app.so` 均包含 `UNKNOWN.dll`），`RustLib.init()` 在 `runApp()` 前抛出动态库加载失败，原生窗口保持隐藏且进程驻留。已重新运行 FRB codegen 恢复 `stem: 'rust_lib_rsterm'`，新增 `flutter/test/frb_loader_config_test.dart` 回归测试，并在 `docs/iteration-workflow.md`/工作流 skill 记录生成后的检查要求。待用户在 Windows/Linux 实际运行 1.3.4 验收；本地无 Windows 运行环境，已完成 Linux/Flutter 门禁验证。
+- **现状**：
+  - 事实：`flutter/lib/src/rust/frb_generated.dart` 的 `kDefaultExternalLibraryLoaderConfig.stem` 在 v1.3.2/v1.3.3 为 `UNKNOWN`；FRB 生成器 `compute_default_external_library_stem` 依赖 `cargo metadata` 推导 crate 名，失败时静默使用 `UNKNOWN`。`RustLib.init()` 据此加载 `UNKNOWN.dll`（Windows）/`libUNKNOWN.so`（Linux/Android），而包内实际为 `rust_lib_rsterm.dll`/`librust_lib_rsterm.so`。
+  - 事实：Windows 1.3.2/1.3.3 release zip 的 `data/app.so` 含 `UNKNOWN.dll` 字符串且无 `rust_lib_rsterm.dll` 加载名；`main()` 在 `await RustLib.init()` 处异常退出 Dart isolate 后未执行 `runApp()`，原生 runner 的首次帧回调永不触发，窗口不显示而进程继续存在。
+- **目标**：所有发布平台（Windows/Linux/Android）的 FRB 生成绑定加载正确动态库；后续 codegen 若再次回退 `UNKNOWN` 必须被自动化门禁阻止。
+- **涉及文件**：`flutter/lib/src/rust/frb_generated.dart`、`flutter/rust/src/frb_generated.rs`、`flutter/test/frb_loader_config_test.dart`、`docs/iteration-workflow.md`、`.opencode/skills/rsterm-workflow/SKILL.md`。
+- **验收标准**：`flutter/lib/src/rust/frb_generated.dart` 的 `stem` 为 `rust_lib_rsterm` 且 `ioDirectory` 非 `UNKNOWN`；`flutter test` 包含并通过 `frb_loader_config_test`；Rust/Flutter/Web 全量门禁通过；用户在 Windows（与 Linux/Android 桌面/移动产物）实际启动 1.3.4 显示窗口。
 
 ### 4.2 P1 待办
 
