@@ -53,5 +53,11 @@ if ! grep -Eq "^## (\[)?${VERSION_RE}(\])?([[:space:]]|$)" "$ROOT/CHANGELOG.md";
   echo "error: CHANGELOG.md is missing a section for $VERSION" >&2
   exit 1
 fi
+if ! "$ROOT/scripts/extract-changelog.sh" "$VERSION" >/dev/null; then
+  echo "error: CHANGELOG.md section for $VERSION is empty" >&2
+  exit 1
+fi
+python3 "$ROOT/scripts/update-version-locks.py" "$VERSION" --check
+bash "$ROOT/scripts/check-frb-generated.sh" >/dev/null
 
 echo "version check OK: $VERSION (Flutter: $PUBSPEC_VERSION)"

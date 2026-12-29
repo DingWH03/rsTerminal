@@ -59,4 +59,6 @@ awk -v ver="$VERSION" '
 ' "$BUILDER_PUBSPEC" > "$TMP"
 mv "$TMP" "$BUILDER_PUBSPEC"
 
+python3 "$ROOT/scripts/update-version-locks.py" "$VERSION"
+
 echo "version set to $VERSION (Flutter build: $BUILD_NUMBER)"

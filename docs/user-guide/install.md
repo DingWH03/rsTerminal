@@ -1,5 +1,9 @@
 # Install, Upgrade and Uninstall
 
+> **Do not download v1.3.2 or v1.3.3:** they contain a critical startup
+> regression (no window/UI on desktop and Android). Use **v1.3.4 or newer**.
+> The old releases are kept for history only.
+
 Official downloads are published on the
 [GitHub Releases page](https://github.com/DingWH03/rsterm/releases). Release
 assets include `SHA256SUMS`; verify checksums whenever possible.
@@ -91,10 +95,10 @@ sudo dnf install ./rsterm-<version>-1.x86_64.rpm
 Assets:
 
 - `rsTerminal_<version>_windows-x64-setup.exe` — Inno Setup installer
-  (installs to `Program Files\RsTerminal` by default, optional desktop shortcut,
-  Start Menu entries for RsTerminal and RsTerminal Editor).
+  (installs to `Program Files\RsTerminal` by default, optional desktop shortcut
+  and Start Menu entry for RsTerminal).
 - `rsTerminal_<version>_windows-x64-portable.zip` — extract anywhere and run
-  `rsterm.exe` / `rsTerminalEditor.exe`.
+  `rsterm.exe`.
 - `rsTerminal_<version>_windows-x64-portable.exe` — single-file self-extracting
   portable launcher (7-Zip SFX).
 
@@ -102,6 +106,9 @@ Requirements: 64-bit Windows 10/11 with WebView/Flutter desktop prerequisites
 (MSVC runtime DLLs are bundled in release packages). Windows artifacts are
 currently **unsigned**, so SmartScreen may warn; verify `SHA256SUMS`.
 
+- The standalone editor on Windows is opened from the main application (it is
+  launched with an inherited stdio pipe); there is no separate Start Menu
+  editor shortcut in current builds.
 - Upgrade: run the newer installer or replace the portable files; your data in
   `%APPDATA%\rsTerminal\rsTerminal\config` is kept.
 - Uninstall: use Windows Settings → Apps → RsTerminal, or delete the portable

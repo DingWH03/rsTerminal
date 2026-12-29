@@ -19,6 +19,7 @@ fi
 
 mkdir -p "$STAGE/rsTerminal"
 cp -a "$BUNDLE/." "$STAGE/rsTerminal/"
+ln -s rsterm "$STAGE/rsTerminal/rsTerminal"
 cat >"$STAGE/rsTerminal/rsTerminal-editor" <<'LAUNCH'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"

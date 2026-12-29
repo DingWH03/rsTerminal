@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -1626,6 +1626,9 @@ class RuntimeDelta {
   /// First-use SSH host keys waiting for user confirmation.
   final List<HostKeyPromptData> hostKeyPrompts;
 
+  /// Currently focused session when it changed for this poll.
+  final String? focusedSessionId;
+
   const RuntimeDelta({
     required this.sessions,
     required this.sessionsChanged,
@@ -1636,6 +1639,7 @@ class RuntimeDelta {
     required this.fileOpenJobs,
     required this.textEditEvents,
     required this.hostKeyPrompts,
+    this.focusedSessionId,
   });
 
   static Future<RuntimeDelta> default_() =>
@@ -1651,7 +1655,8 @@ class RuntimeDelta {
       commandCompletions.hashCode ^
       fileOpenJobs.hashCode ^
       textEditEvents.hashCode ^
-      hostKeyPrompts.hashCode;
+      hostKeyPrompts.hashCode ^
+      focusedSessionId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1666,7 +1671,8 @@ class RuntimeDelta {
           commandCompletions == other.commandCompletions &&
           fileOpenJobs == other.fileOpenJobs &&
           textEditEvents == other.textEditEvents &&
-          hostKeyPrompts == other.hostKeyPrompts;
+          hostKeyPrompts == other.hostKeyPrompts &&
+          focusedSessionId == other.focusedSessionId;
 }
 
 class SelectionText {
@@ -2394,6 +2400,7 @@ class TextPageData {
   final int index;
   final int pageCount;
   final String content;
+  final BigInt revision;
   final BigInt size;
   final String modified;
   final String? error;
@@ -2402,6 +2409,7 @@ class TextPageData {
     required this.index,
     required this.pageCount,
     required this.content,
+    required this.revision,
     required this.size,
     required this.modified,
     this.error,
@@ -2415,6 +2423,7 @@ class TextPageData {
       index.hashCode ^
       pageCount.hashCode ^
       content.hashCode ^
+      revision.hashCode ^
       size.hashCode ^
       modified.hashCode ^
       error.hashCode;
@@ -2427,6 +2436,7 @@ class TextPageData {
           index == other.index &&
           pageCount == other.pageCount &&
           content == other.content &&
+          revision == other.revision &&
           size == other.size &&
           modified == other.modified &&
           error == other.error;

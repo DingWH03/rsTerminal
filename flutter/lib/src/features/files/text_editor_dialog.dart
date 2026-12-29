@@ -126,6 +126,8 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   final List<({int start, int end, String replacement})> _pendingPageEdits = [];
   Future<bool>? _pageSyncFuture;
   bool _pageHasUnsyncedEdits = false;
+  bool _pageSyncUnknown = false;
+  BigInt _pageRevision = BigInt.one;
   int _searchHighlightRequest = 0;
   String? _searchHighlightBaseKey;
   String? _searchHighlightTextRef;
@@ -178,6 +180,9 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     widget.handle.requestClose = _requestClose;
     widget.handle.reloadFromDisk = _reloadFromDisk;
     widget.handle.save = _save;
+    widget.handle.flushForClose = () async {
+      await _flushCurrentPage();
+    };
     widget.handle.undo = _undoHistory.undo;
     widget.handle.redo = _undoHistory.redo;
     widget.handle.cut = _cut;

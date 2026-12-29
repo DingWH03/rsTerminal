@@ -112,6 +112,7 @@ extension AppControllerSessionsExtension on AppController {
     if (targets.isEmpty) return;
     var failed = false;
     for (final id in targets) {
+      if (!await requestCloseDocumentsForSession(id)) return;
       final res = await bridge.closeSession(id);
       if (!res.ok && res.message != null) {
         _fail(res.message!);
@@ -122,6 +123,7 @@ extension AppControllerSessionsExtension on AppController {
   }
 
   Future<void> _closeSessionInternal(String id) async {
+    if (!await requestCloseDocumentsForSession(id)) return;
     final res = await bridge.closeSession(id);
     if (!res.ok && res.message != null) _fail(res.message!);
     await refreshSessions();

@@ -376,10 +376,11 @@ class _RootShellState extends State<RootShell> {
   }
 
   Future<void> _closeWindow(AppController controller) async {
-    if (await _confirmQuit(controller) && mounted) {
-      await EditorIpcServer.instance.stop();
-      await desktopWindow.close();
-    }
+    if (!await _confirmQuit(controller) || !mounted) return;
+    if (!await controller.requestCloseDocumentsForSession(null)) return;
+    if (!mounted) return;
+    await EditorIpcServer.instance.stop();
+    await desktopWindow.close();
   }
 
   void _openSidebarTab(SidebarTab tab, {required bool openDrawer}) {
@@ -666,7 +667,8 @@ class _RootShellState extends State<RootShell> {
         return KeyEventResult.ignored;
       },
       child: PopScope(
-        canPop: controller.sessions.isEmpty,
+        canPop:
+            controller.sessions.isEmpty && !controller.hasDirtyEditorDocuments,
         onPopInvokedWithResult: (didPop, result) async {
           if (didPop) return;
           if (_terminalFullscreen) {
@@ -677,9 +679,9 @@ class _RootShellState extends State<RootShell> {
             _switcherKey.currentState?.dismiss();
             return;
           }
-          if (await _confirmQuit(controller) && mounted) {
-            SystemNavigator.pop();
-          }
+          if (!await _confirmQuit(controller) || !mounted) return;
+          if (!await controller.requestCloseDocumentsForSession(null)) return;
+          if (mounted) SystemNavigator.pop();
         },
         child: scaffold,
       ),

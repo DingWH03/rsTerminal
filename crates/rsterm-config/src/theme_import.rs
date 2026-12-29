@@ -48,6 +48,9 @@ pub fn import_theme_text(text: &str, fallback_name: &str) -> Result<ImportedTerm
 
 fn rgba_from_hex(raw: &str, default_alpha: u8) -> Option<Rgba> {
     let hex = raw.trim().trim_start_matches('#');
+    if !hex.is_ascii() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
     let parse = |slice: &str| u8::from_str_radix(slice, 16).ok();
     match hex.len() {
         6 => Some(Rgba::from_rgb(
@@ -371,6 +374,18 @@ mod tests {
         assert_eq!(imported.theme.bg, Rgba::from_rgb(0x0c, 0x0c, 0x0c));
         assert_eq!(imported.theme.red, Rgba::from_rgb(0xc5, 0x0f, 0x1f));
         assert_eq!(imported.theme.bright_cyan, Rgba::from_rgb(0x61, 0xd6, 0xd6));
+    }
+
+    #[test]
+    fn rejects_non_ascii_and_malformed_color_values_without_panicking() {
+        assert!(rgba_from_hex("中文", 255).is_none());
+        assert!(rgba_from_hex("#中文", 255).is_none());
+        assert!(rgba_from_hex("zzzzzz", 255).is_none());
+        assert!(rgba_from_hex("abc", 255).is_some());
+        assert!(rgba_from_hex("abcdef", 255).is_some());
+        let json = r##"{"name":"bad","background":"中文","foreground":"#FFFFFF"}"##;
+        let imported = import_theme_text(json, "fallback").unwrap();
+        assert_eq!(imported.theme.fg, Rgba::from_rgb(255, 255, 255));
     }
 
     #[test]

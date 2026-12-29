@@ -82,11 +82,26 @@ class _WebBootGateState extends State<_WebBootGate> {
         runtimeTicker: true,
       );
       if (editorPage) {
-        controller.focusEditorDocument(Uri.base.queryParameters['edit']);
+        final initialFocus =
+            Uri.base.queryParameters['edit'] ?? takeStandaloneEditorFocus();
+        if (initialFocus != null) {
+          controller.focusEditorDocument(initialFocus);
+          clearStandaloneEditorFocus(initialFocus);
+        }
         controller.startEditorWindowSync();
+        registerStandaloneEditorLifecycle(
+          onFocus: (editId) {
+            controller.focusEditorDocument(editId);
+            clearStandaloneEditorFocus(editId);
+          },
+          onPageHide: () => controller.closeEditorDocumentsBestEffort(),
+        );
       } else {
-        controller.onOpenStandaloneEditor = (editId) =>
-            openStandaloneEditorPage(editId: editId);
+        controller.onOpenStandaloneEditor = (editId) {
+          if (!openStandaloneEditorPage(editId: editId)) {
+            controller.reportError(controller.l10n.t('editor_popup_blocked'));
+          }
+        };
       }
       if (!mounted) {
         controller.dispose();

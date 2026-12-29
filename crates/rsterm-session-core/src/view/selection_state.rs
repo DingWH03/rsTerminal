@@ -73,19 +73,33 @@ pub struct TerminalTouchState {
 }
 
 pub fn extract_range_text(screen: &Screen, (start, end): (CellPos, CellPos)) -> String {
+    let total_lines = if screen.in_alternate_screen() {
+        screen.rows
+    } else {
+        screen.scrollback_lines().saturating_add(screen.rows)
+    };
+    if total_lines == 0 {
+        return String::new();
+    }
+    let max_line = total_lines - 1;
+    let start_line = start.line.min(max_line);
+    let end_line = end.line.min(max_line);
+    if end_line < start_line {
+        return String::new();
+    }
     let mut out = String::new();
-    for line in start.line..=end.line {
+    for line in start_line..=end_line {
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
         let cols = screen.cols.min(cells.len());
-        let col_start = if line == start.line { start.col } else { 0 };
-        let col_end = if line == end.line {
+        let col_start = if line == start_line { start.col } else { 0 };
+        let col_end = if line == end_line {
             end.col.min(cols.saturating_sub(1))
         } else {
             cols.saturating_sub(1)
         };
-        if line > start.line && !screen.virtual_line_wrapped(line) {
+        if line > start_line && !screen.virtual_line_wrapped(line) {
             out.push('\n');
         }
         if col_start <= col_end {
@@ -211,6 +225,30 @@ mod tests {
     use super::*;
     use rsterm_terminal::Terminal;
 
+    #[test]
+    fn extract_range_text_clamps_huge_selection_bounds() {
+        let mut term = Terminal::new(4, 20);
+        term.write(b"hello world");
+        let text = extract_range_text(
+            &term.screen,
+            (
+                CellPos { line: 0, col: 0 },
+                CellPos {
+                    line: usize::MAX,
+                    col: usize::MAX,
+                },
+            ),
+        );
+        assert!(text.starts_with("hello world"));
+        assert!(text.len() < 100);
+        assert_eq!(
+            extract_range_text(
+                &term.screen,
+                (CellPos { line: 10, col: 0 }, CellPos { line: 0, col: 0 }),
+            ),
+            ""
+        );
+    }
     #[test]
     fn extracts_selection_ranges_across_lines_and_wide_cells() {
         let mut term = Terminal::new(4, 40);

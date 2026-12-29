@@ -330,6 +330,7 @@ abstract class Engine implements RustOpaqueInterface {
     required int start,
     required int end,
     required String replacement,
+    required BigInt expectedRevision,
   });
 
   /// Release a Rust text edit session (working copies are discarded).

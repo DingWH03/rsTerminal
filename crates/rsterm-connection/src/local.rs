@@ -115,7 +115,8 @@ pub fn connect_local(
 ) -> Result<ConnectionHandle, String> {
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
     let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
-    let (blocking_resize_tx, blocking_resize_rx) = mpsc::sync_channel::<(u16, u16)>(0);
+    let resize_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<(u16, u16)>));
+    let writer_resize_slot = std::sync::Arc::clone(&resize_slot);
 
     let shell = params
         .shell
@@ -136,8 +137,12 @@ pub fn connect_local(
     #[cfg(unix)]
     prepare_shell_integration(&mut cmd, &shell);
 
-    // Inherit system environment variables
+    // Inherit system environment variables, excluding server/credential secrets
+    // that a local shell subprocess should never be able to read back.
     for (key, value) in std::env::vars() {
+        if matches!(key.as_str(), "RSTERM_WEB_TOKEN" | "RSTERM_DB_PASSWORD") {
+            continue;
+        }
         cmd.env(&key, &value);
     }
     // Override with per-connection environment.
@@ -249,13 +254,13 @@ pub fn connect_local(
     let writer_from_tx = from_conn_tx;
     let writer_thread = std::thread::spawn(move || {
         loop {
-            match blocking_resize_rx.recv_timeout(Duration::from_millis(10)) {
-                Ok((rows, cols)) => {
-                    apply_pty_resize(&*master, rows, cols, shell_pid);
-                    continue;
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            let pending_resize = writer_resize_slot
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some((rows, cols)) = pending_resize {
+                apply_pty_resize(&*master, rows, cols, shell_pid);
+                continue;
             }
             match to_conn_rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(ConnOut::Data(data)) | Ok(ConnOut::PortData { port: 0, data }) => {
@@ -294,5 +299,5 @@ pub fn connect_local(
         repaint,
     )
     .with_pty_child(child)
-    .with_blocking_resize(blocking_resize_tx))
+    .with_resize_slot(resize_slot))
 }

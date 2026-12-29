@@ -32,7 +32,7 @@ mod wire;
 
 use http::{
     HostPolicy, Request, RequestError, ResponseOptions, normalize_host_input, parse_query,
-    read_request_buffered, url_decode, write_response, write_response_opts,
+    read_request_buffered, url_decode_path, write_response, write_response_opts,
     write_response_with_headers_opts,
 };
 use rpc::{RpcReply, dispatch_rpc};
@@ -254,17 +254,27 @@ fn main() {
         generations: Default::default(),
     }));
     let poll_wake = Arc::new(Condvar::new());
-    if let Err(error) = refresh_cache(&engine, &cache, &poll_wake) {
+    let update_lock = Arc::new(Mutex::new(()));
+    if let Err(error) = refresh_cache(&engine, &cache, &poll_wake, &update_lock) {
         log::error!("initial web cache refresh failed: {error}");
     }
 
     let tick_engine = Arc::clone(&engine);
     let tick_cache = Arc::clone(&cache);
     let tick_wake = Arc::clone(&poll_wake);
+    let tick_update_lock = Arc::clone(&update_lock);
     thread::spawn(move || {
         let mut tick_count: u64 = 0;
         let mut last_prompt_ids: Vec<String> = Vec::new();
+        let mut last_jobs_signature = String::new();
         loop {
+            let apply_guard = match tick_update_lock.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => {
+                    log::error!("web update lock poisoned in tick thread; recovering");
+                    poisoned.into_inner()
+                }
+            };
             let delta = tick_engine.tick();
             let mut changed = false;
             let mut cache = match tick_cache.lock() {
@@ -275,14 +285,20 @@ fn main() {
                 }
             };
             let mut slow_refresh = false;
+            let metadata_changed = delta.sessions_changed
+                && sessions_metadata_changed(&cache.sessions, &delta.sessions);
             if delta.sessions_changed {
-                let metadata_changed = sessions_metadata_changed(&cache.sessions, &delta.sessions);
                 cache.sessions = delta.sessions.clone();
+            }
+            let focused_changed = cache.focused != delta.focused_session_id;
+            if focused_changed {
+                cache.focused = delta.focused_session_id.clone();
+            }
+            if metadata_changed || focused_changed {
+                changed = true;
+                cache.session_version = cache.session_version.wrapping_add(1);
+                cache.bump_sessions();
                 if metadata_changed {
-                    changed = true;
-                    cache.focused = tick_engine.focused_session_id();
-                    cache.session_version = cache.session_version.wrapping_add(1);
-                    cache.bump_sessions();
                     let terminal_ids: std::collections::HashSet<String> = cache
                         .sessions
                         .iter()
@@ -292,6 +308,12 @@ fn main() {
                     cache.frames.retain(|id, _| terminal_ids.contains(id));
                     slow_refresh = true;
                 }
+            }
+            let jobs_signature = serde_json::to_string(&delta.file_open_jobs).unwrap_or_default();
+            if jobs_signature != last_jobs_signature {
+                last_jobs_signature = jobs_signature;
+                cache.bump_events();
+                changed = true;
             }
             for id in &delta.changed_ids {
                 let since = cache.frames.get(id).map(|frame| frame.revision);
@@ -357,6 +379,7 @@ fn main() {
                 tick_wake.notify_all();
             }
             drop(cache);
+            drop(apply_guard);
             thread::sleep(tick_sleep(active));
         }
     });
@@ -371,6 +394,7 @@ fn main() {
         poll_wake,
         long_polls: LongPollLimiter::new(max_long_polls),
         max_poll_wait_ms,
+        update_lock,
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -602,7 +626,7 @@ fn handle_request(
     options: ResponseOptions,
 ) -> std::io::Result<()> {
     let raw_path = request.path.split('?').next().unwrap_or("/");
-    let path = url_decode(raw_path);
+    let path = url_decode_path(raw_path);
     let query = request.path.split_once('?').map(|(_, q)| q).unwrap_or("");
     if path.starts_with("/api/") {
         if !ctx.host_policy.allows_request(request) {
@@ -620,6 +644,22 @@ fn handle_request(
                 403,
                 "application/json",
                 br#"{"ok":false,"error":"unauthorized"}"#,
+                options,
+            );
+        }
+    }
+    if request.method == "POST" && matches!(path.as_str(), "/api/rpc" | "/api/login") {
+        let content_type = request
+            .headers
+            .get("content-type")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !content_type.starts_with("application/json") {
+            return write_response_opts(
+                stream,
+                415,
+                "application/json",
+                br#"{"ok":false,"error":"Content-Type must be application/json"}"#,
                 options,
             );
         }
@@ -766,9 +806,12 @@ fn handle_request(
                 .filter(|p| p.is_object())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let _long_poll_guard = if method == "webPoll"
-                && params.get("waitMs").and_then(Value::as_u64).unwrap_or(0) > 0
-            {
+            let requested_wait_ms = if method == "webPoll" {
+                rpc::parse_wait_ms(&params).unwrap_or(0)
+            } else {
+                0
+            };
+            let _long_poll_guard = if requested_wait_ms > 0 {
                 match ctx.long_polls.try_acquire() {
                     Some(guard) => Some(guard),
                     None => {

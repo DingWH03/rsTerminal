@@ -86,6 +86,13 @@ bool _constantTimeEquals(String left, String right) {
   return diff == 0;
 }
 
+class _PendingClientClose {
+  _PendingClientClose({required this.remaining});
+  int remaining;
+  bool allowed = true;
+  final Completer<bool> completer = Completer<bool>();
+}
+
 /// Local loopback JSON-lines server run by the main app for the standalone
 /// editor process.
 class EditorIpcServer {
@@ -104,6 +111,8 @@ class EditorIpcServer {
   String? _pendingFocusEditId;
   bool _pendingShowSettings = false;
   Timer? _cleanupTimer;
+  int _nextRequestId = 0;
+  final Map<int, _PendingClientClose> _pendingClientCloses = {};
 
   String? get endpointPath => _endpointPath;
   bool get hasClients => _clients.isNotEmpty;
@@ -151,9 +160,14 @@ class EditorIpcServer {
   Future<void> stop() async {
     _cleanupTimer?.cancel();
     _cleanupTimer = null;
+    _broadcast({'event': 'main_closed', 'params': const {}});
     for (final client in _clients.toList()) {
       client.close();
     }
+    for (final pending in _pendingClientCloses.values) {
+      if (!pending.completer.isCompleted) pending.completer.complete(false);
+    }
+    _pendingClientCloses.clear();
     _clients.clear();
     await _server?.close();
     _server = null;
@@ -164,6 +178,42 @@ class EditorIpcServer {
         final file = File(path);
         if (await file.exists()) await file.delete();
       } catch (_) {}
+    }
+  }
+
+  /// Ask every connected editor process to close documents for [sessionId]
+  /// (or all documents when null), waiting for explicit user confirmation.
+  /// Returns false on cancellation or timeout so callers must abort closing.
+  Future<bool> requestCloseDocuments({
+    String? sessionId,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (_clients.isEmpty) return true;
+    final requestId = ++_nextRequestId;
+    final pending = _PendingClientClose(remaining: _clients.length);
+    _pendingClientCloses[requestId] = pending;
+    _broadcast({
+      'event': 'close_documents_request',
+      'params': {'requestId': requestId, 'sessionId': sessionId},
+    });
+    try {
+      return await pending.completer.future.timeout(
+        timeout,
+        onTimeout: () => false,
+      );
+    } finally {
+      _pendingClientCloses.remove(requestId);
+    }
+  }
+
+  void _handleClientCloseResult(Map<dynamic, dynamic> params) {
+    final requestId = (params['requestId'] as num?)?.toInt();
+    final pending = requestId == null ? null : _pendingClientCloses[requestId];
+    if (pending == null) return;
+    if (params['ok'] != true) pending.allowed = false;
+    pending.remaining--;
+    if (pending.remaining <= 0 && !pending.completer.isCompleted) {
+      pending.completer.complete(pending.allowed);
     }
   }
 
@@ -231,6 +281,10 @@ class EditorIpcServer {
         ? Map<dynamic, dynamic>.from(rawParams)
         : <dynamic, dynamic>{};
     if (id == null) {
+      if (conn.authenticated && method == 'close_documents_result') {
+        _handleClientCloseResult(params);
+        return;
+      }
       if (conn.authenticated && method == 'log_message') {
         final controller = _controller;
         if (controller != null) {
@@ -333,6 +387,10 @@ class EditorIpcServer {
         );
         return opResultToJson(res);
       case 'apply_edit':
+        final rawRevision = params['expectedRevision'];
+        final expectedRevision = rawRevision == null
+            ? BigInt.zero
+            : BigInt.parse('$rawRevision');
         final res = await bridge.filesTextApplyEdit(
           params['id'] as String,
           params['editId'] as String,
@@ -340,6 +398,7 @@ class EditorIpcServer {
           (params['start'] as num).toInt(),
           (params['end'] as num).toInt(),
           params['replacement'] as String,
+          expectedRevision: expectedRevision,
         );
         return textEditApplyResultToJson(res);
       case 'search_highlights':

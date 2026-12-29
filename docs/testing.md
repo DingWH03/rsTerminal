@@ -176,7 +176,7 @@ CI 中 `cargo test --workspace` 已经包含上述两个集成测试目标；Flu
 以下内容尚未由当前集成测试覆盖，继续在 [iteration-plan.md](iteration-plan.md) 的 `R2-9` / `R4-11` 等条目跟踪：
 
 - 浏览器端到端测试（Flutter Web 真实渲染 + WebSocket/长轮询交互）与 Flutter Widget 全链路；Web bridge 选区文案逐字对比当前由同一 Rust RPC 与共享选区单测/契约测试覆盖，尚无浏览器 E2E；
-- 编辑器 200 MiB 大文件/512 KiB 整页的跨端正式基准（当前已有增量扫描/折行/增量同步回归与 512 KiB 单键 136 code unit/约 173 µs 的本地 Dart VM 记录，尚未纳入固定基准流水线；见 `ISSUE-002` 的 `ENGINE-FILES-03`/`FLUTTER-EDITOR-01`）；
+- 编辑器 200 MiB 大文件/512 KiB 整页的跨端正式基准（当前已有增量扫描/折行/增量同步回归与 512 KiB 单键 136 code unit/约 173 µs 的本地 Dart VM 记录，尚未纳入固定基准流水线；原 `ISSUE-002` 已验收归档，见 `iteration-history.md`，正式基准继续归 `R4-11`）；
 - 可通过测试钩子稳定注入“慢数据库/慢 SFTP/慢挂载”以直接测量全局状态锁等待与 UI 帧延迟的基准测试；
 - SFTP 断点续传、覆盖失败恢复、取消/并发 4 路上限的本地 mock 故障注入集成测试；网格预览在真实/伪 SFTP 上的并发取消与请求计数 Widget 测试（后端批量上限与前端预算已有单测/集成测，见 `ISSUE-007`）；
 - 大规模多客户端帧长跑性能/内存基准（80x200 debug 编码约 20.5ms/464KB，Dart VM 列式解码约 1.4~1.9ms，待固定基准流水线，见 `ISSUE-004`/`R4-11`）；

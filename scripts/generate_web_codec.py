@@ -13,6 +13,7 @@ import difflib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -247,6 +248,13 @@ def main() -> int:
     args = parser.parse_args()
     generated = generate()
     if args.check:
+        if not shutil.which("dart"):
+            print(
+                "error: dart is required for generate_web_codec.py --check "
+                "(run inside the Flutter toolchain/container)",
+                file=sys.stderr,
+            )
+            return 2
         with tempfile.TemporaryDirectory() as tmp:
             candidate = Path(tmp) / "web_json_codec.dart"
             candidate.write_text(generated)

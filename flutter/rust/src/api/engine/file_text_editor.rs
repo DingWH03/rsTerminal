@@ -18,6 +18,7 @@ impl Engine {
             return TextPageData {
                 index: page_index,
                 page_count: count as u32,
+                revision: 0,
                 size: inner.size,
                 modified: inner.modified.clone(),
                 error: Some("page out of range".into()),
@@ -30,6 +31,7 @@ impl Engine {
             index: page_index,
             page_count: count as u32,
             content: inner.pages[index].clone(),
+            revision: inner.page_revisions.get(index).copied().unwrap_or(1),
             size: inner.size,
             modified: inner.modified.clone(),
             error: None,
@@ -61,6 +63,7 @@ impl Engine {
 
     /// Apply one incremental UTF-16 edit to a page working copy and return
     /// compact page metrics without resending the full page from Flutter.
+    #[allow(clippy::too_many_arguments)]
     pub fn files_text_apply_edit(
         &self,
         id: String,
@@ -69,6 +72,7 @@ impl Engine {
         start: u32,
         end: u32,
         replacement: String,
+        expected_revision: u64,
     ) -> TextEditApplyResultData {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return TextEditApplyResultData {
@@ -88,6 +92,14 @@ impl Engine {
                 ..Default::default()
             };
         };
+        if expected_revision != 0 && expected_revision != current_revision {
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some("edit conflict: page revision changed".into()),
+                ..Default::default()
+            };
+        }
         let next = match apply_text_edit(page, start, end, &replacement) {
             Ok(next) => next,
             Err(error) => {

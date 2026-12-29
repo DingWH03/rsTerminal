@@ -1,5 +1,14 @@
 bool get standaloneEditorPageSupported => false;
 
-void openStandaloneEditorPage({String? editId}) {}
+bool openStandaloneEditorPage({String? editId}) => false;
+
+String? takeStandaloneEditorFocus() => null;
+
+void clearStandaloneEditorFocus(String? editId) {}
+
+void registerStandaloneEditorLifecycle({
+  required void Function(String editId) onFocus,
+  required Future<void> Function() onPageHide,
+}) {}
 
 void closeCurrentPage() {}

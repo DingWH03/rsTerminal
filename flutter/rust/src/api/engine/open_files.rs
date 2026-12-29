@@ -272,16 +272,22 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn cancel_file_open(&self, job_id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        if let Some(job) = st.file_open_jobs.remove(&job_id) {
-            job.cancel.store(true, Ordering::Relaxed);
-            if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
-                st.file_open_by_session.remove(&job.session_id);
+        let temp_dir = {
+            let mut st = self.state.lock_recover();
+            if let Some(job) = st.file_open_jobs.remove(&job_id) {
+                let session_id = job.session_id.clone();
+                if st.file_open_by_session.get(&session_id) == Some(&job_id) {
+                    st.file_open_by_session.remove(&session_id);
+                }
+                job.discard()
+            } else {
+                None
             }
-            ok_result()
-        } else {
-            ok_result()
+        };
+        if let Some(dir) = temp_dir {
+            let _ = std::fs::remove_dir_all(dir);
         }
+        ok_result()
     }
 
     /// Stop monitoring one open edit for external changes until it is closed.

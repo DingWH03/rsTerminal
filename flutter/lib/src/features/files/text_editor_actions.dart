@@ -509,19 +509,22 @@ extension _TextEditorActions on _TextEditorDocumentState {
         if (_pendingPageEdits.isEmpty) return true;
         continue;
       }
+      if (_pageSyncUnknown) return false;
       final queued = List.of(_pendingPageEdits);
       if (queued.isEmpty) {
-        if (_pageHasUnsyncedEdits) {
+        if (!_pageHasUnsyncedEdits) return true;
+        if (_fullText == _syncedPageText) {
           _pageHasUnsyncedEdits = false;
           _syncedPageText = _fullText;
           _updateDirty();
+          return true;
         }
-        return true;
+        return false;
       }
-      _pendingPageEdits.clear();
       final completer = Completer<bool>();
       _pageSyncFuture = completer.future;
       var ok = true;
+      var processed = 0;
       try {
         for (final edit in queued) {
           if (!mounted) {
@@ -535,24 +538,37 @@ extension _TextEditorActions on _TextEditorDocumentState {
             edit.start,
             edit.end,
             edit.replacement,
+            expectedRevision: _pageRevision,
           );
           if (!res.ok) {
+            if (res.error?.contains('revision') == true) {
+              _pageSyncUnknown = true;
+            }
             if (mounted) {
               setState(() => _error = res.error ?? 'edit sync failed');
             }
             ok = false;
             break;
           }
+          _pageRevision = res.revision;
+          processed++;
+        }
+      } catch (e) {
+        _pageSyncUnknown = true;
+        if (mounted) {
+          setState(() => _error = 'edit sync status unknown: $e');
+        }
+        ok = false;
+      } finally {
+        if (processed > 0) {
+          final remove = math.min(processed, _pendingPageEdits.length);
+          _pendingPageEdits.removeRange(0, remove);
         }
         if (ok && _pendingPageEdits.isEmpty) {
           _pageHasUnsyncedEdits = false;
           _syncedPageText = _fullText;
           if (mounted) _updateDirty();
         }
-      } catch (e) {
-        if (mounted) setState(() => _error = '$e');
-        ok = false;
-      } finally {
         _pageSyncFuture = null;
         if (!completer.isCompleted) completer.complete(ok);
       }
@@ -591,9 +607,11 @@ extension _TextEditorActions on _TextEditorDocumentState {
       setState(() {
         _pageIndex = target;
         _pageCount = page.pageCount;
+        _pageRevision = page.revision;
         _recalculatePageLineOffsets();
         _syncedPageText = page.content;
         _pageHasUnsyncedEdits = false;
+        _pageSyncUnknown = false;
         _pendingPageEdits.clear();
         _loadPageText(page.content);
         _loadingPage = false;
@@ -763,6 +781,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       await _flushPageEdits();
       if (!mounted) return false;
       _pendingPageEdits.clear();
+      _pageSyncUnknown = false;
       final data = await AppScope.of(context).bridge
           .filesTextReload(widget.sessionId, _data.editId);
       if (!mounted) return false;
@@ -776,6 +795,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       setState(() {
         _pageIndex = 0;
         _pageCount = data.pageCount <= 0 ? 1 : data.pageCount;
+        _pageRevision = BigInt.one;
         _size = data.size;
         _modified = data.modified;
         _syncedPageText = data.content;

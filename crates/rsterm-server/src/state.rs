@@ -53,6 +53,8 @@ pub(crate) struct ClientCursor {
     pub(crate) monitor_revs: HashMap<String, u64>,
     pub(crate) event_seq: u64,
     pub(crate) host_key_prompt_ids: HashSet<String>,
+    pub(crate) focused: Option<String>,
+    pub(crate) open_jobs_signature: String,
     pub(crate) last_seen: Option<Instant>,
 }
 
@@ -176,12 +178,17 @@ pub(crate) struct ServerContext {
     pub(crate) poll_wake: Arc<Condvar>,
     pub(crate) long_polls: LongPollLimiter,
     pub(crate) max_poll_wait_ms: u64,
+    pub(crate) update_lock: Arc<Mutex<()>>,
 }
 
 fn lock_guard<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
-    mutex
-        .lock()
-        .map_err(|_| "web server cache lock poisoned".to_string())
+    match mutex.lock() {
+        Ok(guard) => Ok(guard),
+        Err(poisoned) => {
+            log::error!("web server cache lock poisoned; recovering");
+            Ok(poisoned.into_inner())
+        }
+    }
 }
 
 pub(crate) fn lock_cache(cache: &Mutex<WebCache>) -> Result<MutexGuard<'_, WebCache>, String> {
@@ -210,10 +217,7 @@ pub(crate) fn wait_for_change(
 
 /// True when the session list or its summary metadata changed.
 pub(crate) fn sessions_metadata_changed(old: &[SessionInfo], new: &[SessionInfo]) -> bool {
-    old.len() != new.len()
-        || old.iter().zip(new.iter()).any(|(a, b)| {
-            a.id != b.id || a.state != b.state || a.title != b.title || a.label != b.label
-        })
+    old != new
 }
 
 /// Refresh session/frame projections immediately after a mutating command.
@@ -221,17 +225,17 @@ pub(crate) fn refresh_cache(
     engine: &Engine,
     cache: &Mutex<WebCache>,
     poll_wake: &Condvar,
+    update_lock: &Mutex<()>,
 ) -> Result<(), String> {
+    let _apply = lock_guard(update_lock)?;
     let sessions = engine.sessions();
     let focused = engine.focused_session_id();
     let mut cache = lock_cache(cache)?;
     let mut changed = false;
-    if sessions_metadata_changed(&cache.sessions, &sessions) {
+    let sessions_changed = sessions_metadata_changed(&cache.sessions, &sessions);
+    let focused_changed = cache.focused != focused;
+    if sessions_changed || focused_changed {
         cache.session_version = cache.session_version.wrapping_add(1);
-        cache.bump_sessions();
-        changed = true;
-    }
-    if cache.focused != focused {
         cache.bump_sessions();
         changed = true;
     }
@@ -303,7 +307,9 @@ pub(crate) fn refresh_frame_cache(
     engine: &Engine,
     cache: &Mutex<WebCache>,
     poll_wake: &Condvar,
+    update_lock: &Mutex<()>,
 ) -> Result<(), String> {
+    let _apply = lock_guard(update_lock)?;
     let mut cache = lock_cache(cache)?;
     if refresh_terminal_frames(engine, &mut cache) {
         poll_wake.notify_all();
@@ -419,6 +425,13 @@ mod tests {
             std::slice::from_ref(&base),
             std::slice::from_ref(&renamed)
         ));
+        let mut cwd_changed = base.clone();
+        cwd_changed.cwd = Some("/tmp".into());
+        cwd_changed.unread = 2;
+        assert!(sessions_metadata_changed(
+            std::slice::from_ref(&base),
+            std::slice::from_ref(&cwd_changed)
+        ));
         let one = [base];
         assert!(sessions_metadata_changed(&one, &[]));
     }
@@ -481,12 +494,13 @@ mod tests {
     }
 
     #[test]
-    fn poisoned_lock_is_reported_instead_of_panicking() {
+    fn poisoned_lock_is_recovered_instead_of_failing_forever() {
         let mutex = Mutex::new(1u32);
         let _ = std::panic::catch_unwind(|| {
             let _guard = mutex.lock().unwrap();
             panic!("poison cache");
         });
-        assert!(lock_guard(&mutex).is_err());
+        let guard = lock_guard(&mutex).expect("poisoned cache should recover");
+        assert_eq!(*guard, 1);
     }
 }

@@ -211,6 +211,15 @@ impl Engine {
     /// Local entries are returned directly; remote entries are downloaded to a
     /// temporary directory whose path is returned for cleanup after the drag.
     pub fn files_prepare_drag(&self, id: String, pane: String, names: Vec<String>) -> FileDragData {
+        if let Err(e) = names
+            .iter()
+            .try_for_each(|name| validate_entry(name).map(|_| ()))
+        {
+            return FileDragData {
+                error: Some(e),
+                ..Default::default()
+            };
+        }
         enum DragSource {
             Remote(Arc<SftpClient>, String),
             Local(PathBuf),

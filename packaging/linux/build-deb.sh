@@ -46,7 +46,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: rsTerminal DingVero <dingvero@outlook.com>
 Homepage: https://github.com/DingWH03/rsterm
-Depends: libc6 (>= 2.31), libgtk-3-0, libglib2.0-0, libegl1, libgles2, libasound2, libudev1, libxkbcommon0
+Depends: libc6 (>= 2.31), libstdc++6, libgcc-s1, libgtk-3-0, libglib2.0-0, libegl1, libgles2, libasound2, libudev1, libxkbcommon0, libdbus-1-3
 Description: Multi-protocol terminal emulator and dual-pane file manager
  Flutter desktop front-end with a Rust terminal / SSH / serial / BLE and SFTP core.
 CONTROL
