@@ -33,7 +33,25 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Populate synchronously before the first frame so switching sessions does
+    // not flash the placeholder "waiting" strip for one frame.
+    _poll(notify: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant TerminalStatusBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionId != widget.sessionId) {
+      _revision = -1;
+      _loaded = false;
+      _data = const MonitorData(available: false, history: []);
+      _poll(notify: false);
+    }
   }
 
   @override
@@ -60,7 +78,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     });
   }
 
-  void _poll() {
+  void _poll({bool notify = true}) {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final session = controller.sessionById(widget.sessionId);
@@ -68,10 +86,15 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
         session?.connType == 'local' || session?.connType == 'ssh';
     if (!supportsMetrics) {
       if (_loaded) {
-        setState(() {
+        if (notify) {
+          setState(() {
+            _loaded = false;
+            _data = const MonitorData(available: false, history: []);
+          });
+        } else {
           _loaded = false;
           _data = const MonitorData(available: false, history: []);
-        });
+        }
       }
       return;
     }
@@ -83,7 +106,11 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       _revision = revision;
       _loaded = true;
       if (_data == data) return;
-      setState(() => _data = data);
+      if (notify) {
+        setState(() => _data = data);
+      } else {
+        _data = data;
+      }
     } catch (_) {}
   }
 
@@ -127,18 +154,14 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       spans.add(
         TextSpan(
           text: ' | ',
-          style: TextStyle(
-            color: terminalFg.withValues(alpha: .55),
-          ),
+          style: TextStyle(color: terminalFg.withValues(alpha: .55)),
         ),
       );
       if (label.isNotEmpty) {
         spans.add(
           TextSpan(
             text: '$label ',
-            style: TextStyle(
-              color: terminalFg.withValues(alpha: .72),
-            ),
+            style: TextStyle(color: terminalFg.withValues(alpha: .72)),
           ),
         );
       }
@@ -215,6 +238,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     }
 
     return Container(
+      width: double.infinity,
       height: 19,
       decoration: BoxDecoration(
         color: terminalBg,

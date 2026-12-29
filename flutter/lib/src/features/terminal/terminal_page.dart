@@ -425,71 +425,78 @@ class _TerminalPageState extends State<TerminalPage> {
     }
     _editorWasVisible = controller.editorVisible;
 
-    return Column(
-      children: [
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              TerminalSurface(
-                key: ValueKey(widget.sessionId),
-                sessionId: widget.sessionId,
-                surfaceController: _surface,
-                onCopy: _copy,
-                onPaste: _paste,
-                onFind: _openSearch,
-                onFindNext: _findNextMatch,
-                onFindPrev: _findPrevMatch,
-                onOpenLink: _openLink,
-                searchMatches: searchOpen ? _searchMatches : const [],
-                searchCurrentIndex: _searchIndex,
-                modifiers: _modifiers,
-              ),
-              if (searchOpen)
-                Positioned(
-                  top: 6,
-                  left: 10,
-                  right: 16,
-                  child: Center(child: _buildSearchBar(controller)),
+    final terminalBackground = profile != null
+        ? Color(profile.theme.bg)
+        : scheme.surface;
+    return ColoredBox(
+      color: terminalBackground,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                TerminalSurface(
+                  key: ValueKey(widget.sessionId),
+                  sessionId: widget.sessionId,
+                  surfaceController: _surface,
+                  onCopy: _copy,
+                  onPaste: _paste,
+                  onFind: _openSearch,
+                  onFindNext: _findNextMatch,
+                  onFindPrev: _findPrevMatch,
+                  onOpenLink: _openLink,
+                  searchMatches: searchOpen ? _searchMatches : const [],
+                  searchCurrentIndex: _searchIndex,
+                  modifiers: _modifiers,
                 ),
-              if (disconnected)
-                Positioned.fill(
-                  child: DisconnectedSessionOverlay(
-                    message: session.disconnectMessage,
-                    onReconnect: () =>
-                        unawaited(controller.reconnect(widget.sessionId)),
-                    onClose: () =>
-                        unawaited(controller.closeSession(widget.sessionId)),
+                if (searchOpen)
+                  Positioned(
+                    top: 6,
+                    left: 10,
+                    right: 16,
+                    child: Center(child: _buildSearchBar(controller)),
                   ),
-                ),
-            ],
-          ),
-        ),
-        if (controller.prefs.terminalStatusBar &&
-            !keyboardVisible &&
-            !systemKeyboardOpen)
-          TerminalStatusBar(sessionId: widget.sessionId),
-        if (keyboardVisible)
-          ExcludeFocus(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLow,
-                border: Border(top: BorderSide(color: scheme.outlineVariant)),
-              ),
-              child: VirtualKeyboardPanel(
-                keyboardMode: profile?.keyboardMode ?? 'full',
-                modifiers: _modifiers,
-                onSpecialKey: _surface.sendVirtualKey,
-                onText: _surface.sendVirtualText,
-                onHide: () {
-                  controller.hideVirtualKeyboard();
-                  _surface.requestFocus();
-                },
-              ),
+                if (disconnected)
+                  Positioned.fill(
+                    child: DisconnectedSessionOverlay(
+                      message: session.disconnectMessage,
+                      onReconnect: () =>
+                          unawaited(controller.reconnect(widget.sessionId)),
+                      onClose: () =>
+                          unawaited(controller.closeSession(widget.sessionId)),
+                    ),
+                  ),
+              ],
             ),
           ),
-      ],
+          if (controller.prefs.terminalStatusBar &&
+              !keyboardVisible &&
+              !systemKeyboardOpen)
+            TerminalStatusBar(sessionId: widget.sessionId),
+          if (keyboardVisible)
+            ExcludeFocus(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  border: Border(top: BorderSide(color: scheme.outlineVariant)),
+                ),
+                child: VirtualKeyboardPanel(
+                  keyboardMode: profile?.keyboardMode ?? 'full',
+                  modifiers: _modifiers,
+                  onSpecialKey: _surface.sendVirtualKey,
+                  onText: _surface.sendVirtualText,
+                  onHide: () {
+                    controller.hideVirtualKeyboard();
+                    _surface.requestFocus();
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
