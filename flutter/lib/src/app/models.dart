@@ -62,6 +62,43 @@ extension SessionInfoX on SessionInfo {
 }
 
 extension ConnectionDataX on ConnectionData {
+  /// Connection title with a backend-compatible fallback when the optional
+  /// name is left empty (`username@host` for SSH, device/port otherwise).
+  String displayName(L10n l10n, List<UserData> users) {
+    final explicit = name.trim();
+    if (explicit.isNotEmpty) return explicit;
+    switch (connType) {
+      case 'ssh':
+        String? authUsername;
+        final authId = authUserId;
+        if (authId != null) {
+          for (final user in users) {
+            if (user.id == authId) {
+              final username = user.username.trim();
+              if (username.isNotEmpty) authUsername = username;
+              break;
+            }
+          }
+        }
+        final legacy = sshUser?.trim();
+        final username =
+            authUsername ??
+            (legacy != null && legacy.isNotEmpty ? legacy : 'root');
+        final host = sshHost?.trim();
+        return '$username@${host != null && host.isNotEmpty ? host : '?'}';
+      case 'serial':
+        final port = serialPort?.trim();
+        return port != null && port.isNotEmpty ? port : l10n.t('filter_serial');
+      case 'ble':
+        final device = bleDevice?.trim();
+        return device != null && device.isNotEmpty
+            ? device
+            : l10n.t('filter_ble');
+      default:
+        return l10n.t('home_local_terminal');
+    }
+  }
+
   ConnectionData copyWith({
     String? id,
     String? name,

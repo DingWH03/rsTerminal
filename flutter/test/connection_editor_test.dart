@@ -210,4 +210,52 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, l10n.t('cancel')));
     await tester.pump(const Duration(milliseconds: 250));
   });
+  testWidgets('saving a connection allows an empty name', (tester) async {
+    final existing = newConnection(
+      'ssh',
+    ).copyWith(id: 'c1', name: 'Box', sshHost: 'example.com', sshUser: 'alice');
+    final bridge = _FakeBridge(_bootstrap(existing));
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.bootstrapData,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  onPressed: () => editConnection(context, existing),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final nameField = find.descendant(
+      of: find.ancestor(
+        of: find.text(l10n.t('dialog_name')),
+        matching: find.byType(LabeledField),
+      ),
+      matching: find.byType(TextField),
+    );
+    expect(nameField, findsOneWidget);
+    await tester.enterText(nameField, '');
+    await tester.tap(find.widgetWithText(FilledButton, l10n.t('save')));
+    await tester.pumpAndSettle();
+
+    expect(bridge.savedConnection, isNotNull);
+    expect(bridge.savedConnection!.name, isEmpty);
+  });
 }

@@ -305,13 +305,29 @@ pub(super) fn build_active_session(
         _ => String::new(),
     };
     let id = uuid::Uuid::new_v4().to_string();
+    let configured_name = config.name.trim();
+    let name = if configured_name.is_empty() {
+        match config.conn_type {
+            ConnectionType::Serial => config
+                .serial_port
+                .clone()
+                .unwrap_or_else(|| "Serial".to_string()),
+            ConnectionType::Ble => config
+                .ble_device
+                .clone()
+                .unwrap_or_else(|| "BLE".to_string()),
+            ConnectionType::Local | ConnectionType::Ssh => String::new(),
+        }
+    } else {
+        configured_name.to_string()
+    };
     ActiveSession::new(
         TerminalSessionCore {
             id,
             conn_type: config.conn_type,
             disconnect_message: None,
             saved_conn_id: Some(config.id.clone()),
-            name: config.name.clone(),
+            name,
             host: if config.conn_type == ConnectionType::Ssh {
                 config
                     .ssh_host
@@ -435,7 +451,22 @@ pub(super) fn reconnect_terminal(
         term.core.ssh_auth = ssh_auth;
         term.core.install_key_public_key = install_key_public_key;
         term.core.disconnect_message = None;
-        term.core.name = config.name.trim().to_string();
+        let configured_name = config.name.trim();
+        term.core.name = if configured_name.is_empty() {
+            match config.conn_type {
+                ConnectionType::Serial => config
+                    .serial_port
+                    .clone()
+                    .unwrap_or_else(|| "Serial".to_string()),
+                ConnectionType::Ble => config
+                    .ble_device
+                    .clone()
+                    .unwrap_or_else(|| "BLE".to_string()),
+                ConnectionType::Local | ConnectionType::Ssh => String::new(),
+            }
+        } else {
+            configured_name.to_string()
+        };
         term.core.host = if config.conn_type == ConnectionType::Ssh {
             config
                 .ssh_host

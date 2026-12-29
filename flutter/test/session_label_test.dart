@@ -122,4 +122,31 @@ void main() {
     expect(idle.sessionSubtitle(), '/srv/app');
     expect(noCwd.sessionSubtitle(), 'ssh');
   });
+  test('unnamed connection titles use username@host fallback', () async {
+    final l10n = await L10n.load('en');
+    const users = [
+      UserData(id: 'u1', name: 'Alice', username: 'alice', hasPassword: false),
+    ];
+    final auth = newConnection('ssh')
+        .copyWith(sshHost: '10.0.0.5', authUserId: 'u1');
+    expect(auth.displayName(l10n, users), 'alice@10.0.0.5');
+
+    final legacy = newConnection('ssh')
+        .copyWith(sshHost: '10.0.0.6', sshUser: 'root');
+    expect(legacy.displayName(l10n, const []), 'root@10.0.0.6');
+
+    final named = auth.copyWith(name: 'Prod');
+    expect(named.displayName(l10n, users), 'Prod');
+
+    final serial = newConnection('serial').copyWith(serialPort: '/dev/ttyUSB0');
+    expect(serial.displayName(l10n, const []), '/dev/ttyUSB0');
+
+    final ble = newConnection('ble').copyWith(bleDevice: 'Sensor');
+    expect(ble.displayName(l10n, const []), 'Sensor');
+
+    expect(
+      newConnection('local').displayName(l10n, const []),
+      'Local Terminal',
+    );
+  });
 }

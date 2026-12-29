@@ -138,3 +138,35 @@ fn catalog_mutations_persist_and_preserve_secrets_across_reopen() {
     assert!(commands.iter().any(|c| c.id == command_id));
     assert!(commands.iter().all(|c| c.id != "command-delete-me"));
 }
+
+/// `ENGINE-CATALOG-02`: connection names are optional and stay empty on disk.
+#[test]
+fn unnamed_connection_persists_without_a_name() {
+    let dir = TempDir::new("catalog-unnamed");
+    {
+        let engine = test_engine(dir.path());
+        let saved = engine.save_connection(ConnectionData {
+            id: "conn-unnamed".into(),
+            name: String::new(),
+            conn_type: "ssh".into(),
+            ssh_host: Some("example.invalid".into()),
+            ssh_user: Some("alice".into()),
+            ..ConnectionData::default()
+        });
+        assert!(saved.ok, "{:?}", saved.message);
+        let bootstrap = engine.bootstrap();
+        let conn = bootstrap
+            .connections
+            .iter()
+            .find(|c| c.id == "conn-unnamed")
+            .expect("unnamed connection in bootstrap");
+        assert!(conn.name.is_empty());
+    }
+    let persist = Persist::open_in_dir(dir.path());
+    let connections = persist.list_connections();
+    let conn = connections
+        .iter()
+        .find(|c| c.id == "conn-unnamed")
+        .expect("unnamed connection persisted");
+    assert!(conn.name.is_empty());
+}
