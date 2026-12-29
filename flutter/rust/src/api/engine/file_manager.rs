@@ -352,85 +352,189 @@ impl Engine {
         pane: String,
         path: String,
     ) -> Vec<FileEntryData> {
-        enum PaneSource {
-            Remote(Arc<SftpClient>),
-            Local,
+        let Some(settings) = self.pane_list_settings(&id, &pane) else {
+            return Vec::new();
+        };
+        settings.list_children(&path).unwrap_or_default()
+    }
+
+    /// Bounded batch directory preview for the file-manager grid.
+    ///
+    /// A single RPC/FFI call fetches previews for up to 12 requested folders;
+    /// each preview returns at most `limit` child names (clamped to 1..=8) plus
+    /// the total count. Remote SFTP listings run with a concurrency cap of 2
+    /// instead of issuing one unbounded readdir per folder from the UI.
+    pub fn files_preview_children(
+        &self,
+        id: String,
+        pane: String,
+        paths: Vec<String>,
+        limit: u32,
+    ) -> Vec<DirectoryPreviewData> {
+        let Some(settings) = self.pane_list_settings(&id, &pane) else {
+            return Vec::new();
+        };
+        let limit = limit.clamp(1, 8) as usize;
+        let mut seen = std::collections::HashSet::new();
+        let paths: Vec<String> = paths
+            .into_iter()
+            .filter(|path| !path.trim().is_empty() && seen.insert(path.clone()))
+            .take(12)
+            .collect();
+        if paths.is_empty() {
+            return Vec::new();
         }
-        let (source, sort_key, sort_asc, filter) = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f),
-                _ => None,
-            }) else {
-                return Vec::new();
-            };
-            let cfg = match pane_kind(&pane) {
-                Some(FileActivePane::Remote) => fm.remote.as_ref().map(|r| {
+        let preview_one = |path: &str| -> DirectoryPreviewData {
+            match settings.list_children(path) {
+                Ok(entries) => {
+                    let total = entries.len();
+                    let names = entries
+                        .iter()
+                        .take(limit)
+                        .map(|entry| entry.name.clone())
+                        .collect();
+                    DirectoryPreviewData {
+                        path: path.to_string(),
+                        names,
+                        total: total.min(u32::MAX as usize) as u32,
+                        truncated: total > limit,
+                        error: None,
+                    }
+                }
+                Err(error) => DirectoryPreviewData {
+                    path: path.to_string(),
+                    names: Vec::new(),
+                    total: 0,
+                    truncated: false,
+                    error: Some(error),
+                },
+            }
+        };
+        if matches!(settings.source, PaneListSource::Local) || paths.len() == 1 {
+            return paths.iter().map(|path| preview_one(path)).collect();
+        }
+        // Remote listings: at most two concurrent directory reads per batch.
+        let mut results: Vec<Option<DirectoryPreviewData>> = vec![None; paths.len()];
+        for chunk in (0..paths.len()).collect::<Vec<_>>().chunks(2) {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|&index| {
+                        let path = &paths[index];
+                        let preview_one = &preview_one;
+                        scope.spawn(move || (index, preview_one(path)))
+                    })
+                    .collect();
+                for handle in handles {
+                    if let Ok((index, preview)) = handle.join() {
+                        results[index] = Some(preview);
+                    }
+                }
+            });
+        }
+        results
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| {
+                result.unwrap_or_else(|| DirectoryPreviewData {
+                    path: paths[index].clone(),
+                    names: Vec::new(),
+                    total: 0,
+                    truncated: false,
+                    error: Some("directory preview failed".into()),
+                })
+            })
+            .collect()
+    }
+}
+
+enum PaneListSource {
+    Remote(Arc<SftpClient>),
+    Local,
+}
+
+struct PaneListSettings {
+    source: PaneListSource,
+    sort_key: rsterm_session_core::FileSortKey,
+    sort_asc: bool,
+    filter: rsterm_session_core::ListingFilter,
+}
+
+impl PaneListSettings {
+    fn list_children(&self, path: &str) -> Result<Vec<FileEntryData>, String> {
+        let entries = match &self.source {
+            PaneListSource::Remote(client) => client.list_dir(path)?,
+            PaneListSource::Local => local_fs::list_dir(Path::new(path))?,
+        };
+        let visible: Vec<_> = entries
+            .into_iter()
+            .filter(|e| self.filter.show_hidden || !e.name.starts_with('.'))
+            .collect();
+        let mut filtered: Vec<_> = visible
+            .into_iter()
+            .filter(|e| {
+                let base = e.name.rsplit(['/', '\\']).next().unwrap_or(e.name.as_str());
+                rsterm_session_core::name_matches(base, &self.filter)
+            })
+            .collect();
+        rsterm_session_core::sort_entries(&mut filtered, self.sort_key, self.sort_asc);
+        Ok(filtered.iter().map(file_entry_data).collect())
+    }
+}
+
+impl Engine {
+    fn pane_list_settings(&self, id: &str, pane: &str) -> Option<PaneListSettings> {
+        let st = self.state.lock_recover();
+        let fm = st.sessions.iter().find_map(|s| match s {
+            SessionEntry::Files(f) if f.id == id => Some(f),
+            _ => None,
+        })?;
+        let (source, sort_key, sort_asc, case_sensitive, regex, query, hidden) =
+            match pane_kind(pane)? {
+                FileActivePane::Remote => {
+                    let remote = fm.remote.as_ref()?;
                     (
-                        PaneSource::Remote(Arc::clone(&r.client)),
-                        r.sort_key,
-                        r.sort_asc,
-                        r.filter_case_sensitive,
-                        r.filter_regex,
-                        r.filter.clone(),
-                        r.show_hidden,
+                        PaneListSource::Remote(Arc::clone(&remote.client)),
+                        remote.sort_key,
+                        remote.sort_asc,
+                        remote.filter_case_sensitive,
+                        remote.filter_regex,
+                        remote.filter.clone(),
+                        remote.show_hidden,
                     )
-                }),
-                Some(FileActivePane::LeftLocal) => fm.left_local.as_ref().map(|p| {
+                }
+                FileActivePane::LeftLocal => {
+                    let pane = fm.left_local.as_ref()?;
                     (
-                        PaneSource::Local,
-                        p.sort_key,
-                        p.sort_asc,
-                        p.filter_case_sensitive,
-                        p.filter_regex,
-                        p.filter.clone(),
-                        p.show_hidden,
+                        PaneListSource::Local,
+                        pane.sort_key,
+                        pane.sort_asc,
+                        pane.filter_case_sensitive,
+                        pane.filter_regex,
+                        pane.filter.clone(),
+                        pane.show_hidden,
                     )
-                }),
-                Some(FileActivePane::Right) => Some((
-                    PaneSource::Local,
+                }
+                FileActivePane::Right => (
+                    PaneListSource::Local,
                     fm.right.sort_key,
                     fm.right.sort_asc,
                     fm.right.filter_case_sensitive,
                     fm.right.filter_regex,
                     fm.right.filter.clone(),
                     fm.right.show_hidden,
-                )),
-                None => None,
+                ),
             };
-            let Some((source, sort_key, sort_asc, case_sensitive, regex, query, hidden)) = cfg
-            else {
-                return Vec::new();
-            };
-            (
-                source,
-                sort_key,
-                sort_asc,
-                rsterm_session_core::ListingFilter {
-                    query,
-                    case_sensitive,
-                    regex,
-                    show_hidden: hidden,
-                },
-            )
-        };
-        let entries = match source {
-            PaneSource::Remote(client) => client.list_dir(&path).unwrap_or_default(),
-            PaneSource::Local => local_fs::list_dir(Path::new(&path)).unwrap_or_default(),
-        };
-        let visible: Vec<_> = entries
-            .into_iter()
-            .filter(|e| filter.show_hidden || !e.name.starts_with('.'))
-            .collect();
-        let filtered: Vec<_> = visible
-            .into_iter()
-            .filter(|e| {
-                let base = e.name.rsplit(['/', '\\']).next().unwrap_or(e.name.as_str());
-                rsterm_session_core::name_matches(base, &filter)
-            })
-            .collect();
-        let mut filtered_entries = filtered;
-        rsterm_session_core::sort_entries(&mut filtered_entries, sort_key, sort_asc);
-        filtered_entries.iter().map(file_entry_data).collect()
+        Some(PaneListSettings {
+            source,
+            sort_key,
+            sort_asc,
+            filter: rsterm_session_core::ListingFilter {
+                query,
+                case_sensitive,
+                regex,
+                show_hidden: hidden,
+            },
+        })
     }
 }

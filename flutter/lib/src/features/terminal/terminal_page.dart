@@ -141,12 +141,12 @@ class _TerminalPageState extends State<TerminalPage> {
 
   Future<void> _copy() async {
     if (!_surface.hasSelection) return;
-    await _surface.copyToClipboard();
+    final copied = await _surface.copyToClipboard();
     if (!mounted) return;
     showAppToast(
       context,
-      _controller.l10n.t('copied'),
-      kind: AppToastKind.success,
+      _controller.l10n.t(copied ? 'copied' : 'terminal_copy_failed'),
+      kind: copied ? AppToastKind.success : AppToastKind.error,
     );
   }
 

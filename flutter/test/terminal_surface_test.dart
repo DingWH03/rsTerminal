@@ -61,13 +61,13 @@ class _TerminalBridge extends Bridge {
   void sendWheel(String id, int delta) {}
 
   @override
-  String selectionText(
+  Future<String> selectionText(
     String id,
     int startLine,
     int startCol,
     int endLine,
     int endCol,
-  ) {
+  ) async {
     selectionCalls++;
     return 'hello';
   }
@@ -223,7 +223,7 @@ void main() {
     expect(bridge.selectionCalls, greaterThan(0));
     expect(surfaceController.hasSelection, isTrue);
 
-    await surfaceController.copyToClipboard();
+    expect(await surfaceController.copyToClipboard(), isTrue);
     expect(clipboardText, 'hello');
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

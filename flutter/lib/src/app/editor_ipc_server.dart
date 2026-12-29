@@ -306,6 +306,8 @@ class EditorIpcServer {
     if (controller == null) throw StateError('Main not ready');
     final bridge = controller.bridge;
     switch (method) {
+      case 'diagnostics_log_path':
+        return await bridge.diagnosticsLogPath();
       case 'diagnostics_log_tail':
         return await bridge.diagnosticsLogTail(
           maxLines: (params['maxLines'] as num?)?.toInt() ?? 160,
@@ -330,6 +332,30 @@ class EditorIpcServer {
           params['content'] as String,
         );
         return opResultToJson(res);
+      case 'apply_edit':
+        final res = await bridge.filesTextApplyEdit(
+          params['id'] as String,
+          params['editId'] as String,
+          (params['pageIndex'] as num).toInt(),
+          (params['start'] as num).toInt(),
+          (params['end'] as num).toInt(),
+          params['replacement'] as String,
+        );
+        return textEditApplyResultToJson(res);
+      case 'search_highlights':
+        final spans = await bridge.filesTextSearchHighlights(
+          params['id'] as String,
+          params['editId'] as String,
+          (params['pageIndex'] as num).toInt(),
+          params['query'] as String? ?? '',
+          caseSensitive: params['caseSensitive'] as bool? ?? false,
+          wholeWord: params['wholeWord'] as bool? ?? false,
+          useRegex: params['useRegex'] as bool? ?? false,
+          rangeStart: (params['rangeStart'] as num?)?.toInt() ?? 0,
+          rangeEnd: (params['rangeEnd'] as num?)?.toInt() ?? 0x7fffffff,
+          limit: (params['limit'] as num?)?.toInt() ?? 4000,
+        );
+        return [for (final span in spans) textHighlightSpanToJson(span)];
       case 'save':
         final res = await bridge.filesTextSave(
           params['id'] as String,

@@ -215,8 +215,6 @@ class _TerminalPainter extends CustomPainter {
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
 
-  int _cellIndex(int row, int col) => row * frame.cols + col;
-
   TextStyle _style(int fg, int flags) => TextStyle(
     fontFamily: metrics.fontFamily,
     fontFamilyFallback: appFontFamilyFallback,
@@ -294,19 +292,25 @@ class _TerminalPainter extends CustomPainter {
     _paintSearchMatches(canvas);
     _paintSelection(canvas);
 
+    final cellCount = frame.cells.length;
     final regular = <String, TextPainter>{};
     for (var row = 0; row < frame.rows; row++) {
       final y = row * metrics.height;
+      final rowIndex = row * frame.cols;
       var col = 0;
       while (col < frame.cols) {
-        final cell = _cellAt(row, col);
-        if (cell == null) break;
-        final cellBg = cell.bg;
+        final index = rowIndex + col;
+        if (index < 0 || index >= cellCount) break;
+        final cellBg = frame.cellBgAt(index);
         final runStart = col;
         col++;
         while (col < frame.cols) {
-          final next = _cellAt(row, col);
-          if (next == null || next.bg != cellBg) break;
+          final nextIndex = rowIndex + col;
+          if (nextIndex < 0 ||
+              nextIndex >= cellCount ||
+              frame.cellBgAt(nextIndex) != cellBg) {
+            break;
+          }
           col++;
         }
         if (cellBg != theme.bg && cellBg != 0) {
@@ -324,35 +328,43 @@ class _TerminalPainter extends CustomPainter {
 
       col = 0;
       while (col < frame.cols) {
-        final cell = _cellAt(row, col);
-        if (cell == null) break;
-        if (cell.flags & 0x80 != 0) {
+        final index = rowIndex + col;
+        if (index < 0 || index >= cellCount) break;
+        final flags = frame.cellFlagsAt(index);
+        if (flags & 0x80 != 0) {
           col++;
           continue;
         }
-        final code = cell.code == 0 ? 32 : cell.code;
+        final rawCode = frame.cellCodeAt(index);
+        final code = rawCode == 0 ? 32 : rawCode;
         if (code == 32) {
           col++;
           continue;
         }
-        final fg = cell.fg;
-        final flags = cell.flags & 0x7F;
+        final fg = frame.cellFgAt(index);
+        final lowFlags = flags & 0x7F;
 
         if (code >= 0x20 && code <= 0x7E) {
           final start = col;
           final buffer = StringBuffer();
           var cur = col;
           while (cur < frame.cols) {
-            final next = _cellAt(row, cur);
-            if (next == null || next.flags & 0x80 != 0) break;
-            final nextCode = next.code == 0 ? 32 : next.code;
+            final nextIndex = rowIndex + cur;
+            if (nextIndex < 0 || nextIndex >= cellCount) break;
+            final nextFlags = frame.cellFlagsAt(nextIndex);
+            if (nextFlags & 0x80 != 0) break;
+            final nextRawCode = frame.cellCodeAt(nextIndex);
+            final nextCode = nextRawCode == 0 ? 32 : nextRawCode;
             if (nextCode < 0x20 || nextCode > 0x7E) break;
-            if (next.fg != fg || (next.flags & 0x7F) != flags) break;
+            if (frame.cellFgAt(nextIndex) != fg ||
+                (nextFlags & 0x7F) != lowFlags) {
+              break;
+            }
             buffer.writeCharCode(nextCode);
             cur++;
           }
-          final style = _style(fg, flags);
-          final key = '$fg|$flags|${metrics.fontSize}|${metrics.fontFamily}';
+          final style = _style(fg, lowFlags);
+          final key = '$fg|$lowFlags|${metrics.fontSize}|${metrics.fontFamily}';
           final tp = regular.putIfAbsent(key, () {
             return TextPainter(
               text: TextSpan(text: '', style: style),
@@ -366,15 +378,16 @@ class _TerminalPainter extends CustomPainter {
             // User cell width scaling or a fallback font made the run wider or
             // narrower than the grid: paint per cell to prevent drift.
             for (var c = start; c < cur; c++) {
-              final cc = _cellAt(row, c);
-              if (cc == null) continue;
-              final ccCode = cc.code == 0 ? 32 : cc.code;
+              final ccIndex = rowIndex + c;
+              if (ccIndex < 0 || ccIndex >= cellCount) continue;
+              final ccRawCode = frame.cellCodeAt(ccIndex);
+              final ccCode = ccRawCode == 0 ? 32 : ccRawCode;
               if (ccCode == 32) continue;
               _paintGlyph(
                 canvas,
                 ccCode,
-                cc.fg,
-                cc.flags & 0x7F,
+                frame.cellFgAt(ccIndex),
+                frame.cellFlagsAt(ccIndex) & 0x7F,
                 c * metrics.width,
                 y,
                 metrics.width,
@@ -384,19 +397,22 @@ class _TerminalPainter extends CustomPainter {
             final dx = start * metrics.width;
             final dy = y + (metrics.height - tp.height) / 2;
             tp.paint(canvas, Offset(dx, dy));
-            _paintDecorations(canvas, dx, y, expected, fg, flags);
+            _paintDecorations(canvas, dx, y, expected, fg, lowFlags);
           }
           col = cur;
         } else {
+          final nextIndex = rowIndex + col + 1;
           final nextIsContinuation =
               col + 1 < frame.cols &&
-              ((_cellAt(row, col + 1)?.flags ?? 0) & 0x80) != 0;
+              nextIndex >= 0 &&
+              nextIndex < cellCount &&
+              (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
           final span = nextIsContinuation ? 2 : 1;
           _paintGlyph(
             canvas,
             code,
             fg,
-            flags,
+            lowFlags,
             col * metrics.width,
             y,
             span * metrics.width,
@@ -406,12 +422,6 @@ class _TerminalPainter extends CustomPainter {
       }
     }
     _paintLinkUnderlines(canvas);
-  }
-
-  TerminalCellData? _cellAt(int row, int col) {
-    final index = _cellIndex(row, col);
-    if (index < 0 || index >= frame.cells.length) return null;
-    return frame.cells[index];
   }
 
   void _paintSearchMatches(Canvas canvas) {

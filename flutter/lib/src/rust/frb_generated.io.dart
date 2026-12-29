@@ -117,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectionData dco_decode_connection_data(dynamic raw);
 
   @protected
+  DirectoryPreviewData dco_decode_directory_preview_data(dynamic raw);
+
+  @protected
   DiskStatusData dco_decode_disk_status_data(dynamic raw);
 
   @protected
@@ -184,6 +187,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConnectionData> dco_decode_list_connection_data(dynamic raw);
+
+  @protected
+  List<DirectoryPreviewData> dco_decode_list_directory_preview_data(
+    dynamic raw,
+  );
 
   @protected
   List<DiskStatusData> dco_decode_list_disk_status_data(dynamic raw);
@@ -376,6 +384,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalLinkData dco_decode_terminal_link_data(dynamic raw);
 
   @protected
+  TextEditApplyResultData dco_decode_text_edit_apply_result_data(dynamic raw);
+
+  @protected
   TextEditEventData dco_decode_text_edit_event_data(dynamic raw);
 
   @protected
@@ -530,6 +541,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectionData sse_decode_connection_data(SseDeserializer deserializer);
 
   @protected
+  DirectoryPreviewData sse_decode_directory_preview_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DiskStatusData sse_decode_disk_status_data(SseDeserializer deserializer);
 
   @protected
@@ -611,6 +627,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ConnectionData> sse_decode_list_connection_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectoryPreviewData> sse_decode_list_directory_preview_data(
     SseDeserializer deserializer,
   );
 
@@ -857,6 +878,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalLinkData sse_decode_terminal_link_data(SseDeserializer deserializer);
 
   @protected
+  TextEditApplyResultData sse_decode_text_edit_apply_result_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TextEditEventData sse_decode_text_edit_event_data(
     SseDeserializer deserializer,
   );
@@ -1056,6 +1082,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_directory_preview_data(
+    DirectoryPreviewData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_disk_status_data(
     DiskStatusData self,
     SseSerializer serializer,
@@ -1160,6 +1192,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_connection_data(
     List<ConnectionData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directory_preview_data(
+    List<DirectoryPreviewData> self,
     SseSerializer serializer,
   );
 
@@ -1472,6 +1510,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_terminal_link_data(
     TerminalLinkData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_text_edit_apply_result_data(
+    TextEditApplyResultData self,
     SseSerializer serializer,
   );
 

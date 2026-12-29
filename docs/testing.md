@@ -30,15 +30,18 @@ crates/rsterm-server/tests/web_server/
 ├── support/
 │   └── mod.rs           # 子进程、临时环境、HTTP/JSON-RPC 客户端、统一 payload
 ├── auth.rs              # WEB-AUTH-*：认证、Host 策略、静态资源安全头
+├── diagnostics.rs       # WEB-DIAG-*：诊断日志路径/尾部 RPC
 ├── persistence.rs       # WEB-PERSIST-*：重启持久化、单写者进程锁
 └── long_poll.rs         # WEB-POLL-*：按域唤醒、editorOnly、长轮询限流
 
 flutter/rust/src/api/engine/integration_tests/
 ├── mod.rs               # 隔离 Engine 夹具、临时目录、公共 payload
 ├── catalog.rs           # ENGINE-CATALOG-*：目录数据持久化与密码保留
-├── files.rs             # ENGINE-FILES-*：本地文件操作与会话清理
+├── diagnostics.rs       # ENGINE-DIAG-*：诊断日志路径/尾部/脱敏
+├── files.rs             # ENGINE-FILES-*：本地文件操作、清理、预览批处理与增量文本编辑同步
 ├── lock.rs              # ENGINE-LOCK-*：锁中毒恢复
-└── concurrency.rs       # ENGINE-CONCURRENCY-*：并发写不丢更新
+├── concurrency.rs       # ENGINE-CONCURRENCY-*：并发写不丢更新
+└── terminal.rs          # ENGINE-TERMINAL-*：终端帧投影缓存、配色与自动着色开关
 ```
 
 ## 3. 当前集成测试用例矩阵
@@ -52,6 +55,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `WEB-AUTH-01` | `authenticated_http_contract_and_host_policy` | `auth.rs` | `/healthz` 可用；未认证 `/api/state` 返回 403；`/api/login` 换取 `HttpOnly; SameSite=Strict` Cookie；Cookie/Header 认证成功，查询参数 token 在登录后被拒绝；伪造 Host 被拒绝 |
 | `WEB-AUTH-02` | `static_assets_security_headers_etag_and_byte_ranges` | `auth.rs` | 安全响应头（`nosniff`、`DENY`、`no-store`）；HTML 含 CSP；JS MIME；ETag + `If-None-Match` 返回 304 空 body；Range 返回 206/`Content-Range`/`Accept-Ranges`，HEAD 无 body，越界 Range 返回 416 |
 | `WEB-AUTH-03` | `secure_cookie_switch_marks_login_cookie_secure` | `auth.rs` | `--secure-cookie` 与 `RSTERM_WEB_SECURE_COOKIE=1` 两种配置都会在登录 Cookie 中增加 `Secure`（同时保留 `HttpOnly`/`SameSite=Strict`）；默认 HTTP 模式不带 `Secure` |
+| `WEB-DIAG-01` | `diagnostics_log_path_and_tail_follow_server_env` | `diagnostics.rs` | 服务端 `RSTERM_LOG_DIR` 覆盖下返回解析路径、脱敏且按 maxLines/maxBytes 限制的日志尾部；token 服务拒绝未认证请求；缺失日志返回 null |
 | `WEB-PERSIST-01` | `catalog_and_prefs_survive_server_restart` | `persistence.rs` | 确认服务端配置目录位于隔离临时根内；`savePrefs` 与连接新增/更新写入后在进程重启后仍可读 |
 | `WEB-PERSIST-02` | `second_server_is_read_only_while_writer_is_active` | `persistence.rs` | 首个进程持有数据库文件锁时，第二个进程可读已持久化数据但写入明确失败（`already in use`）；首个进程仍可写，重启后保留其写入且不含失败写入 |
 | `WEB-POLL-01` | `long_poll_wakes_when_files_frame_changes` | `long_poll.rs` | 普通客户端长轮询在文件帧 revision 变化后提前唤醒，并收到对应 `filesFrames` 投影；不会无谓耗尽完整等待时间 |
@@ -64,10 +68,28 @@ flutter/rust/src/api/engine/integration_tests/
 |---------|----------|------|----------|
 | `ENGINE-CATALOG-01` | `catalog_mutations_persist_and_preserve_secrets_across_reopen` | `catalog.rs` | 连接/配置/用户/命令的保存、更新、删除在重开数据库后保持；更新连接/用户未传密码时保留既有凭据；DTO 不返回明文密码；删除命令不残留 |
 | `ENGINE-FILES-01` | `local_file_operations_update_filesystem_and_close_cleans_temp` | `files.rs` | 本地右栏创建/重命名/删除真实生效并递增 revision；路径穿越名被拒绝；关闭会话清理 external-open 临时目录并移除会话，后续操作报 not found |
+| `ENGINE-FILES-02` | `preview_children_is_bounded_and_reports_counts` | `files.rs` | 批量目录预览去重、按过滤/排序返回名称与总数、limit 截断标记、缺失目录错误，且路径数受 12 上限约束 |
+| `ENGINE-FILES-03` | `incremental_text_edit_syncs_and_backend_search_highlights` | `files.rs` | 页级增量 UTF-16 编辑应用到 Rust 页副本并更新 revision/行指标；`(?i)` 内联标志高亮与 Rust 搜索语义一致；非法 regex 返回空；越界编辑报错 |
+| `ENGINE-DIAG-01` | `diagnostics_log_path_and_tail_follow_override_and_redact` | `diagnostics.rs` | `RSTERM_LOG_DIR` 覆盖下 Engine 返回解析日志路径；尾部按 maxLines/maxBytes 截断并脱敏密码/PEM；缺失日志返回 None |
 | `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使状态锁中毒后，保存连接与 bootstrap 仍可恢复执行，落盘数据在重开数据库后存在 |
 | `ENGINE-CONCURRENCY-01` | `concurrent_catalog_writes_are_serialized_without_lost_updates` | `concurrency.rs` | 多线程并发切换同一连接收藏状态不丢更新（偶数次后仍未收藏）；并发保存多个不同连接全部同时存在于内存与磁盘 |
+| `ENGINE-TERMINAL-01` | `terminal_frame_caches_projection_and_applies_shared_palette` | `terminal.rs` | 终端输出后帧投影缓存生效、复用相同 revision；自动着色使用共享 `SyntaxPalette` 深/浅配色；关闭开关会失效缓存并隐藏已存类别但保留单元格类别；备用屏幕不着色 |
+| `ENGINE-TERMINAL-02` | `terminal_frame_revisions_are_per_session_and_config_bumps_all` | `terminal.rs` | 某终端输出只推进自身 revision，未变终端 revision 稳定；切换会影响终端帧的配置/开关后所有终端 revision 推进 |
+| `ENGINE-TERMINAL-03` | `metrics_status_events_do_not_invalidate_terminal_frames` | `terminal.rs` | 注入 load/mem/cwd 变化的 metrics `Status` 后 tick 不产生 `changed_ids`/`sessions_changed`，帧 revision 不推进且共享帧投影按无变化跳过 |
+| `ENGINE-TERMINAL-04` | `save_prefs_only_invalidates_frames_when_auto_highlight_changes` | `terminal.rs` | 保存语言/文件视图/更新偏好或相同配置不改变终端 revision；`terminal_auto_highlight` 实际变化才推进全部终端 |
+| `ENGINE-TERMINAL-05` | `profile_changes_invalidate_only_terminals_using_that_profile` | `terminal.rs` | 相同 profile 保存不失效；修改 palette 只推进解析该 profile 的会话 revision，其他 profile 会话稳定 |
 
-> 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚等），全量门禁仍必须执行 `cargo test --workspace`。
+> 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚、Web 帧缓存复用/80x200 紧凑编码、选区软换行/滚动缓冲等），全量门禁仍必须执行 `cargo test --workspace`。
+
+### 3.3 Flutter 契约/单元测试（与集成矩阵配套）
+
+| 用例 ID | 测试函数 | 文件 | 验证内容 |
+|---------|----------|------|----------|
+| `FLUTTER-WIRE-01` | `decodes compact columnar terminal frames` / `handles missing/short columns and legacy object cells` / `decodes an 80x200 compact frame without eager cell objects` | `flutter/test/terminal_frame_wire_test.dart` | 列式紧凑格式与旧对象格式兼容、缺列/短数组边界、列访问器与兼容 `cells[index]` 按需物化、80x200 帧 TypedData 解码基准 |
+| `FLUTTER-SELECT-01` | `terminal sends hardware input and copies the mouse selection` | `flutter/test/terminal_surface_test.dart` | 异步 `selectionText` 契约下鼠标选区与复制成功；Web bridge 契约测试校验 `selectionText` RPC 存在 |
+| `FLUTTER-DIAG-01` | diagnostics 文案/导出/编辑器 IPC 往返 | `flutter/test/diagnostics_test.dart` | 诊断路径/脱敏尾部来自后端的结果展示、无摘录提示、私有导出权限/唯一命名、编辑器 IPC `diagnostics_log_path`/`diagnostics_log_tail` 往返 |
+| `FLUTTER-PREVIEW-01` | `grid preview budgets stay bounded and remote is stricter` | `flutter/test/file_preview_policy_test.dart` | 网格预览预算远端 2/本地 6、单批路径上限 12、条目上限与远端延迟触发约束 |
+| `FLUTTER-EDITOR-01` | `incremental page metrics match a full rescan after edits` / `large page single-key edit only scans the affected line region` / `wrap metrics updates row tops without full page recompute` | `flutter/test/editor_page_metrics_test.dart` | 增量行/列指标与全量重算一致；512 KiB 页码单键仅扫描受影响行片段；wrap row/Fenwick 行顶更新与逻辑行定位 |
 
 ## 4. 夹具隔离与稳定性约定
 
@@ -153,7 +175,9 @@ CI 中 `cargo test --workspace` 已经包含上述两个集成测试目标；Flu
 
 以下内容尚未由当前集成测试覆盖，继续在 [iteration-plan.md](iteration-plan.md) 的 `R2-9` / `R4-11` 等条目跟踪：
 
-- 浏览器端到端测试（Flutter Web 真实渲染 + WebSocket/长轮询交互）与 Flutter Widget 全链路；
+- 浏览器端到端测试（Flutter Web 真实渲染 + WebSocket/长轮询交互）与 Flutter Widget 全链路；Web bridge 选区文案逐字对比当前由同一 Rust RPC 与共享选区单测/契约测试覆盖，尚无浏览器 E2E；
+- 编辑器 200 MiB 大文件/512 KiB 整页的跨端正式基准（当前已有增量扫描/折行/增量同步回归与 512 KiB 单键 136 code unit/约 173 µs 的本地 Dart VM 记录，尚未纳入固定基准流水线；见 `ISSUE-002` 的 `ENGINE-FILES-03`/`FLUTTER-EDITOR-01`）；
 - 可通过测试钩子稳定注入“慢数据库/慢 SFTP/慢挂载”以直接测量全局状态锁等待与 UI 帧延迟的基准测试；
-- SFTP 断点续传、覆盖失败恢复、取消/并发 4 路上限的本地 mock 故障注入集成测试；
+- SFTP 断点续传、覆盖失败恢复、取消/并发 4 路上限的本地 mock 故障注入集成测试；网格预览在真实/伪 SFTP 上的并发取消与请求计数 Widget 测试（后端批量上限与前端预算已有单测/集成测，见 `ISSUE-007`）；
+- 大规模多客户端帧长跑性能/内存基准（80x200 debug 编码约 20.5ms/464KB，Dart VM 列式解码约 1.4~1.9ms，待固定基准流水线，见 `ISSUE-004`/`R4-11`）；
 - Windows/macOS 运行时 CI 与平台锁语义验证、覆盖率报告、fuzz/基准流水线的固定化运行。

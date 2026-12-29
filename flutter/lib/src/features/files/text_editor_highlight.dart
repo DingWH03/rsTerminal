@@ -35,18 +35,29 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     _highlightSyncTimer?.cancel();
     _highlightSyncTimer = null;
     _highlightRequestQueued = false;
-    _highlightSyncQueued = false;
     _highlightSpans = const [];
     _highlightRevision = null;
     _highlightComplete = false;
     _highlightTruncated = false;
+    _searchHighlightRequest++;
+    _searchHighlightBaseKey = null;
+    _searchHighlightTextRef = null;
+    _searchHighlightRequestedKey = null;
+    _searchHighlightRequestedTextRef = null;
+    _searchHighlightRanges = const [];
+    _controller.setSearchHighlights(
+      ranges: const [],
+      current: null,
+      highlightColor: Colors.transparent,
+      currentColor: Colors.transparent,
+    );
     _applySyntaxTokensToController();
   }
 
   void _scheduleHighlightPageSync() {
     if (!mounted) return;
     _highlightSyncTimer?.cancel();
-    _highlightSyncTimer = Timer(const Duration(milliseconds: 220), () {
+    _highlightSyncTimer = Timer(const Duration(milliseconds: 160), () {
       _highlightSyncTimer = null;
       if (mounted) unawaited(_syncPageForHighlight());
     });
@@ -54,39 +65,21 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
 
   Future<void> _syncPageForHighlight() async {
     if (!mounted || _loadingPage) return;
-    if (_highlightSyncInFlight) {
-      _highlightSyncQueued = true;
-      return;
-    }
-    final pageIndex = _pageIndex;
-    final epoch = _highlightEpoch;
-    final text = _fullText;
-    _highlightSyncInFlight = true;
-    try {
-      final res = await AppScope.of(context).bridge
-          .filesTextUpdatePage(widget.sessionId, _data.editId, pageIndex, text);
-      if (!mounted ||
-          epoch != _highlightEpoch ||
-          pageIndex != _pageIndex ||
-          !res.ok) {
-        return;
-      }
-      _scheduleHighlightRequest(delay: Duration.zero);
-    } catch (_) {
-      // Highlighting is best-effort; keep the current display without retrying.
-    } finally {
-      _highlightSyncInFlight = false;
-      if (_highlightSyncQueued && mounted) {
-        _highlightSyncQueued = false;
-        _scheduleHighlightPageSync();
-      }
-    }
+    final ok = await _flushPageEdits();
+    if (!mounted || !ok) return;
+    _scheduleHighlightRequest(delay: Duration.zero);
   }
 
   Future<void> _requestHighlight() async {
     if (!mounted || _loadingPage) return;
     if (_highlightRequestInFlight) {
       _highlightRequestQueued = true;
+      return;
+    }
+    final pageIndex = _pageIndex;
+    final epoch = _highlightEpoch;
+    if (!await _flushPageEdits()) return;
+    if (!mounted || epoch != _highlightEpoch || pageIndex != _pageIndex) {
       return;
     }
     final fullText = _fullText;
@@ -101,8 +94,6 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
       if (truncatedChanged && mounted) setState(() {});
       return;
     }
-    final pageIndex = _pageIndex;
-    final epoch = _highlightEpoch;
     final int start;
     final int end;
     if (_virtualMode) {

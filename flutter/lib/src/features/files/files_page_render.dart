@@ -610,7 +610,6 @@ extension _FilesPageRender on _FilesPageState {
   ) {
     final l10nZh = l10n.isZh == true;
     final entries = pane.entries;
-    _schedulePreviewPrefetch(pane, ui, entries);
     final (maxExtent, mainExtent) = switch (_tileLevel.clamp(0, 2)) {
       0 => (112.0, 90.0),
       2 => (190.0, 146.0),
@@ -640,7 +639,12 @@ extension _FilesPageRender on _FilesPageState {
         final rel = e.name;
         final isSelected = selected.contains(rel);
         final children = e.isDir ? ui.children[rel] : null;
-        final preview = children?.map((c) => c.name).toList(growable: false);
+        final preview =
+            children?.map((c) => c.name).toList(growable: false) ??
+            ui.previewNames[rel];
+        if (e.isDir && children == null && preview == null) {
+          _queueGridPreview(pane, ui, rel);
+        }
         final tile = FileGridTile(
           name: e.name,
           isDir: e.isDir,
@@ -796,25 +800,87 @@ extension _FilesPageRender on _FilesPageState {
     );
   }
 
-  void _schedulePreviewPrefetch(
-    FilePaneData pane,
-    _PaneUi ui,
-    List<FileEntryData> entries,
-  ) {
-    if (!_isGrid(_controller.prefs.fileViewMode)) return;
-    var scheduled = 0;
-    for (final e in entries) {
-      if (!e.isDir) continue;
-      if (ui.children.containsKey(e.name) ||
-          ui.loadingChildren.contains(e.name) ||
-          ui.previewRequested.contains(e.name)) {
-        continue;
-      }
-      if (scheduled >= 12) break;
-      ui.previewRequested.add(e.name);
-      scheduled++;
+  void _resetPreviews(_PaneUi ui) {
+    ui.previewEpoch++;
+    ui.previewTimer?.cancel();
+    ui.previewTimer = null;
+    ui.previewFlushScheduled = false;
+    ui.pendingPreview.clear();
+    ui.previewRequested.clear();
+    ui.previewNames.clear();
+    ui.previewCounts.clear();
+  }
+
+  void _queueGridPreview(FilePaneData pane, _PaneUi ui, String rel) {
+    if (!mounted) return;
+    if (ui.children.containsKey(rel) ||
+        ui.loadingChildren.contains(rel) ||
+        ui.previewRequested.contains(rel) ||
+        ui.pendingPreview.contains(rel) ||
+        ui.childErrors.containsKey(rel)) {
+      return;
+    }
+    final budget = directoryPreviewBudget(pane.pane);
+    if (ui.previewRequested.length + ui.pendingPreview.length >= budget) return;
+    ui.pendingPreview.add(rel);
+    if (pane.pane == 'remote') {
+      ui.previewTimer ??= Timer(remoteDirectoryPreviewDelay, () {
+        ui.previewTimer = null;
+        if (mounted) unawaited(_flushGridPreviews(pane, ui));
+      });
+    } else if (!ui.previewFlushScheduled) {
+      ui.previewFlushScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_loadChildren(pane, e.name));
+        ui.previewFlushScheduled = false;
+        if (mounted) unawaited(_flushGridPreviews(pane, ui));
+      });
+    }
+  }
+
+  Future<void> _flushGridPreviews(FilePaneData pane, _PaneUi ui) async {
+    if (!mounted || ui.pendingPreview.isEmpty) return;
+    final budget = directoryPreviewBudget(pane.pane);
+    final remainingBudget = budget - ui.previewRequested.length;
+    if (remainingBudget <= 0) {
+      ui.pendingPreview.clear();
+      return;
+    }
+    final batch = ui.pendingPreview
+        .take(remainingBudget)
+        .toList(growable: false);
+    ui.pendingPreview.removeAll(batch);
+    ui.previewRequested.addAll(batch);
+    final epoch = ui.previewEpoch;
+    final paths = batch
+        .map((rel) => _joinPath(pane.cwd, rel))
+        .toList(growable: false);
+    try {
+      final previews = await _controller.bridge.filesPreviewChildren(
+        widget.sessionId,
+        pane.pane,
+        paths,
+        limit: directoryPreviewEntryLimit,
+      );
+      if (!mounted || ui.previewEpoch != epoch) return;
+      setState(() {
+        for (var i = 0; i < batch.length && i < previews.length; i++) {
+          final preview = previews[i];
+          final rel = batch[i];
+          if (preview.error != null) {
+            ui.childErrors[rel] = preview.error!;
+          } else {
+            ui.previewNames[rel] = preview.names;
+            ui.previewCounts[rel] = preview.total;
+            ui.childErrors.remove(rel);
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted || ui.previewEpoch != epoch) return;
+      setState(() {
+        for (final rel in batch) {
+          ui.childErrors[rel] = '$e';
+        }
       });
     }
   }
@@ -824,6 +890,10 @@ extension _FilesPageRender on _FilesPageState {
     final children = ui.children[rel];
     if (children != null) {
       return l10n.t('fm_items', {'count': children.length});
+    }
+    final previewCount = ui.previewCounts[rel];
+    if (previewCount != null) {
+      return l10n.t('fm_items', {'count': previewCount});
     }
     return '—';
   }

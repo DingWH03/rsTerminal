@@ -20,6 +20,15 @@ class _SettingsBridge extends Bridge {
 
   @override
   Future<BootstrapData> bootstrap() async => data;
+
+  @override
+  Future<String?> diagnosticsLogPath() async => '/tmp/rsterm/logs/rsterm.log';
+
+  @override
+  Future<String?> diagnosticsLogTail({
+    int maxLines = 160,
+    int maxBytes = 16384,
+  }) async => null;
 }
 
 BootstrapData _bootstrap({bool checkUpdates = true}) {

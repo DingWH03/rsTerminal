@@ -9,6 +9,7 @@ use super::*;
 
 mod catalog;
 mod concurrency;
+mod diagnostics;
 mod files;
 mod lock;
 mod terminal;
@@ -66,7 +67,6 @@ fn test_engine(config_dir: &Path) -> Engine {
             edit_monitors: HashMap::new(),
             sessions: Vec::new(),
             focused: None,
-            config_revision: 0,
             frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),

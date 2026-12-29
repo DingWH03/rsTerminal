@@ -273,3 +273,26 @@ SyntaxPaletteData syntaxPaletteFromJson(Map<dynamic, dynamic> m) =>
       logSuccess: (m['logSuccess'] as num?)?.toInt() ?? 0,
       logDebug: (m['logDebug'] as num?)?.toInt() ?? 0,
     );
+
+Map<String, dynamic> textEditApplyResultToJson(TextEditApplyResultData value) =>
+    {
+      'ok': value.ok,
+      'revision': value.revision.toString(),
+      'lineCount': value.lineCount,
+      'newlines': value.newlines,
+      'maxColumns': value.maxColumns,
+      'error': value.error,
+    };
+
+Map<String, dynamic> textHighlightSpanToJson(TextHighlightSpanData value) => {
+  'start': value.start,
+  'end': value.end,
+  'kind': value.kind,
+};
+
+TextHighlightSpanData textHighlightSpanFromJson(Map<dynamic, dynamic> m) =>
+    TextHighlightSpanData(
+      start: (m['start'] as num?)?.toInt() ?? 0,
+      end: (m['end'] as num?)?.toInt() ?? 0,
+      kind: m['kind'] as String? ?? '',
+    );

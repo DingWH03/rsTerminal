@@ -28,6 +28,8 @@ feature/* ──PR──► develop ──PR──► RC ──PR──► maste
 
 不要把未经验证的改动直接推到 `RC` / `master`。不要在 `master` 上做功能开发。
 
+> 治理现状备注（本轮深度检视 v1.3.2）：GitHub 分支/tag ruleset 属平台设置、不在仓库文件中版本化；本轮只读检查发现 Required Status Checks 尚未在 ruleset 中强制、DCO 尚无 CI 校验，且 Master/Release Tag ruleset 的 `required_linear_history` 与现有 merge-commit 发布历史冲突（依赖管理员绕过）。对齐决策与验收见 [iteration-plan.md](iteration-plan.md) 的 `ISSUE-003`；在平台配置/流程统一前，本节的 PR、等待 CI 与 DCO 仍是规范要求，但不应假定平台已自动阻断例外。
+
 ## 2. 开发流程
 
 ### 2.1 日常功能 / 修复
@@ -63,7 +65,7 @@ feature/* ──PR──► develop ──PR──► RC ──PR──► maste
 ### 2.3 合入 master
 
 1. 从 `RC` 向 `master` 开 PR。
-2. 等待 **Master CI** 通过（完整矩阵 + 打包校验），并将仓库 Required Status Check 指向 **Master CI / gate**（若已配置）。
+2. 等待 **Master CI** 通过（完整矩阵 + 打包校验），并确认仓库 Required Status Check 已指向 **Master CI / gate**（当前 ruleset 尚未配置 required status checks，需维护者开启或按 `ISSUE-003` 对齐）。
 3. 合并后 `master` 即视为可打 Tag 的状态。
 
 ### 2.4 正式发版
@@ -148,7 +150,7 @@ BREAKING CHANGE: `AuthParams` 重命名为 `SshAuthParams`，调用方需同步�
 - **禁止** 把密钥、token、私钥提交进仓库。
 - 合并 PR 时优先 **squash** 或保持线性、可读的 commit 历史；若保留多个 commit，每个都应独立符合本规范。
 - 回滚类改动使用 `revert:` 或说明被回滚的 commit 哈希。
-- **DCO 签署**：外部/内部贡献的每个 commit 都需要 `Signed-off-by`（`git commit -s`），以 Developer Certificate of Origin 1.1 代替 CLA；详见 [../CONTRIBUTING.md](../CONTRIBUTING.md)。
+- **DCO 签署**：外部/内部贡献的每个 commit 都需要 `Signed-off-by`（`git commit -s`），以 Developer Certificate of Origin 1.1 代替 CLA；详见 [../CONTRIBUTING.md](../CONTRIBUTING.md)。当前 CI 尚未自动校验 `Signed-off-by`，历史提交也可能缺少该项，自动化与历史处理见 [iteration-plan.md](iteration-plan.md) 的 `ISSUE-003`。
 
 ## 4. Pull Request 建议
 

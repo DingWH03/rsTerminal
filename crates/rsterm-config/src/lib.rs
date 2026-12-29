@@ -194,7 +194,7 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerminalTheme {
     pub bg: Rgba,
     pub fg: Rgba,

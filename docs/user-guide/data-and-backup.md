@@ -105,5 +105,9 @@ key file is unavailable, you must enter the password.
   before posting publicly (hostnames/usernames/paths may remain).
 - On Android, exporting opens the system share sheet so the file can be sent to
   an app you choose instead of being left in inaccessible app-private storage.
-- In the Web UI, browser diagnostics include no server log excerpt; check the
-  server log directory on the server host (`RSTERM_LOG_DIR` or config `logs/`).
+- In the Web UI, diagnostics request a redacted, bounded excerpt from the
+  server log over the authenticated RPC; it follows the server's
+  `RSTERM_LOG_DIR` or `<config>/logs/rsterm.log`. If the file is missing,
+  empty, or unreadable the report notes that no excerpt is available; check
+  the server log directory and permissions on the server host. Review the
+  excerpt before sharing because paths, usernames, or hostnames may remain.

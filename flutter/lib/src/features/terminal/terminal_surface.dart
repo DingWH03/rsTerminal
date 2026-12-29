@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/platform_services.dart';
+import '../../app/terminal_frame_wire.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -41,6 +42,8 @@ class CellPos {
 class TerminalSurfaceController extends ChangeNotifier {
   String _selectionText = '';
   bool _hasSelection = false;
+  bool _selectionPending = false;
+  Future<String> Function()? _selectionTextFetcher;
   VoidCallback? _requestFocusCallback;
   VoidCallback? _showInputCallback;
   VoidCallback? _hideInputCallback;
@@ -48,7 +51,7 @@ class TerminalSurfaceController extends ChangeNotifier {
   void Function(LogicalKeyboardKey, TerminalModifiers)? _sendVirtualKeyCallback;
   void Function(String, TerminalModifiers)? _sendVirtualTextCallback;
 
-  bool get hasSelection => _hasSelection;
+  bool get hasSelection => _hasSelection || _selectionPending;
 
   /// Keeps the terminal's hardware focus without changing the soft keyboard.
   void requestFocus() => _requestFocusCallback?.call();
@@ -83,6 +86,7 @@ class TerminalSurfaceController extends ChangeNotifier {
     required void Function(LogicalKeyboardKey, TerminalModifiers)
     sendVirtualKey,
     required void Function(String, TerminalModifiers) sendVirtualText,
+    required Future<String> Function() selectionText,
   }) {
     _surfaceOwner = owner;
     _requestFocusCallback = requestFocus;
@@ -91,6 +95,7 @@ class TerminalSurfaceController extends ChangeNotifier {
     _refreshCallback = refresh;
     _sendVirtualKeyCallback = sendVirtualKey;
     _sendVirtualTextCallback = sendVirtualText;
+    _selectionTextFetcher = selectionText;
   }
 
   void _unbindSurface(Object owner) {
@@ -102,17 +107,38 @@ class TerminalSurfaceController extends ChangeNotifier {
     _refreshCallback = null;
     _sendVirtualKeyCallback = null;
     _sendVirtualTextCallback = null;
+    _selectionTextFetcher = null;
+    _selectionPending = false;
   }
 
-  Future<void> copyToClipboard() async {
-    if (_selectionText.isNotEmpty) {
-      await Clipboard.setData(ClipboardData(text: _selectionText));
+  /// Resolves the current selection from the backend and writes it to the
+  /// system clipboard. Returns false when no text could be copied.
+  Future<bool> copyToClipboard() async {
+    final fetcher = _selectionTextFetcher;
+    String text;
+    try {
+      text = fetcher != null ? await fetcher() : _selectionText;
+    } catch (_) {
+      return false;
     }
+    if (text.isEmpty) return false;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      return false;
+    }
+    _set(text);
+    return true;
+  }
+
+  void _setSelectionPending(bool pending) {
+    _selectionPending = pending;
   }
 
   void _set(String text) {
     _selectionText = text;
     _hasSelection = text.isNotEmpty;
+    _selectionPending = false;
     notifyListeners();
   }
 }
@@ -192,6 +218,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   bool _touchGesture = false;
   bool _touchScrolling = false;
   double _touchScrollAccumulator = 0;
+  int _selectionTextRequest = 0;
   int _lastControllerRevision = -1;
   AppController? _appController;
   ProfileData? _profileSnapshot;
@@ -217,6 +244,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       },
       sendVirtualKey: _sendVirtualSpecialKey,
       sendVirtualText: _sendVirtualText,
+      selectionText: _fetchSelectionText,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _focus.requestFocus();
