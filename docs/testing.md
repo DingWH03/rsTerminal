@@ -109,6 +109,8 @@ flutter/rust/src/api/engine/integration_tests/
 | `scripts/smoke-windows.ps1 -Kind {bundle\|portable-zip\|installer}` | Windows bundle、portable zip、安装器 | 解压/静默安装后执行 `--smoke-test --smoke-test-marker <file>`，校验进程退出码与启动标记文件（参数正确引用含空格路径），安装器随后静默卸载 |
 | `scripts/smoke-web.sh {tarball\|appimage}` | Web 服务端 tarball 与 AppImage | 启动真实 `rsterm-server` 临时回环端口，验证 `/healthz`、未认证 403、登录 Cookie、`/api/state`、首页与 `flutter_bootstrap.js`、`webPoll` RPC |
 
+Android CI 构建与 Release 资产由 `scripts/check-apk-contents.sh` 校验：release APK 检查 `lib/<abi>/libapp.so`，`ANDROID_RELEASE=false` 的 debug APK 检查 `assets/flutter_assets/kernel_blob.bin`；两者都要求包含 `librust_lib_rsterm.so`、引用 `rust_lib_rsterm` 且不残留 `libUNKNOWN.so`。
+
 本地复现（已有构建产物时）：
 
 ```bash
