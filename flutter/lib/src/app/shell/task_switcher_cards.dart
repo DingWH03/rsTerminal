@@ -209,11 +209,13 @@ class _TerminalThumbnailPainter extends CustomPainter {
   final ThemeColors theme;
 
   bool _rowHasContent(int row) {
+    final cellCount = frame.cells.length;
     for (var col = 0; col < frame.cols; col++) {
-      final cell = _cellAt(row, col);
-      if (cell == null) break;
-      if (cell.flags & 0x80 != 0) continue;
-      if (cell.code != 0 && cell.code != 32) return true;
+      final index = row * frame.cols + col;
+      if (index < 0 || index >= cellCount) break;
+      if (frame.cellFlagsAt(index) & 0x80 != 0) continue;
+      final code = frame.cellCodeAt(index);
+      if (code != 0 && code != 32) return true;
     }
     return false;
   }
@@ -236,30 +238,39 @@ class _TerminalThumbnailPainter extends CustomPainter {
         ? rows.sublist(rows.length - maxLines)
         : rows;
     final cache = <String, TextPainter>{};
+    final cellCount = frame.cells.length;
     for (var line = 0; line < visible.length; line++) {
       final row = visible[line];
       final y = line * lineHeight;
+      final rowIndex = row * frame.cols;
       var col = 0;
       while (col < maxChars) {
-        TerminalCellData? cell = _cellAt(row, col);
-        if (cell == null) break;
-        if (cell.code == 0 || cell.code == 32 || (cell.flags & 0x80 != 0)) {
+        final index = rowIndex + col;
+        if (index < 0 || index >= cellCount) break;
+        final rawCode = frame.cellCodeAt(index);
+        if (rawCode == 0 ||
+            rawCode == 32 ||
+            (frame.cellFlagsAt(index) & 0x80 != 0)) {
           col++;
           continue;
         }
-        final fg = cell.fg;
-        final flags = cell.flags & 0x7F;
+        final fg = frame.cellFgAt(index);
+        final flags = frame.cellFlagsAt(index) & 0x7F;
         final start = col;
         final buffer = StringBuffer();
         while (col < maxChars) {
-          cell = _cellAt(row, col);
-          if (cell == null) break;
-          if (cell.flags & 0x80 != 0) {
+          final nextIndex = rowIndex + col;
+          if (nextIndex < 0 || nextIndex >= cellCount) break;
+          final nextFlags = frame.cellFlagsAt(nextIndex);
+          if (nextFlags & 0x80 != 0) {
             col++;
             continue;
           }
-          if (cell.fg != fg || (cell.flags & 0x7F) != flags) break;
-          final code = cell.code == 0 ? 32 : cell.code;
+          if (frame.cellFgAt(nextIndex) != fg || (nextFlags & 0x7F) != flags) {
+            break;
+          }
+          final rawNext = frame.cellCodeAt(nextIndex);
+          final code = rawNext == 0 ? 32 : rawNext;
           buffer.writeCharCode(code);
           col++;
         }
@@ -283,12 +294,6 @@ class _TerminalThumbnailPainter extends CustomPainter {
         tp.paint(canvas, Offset(start * charWidth, y));
       }
     }
-  }
-
-  TerminalCellData? _cellAt(int row, int col) {
-    final index = row * frame.cols + col;
-    if (index < 0 || index >= frame.cells.length) return null;
-    return frame.cells[index];
   }
 
   @override

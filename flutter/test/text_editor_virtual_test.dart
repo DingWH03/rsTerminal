@@ -26,8 +26,92 @@ class _EditorBridge extends Bridge {
   final List<String> pageContents;
   final List<int> pageNewlines;
   String? updatedPage;
+  int _revision = 1;
+  int applyEditCalls = 0;
+  int updatePageCalls = 0;
+  int maxApplyReplacementLength = 0;
+  int searchHighlightCalls = 0;
   FileSaveResultData? saved;
   final List<PrefsData> savedPrefs = [];
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  ) async {
+    applyEditCalls++;
+    if (replacement.length > maxApplyReplacementLength) {
+      maxApplyReplacementLength = replacement.length;
+    }
+    final current = updatedPage ?? _source;
+    final clampedStart = start.clamp(0, current.length);
+    final clampedEnd = end.clamp(clampedStart, current.length);
+    updatedPage = current.replaceRange(clampedStart, clampedEnd, replacement);
+    _revision++;
+    final lines = updatedPage!.split('\n');
+    var maxColumns = 0;
+    for (final line in lines) {
+      var columns = 0;
+      for (final unit in line.codeUnits) {
+        if (unit == 9) {
+          columns += 4 - (columns % 4);
+        } else if (unit != 13) {
+          columns += unit > 0x7f ? 2 : 1;
+        }
+      }
+      if (columns > maxColumns) maxColumns = columns;
+    }
+    return TextEditApplyResultData(
+      ok: true,
+      revision: BigInt.from(_revision),
+      lineCount: lines.length,
+      newlines: lines.length - 1,
+      maxColumns: maxColumns,
+      error: null,
+    );
+  }
+
+  @override
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  }) async {
+    searchHighlightCalls++;
+    if (query.isEmpty) return const [];
+    final source = updatedPage ?? _source;
+    final pattern = useRegex ? query : RegExp.escape(query);
+    final expression = RegExp(
+      pattern,
+      caseSensitive: caseSensitive,
+      unicode: true,
+      multiLine: true,
+    );
+    final spans = <TextHighlightSpanData>[];
+    for (final match in expression.allMatches(source)) {
+      if (match.end <= rangeStart || match.start >= rangeEnd) continue;
+      final start = match.start.clamp(rangeStart, rangeEnd);
+      final end = match.end.clamp(start, rangeEnd);
+      if (end > start) {
+        spans.add(
+          TextHighlightSpanData(start: start, end: end, kind: 'search'),
+        );
+      }
+      if (spans.length >= limit) break;
+    }
+    return spans;
+  }
 
   @override
   Future<List<int>> filesTextLayout(String id, String editId) async =>
@@ -64,6 +148,7 @@ class _EditorBridge extends Bridge {
     int pageIndex,
     String content,
   ) async {
+    updatePageCalls++;
     updatedPage = content;
     return const OpResult(ok: true);
   }
@@ -451,8 +536,11 @@ void main() {
       expect(handle.cursor.value.line, 1);
       expect(handle.cursor.value.column, 2);
 
-      // Saving flushes the complete page through the bridge.
+      // Saving flushes queued incremental edits through the bridge.
       expect(await handle.save!(), isTrue);
+      expect(bridge.applyEditCalls, greaterThan(0));
+      expect(bridge.updatePageCalls, 0);
+      expect(bridge.maxApplyReplacementLength, lessThan(100));
       expect(bridge.updatedPage, startsWith('Xline 0 '));
       expect(bridge.updatedPage, endsWith('line 4999 ${'x' * 24}'));
       await tester.pump(const Duration(seconds: 5));
@@ -755,6 +843,7 @@ void main() {
       closeTo(after, 1),
       reason: 'dragging the scrollbar must not snap back to the search match',
     );
+    expect(bridge.searchHighlightCalls, greaterThan(0));
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

@@ -98,14 +98,38 @@ fn to_value<T: Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| format!("serialize error: {e}"))
 }
 
+pub(crate) enum RpcReply {
+    Value(Value),
+    WebPoll(Box<WebPollReply>),
+}
+
+/// Incremental `webPoll` payload. Terminal frames stay as shared raw JSON so
+/// serving N clients clones only an `Arc` per changed session, never the
+/// per-cell arrays, and serialization is not repeated.
+#[derive(serde::Serialize)]
+pub(crate) struct WebPollReply {
+    #[serde(flatten)]
+    delta: RuntimeDelta,
+    frames: std::collections::BTreeMap<String, crate::wire::SharedRaw>,
+    #[serde(rename = "terminalFiles")]
+    terminal_files: Map<String, Value>,
+    #[serde(rename = "filesFrames")]
+    files_frames: Map<String, Value>,
+    monitors: Map<String, Value>,
+}
+
 pub(crate) fn dispatch_rpc(
     ctx: &ServerContext,
     method: &str,
     params: &Value,
-) -> Result<Value, String> {
+) -> Result<RpcReply, String> {
+    if method == "webPoll" {
+        return web_poll(ctx, params).map(|reply| RpcReply::WebPoll(Box::new(reply)));
+    }
     let engine = &ctx.engine;
     let result: Result<Value, String> = match method {
         "bootstrap" => to_value(engine.bootstrap()),
+        "diagnosticsLogPath" => to_value(engine.diagnostics_log_path()),
         "diagnosticsLogTail" => to_value(
             engine.diagnostics_log_tail(
                 p_u64(params, "maxLines")
@@ -350,6 +374,12 @@ pub(crate) fn dispatch_rpc(
             p_str(params, "pane")?,
             p_str(params, "path")?,
         )),
+        "filesPreviewChildren" => to_value(engine.files_preview_children(
+            p_str(params, "id")?,
+            p_str(params, "pane")?,
+            p_vec_str(params, "paths"),
+            p_u32(params, "limit").unwrap_or(4),
+        )),
         "filesCheckConflicts" => to_value(engine.files_check_conflicts(
             p_str(params, "id")?,
             p_str(params, "targetPane")?,
@@ -474,6 +504,26 @@ pub(crate) fn dispatch_rpc(
             p_u32(params, "pageIndex")?,
             p_str(params, "content")?,
         )),
+        "filesTextApplyEdit" => to_value(engine.files_text_apply_edit(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u32(params, "pageIndex")?,
+            p_u32(params, "start")?,
+            p_u32(params, "end")?,
+            p_str(params, "replacement")?,
+        )),
+        "filesTextSearchHighlights" => to_value(engine.files_text_search_highlights(
+            p_str(params, "id")?,
+            p_str(params, "editId")?,
+            p_u32(params, "pageIndex")?,
+            p_str(params, "query")?,
+            p_bool(params, "caseSensitive", false),
+            p_bool(params, "wholeWord", false),
+            p_bool(params, "useRegex", false),
+            p_u32(params, "rangeStart")?,
+            p_u32(params, "rangeEnd")?,
+            p_u32(params, "limit").unwrap_or(4000),
+        )),
         "filesTextSave" => to_value(engine.files_text_save(
             p_str(params, "id")?,
             p_str(params, "editId")?,
@@ -525,7 +575,6 @@ pub(crate) fn dispatch_rpc(
             rsterm_logging::log_with_level(level, &target, &message);
             Ok(json!(null))
         }
-        "webPoll" => web_poll(ctx, params),
         _ => return Err(format!("unknown method: {method}")),
     };
     let result = result?;
@@ -549,11 +598,11 @@ pub(crate) fn dispatch_rpc(
     } else if matches!(method, "scroll" | "resize" | "switchPort") {
         refresh_frame_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
     }
-    Ok(result)
+    Ok(RpcReply::Value(result))
 }
 
 struct PollOutcome {
-    value: Value,
+    value: WebPollReply,
     changed: bool,
     wait_key: WaitKey,
 }
@@ -562,7 +611,7 @@ struct PollOutcome {
 ///
 /// When `waitMs` is provided, keep the HTTP request open (long poll) until
 /// something visible for this cursor changes or the timeout expires.
-pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<Value, String> {
+pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<WebPollReply, String> {
     let wait_ms = p_u64(params, "waitMs")
         .unwrap_or(0)
         .min(ctx.max_poll_wait_ms);
@@ -606,7 +655,7 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
         .collect();
     closed_ids.sort();
     let mut changed_ids = Vec::new();
-    let mut frame_values = Map::new();
+    let mut frame_values = std::collections::BTreeMap::new();
     let mut terminal_files_values = Map::new();
     let mut files_frame_values = Map::new();
     let mut monitor_values = Map::new();
@@ -621,7 +670,10 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
             if previous != Some(frame.revision) {
                 cursor.frame_revs.insert(session.id.clone(), frame.revision);
                 changed_ids.push(session.id.clone());
-                frame_values.insert(session.id.clone(), frame.value.clone());
+                frame_values.insert(
+                    session.id.clone(),
+                    crate::wire::SharedRaw(std::sync::Arc::clone(&frame.value)),
+                );
             }
         }
         let terminal_ids: HashSet<String> = cache
@@ -716,13 +768,13 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
         text_edit_events: events,
         host_key_prompts,
     };
-    let mut result = to_value(delta)?;
-    if let Some(obj) = result.as_object_mut() {
-        obj.insert("frames".into(), Value::Object(frame_values));
-        obj.insert("terminalFiles".into(), Value::Object(terminal_files_values));
-        obj.insert("filesFrames".into(), Value::Object(files_frame_values));
-        obj.insert("monitors".into(), Value::Object(monitor_values));
-    }
+    let result = WebPollReply {
+        delta,
+        frames: frame_values,
+        terminal_files: terminal_files_values,
+        files_frames: files_frame_values,
+        monitors: monitor_values,
+    };
     cursor.initialized = true;
     cursor.session_version = cache.session_version;
     cursor.known_sessions = current_ids;

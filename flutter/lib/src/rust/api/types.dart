@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -310,6 +310,51 @@ class ConnectionData {
           serialPort == other.serialPort &&
           serialBaud == other.serialBaud &&
           bleDevice == other.bleDevice;
+}
+
+/// Bounded preview of one directory for the file-manager grid.
+class DirectoryPreviewData {
+  final String path;
+
+  /// First `limit` visible/filtered child names.
+  final List<String> names;
+
+  /// Total visible/filtered child count before truncation.
+  final int total;
+  final bool truncated;
+
+  /// Present when this directory could not be read.
+  final String? error;
+
+  const DirectoryPreviewData({
+    required this.path,
+    required this.names,
+    required this.total,
+    required this.truncated,
+    this.error,
+  });
+
+  static Future<DirectoryPreviewData> default_() =>
+      RustLib.instance.api.crateApiTypesDirectoryPreviewDataDefault();
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      names.hashCode ^
+      total.hashCode ^
+      truncated.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectoryPreviewData &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          names == other.names &&
+          total == other.total &&
+          truncated == other.truncated &&
+          error == other.error;
 }
 
 class DiskStatusData {
@@ -2181,6 +2226,49 @@ class TerminalLinkData {
           col == other.col &&
           length == other.length &&
           url == other.url;
+}
+
+/// Result of applying one incremental UTF-16 edit to a page working copy.
+class TextEditApplyResultData {
+  final bool ok;
+  final BigInt revision;
+  final int lineCount;
+  final int newlines;
+  final int maxColumns;
+  final String? error;
+
+  const TextEditApplyResultData({
+    required this.ok,
+    required this.revision,
+    required this.lineCount,
+    required this.newlines,
+    required this.maxColumns,
+    this.error,
+  });
+
+  static Future<TextEditApplyResultData> default_() =>
+      RustLib.instance.api.crateApiTypesTextEditApplyResultDataDefault();
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      revision.hashCode ^
+      lineCount.hashCode ^
+      newlines.hashCode ^
+      maxColumns.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TextEditApplyResultData &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          revision == other.revision &&
+          lineCount == other.lineCount &&
+          newlines == other.newlines &&
+          maxColumns == other.maxColumns &&
+          error == other.error;
 }
 
 class TextEditEventData {

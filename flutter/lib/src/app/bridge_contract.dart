@@ -12,6 +12,7 @@ abstract class BridgeContract {
   set onUserInput(void Function()? value);
   Future<void> authenticate();
   Future<BootstrapData> bootstrap();
+  Future<String?> diagnosticsLogPath();
   Future<String?> diagnosticsLogTail({
     int maxLines = 160,
     int maxBytes = 16384,
@@ -87,7 +88,7 @@ abstract class BridgeContract {
   void resize(String id, int rows, int cols);
   int scroll(String id, int offset);
   void switchPort(String id, int port);
-  String selectionText(
+  Future<String> selectionText(
     String id,
     int startLine,
     int startCol,
@@ -183,6 +184,12 @@ abstract class BridgeContract {
     String pane,
     String path,
   );
+  Future<List<DirectoryPreviewData>> filesPreviewChildren(
+    String id,
+    String pane,
+    List<String> paths, {
+    int limit = 4,
+  });
   Future<List<String>> filesCheckConflicts(
     String id,
     String targetPane,
@@ -282,6 +289,26 @@ abstract class BridgeContract {
     int pageIndex,
     String content,
   );
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  );
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  });
   Future<FileOpenData> filesTextReload(String id, String editId);
   Future<FileSaveResultData> filesTextSave(
     String id,

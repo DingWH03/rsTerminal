@@ -14,6 +14,7 @@
    - 校验发布资产集合与 SHA256SUMS；
    - 若配置了 GPG 私钥则签名，最后创建 GitHub Release。
 5. `scripts/check-release-assets.sh` 默认要求 `app-*-release.apk` 等 release 资产；debug APK 仅允许在显式设置 `RSTERM_ALLOW_DEBUG_APK=1` 的 CI 冒烟场景出现，不能进入正式 Release。
+6. 治理备注：当前 Master/Release Tag ruleset 启用 `required_linear_history`，与仓库现有 merge-commit 晋升/发布历史存在冲突且 ruleset 未配置 required status checks；`Release` workflow 也尚未自动校验 tag 祖先来自 `master`。规则与流程对齐见 [iteration-plan.md](iteration-plan.md) 的 `ISSUE-003`，tag 来源自动校验由 `R4-9` 跟踪。
 
 > 当前 `master`/`develop`/`RC` CI 的 Android 构建是 **debug 签名**的冒烟 APK（文件名 `app-*-debug.apk`），只用于验证构建与类检查；正式 `Release` 才构建签名 release APK。
 
@@ -64,7 +65,7 @@ chmod 600 flutter/android/signing.properties
 | `ANDROID_KEY_ALIAS` | 例如 `rsterm` |
 | `ANDROID_KEY_PASSWORD` | key 密码 |
 
-`Release` workflow 会把这些值传给 `reusable-build.yml`，将 keystore 解码到 runner 临时目录（权限 600）并以环境变量交给 Gradle；步骤结束随临时目录清理。建议同时在仓库设置中保护 `v*` tag/`master` 分支，并考虑为发布配置受保护的 GitHub Environment。
+`Release` workflow 会把这些值传给 `reusable-build.yml`，将 keystore 解码到 runner 临时目录（权限 600）并以环境变量交给 Gradle；步骤结束随临时目录清理。仓库已有 `Master Protection`/`Release Tag Protection` ruleset，但当前 required status checks、线性历史与 tag 来源校验尚未与流程对齐（见上文治理备注与 `ISSUE-003`/`R4-9`）；建议结合规则集调整并考虑为发布配置受保护的 GitHub Environment。
 
 ## 3. 其他签名现状
 
@@ -82,7 +83,7 @@ chmod 600 flutter/android/signing.properties
 ## 4. 发布前检查清单
 
 ```bash
-./scripts/check-version.sh v1.3.2
+./scripts/check-version.sh v1.3.3
 ./scripts/check-third-party-notices.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings

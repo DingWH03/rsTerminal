@@ -1,17 +1,14 @@
 import '../rust/api/types.dart';
 import 'app_controller.dart';
 import 'diagnostics_export.dart';
-import 'diagnostics_format.dart';
-import 'diagnostics_path.dart';
 import 'platform_info.dart';
 
 export 'diagnostics_format.dart';
-export 'diagnostics_path.dart';
 
 /// Builds the plain-text diagnostics bundle shown/copied from Settings → About.
 ///
 /// Pure helper for tests and export: callers pass the current runtime
-/// projection plus an optional already-redacted log tail.
+/// projection plus an optional already-redacted log tail from Rust.
 String buildDiagnosticsText({
   required String appVersion,
   required String platform,
@@ -22,6 +19,7 @@ String buildDiagnosticsText({
   required PrefsData prefs,
   required bool dbEncrypted,
   required bool remoteBridge,
+  String? logFilePath,
   String? logTail,
   DateTime? generatedAt,
 }) {
@@ -35,7 +33,7 @@ String buildDiagnosticsText({
     ..writeln('Config directory: $configDir')
     ..writeln('Home directory: $homeDir')
     ..writeln('Default shell: $defaultShell')
-    ..writeln('Log file: ${diagnosticsLogFile(configDir)}')
+    ..writeln('Log file: ${logFilePath?.trim() ?? ''}')
     ..writeln('Database file: ${_join(configDir, 'app.db')}')
     ..writeln('Database encrypted: $dbEncrypted')
     ..writeln('Capabilities:')
@@ -59,15 +57,7 @@ String buildDiagnosticsText({
     buffer
       ..writeln()
       ..writeln('--- Recent log excerpt (secrets redacted) ---')
-      ..writeln(redactDiagnosticSecrets(tail));
-  } else if (appIsWeb) {
-    buffer
-      ..writeln()
-      ..writeln('--- No log excerpt in web browser builds ---')
-      ..writeln(
-        'Browser diagnostics do not read server log files; inspect the '
-        'server log directory configured by RSTERM_LOG_DIR on the server.',
-      );
+      ..writeln(tail);
   } else {
     buffer
       ..writeln()
@@ -76,9 +66,10 @@ String buildDiagnosticsText({
   return buffer.toString();
 }
 
-/// Collects diagnostics from the current controller, including a redacted log
-/// excerpt when the platform exposes the local log file.
+/// Collects diagnostics from the current controller, including the resolved
+/// server/local log path and Rust-redacted bounded log excerpt.
 Future<String> collectDiagnostics(AppController controller) async {
+  final logPath = await controller.bridge.diagnosticsLogPath();
   final logTail = await controller.bridge.diagnosticsLogTail();
   return buildDiagnosticsText(
     appVersion: controller.appVersion,
@@ -90,6 +81,7 @@ Future<String> collectDiagnostics(AppController controller) async {
     prefs: controller.prefs,
     dbEncrypted: controller.databaseEncrypted,
     remoteBridge: controller.bridge.isRemote,
+    logFilePath: logPath,
     logTail: logTail,
   );
 }

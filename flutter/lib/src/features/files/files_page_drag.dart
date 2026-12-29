@@ -432,6 +432,8 @@ extension _FilesPageDrag on _FilesPageState {
       if (!mounted) return;
       setState(() {
         ui.children[rel] = children;
+        ui.previewNames.remove(rel);
+        ui.previewCounts.remove(rel);
         ui.loadingChildren.remove(rel);
         ui.childErrors.remove(rel);
         _pruneSelection(pane, ui);
@@ -465,7 +467,7 @@ extension _FilesPageDrag on _FilesPageState {
     final pane = frame.panes.where((p) => p.pane == paneName).firstOrNull;
     if (pane == null) return;
     final ui = _paneUi(paneName);
-    ui.previewRequested.clear();
+    _resetPreviews(ui);
     if (ui.expanded.isEmpty) {
       return;
     }

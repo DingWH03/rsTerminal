@@ -32,6 +32,7 @@ import 'app_tokens.dart';
 import 'app_shortcuts.dart';
 import 'editor_chrome.dart';
 import 'platform_info.dart';
+import 'terminal_frame_wire.dart';
 import 'standalone_editor_page.dart';
 import 'editor_ipc.dart';
 import 'models.dart';

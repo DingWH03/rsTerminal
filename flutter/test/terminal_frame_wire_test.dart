@@ -36,10 +36,73 @@ void main() {
     });
     expect(frame.sessionId, 's1');
     expect(frame.revision, BigInt.from(42));
+    expect(frame.usesColumnarCells, isTrue);
     expect(frame.cells, hasLength(2));
+    expect(frame.cellCodeAt(0), 65);
+    expect(frame.cellFgAt(1), 0xff111213);
+    expect(frame.cellFlagsAt(1), 0x180);
+    // Legacy list indexing still materializes a compatible cell on demand.
     expect(frame.cells[0].code, 65);
     expect(frame.cells[1].fg, 0xff111213);
     expect(frame.cells[1].flags, 0x180);
     expect(frame.links.single.url, 'https://example.com');
+  });
+
+  test('handles missing/short columns and legacy object cells', () {
+    final frame = decodeWebTerminalFrame({
+      'sessionId': 's2',
+      'revision': 1,
+      'rows': 1,
+      'cols': 3,
+      'cells': {
+        'codes': [65, 0x4e2d],
+        'fgs': [1],
+        // bgs/flags missing
+      },
+      'links': [],
+    });
+    expect(frame.usesColumnarCells, isTrue);
+    expect(frame.cells, hasLength(2));
+    expect(frame.cellCodeAt(1), 0x4e2d);
+    expect(frame.cellBgAt(1), 0);
+    expect(frame.cellCodeAt(99), 0);
+
+    final legacy = decodeWebTerminalFrame({
+      'sessionId': 'legacy',
+      'revision': 2,
+      'rows': 1,
+      'cols': 1,
+      'cells': [
+        {'code': 66, 'fg': 7, 'bg': 8, 'flags': 9},
+      ],
+      'links': [],
+    });
+    expect(legacy.usesColumnarCells, isFalse);
+    expect(legacy.cells.single.code, 66);
+    expect(legacy.cellFgAt(0), 7);
+  });
+
+  test('decodes an 80x200 compact frame without eager cell objects', () {
+    const count = 80 * 200;
+    final codes = List<int>.filled(count, 65);
+    final fgs = List<int>.filled(count, 0xff010203);
+    final bgs = List<int>.filled(count, 0xff000000);
+    final flags = List<int>.filled(count, 0x100);
+    final raw = {
+      'sessionId': 'big',
+      'revision': 9,
+      'rows': 80,
+      'cols': 200,
+      'cells': {'codes': codes, 'fgs': fgs, 'bgs': bgs, 'flags': flags},
+      'links': [],
+    };
+    final watch = Stopwatch()..start();
+    final frame = decodeWebTerminalFrame(raw);
+    watch.stop();
+    // ignore: avoid_print
+    print('80x200 Dart columnar decode: ${watch.elapsedMicroseconds} us');
+    expect(frame.usesColumnarCells, isTrue);
+    expect(frame.cells, hasLength(count));
+    expect(frame.cellFgAt(count - 1), 0xff010203);
   });
 }

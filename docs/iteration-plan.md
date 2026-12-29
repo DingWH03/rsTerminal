@@ -90,10 +90,17 @@
 | [R4-10](#r4-10) | P1 | 待验收 | 开源治理/文档 | 社区治理文件与安装、隐私、备份/诊断用户文档 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1/文档体系 |
 | [R4-11](#r4-11) | P1 | 进行中 | 测试/可观测性 | 测试矩阵、覆盖率、可观测性与 200 MiB/锁竞争基准 | 独立架构与开源成熟度检视（v1.2.8）；扩展 R2-9 |
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
+| [ISSUE-001](#issue-001) | P1 | 待验收 | 终端/性能 | 终端帧 revision 失效粒度过粗与重复整帧克隆 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-11 |
+| [ISSUE-002](#issue-002) | P1 | 待验收 | 文件/编辑器 | 大文本编辑器前端整页 O(N) 指标/折行、Dart 搜索高亮与整页回写 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-12 |
+| [ISSUE-003](#issue-003) | P1 | 待办 | 发布/治理 | 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致 | 本轮深度检视（v1.3.2）；关联 R4-9/R4-10/R4-12 |
 | [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
 | [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
 | [R3-10](#r3-10) | P2 | 进行中 | 连接/转发 | 端口转发路由键/连接校验、失败可见性与 SOCKS5 边界 | 第三轮检视（v1.2.8）；端口转发/SOCKS5 后续 |
 | [R3-11](#r3-11) | P2 | 进行中 | 监控/终端 | 网络接口口径、磁盘上限与空闲主机标题识别收紧 | 第三轮检视（v1.2.8）；监控与标题识别后续 |
+| [ISSUE-004](#issue-004) | P2 | 待验收 | Web/性能 | Web 终端帧紧凑编码与 webPoll 的逐 cell 分配/整值深拷贝 | 本轮深度检视（v1.3.2）；关联 ISSUE-001/R4-8/R4-11 |
+| [ISSUE-005](#issue-005) | P2 | 待验收 | 诊断/一致性 | 诊断日志下沉后 Dart 仍保留重复路径/脱敏/读取实现且缺集成覆盖 | 本轮深度检视（v1.3.2）；关联 R4-11/R4-12 |
+| [ISSUE-006](#issue-006) | P2 | 待验收 | Web/终端 | Web bridge 在 Dart 重写 selectionText，与 Rust 选区语义漂移 | 本轮深度检视（v1.3.2）；关联 R4-8 |
+| [ISSUE-007](#issue-007) | P2 | 待验收 | 文件/性能 | 网格预览预取最多 12 次目录枚举，远端 SFTP N+1 放大 | 本轮深度检视（v1.3.2）；关联 R4-6/R3-1 |
 
 > 锚点使用 ID 小写形式（如 `#r3-1`）；如编辑器不支持中文标题锚点，可直接按 ID 搜索详情。
 
@@ -102,11 +109,11 @@
 | 阶段 | 条目 | 完成标志 |
 |------|------|----------|
 | 阶段 1（P0 输入与数据安全） | `R4-2`、`R4-1`、`R3-1`、`R3-2`、`R4-3`、`R4-4` | 解析器有界；持久化 fail-closed/可恢复；覆盖/保存/路径安全、SFTP 续传与跳板认证隔离均有回归测试 |
-| 阶段 2（P1 架构与并发） | `R4-5`、`R2-2`、`R3-7`、`R3-3`、`R3-4`、`R3-6` | UI 不再被锁内重活阻塞；锁/高亮/SFTP 任务/prompt 生命周期与并发问题可验证 |
+| 阶段 2（P1 架构与并发） | `R4-5`、`R2-2`、`R3-7`、`R3-3`、`R3-4`、`R3-6`、`ISSUE-001`、`ISSUE-002` | UI 不再被锁内重活阻塞；帧失效按会话/内容收敛；编辑器页面级工作不再整页阻塞 UI 或与后端搜索语义漂移；锁/高亮/SFTP 任务/prompt 生命周期与并发问题可验证 |
 | 阶段 3（P1 凭据、存储与资源） | `R2-3`、`R2-8`、`R4-6` | keyring/自动解锁策略明确；写入去抖；会话/任务/远程打开资源有上限与清理 |
 | 阶段 4（P1 Web 与测试） | `R3-5`、`R4-7`、`R2-9` | 长轮询限流/按域唤醒；Web 安全头/slowloris/部署边界；回归测试补齐并稳定 |
-| 阶段 5（P1 工程/治理与文档） | `R4-8`、`R4-9`、`R4-10`、`R4-11`、`R4-12` | 依赖/协议/codec 门禁；CI/发布/许可证；社区/用户文档；测试可观测性；文档与实现一致 |
-| 阶段 6（P2 边界） | `R3-8`、`R3-9`、`R3-10`、`R3-11` | Web Cookie/认证边界、更新检查隐私、端口转发/SOCKS5、监视/标题边界测试通过 |
+| 阶段 5（P1 工程/治理与文档） | `R4-8`、`R4-9`、`R4-10`、`R4-11`、`R4-12`、`ISSUE-003` | 依赖/协议/codec 门禁；CI/发布/许可证；社区/用户文档；测试可观测性；分支保护/DCO/发布流程与文档对齐；文档与实现一致 |
+| 阶段 6（P2 边界） | `R3-8`、`R3-9`、`R3-10`、`R3-11`、`ISSUE-004`、`ISSUE-005`、`ISSUE-006`、`ISSUE-007` | Web Cookie/认证边界、更新检查隐私、端口转发/SOCKS5、监视/标题边界、Web 帧/诊断/选区与预览预取改进及测试通过 |
 
 > 同阶段内可按依赖并行/拆分提交；每次完成实现后按 `iteration-workflow.md` 执行完整 Rust/Flutter/Web 与版本检查。文档/CHANGELOG 变更按用户审阅要求保持未提交，不自行 push/tag。
 
@@ -543,6 +550,7 @@
 - **关联**：扩展 D-1
 - **进展**：已补齐 `en.yml` 缺失的 `connection_mgmt` key，并在 Flutter `l10n_test.dart` 增加中英文 locale key 集合一致性断言；本轮同步更新了更新检查 opt-in 默认值（ADR-0008/use-cases/README）、Rust 滚动 stable 工具链策略、Android release 签名/GPG 未签名现状与诊断导出文档；其余文档与实现不一致项继续按 R4-1/R4-3/R4-6/R4-8 修复后同步。
 
+- **进展（本轮深度检视）**：已同步修正 `docs/architecture.md` 中终端帧缓存/诊断集中化/§2.4 编辑器“所有耗时路径在 Rust”等过度声明，更新 Web 诊断用户说明（Web 现可经认证 RPC 获取脱敏服务端日志摘录）、`docs/testing.md` 缺失的 ENGINE-TERMINAL/Flutter 帧线协议矩阵与覆盖缺口、`docs/feature-roadmap.md` 版本标注；实现与性能/治理剩余差距分别登记为 `ISSUE-001`～`ISSUE-007`。
 - **现状与对应修正项**：
   - `docs/architecture.md`/`docs/use-cases.md` 声称编辑器“原子写盘/冲突检测”，实际 `files_text_save`/`file_editor` 直接 `std::fs::write` 或 `write_bytes` 截断，冲突仅大小+mtime → 实现修复见 R4-3，未修复前文档明确标注限制。
   - `docs/iteration-history.md` 曾把 `P1-1` 记为锁中毒恢复完成，但 `engine/**` 仍有大量 `.lock().unwrap()` → 已改为部分完成，剩余跟踪 `R2-2`/`R3-7`/`R4-1`/`R4-5`；其余状态以实际验收为准。
@@ -554,6 +562,78 @@
 - **目标**：凡实现先行修复的，按修复结果更新 architecture/use-cases/ADR/README/locales；暂未修复的已知限制必须在相关文档显式注明，不能保留超额承诺；每次同步执行文档相对链接检查与中英文 locale 对齐检查；同步 CHANGELOG/计划/历史归档状态时区分“实现完成”和“验收通过”。
 - **涉及文件**：`docs/{architecture.md,use-cases.md,iteration-plan.md,iteration-history.md,adr/**}`、`README.md`、`flutter/assets/locales/{en,zh-CN}.yml`、相关 CHANGELOG。
 - **验收标准**：文档声明与代码行为逐项对应；无断链/个人路径；locale key 集合一致；不把未验证行为写成已完成。
+
+<a id="issue-001"></a>
+### ISSUE-001 终端帧 revision 失效粒度过粗与重复整帧克隆
+- **状态**：待验收
+- **优先级**：P1
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-5`（锁内/帧构建重活）、`R4-11`（基准与可观测性）
+- **进展（1.3.3）**：已实现并本地测试：`drain_connection` 的 metrics 事件只更新监控域，不再标记终端变化；`save_prefs` 仅在实际切换 `terminal_auto_highlight` 时推进全部终端，profile 保存/删除/默认切换只失效解析后 theme/bold 设置变化的会话（移除冗余全局 `config_revision`）；Engine 帧缓存改为 `Arc<TerminalFrame>` 并通过 `server_support::terminal_frame_if_changed` 供 Web 按 revision 跳过未变会话；`wire.rs` 直接序列化为 `Arc<RawValue>`，`webPoll` 以共享引用返回且按客户端不再深拷贝/重建；Flutter 帧刷新只处理有变化会话。验证：`ENGINE-TERMINAL-03/04/05`、server `cached_terminal_frame_is_reused_without_reencode_when_revision_matches`、`cargo test --workspace`、Flutter 全量测试通过。剩余：尚未做多终端/多浏览器真实长跑基准（归入 `R4-11`）。
+- **现状**：
+  - 事实：`crates/rsterm-session-core/src/drain.rs:98-109` 对每个 metrics 事件（含 `MetricsEvent::Status`）置 `updated=true`。`crates/rsterm-remote/src/status.rs:271-280` 在 `status_brief` 变化时入队 Status，而 `status_brief` 包含两位小数 `load1`、0.1G 精度内存、磁盘首项与 cwd（`status.rs:448-467`）；本地采样间隔约 900ms（`crates/rsterm-remote/src/local.rs:13,35-55`），远端 agent 约每秒上报。`flutter/rust/src/api/engine/sessions.rs:357-361,387-389,420-424` 在 tick 中应用本地状态并 drain 连接，只要 `drain_connection` 返回 true 就递增 `frame_revision`、写入 `changed_ids` 并令 `sessions_dirty=true`，即使终端像素/视口/标题均未变化。结果是约每秒一次的全会话列表操作与帧 revision 变化；Flutter `AppController._tick` 据此更新 `terminalRevisions`/`terminalPulse` 并重建会话列表，Web 后台 tick 对 `changed_ids` 取帧并唤醒/推送变化帧。本地与远端 Status 均走同一路径。
+  - 事实：`flutter/rust/src/api/engine/catalog.rs:11-19` 的 `save_prefs` 无条件调用 `st.bump_terminal_frame_revisions()`；`flutter/rust/src/api/engine.rs:129-139` 同时递增全局 `config_revision` 并推进所有终端 `frame_revision`。语言、文件视图/拖拽模式、更新检查提示、编辑器设置等不影响终端帧的偏好（甚至值未变化的保存）也会使所有终端缓存失效。
+  - 事实：`flutter/rust/src/api/engine/terminal.rs:31-33` 缓存命中仍 `cached.frame.clone()` 克隆整帧（含 `rows*cols` 个 `TerminalCellData`）；`crates/rsterm-server/src/state.rs:239-240,280-297,299-310` 的 `refresh_cache`/`refresh_frame_cache` 遍历所有终端调用 `engine.terminal_frame()` 再按 revision 丢弃相同帧；`crates/rsterm-server/src/rpc.rs:541-551` 在 `filesNavigate`/`savePrefs`/`saveProfile`/`scroll`/`resize`/`switchPort` 等 RPC 后触发这些刷新；`crates/rsterm-server/src/main.rs:293-299` 对 `changed_ids` 同样先取整帧；`crates/rsterm-server/src/wire.rs:30-94` 只要 revision 变化就重建整帧列式 JSON。
+  - 推测：多终端、Web 多客户端或低端设备上，metrics/无关偏好变化会周期性放大 CPU、锁持有时间、整帧 JSON 重传与 GC；具体开销需按 `R4-11` 补测量。
+- **目标**：
+  1. 分离“终端内容/视口/主题/自动着色开关”与“metrics/会话摘要/无关偏好”的失效源；只有真正影响 `TerminalFrame` 的变化才推进对应会话的 `frame_revision`/`config_revision`。
+  2. metrics `Status` 事件只更新监控/侧栏/状态摘要，不驱动 `frame_revision`、`changed_ids` 或 `sessions_dirty`；若会话标题/状态摘要确实变化，只更新摘要域。
+  3. `save_prefs` 比较新旧值，仅当实际影响帧的偏好（如 `terminal_auto_highlight`）变化时才失效帧缓存；profile 变更按受影响 profile 的会话或明确规则失效，未变化保存不失效。
+  4. 重复取帧与 Web 缓存刷新在 revision 未变时避免克隆/编码整帧（内部投影返回共享引用/回调更新或直接按需构建），Web 只刷新实际变化会话。
+- **涉及文件**：`crates/rsterm-session-core/src/drain.rs`、`crates/rsterm-remote/src/status.rs`、`flutter/rust/src/api/engine.rs`、`flutter/rust/src/api/engine/{sessions.rs,catalog.rs,terminal.rs}`、`crates/rsterm-server/src/{state.rs,main.rs,rpc.rs,wire.rs}`、`flutter/lib/src/app/app_controller.dart`。
+- **验收标准**：
+  - 新增 Engine 集成测试：注入本地/远端 Status 事件（load/mem/cwd 变化）并 tick 后，未变化的终端 `revision` 不推进、不产生 `changed_ids`，Web 缓存不产生新帧/唤醒；而真实输出、滚动、resize、切换端口、主题/profile 与 `terminal_auto_highlight` 变化仍使受影响终端 revision 推进且投影正确。
+  - `save_prefs` 保存无关偏好（语言、文件视图模式、更新检查提示等）或相同值不改变终端 revision；切换 `terminal_auto_highlight` 或保存 profile 后受影响终端 revision 变化并重算颜色。
+  - Web 缓存测试/RPC 计数断言：`refresh_cache`/`filesNavigate` 等未使帧 revision 变化时不触发整帧编码与客户端帧推送；不依赖真实外网/SSH。
+  - 更新 `docs/architecture.md` 中对当前失效与克隆行为的描述，并记录测量结果或后续基准项。
+
+<a id="issue-002"></a>
+### ISSUE-002 大文本编辑器前端整页 O(N) 指标/折行、Dart 搜索高亮与整页回写
+- **状态**：待验收
+- **优先级**：P1
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-5`、`R4-12`、`docs/adr/0004-large-file-virtual-editor.md`
+- **进展（1.3.3）**：已实现并本地测试：新增 `EditorPageMetrics` 仅在受影响行片段上更新行首/列宽/最大列；`EditorWrapMetrics` 按行缓存折行 row 数并用 Fenwick 树 O(log n) 查询/更新行顶（宽度/字号/换页才整页重算）；Rust 新增 `files_text_apply_edit`（增量 UTF-16 编辑、UTF-8 边界校验、返回 revision/lineCount/maxColumns）与 `files_text_search_highlights`（与搜索共用 Rust regex/选项、裁剪可见窗口、Rust 单测覆盖 `(?i)` 内联标志）；Flutter 编辑器改为排队并防抖 flush 增量编辑（保存/搜索/翻页/重载前），不再经 `filesTextUpdatePage` 整页回写；搜索高亮异步从 Rust 获取，删除 Dart/JS 正则高亮副本；文档 §2.4/ADR-0004 已同步。验证：`incremental_text_edit_handles_utf16_boundaries_and_metrics`、`ENGINE-FILES-03`、`editor_page_metrics_test`（512 KiB 页码单键扫描 136 code units、约 173 µs 本机 Dart VM）、`text_editor_virtual_test`、Rust/Flutter 全量门禁通过；Web/编辑器 IPC 新方法已接通。
+
+- **现状**：
+  - 事实：`flutter/lib/src/features/files/text_editor_actions.dart:110-120,133-155` 在每次文本变化（含虚拟模式）调用 `_measureMetrics`，扫描整页 `text.length` 个 code unit 并构造全部 `lineStarts`；虚拟模式每次编辑在 `text_editor_virtual.dart:242-246,317-326` 先 `replaceRange` 整页字符串再 `_measureText(nextFull)` 扫描整页。页大小上限 512 KiB，因此与 200 MiB 总文件大小脱钩，但仍是 UI isolate 上的整页 O(N) 工作。
+  - 事实：开启自动换行时，`text_editor_actions.dart:241-300` 的 `_computeWrapMetrics` 在构建路径（`text_editor_layout.dart:62`）对 `_fullText` 执行 `split('\n')` 并逐行扫描全部 code unit，长行/宽字符/Tab 还需 `TextPainter` 布局；缓存键为文本身份/宽度/字号（`249-253,294-299`），每次编辑都会使整页重算。
+  - 事实：`flutter/lib/src/features/files/text_editor_search.dart:16-60` 与 `editor_search_utils.dart:16-46` 在 Flutter 侧用 Dart/JS `RegExp` 重算当前文本全部搜索高亮区间；Rust 搜索在 `flutter/rust/src/api/engine/file_text.rs:212-227` 使用 `regex` crate（默认大小写不敏感时加 `(?i)`，线性时间）。已知语义漂移：Rust 接受的 `(?i)`/`(?m)`/`(?s)` 内联标志在 Dart `RegExp` 中会抛错，`findSearchHighlightRanges` 捕获后返回空区间（搜索结果存在但当前页不高亮）；反向的话 Dart 支持而 Rust 拒绝的 lookaround/反向引用将使 Rust 搜索失败；Unicode 大小写与词边界行为也可能不同。Dart `RegExp` 在部分模式上存在回溯，长文本/病态表达式可能卡住 UI isolate（推测，需回归测试验证）。
+  - 事实：`text_editor_highlight.dart:46-67` 在每次编辑防抖 220ms 后调用 `filesTextUpdatePage(..., _fullText)` 把完整页（最大 512 KiB）字符串回传 Rust；`text_editor_actions.dart:471-487` 的保存/搜索/翻页 flush 也发送整页。Web 走 JSON-RPC、独立编辑器走 JSON Lines，都会线性传输整页。
+  - 文档冲突：`docs/architecture.md` §2.4 声称“任何单帧工作都与文件总大小脱钩”“所有耗时路径……都在 Rust”，`docs/adr/0004` 声称“分词/UTF-16 偏移换算/缓存都在 Rust，Flutter 主线程不阻塞”，高于当前实现。
+- **目标**：
+  1. 在 Rust 页式状态提供每页/增量的行指标（行数、最大列、lineStarts、换行计数）或接受行级编辑偏移，Flutter 仅对受影响区间增量更新；折行度量按行/增量缓存或由 Rust 提供确定度量结果，避免每次按键扫描整页与构建路径 TextPainter 全量重排。
+  2. 搜索高亮区间由 Rust 搜索/高亮接口返回（可复用结果缓存或按页窗口返回紧凑 UTF-16 span），Flutter 只绘制 token/区间，不再用另一套正则引擎重算；确保与后端匹配语义一致、病态正则不在 UI 线程回溯。
+  3. 编辑器页同步改为增量编辑操作（或分片/带版本的有界同步），避免每次防抖回传整页字符串；保存、冲突检测与最终拼接仍在 Rust。
+  4. 修正 `docs/architecture.md` §2.4 与 ADR-0004 中与实现不符的承诺，并补充编辑/高亮/Web 传输基准。
+- **涉及文件**：`flutter/lib/src/features/files/{text_editor_actions.dart,text_editor_virtual.dart,text_editor_layout.dart,text_editor_dialog.dart,text_editor_highlight.dart,text_editor_search.dart,editor_search_utils.dart}`、`flutter/rust/src/api/engine/{file_text.rs,file_text_editor.rs}`、`crates/rsterm-session-core/src/file_manager.rs`、`docs/architecture.md`、`docs/adr/0004-large-file-virtual-editor.md`。
+- **验收标准**：
+  - 新增/扩展 Flutter 与 Rust 测试：编辑 512 KiB 页（含长行、宽字符、Tab、自动换行）时单次按键的 Dart 扫描量与页面大小脱钩（或提供有界基准证明），构建不再整页扫描；搜索模式包含 Rust 接受但 Dart 不支持的表达式（如 `(?i)foo`）时高亮与后端结果一致，非法表达式/长文本病态表达式不阻塞 UI 线程。
+  - 编辑器页同步请求载荷不随整页大小线性增长（采用增量/分片）或明确有界并记录基准；Web/独立编辑器路径均覆盖。
+  - 现有虚拟编辑器、跨页行号、滚动条、200 MiB 场景与高亮/截断测试不回归。
+
+<a id="issue-003"></a>
+### ISSUE-003 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致
+- **状态**：待办
+- **优先级**：P1
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-9`（CI/发布/供应链）、`R4-10`（治理）、`R4-12`（文档一致性）
+- **现状**：
+  - 仓库事实：`.github/workflows/develop-ci.yml` 在 `develop` push/PR 运行；`rc-ci.yml` 仅在 `RC` `pull_request` 运行；`master-ci.yml` 在 `master` push/PR 运行并有 `gate` job，但文件头注释写明“Configure this workflow's `gate` job as a Required Status Check on master”；`release.yml` 在 `v*` tag push 运行 `check-version`/quality/build/publish，未校验 tag 祖先来自 `master`；`security.yml` 在 `develop`/`RC`/`master` 的 push/PR 与定时运行，无 DCO/Signed-off-by 检查。
+  - 文档事实：`docs/development.md:13-17,51-67,149-151`、`CONTRIBUTING.md:132-145`、`GOVERNANCE.md:41-42` 要求 `RC`/`master` 仅 PR、等待对应 CI 通过、优先 squash/线性历史、每个 commit 带 `Signed-off-by`（DCO）；`docs/release-process.md:7-15,67` 描述 PR 晋升与发布流程。
+  - 外部平台观察（本轮只读查询 GitHub API，ruleset 属平台设置、可能后续变化）：Develop Protection 仅含 deletion/non_fast_forward/creation/update 规则（无 PR 规则、无 required status checks，管理员角色可 always bypass）；RC Protection 含 pull_request（1 个 approving review、要求 review thread 解决、允许 merge/squash/rebase）但**无 required_status_checks**、无 linear history；Master Protection 含 pull_request（1 个 approving review、需 code owner review、thread 解决）与 `required_linear_history`，但**无 required_status_checks**，bypass 为 pull_request；Release Tag Protection 目标 `~ALL` tags，含 deletion/non_fast_forward/creation/update/`required_linear_history`，管理员 always bypass。仓库分支保护 API 无额外 classic protection。
+  - 仓库历史事实：`d637b1b..eda8020` 及多数既有功能提交没有 `Signed-off-by` trailer（仅 Dependabot 提交通常带）；合并历史包含 merge commit（如 `ecad9aa`、`v1.3.2` 指向的 `841a8d4` Merge pull request #58），而 Master/Release Tag ruleset 启用 `required_linear_history`，与现有 merge-commit 晋升/发布流程冲突，只能依赖管理员绕过。
+  - 结论：平台规则集未强制文档宣称的 CI 门禁与 DCO，Master/Tag 线性历史要求与仓库实际发布历史不一致；`master-ci.yml`/`release-process.md`/`development.md` 对 required check 的表述与实际设置不符。`R4-9` 仍负责 tag 来源自动校验、签名与供应链等实现项，本条目聚焦规则集/DCO/CI 门禁与流程文档的对齐。
+- **目标**：
+  1. 由维护者拍板唯一发布历史策略并同时落到规则集与文档：要么统一采用 squash/rebase 的线性晋升/发布流程并清理/接受历史，要么移除或调整 Master/Tag 的 `required_linear_history` 并在文档明确允许的 merge-commit 发布路径与管理员绕过条件；避免规则与流程相互依赖绕过。
+  2. 将真实门禁配置为 required status checks（至少 Develop/RC 的 quality、Master 的 `Master CI / gate`，并明确 Release tag 需要的检查），或在平台确认暂不强制时在文档中显式标注为人工门禁而非已自动强制；同步 `.github/workflows` 注释、`docs/development.md`、`docs/release-process.md`、`CONTRIBUTING.md`、`GOVERNANCE.md`。
+  3. 为 DCO 增加自动校验（CI 或仓库检查）并在 PR 模板/贡献文档说明；对历史缺少 Signed-off-by 的提交由维护者决定是否仅对新增提交生效或批量重写，避免文档声称与实际提交长期背离。
+  4. 记录可复核的配置清单（ruleset 名称/规则/必需检查、tag 模式与来源校验），不把易变的 GitHub 设置写成永久事实；tag 祖先校验实现与 `R4-9` 衔接。
+- **涉及文件**：`.github/workflows/{develop-ci.yml,rc-ci.yml,master-ci.yml,release.yml,security.yml}`、`.github/PULL_REQUEST_TEMPLATE.md`、`docs/development.md`、`docs/release-process.md`、`CONTRIBUTING.md`、`GOVERNANCE.md`、`docs/iteration-plan.md`、`docs/iteration-history.md`；GitHub 仓库 ruleset 设置（平台侧，非仓库文件）。
+- **验收标准**：
+  - 维护者确认历史策略与 risks；规则集/分支保护与文档表格逐项一致；required checks 使用实际 job 名称且缺失时阻止合并；Master/Release tag 线性历史或 merge 例外与真实历史/流程一致。
+  - 新增/模拟 DCO 检查：缺少 `Signed-off-by` 的提交失败、带签署通过；文档、PR 模板与检查结果一致；历史处理决定有记录。
+  - 发布前检查可验证 tag 来源（或明确衔接 `R4-9` 的自动校验），相关文档中不再有“已建议/若已配置”与现状矛盾的模糊表述；本轮只做检视与文档记录，不改 workflow 或 GitHub 设置。
 
 ### 4.3 P2 待办
 
@@ -629,3 +709,87 @@
   3. 收紧 `title_is_idle_host`：优先匹配已知连接主机/用户维度，或限制 host 为合法 hostname/IP 形态，避免任意 `x@y` 误判；补程序标题与主机标题边界测试。
 - **涉及文件**：`crates/rsterm-remote/src/{local.rs,agent.sh,protocol.rs}`、`crates/rsterm-platform/src/process.rs`、`flutter/lib/src/features/{monitor,terminal}/**`、`flutter/rust/src/api/engine/**`。
 - **验收标准**：Rust/shell 解析测试、磁盘上限与帧边界测试、标题匹配边界测试；不改动无关标题优先级行为。
+
+<a id="issue-004"></a>
+### ISSUE-004 Web 终端帧紧凑编码与 webPoll 仍有逐 cell 分配与整值深拷贝
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`ISSUE-001`、`R4-8`、`R4-11`
+- **进展（1.3.3）**：已实现并本地测试：服务端终端帧缓存为 `Arc<RawValue>` 预序列化列式 JSON，自定义 `Serialize` 直接遍历 cells 输出 `codes/fgs/bgs/flags`，不构造逐 cell `serde_json::Value`；`webPoll` 共享 `SharedRaw` 引用、锁外序列化响应，客户端不再克隆整棵 `Value` 树；`/api/frame` 同样直接输出 raw frame。Flutter Web 以 `ColumnarTerminalCells`（`Uint32List`）保存四列，绘制/手势/任务卡片绘制器通过 `cellCodeAt/cellFgAt/cellBgAt/cellFlagsAt` 读取，仅兼容性 `cells[index]` 按需物化 `TerminalCellData`，旧对象格式仍回退兼容。验证：`terminal_frame_wire_test` 覆盖紧凑/旧格式/缺列短数组/80x200，wire/state 单测通过；本机 debug 记录 80x200 服务端编码约 20.5ms、464398 bytes，Dart VM 列式解码约 1.4~1.9ms（非正式 release 基准，后续固定到 `R4-11`）。
+- **现状**：
+  - 事实：`crates/rsterm-server/src/wire.rs:30-93` 的 `encode_terminal_frame` 虽改为 `codes/fgs/bgs/flags` 四个并行数组以减少重复键，但仍为每格 push 四个 `serde_json::Value` 到四个 `Value::Array`；缓存 `CachedTerminalFrame.value` 是自有 `serde_json::Value`。这只减少 JSON 文本大小，未消除逐格 Value/数组分配。
+  - 事实：`crates/rsterm-server/src/rpc.rs:620-625` 在 `web_poll_once` 中对每个变化会话执行 `frame_values.insert(id, frame.value.clone())`，即按客户端对整棵 `Value` 树（含全部 cell 数组与 links）深拷贝，且持有 `WebCache` 锁期间完成（`rpc.rs:588` 起至函数结束）；多客户端同时变化时克隆成本随客户端数线性增长。提交说明/CHANGELOG 1.3.2 中“RPC 轮询避免整帧克隆”的表述与实现不符：实际只是缓存了预编码 `Value`、避免每轮 `to_value(frame)`，并未避免每客户端克隆。
+  - 事实：`flutter/lib/src/app/terminal_frame_wire.dart:13-35` 的 `decodeWebTerminalFrame` 对每个 cell 使用 `List<TerminalCellData>.generate` 构造 Dart 对象；`bridge_web.dart:365-380` 的 `tick` 先对整段 HTTP 响应 `jsonDecode`，再逐 cell 分配。例如 50x200 终端为 10,000 个 cell/帧对象。
+  - 推测：在活跃输出（约每 16-80ms 一帧）或多客户端 Web 场景，全帧序列化/深拷贝/逐 cell 解码会造成明显 GC 与 CPU 压力；需用基准量化。
+- **目标**：
+  1. Web 缓存以共享不可变形式保存帧（如 `Arc<Value>`/预序列化字节片段/自定义 Write 序列化），按客户端输出时不再深拷贝整棵 `Value`；避免在 `WebCache` 锁内做与客户端数线性相关的克隆/序列化，或提供可证明的有界路径。
+  2. 减少/消除 Flutter Web 逐 cell `TerminalCellData` 对象分配：按列式数据直接持有扁平数值数组/TypedData 视图，或仅在绘制/必要时惰性物化 cell；保留旧格式兼容与 BridgeContract 语义。
+  3. 同步修正提交说明/CHANGELOG 与架构文档中对“避免整帧克隆”的过度表述，并记录帧大小/编解码耗时基准（衔接 `R4-11`）。
+- **涉及文件**：`crates/rsterm-server/src/{wire.rs,rpc.rs,state.rs}`、`flutter/lib/src/app/{terminal_frame_wire.dart,bridge_web.dart}`、`flutter/lib/src/rust/api/types.dart`（如需契约调整需重新生成绑定）、`docs/architecture.md`、`CHANGELOG.md`（后续实现轮同步）。
+- **验收标准**：
+  - 服务端单测/基准证明：同一帧对 N 个客户端输出时不再进行 N 次整棵 `Value` 深拷贝（或锁内分配有明确上界），`webPoll` 增量/游标语义与现有 Web 黑盒测试保持通过。
+  - Flutter decode 测试覆盖紧凑格式、旧对象格式与字段缺失/长度边界；记录 80x200 左右帧的 Rust 编码/克隆与 Dart 解码基准对比。
+  - `docs/architecture.md` 与后续 CHANGELOG 对“紧凑编码减少重复键、仍存在 O(cells) 工作”的描述准确。
+
+<a id="issue-005"></a>
+### ISSUE-005 诊断日志下沉后 Dart 仍保留重复路径/脱敏/读取实现且缺集成覆盖
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-11`、`R4-12`
+- **进展（1.3.3）**：已实现并本地测试：Engine 新增 `diagnostics_log_path`（复用 `rsterm_logging::active_log_path`），Bridge/Web RPC/编辑器 IPC 增加 `diagnosticsLogPath` 往返；删除 Dart 侧 `diagnostics_path.dart`、`diagnostics_format.dart` 中重复脱敏逻辑、`diagnostics_log_io/web.dart` 与 `diagnostics_log.dart`，关于页与诊断导出统一使用 RPC 返回路径与 Rust 已脱敏 tail（去掉二次脱敏），`PRIVACY.md` 同步 Web 含服务端脱敏摘录说明。验证：`ENGINE-DIAG-01`、`WEB-DIAG-01`、Flutter `diagnostics_test`（含编辑器 IPC 往返）、全量测试通过；`PRIVACY.md` 与历史 `CHANGELOG` 描述已同步修正，1.3.3 版本条目待升级版本号时写入。
+- **现状**：
+  - 事实（Rust 已下沉）：`crates/rsterm-logging/src/lib.rs:612-683` 提供 `active_log_path`/`redact_diagnostic_secrets`/`read_redacted_log_tail`；`flutter/rust/src/api/engine.rs:327-335` 的 `diagnostics_log_tail` 调用它；`BridgeContract.diagnosticsLogTail` 经 `bridge_io.dart:40-50`、`bridge_web.dart:135-145`（RPC `diagnosticsLogTail`，服务端 `crates/rsterm-server/src/rpc.rs:109-118`）与编辑器 IPC（`editor_ipc_client.dart:242-251`、`editor_ipc_server.dart:309-314`）暴露。
+  - 事实（Dart 仍重复）：`flutter/lib/src/app/diagnostics_path.dart:7-26` 仍实现 `RSTERM_LOG_DIR`/`<config>/logs` 路径规则，被 `flutter/lib/src/features/settings/tabs/about.dart:20` 与 `diagnostics.dart:38` 使用；`diagnostics_format.dart:2-40` 仍实现与 Rust 相同含义的三条脱敏正则，`diagnostics.dart:62` 对已由 Rust 脱敏的 tail 再次调用（双重脱敏），`flutter/test/diagnostics_test.dart:86,134` 只测试这份 Dart 实现；`diagnostics_log_io.dart:8-41` 与 `diagnostics_log_web.dart:1-8` 仍提供本地读取/脱敏与 Web 恒返回 null 的实现，生产代码未调用（仅导出文件和测试使用），其中 Web 文件注释仍称浏览器不能读取服务端日志，与新增 RPC 不一致。
+  - 事实（路径展示漂移）：Web 端 `platform_info_web.dart:8` 的 `appEnvironment` 恒为 `null`，而服务端 `rsterm-logging` 的 `active_log_path` 会读取服务端 `RSTERM_LOG_DIR`；因此 Web 关于页/诊断中 `Log file:` 显示的是 `<configDir>/logs/rsterm.log`，在服务端设置 `RSTERM_LOG_DIR` 时与实际日志路径不一致。诊断 tail 本身经 RPC 读取服务端日志（Web 现可包含服务端脱敏摘录）；原用户文档写“Web 诊断不含服务端日志摘录”已失实，本轮已同步修正 `docs/user-guide/{troubleshooting,data-and-backup,zh-CN/troubleshooting,zh-CN/data-and-backup}.md` 与 `docs/web-deployment.md`，但根目录 `PRIVACY.md:92-94` 与 `CHANGELOG.md` 1.3.1 仍有旧描述（本轮仅允许改 docs，需后续同步）。
+  - 事实（测试缺口）：`flutter/test/diagnostics_test.dart` 只覆盖 Dart 重复的脱敏/路径/读取辅助与导出；`flutter/rust/src/api/engine/integration_tests/` 与 `crates/rsterm-server/tests/web_server/` 没有 `diagnosticsLogTail` 的 Engine/Web/编辑器 IPC 测试；Rust 仅在 `rsterm-logging` 有 `read_redacted_log_tail` 单测。
+  - 文档冲突：`docs/architecture.md:170` 曾称“避免前端重复实现路径与密钥规则”，与上述 Dart 留存实现不符（本轮已改为如实描述并关联本条目）。
+- **目标**：
+  1. 单一事实源：路径解析/尾部截断/脱敏只在 Rust 维护；Flutter 仅保留展示/导出/文件命名逻辑，删除或收敛 `diagnostics_path.dart`、`diagnostics_format.dart` 与未使用的 `diagnostics_log_io/web.dart`，去掉对已脱敏 tail 的二次脱敏；通过 Bootstrap 或 RPC 返回服务端解析后的日志路径，使 Web/桌面关于页与诊断输出一致。
+  2. 明确 Web 诊断隐私行为：默认继续通过认证 RPC 包含服务端脱敏日志摘录（需同步更新 `PRIVACY.md`/CHANGELOG/用户文档与 UI 文案），或由维护者决定改回不含服务端摘录并同步接口与文档；无论哪种都保证页面/导出一致。
+  3. 补集成测试：Engine `diagnostics_log_tail`（临时目录 + `RSTERM_LOG_DIR` 覆盖、maxLines/maxBytes 截断、空/缺失文件返回 None、PEM/token 等脱敏）；Web 黑盒 `diagnosticsLogTail`（认证、参数上限、返回脱敏 tail）；编辑器 IPC `diagnostics_log_tail` 往返；Flutter 诊断文案/导出测试。
+- **涉及文件**：`flutter/lib/src/app/{diagnostics.dart,diagnostics_path.dart,diagnostics_format.dart,diagnostics_log_io.dart,diagnostics_log_web.dart,bridge_*.dart,editor_ipc_*.dart}`、`flutter/lib/src/features/settings/tabs/about.dart`、`flutter/rust/src/api/engine.rs`、`crates/rsterm-logging/src/lib.rs`、`crates/rsterm-server/src/rpc.rs`、`flutter/test/diagnostics_test.dart`、`crates/rsterm-server/tests/web_server/**`、`flutter/rust/src/api/engine/integration_tests/**`、`docs/architecture.md`、`docs/user-guide/**`、`docs/web-deployment.md`、`PRIVACY.md`、`CHANGELOG.md`（后续同步）。
+- **验收标准**：
+  - 检索生产代码无重复路径/脱敏/日志文件读取实现（仅保留导出文件名/格式化等非业务逻辑）；Web 在服务端设置 `RSTERM_LOG_DIR` 时关于页与诊断显示的日志路径与 Rust `active_log_path` 一致，含/不含服务端摘录的行为与文档/隐私说明一致。
+  - 新增 Engine/Web/editor IPC 集成测试与 Flutter 测试通过，明确覆盖脱敏与截断边界；现有诊断导出权限/唯一命名测试不回归。
+
+<a id="issue-006"></a>
+### ISSUE-006 Web bridge 在 Dart 重写 selectionText，与 Rust 选区语义漂移
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-8`（协议/契约）、Web bridge 与 Rust 语义一致性
+- **进展（1.3.3）**：已实现并本地测试：`selectionText` 契约改为异步；`bridge_web` 不再维护本地选区算法，改为调用服务端既有 `selectionText` RPC（Rust `extract_range_text` 单一实现）；选区刷新带请求序号丢弃过期结果，复制时按当前范围重新请求并等待返回，失败清空选区并显示新增 `terminal_copy_failed` 提示（中英文 locale 已同步）。验证：`terminal_surface_test` 异步复制路径、Rust `selection_state` 软换行/滚动缓冲/尾随空白单测、Rust/Flutter 全量测试通过。剩余：尚未增加真实浏览器 E2E 逐字对比（契约+Rust 单测覆盖同一实现）。
+- **现状**：
+  - 事实：`flutter/lib/src/app/bridge_web.dart:447-483` 在 Dart 中基于本地缓存 `_frames[id]` 同步实现 `selectionText`：按 `viewportStart` 从当前帧取 cell，`if (line > startLine) out.write('\n')` 无条件在行间插入换行，跳过 `flags & 0x80` 的宽字符续位但每列固定 `col += 1`，逐行 `\s+$` 去尾空白后拼接。Rust 实现 `crates/rsterm-session-core/src/view/selection_state.rs:75-121` 从 `Screen::line_at_virtual` 读取完整虚拟行（含滚动缓冲），仅在 `!screen.virtual_line_wrapped(line)` 时插入换行，并用 `cell_display_width(...).max(1)` 前进。
+  - 事实：因此 Web 端软换行选区会多出换行；选区跨越当前 `frame` 视口/滚动缓冲之外或帧尚未随最新输出/滚动更新时，Web 只能跳过或复制旧帧文本；宽字符在边界/续位处的处理与 Rust 不完全一致。服务端已提供 `rpc.rs:235-241` 的 `selectionText` 方法调用 `engine.selection_text`（`flutter/rust/src/api/engine/terminal.rs:155-180`），但 `bridge_web.dart` 因其同步契约未调用而另行实现。
+  - 事实：现有 `flutter/test/terminal_surface_test.dart` 使用测试假桥实现，没有 Web bridge 与 Rust 选区逐字一致性测试。
+- **目标**：
+  1. Web 选区文本改为由 Rust 单一实现产生：可让复制路径异步调用既有 `selectionText` RPC（更新 `BridgeContract`/UI 流程，复制工具条等待返回并显示失败回退），或由帧线协议携带换行/软换行与滚动缓冲信息后按同一算法生成；优先收敛到 Rust，不在 Dart 维护第二套算法。
+  2. 桌面/Web 复制语义统一：软换行不插入额外换行、宽字符/CJK/续位不拆分、尾部空白裁剪一致、滚动缓冲与视口外选区按 Rust 规则处理；帧/选区过期有明确行为（重新请求或提示）而非静默复制旧文本。
+  3. 补 Web bridge/Rust 选区一致性测试与 widget 测试（含选区工具条异步结果路径）。
+- **涉及文件**：`flutter/lib/src/app/{bridge_web.dart,bridge_contract.dart,bridge_io.dart}`、`flutter/lib/src/features/terminal/terminal_surface_gestures.dart`、`flutter/rust/src/api/engine/terminal.rs`、`crates/rsterm-session-core/src/view/selection_state.rs`、`crates/rsterm-server/src/rpc.rs`、`flutter/test/{terminal_surface_test.dart,web_bridge_contract_test.dart}`。
+- **验收标准**：
+  - 新增测试用同一组屏幕/选区（软换行、多行、CJK 宽字符、尾随空白、滚动缓冲/视口外、帧过期）断言 Web 与 Rust 输出逐字一致；Web 复制路径调用后端或等价的单一语义实现，契约测试通过。
+  - 不回归桌面选区/复制工具条与终端输入测试；不依赖真实浏览器外网。
+
+<a id="issue-007"></a>
+### ISSUE-007 文件管理器网格预览预取最多 12 次目录枚举，远端 SFTP N+1 放大
+- **状态**：待验收
+- **优先级**：P2
+- **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
+- **关联**：`R4-6`（资源上限/后台任务）、`R3-1`（SFTP 传输/并发）
+- **进展（1.3.3）**：已实现并本地测试：新增 Rust `files_preview_children` 批量预览（单批最多 12 路径、每目录最多 1~8 名称与准确总数、错误按路径返回；远端 SFTP 最多 2 路并发），经 Web RPC/Bridge 暴露；Flutter 网格移除“构建时扫描前 12 个目录”的旧预取，只在 `GridView.builder` 实际构建的目录项上排队，本地 6/远端 2 预算、单批一次批量请求、远端延迟 120ms，导航/刷新/切换目录递增 epoch 取消定时器并忽略过期结果，失败写占位/错误状态不阻塞主列表。验证：`ENGINE-FILES-02`、`file_preview_policy_test`、全量测试通过。剩余：真实/伪 SFTP 故障注入与 Widget 请求计数测试待补。
+- **现状**：
+  - 事实：`flutter/lib/src/features/files/files_page_render.dart:603-613` 的 `_entriesGrid` 每次构建调用 `_schedulePreviewPrefetch`；`files_page_render.dart:799-819` 在网格视图下遍历目录项，为前最多 12 个尚未预取的目录各排一个 post-frame 回调调用 `_loadChildren(pane, e.name)`，不判断目录是否处于可见视口，也未批量/取消。
+  - 事实：`files_page_drag.dart:411-444` 的 `_loadChildren` 对每个目录单独 await `bridge.filesListChildren(sessionId, pane, fullPath)` 并两次 `setState`；Rust `flutter/rust/src/api/engine/file_manager.rs:349+` 的 `files_list_children` 每次执行一个目录的本地或 SFTP readdir。Web 端每个调用对应一次 HTTP JSON-RPC；远端 SFTP 面板上意味着进入/刷新网格视图会突发最多 12 个独立目录枚举往返（双栏/切换目录可叠加），高延迟链路下延迟、带宽与会话/队列压力成倍放大。
+  - 推测：`ui.previewRequested` 仅避免同一目录重复请求，不会限制跨目录/跨导航累计；对大量子目录的远端目录，首屏可能先触发与可见区域无关的 12 次 SFTP 列表。
+- **目标**：
+  1. 提供按需/批量的后端预览接口（例如一次 RPC 返回若干目录的有限条目与计数，带总条目/字节上限、并发上限、超时与取消），或由 Rust 根据前端可见/邻近目录优先级按需提供；前端只请求当前可见/邻近目录，限制数量与并发，离开/切换面板取消在途请求。
+  2. 本地与远端使用统一缓存/失效策略；预览失败/超时显示占位或提示，不阻塞主列表；远端默认限制更小或延迟触发。
+  3. 补性能/契约测试，验证进入网格/翻页/搜索/双栏不会发出无界独立 `filesListChildren`。
+- **涉及文件**：`flutter/lib/src/features/files/{files_page_render.dart,files_page_drag.dart,files_page_models.dart,files_page_actions.dart}`、`flutter/lib/src/app/{bridge_contract.dart,bridge_io.dart,bridge_web.dart}`、`flutter/rust/src/api/engine/file_manager.rs`、`crates/rsterm-server/src/rpc.rs`、`flutter/test/**`。
+- **验收标准**：
+  - 新增契约/Widget 或集成测试（可注入伪造慢目录/SFTP）：网格预览只为可见/邻近目录发起有界请求，单次进入面板的目录枚举请求数/往返数有明确上限且支持取消；远端 SFTP 场景不再默认触发 12 次独立 readdir。
+  - 预览条目数/总数据量/并发受上限控制，失败/取消清理状态；现有列表/网格/搜索/拖放与文件测试不回归。

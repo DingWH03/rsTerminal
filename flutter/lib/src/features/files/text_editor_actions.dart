@@ -78,6 +78,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
     }
     final text = _controller.text;
     final textChanged = !identical(text, _metricsSource);
+    var metricsChanged = false;
     if (textChanged) {
       final oldText = _metricsSource;
       var prefix = 0;
@@ -93,30 +94,14 @@ extension _TextEditorActions on _TextEditorDocumentState {
               text.codeUnitAt(text.length - 1 - suffix)) {
         suffix++;
       }
-      _applyLocalEditToHighlightSpans(
-        prefix,
-        oldText.length - suffix,
-        text.length - prefix - suffix,
-      );
-      _scheduleHighlightPageSync();
-      final changed = text != _syncedPageText;
-      if (changed) {
-        if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
-      } else if (_pageCount == 1 && _dirtyNotifier.value) {
-        _dirtyNotifier.value = false;
-      }
-    }
-    var metricsChanged = false;
-    if (textChanged) {
+      final oldEnd = oldText.length - suffix;
+      final replacement = text.substring(prefix, text.length - suffix);
+      _applyLocalEditToHighlightSpans(prefix, oldEnd, replacement.length);
+      final oldLines = _lineCount;
+      final oldMax = _maxLineColumns;
+      _updatePageMetricsForEdit(oldText, text, prefix, oldEnd, replacement);
       _metricsSource = text;
-      final metrics = _measureMetrics(text);
-      _lineStarts = metrics.lineStarts;
-      if (_lineCount != metrics.lines || _maxLineColumns != metrics.columns) {
-        _lineCount = metrics.lines;
-        _maxLineColumns = metrics.columns;
-        metricsChanged = true;
-      }
-      _syncCurrentPageNewlines();
+      metricsChanged = oldLines != _lineCount || oldMax != _maxLineColumns;
     }
     // Re-evaluate line/column only when text or selection actually changed;
     // syntax-window notifications reuse the same text and selection.
@@ -130,36 +115,105 @@ extension _TextEditorActions on _TextEditorDocumentState {
     if (textChanged) _scheduleSyntaxWindowUpdate();
   }
 
-  ({int lines, int columns, List<int> lineStarts}) _measureMetrics(
-    String text,
+  void _updatePageMetricsForEdit(
+    String oldText,
+    String newText,
+    int start,
+    int end,
+    String replacement,
   ) {
-    var lines = 1;
-    var lineColumns = 0;
-    var maxColumns = 0;
-    final starts = <int>[0];
-    for (var i = 0; i < text.length; i++) {
-      final code = text.codeUnitAt(i);
-      if (code == 10) {
-        if (lineColumns > maxColumns) maxColumns = lineColumns;
-        lines++;
-        starts.add(i + 1);
-        lineColumns = 0;
-      } else if (code == 9) {
-        lineColumns += 4 - (lineColumns % 4);
-      } else if (code != 13) {
-        lineColumns += code > 0x7f ? 2 : 1;
+    final oldLineCount = _lineCount;
+    final oldStartLine = _pageMetrics.lineIndexForOffset(start);
+    final oldEndLine = _pageMetrics.lineIndexForOffset(end);
+    final oldAffected = oldEndLine - oldStartLine + 1;
+    final newAffected = _pageMetrics.applyEdit(
+      oldText,
+      start,
+      end,
+      replacement,
+    );
+    if (_wrapEnabled &&
+        _wrapMetrics.isConfigured &&
+        _wrapMetrics.lineCount == oldLineCount &&
+        _wrapTextStyle != null &&
+        _wrapStrutStyle != null) {
+      final rows = <int>[];
+      for (var i = 0; i < newAffected; i++) {
+        final lineText = _lineTextAt(newText, oldStartLine + i);
+        rows.add(
+          _wrapRowsForLine(
+            lineText,
+            _wrapMetrics.width,
+            _wrapMetrics.fontSize,
+            _wrapMetrics.lineHeight,
+            _wrapTextStyle!,
+            _wrapStrutStyle!,
+          ),
+        );
       }
+      _wrapMetrics.updateLines(oldStartLine, oldAffected, rows);
+    } else {
+      _wrapMetrics.invalidate();
     }
-    if (lineColumns > maxColumns) maxColumns = lineColumns;
-    return (lines: lines, columns: maxColumns, lineStarts: starts);
+    _pendingPageEdits.add((start: start, end: end, replacement: replacement));
+    _pageHasUnsyncedEdits = true;
+    _scheduleHighlightPageSync();
+    _updateDirty();
   }
 
-  void _measureText(String text) {
+  String _lineTextAt(String text, int line) {
+    final clampedLine = line.clamp(0, _lineCount - 1);
+    final start = _pageMetrics.lineStart(clampedLine);
+    final end = _pageMetrics.lineEnd(clampedLine, text.length);
+    if (end <= start) return '';
+    return text.substring(start, end);
+  }
+
+  void _resetPageMetrics(String text) {
+    _pageMetrics.reset(text);
+    _wrapMetrics.invalidate();
     _metricsSource = text;
-    final metrics = _measureMetrics(text);
-    _lineCount = metrics.lines;
-    _lineStarts = metrics.lineStarts;
-    _maxLineColumns = metrics.columns;
+  }
+
+  int _wrapRowsForLine(
+    String line,
+    double maxWidth,
+    double fontSize,
+    double lineHeight,
+    TextStyle style,
+    StrutStyle strut,
+  ) {
+    var rows = 1;
+    if (line.isEmpty) return rows;
+    // Cheap conservative estimate first: only long or wide-glyph lines need a
+    // real TextPainter pass. Counting tabs/wide glyphs keeps the estimate on
+    // the safe side of actual paragraph width.
+    var columns = 0;
+    var wide = false;
+    for (final unit in line.codeUnits) {
+      if (unit == 9) {
+        columns += 8 - (columns % 8);
+      } else if (unit > 0x7f) {
+        columns += 2;
+        wide = true;
+      } else {
+        columns++;
+      }
+    }
+    final approxCharWidth = fontSize * 0.605;
+    final estimated = columns * approxCharWidth;
+    if (estimated > maxWidth || (wide && estimated > maxWidth * 0.85)) {
+      final painter = TextPainter(
+        text: TextSpan(text: line, style: style),
+        strutStyle: strut,
+        textDirection: TextDirection.ltr,
+        maxLines: null,
+      )..layout(maxWidth: maxWidth);
+      rows = painter.computeLineMetrics().length;
+      painter.dispose();
+      if (rows < 1) rows = 1;
+    }
+    return rows;
   }
 
   void _onEditorScroll() {
@@ -246,57 +300,28 @@ extension _TextEditorActions on _TextEditorDocumentState {
     StrutStyle strut,
     double lineHeight,
   ) {
-    if (identical(_wrapCacheText, text) &&
-        _wrapCacheWidth == maxWidth &&
-        _wrapCacheFontSize == fontSize &&
-        _wrapLineTops != null) {
-      return (lineTops: _wrapLineTops!, visualLines: _wrapVisualLines);
+    final cacheValid =
+        _wrapMetrics.matchesConfig(maxWidth, fontSize, lineHeight) &&
+        _wrapMetrics.lineCount == _lineCount;
+    if (!cacheValid) {
+      final lines = text.split('\n');
+      final rows = <int>[
+        for (final line in lines)
+          _wrapRowsForLine(line, maxWidth, fontSize, lineHeight, style, strut),
+      ];
+      _wrapMetrics.rebuild(
+        rows,
+        width: maxWidth,
+        fontSize: fontSize,
+        lineHeight: lineHeight,
+      );
     }
-    final lines = text.split('\n');
-    final tops = List<double>.filled(lines.length, 0);
-    final approxCharWidth = fontSize * 0.605;
-    var visualRow = 0;
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      tops[i] = visualRow * lineHeight;
-      var rows = 1;
-      if (line.isNotEmpty) {
-        // Cheap conservative estimate first: only long or wide-glyph lines
-        // need a real TextPainter layout pass. Counting tabs and wide glyphs
-        // keeps the estimate on the safe side of the actual paragraph width.
-        var columns = 0;
-        var wide = false;
-        for (final unit in line.codeUnits) {
-          if (unit == 9) {
-            columns += 8 - (columns % 8);
-          } else if (unit > 0x7f) {
-            columns += 2;
-            wide = true;
-          } else {
-            columns++;
-          }
-        }
-        final estimated = columns * approxCharWidth;
-        if (estimated > maxWidth || (wide && estimated > maxWidth * 0.85)) {
-          final painter = TextPainter(
-            text: TextSpan(text: line, style: style),
-            strutStyle: strut,
-            textDirection: TextDirection.ltr,
-            maxLines: null,
-          )..layout(maxWidth: maxWidth);
-          rows = painter.computeLineMetrics().length;
-          painter.dispose();
-          if (rows < 1) rows = 1;
-        }
-      }
-      visualRow += rows;
-    }
-    _wrapCacheText = text;
-    _wrapCacheWidth = maxWidth;
-    _wrapCacheFontSize = fontSize;
-    _wrapLineTops = tops;
-    _wrapVisualLines = visualRow;
-    return (lineTops: tops, visualLines: visualRow);
+    _wrapTextStyle = style;
+    _wrapStrutStyle = strut;
+    return (
+      lineTops: _wrapMetrics.lineTops,
+      visualLines: _wrapMetrics.visualLines,
+    );
   }
 
   void _updateCursorInfo(String text) {
@@ -470,27 +495,69 @@ extension _TextEditorActions on _TextEditorDocumentState {
   String get _baseName => _data.name.split(RegExp(r'[/\\]')).last;
 
   Future<bool> _flushCurrentPage() async {
-    final text = _fullText;
-    if (text == _syncedPageText) return true;
-    try {
-      final res = await AppScope.of(context).bridge.filesTextUpdatePage(
-        widget.sessionId,
-        _data.editId,
-        _pageIndex,
-        text,
-      );
-      if (!res.ok) {
-        if (mounted) setState(() => _error = res.message ?? 'update failed');
-        return false;
+    _highlightSyncTimer?.cancel();
+    _highlightSyncTimer = null;
+    return _flushPageEdits();
+  }
+
+  Future<bool> _flushPageEdits() async {
+    while (true) {
+      final inflight = _pageSyncFuture;
+      if (inflight != null) {
+        final ok = await inflight;
+        if (!ok) return false;
+        if (_pendingPageEdits.isEmpty) return true;
+        continue;
       }
-      _syncedPageText = text;
-      _highlightSyncTimer?.cancel();
-      _highlightSyncTimer = null;
-      _scheduleHighlightRequest(delay: Duration.zero);
-      return true;
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
-      return false;
+      final queued = List.of(_pendingPageEdits);
+      if (queued.isEmpty) {
+        if (_pageHasUnsyncedEdits) {
+          _pageHasUnsyncedEdits = false;
+          _syncedPageText = _fullText;
+          _updateDirty();
+        }
+        return true;
+      }
+      _pendingPageEdits.clear();
+      final completer = Completer<bool>();
+      _pageSyncFuture = completer.future;
+      var ok = true;
+      try {
+        for (final edit in queued) {
+          if (!mounted) {
+            ok = false;
+            break;
+          }
+          final res = await AppScope.of(context).bridge.filesTextApplyEdit(
+            widget.sessionId,
+            _data.editId,
+            _pageIndex,
+            edit.start,
+            edit.end,
+            edit.replacement,
+          );
+          if (!res.ok) {
+            if (mounted) {
+              setState(() => _error = res.error ?? 'edit sync failed');
+            }
+            ok = false;
+            break;
+          }
+        }
+        if (ok && _pendingPageEdits.isEmpty) {
+          _pageHasUnsyncedEdits = false;
+          _syncedPageText = _fullText;
+          if (mounted) _updateDirty();
+        }
+      } catch (e) {
+        if (mounted) setState(() => _error = '$e');
+        ok = false;
+      } finally {
+        _pageSyncFuture = null;
+        if (!completer.isCompleted) completer.complete(ok);
+      }
+      if (!ok) return false;
+      if (_pendingPageEdits.isEmpty) return true;
     }
   }
 
@@ -526,6 +593,8 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _pageCount = page.pageCount;
         _recalculatePageLineOffsets();
         _syncedPageText = page.content;
+        _pageHasUnsyncedEdits = false;
+        _pendingPageEdits.clear();
         _loadPageText(page.content);
         _loadingPage = false;
         _error = null;
@@ -668,7 +737,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _modified = res.modified;
         _error = null;
       });
-      _dirtyNotifier.value = _fullText != _syncedPageText;
+      _pageHasUnsyncedEdits = false;
+      _syncedPageText = _fullText;
+      _updateDirty();
       showAppToast(
         context,
         l10n.t(remote ? 'saved_to_remote' : 'saved'),
@@ -689,6 +760,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
       _error = null;
     });
     try {
+      await _flushPageEdits();
+      if (!mounted) return false;
+      _pendingPageEdits.clear();
       final data = await AppScope.of(context).bridge
           .filesTextReload(widget.sessionId, _data.editId);
       if (!mounted) return false;
@@ -705,6 +779,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _size = data.size;
         _modified = data.modified;
         _syncedPageText = data.content;
+        _pageHasUnsyncedEdits = false;
         _loadPageText(data.content);
         _dirtyNotifier.value = false;
         _loadingPage = false;

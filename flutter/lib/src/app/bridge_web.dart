@@ -133,6 +133,12 @@ class Bridge extends BridgeContract {
       decodeBootstrapData(await _rpc('bootstrap'));
 
   @override
+  Future<String?> diagnosticsLogPath() async {
+    final raw = await _rpc('diagnosticsLogPath');
+    return raw as String?;
+  }
+
+  @override
   Future<String?> diagnosticsLogTail({
     int maxLines = 160,
     int maxBytes = 16384,
@@ -445,41 +451,21 @@ class Bridge extends BridgeContract {
       _fire('switchPort', {'id': id, 'port': port});
 
   @override
-  String selectionText(
+  Future<String> selectionText(
     String id,
     int startLine,
     int startCol,
     int endLine,
     int endCol,
-  ) {
-    final frame = _frames[id];
-    if (frame == null) return '';
-    final out = StringBuffer();
-    final cols = frame.cols;
-    final viewportStart = frame.viewportStart;
-    for (var line = startLine; line <= endLine; line++) {
-      final row = line - viewportStart;
-      if (row < 0 || row >= frame.rows) continue;
-      final from = line == startLine ? startCol.clamp(0, cols - 1) : 0;
-      final to = line == endLine ? endCol.clamp(0, cols - 1) : cols - 1;
-      if (line > startLine) out.write('\n');
-      var col = from;
-      while (col <= to) {
-        final cell = frame.cells[row * cols + col];
-        if (cell.flags & 0x80 != 0) {
-          col++;
-          continue;
-        }
-        final code = cell.code;
-        if (code != 0) out.writeCharCode(code);
-        col += 1;
-      }
-    }
-    return out
-        .toString()
-        .split('\n')
-        .map((line) => line.replaceFirst(RegExp(r'\s+$'), ''))
-        .join('\n');
+  ) async {
+    final result = await _rpc('selectionText', {
+      'id': id,
+      'startLine': startLine,
+      'startCol': startCol,
+      'endLine': endLine,
+      'endCol': endCol,
+    });
+    return result as String? ?? '';
   }
 
   @override
@@ -740,6 +726,22 @@ class Bridge extends BridgeContract {
           .map((e) => decodeFileEntryData(e))
           .toList(growable: false);
   @override
+  Future<List<DirectoryPreviewData>> filesPreviewChildren(
+    String id,
+    String pane,
+    List<String> paths, {
+    int limit = 4,
+  }) async =>
+      ((await _rpc('filesPreviewChildren', {
+                'id': id,
+                'pane': pane,
+                'paths': paths,
+                'limit': limit,
+              })) as List? ??
+              const [])
+          .map((e) => decodeDirectoryPreviewData(e))
+          .toList(growable: false);
+  @override
   Future<List<String>> filesCheckConflicts(
     String id,
     String targetPane,
@@ -991,6 +993,52 @@ class Bridge extends BridgeContract {
       'content': content,
     }),
   );
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement,
+  ) async => decodeTextEditApplyResultData(
+    await _rpc('filesTextApplyEdit', {
+      'id': id,
+      'editId': editId,
+      'pageIndex': pageIndex,
+      'start': start,
+      'end': end,
+      'replacement': replacement,
+    }),
+  );
+  @override
+  Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
+    String id,
+    String editId,
+    int pageIndex,
+    String query, {
+    required bool caseSensitive,
+    required bool wholeWord,
+    required bool useRegex,
+    required int rangeStart,
+    required int rangeEnd,
+    int limit = 4000,
+  }) async =>
+      ((await _rpc('filesTextSearchHighlights', {
+                'id': id,
+                'editId': editId,
+                'pageIndex': pageIndex,
+                'query': query,
+                'caseSensitive': caseSensitive,
+                'wholeWord': wholeWord,
+                'useRegex': useRegex,
+                'rangeStart': rangeStart,
+                'rangeEnd': rangeEnd,
+                'limit': limit,
+              })) as List? ??
+              const [])
+          .map((e) => decodeTextHighlightSpanData(e))
+          .toList(growable: false);
   @override
   Future<FileOpenData> filesTextReload(String id, String editId) async =>
       decodeFileOpenData(

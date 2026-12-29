@@ -439,6 +439,20 @@ pub struct FileEntryData {
     pub group: Option<String>,
 }
 
+/// Bounded preview of one directory for the file-manager grid.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryPreviewData {
+    pub path: String,
+    /// First `limit` visible/filtered child names.
+    pub names: Vec<String>,
+    /// Total visible/filtered child count before truncation.
+    pub total: u32,
+    pub truncated: bool,
+    /// Present when this directory could not be read.
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSearchResultData {
@@ -526,6 +540,18 @@ pub struct TextEditEventData {
     /// `modified` | `deleted`
     pub kind: String,
     pub message: Option<String>,
+}
+
+/// Result of applying one incremental UTF-16 edit to a page working copy.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEditApplyResultData {
+    pub ok: bool,
+    pub revision: u64,
+    pub line_count: u32,
+    pub newlines: u32,
+    pub max_columns: u32,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

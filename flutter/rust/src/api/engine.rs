@@ -51,15 +51,16 @@ use rsterm_terminal::Terminal;
 use rsterm_terminal::screen::{AutoColor, Cell, Color, Screen};
 
 use super::types::{
-    AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData, DiskStatusData,
-    EditorSnapshotData, EntryInfoData, EnvVarData, ExternalOpenData, FileDragData, FileEntryData,
-    FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
-    FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
-    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
-    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
-    SystemSshKeyData, TerminalCellData, TerminalFrame, TerminalLinkData, TextEditEventData,
-    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData,
+    DirectoryPreviewData, DiskStatusData, EditorSnapshotData, EntryInfoData, EnvVarData,
+    ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame, FileOpenData, FileOpenJobData,
+    FileOpenStartData, FilePaneData, FileSaveResultData, FileSearchResultData, HostKeyPromptData,
+    ImportedThemeData, MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData,
+    RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, ShortcutData,
+    SshKeyData, SyntaxPaletteData, SystemSshKeyData, TerminalCellData, TerminalFrame,
+    TerminalLinkData, TextEditApplyResultData, TextEditEventData, TextHighlightData,
+    TextHighlightSpanData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
+    TransferData, TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;
@@ -108,8 +109,6 @@ struct State {
     edit_monitors: HashMap<String, Arc<Mutex<EditMonitor>>>,
     sessions: Vec<SessionEntry>,
     focused: Option<String>,
-    /// Changes when prefs or terminal profiles change, invalidating frame caches.
-    config_revision: u64,
     /// Last projected visible frame per terminal session.
     frame_cache: HashMap<String, CachedTerminalFrame>,
     sessions_dirty: bool,
@@ -122,17 +121,46 @@ struct State {
 
 struct CachedTerminalFrame {
     view_revision: u64,
-    config_revision: u64,
-    frame: TerminalFrame,
+    frame: Arc<TerminalFrame>,
+}
+
+fn profile_frame_settings_eq(a: &TerminalProfile, b: &TerminalProfile) -> bool {
+    a.theme == b.theme && a.bold_is_bright == b.bold_is_bright
 }
 
 impl State {
-    /// A terminal profile/theme or auto-color preference changed: every
+    /// A global terminal frame setting (currently auto-color) changed: every
     /// terminal's projected frame revision changes even without new output.
-    fn bump_terminal_frame_revisions(&mut self) {
-        self.config_revision = self.config_revision.wrapping_add(1);
+    fn bump_all_terminal_frame_revisions(&mut self) {
         for entry in &mut self.sessions {
             if let SessionEntry::Terminal(term) = entry {
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+            }
+        }
+    }
+
+    /// Invalidate only terminals whose resolved profile's frame-affecting
+    /// settings (palette / bold-is-bright) actually changed.
+    fn bump_terminal_frame_revisions_for_profile_change(
+        &mut self,
+        previous_profiles: &[TerminalProfile],
+    ) {
+        let changed: Vec<bool> = self
+            .sessions
+            .iter()
+            .map(|entry| match entry {
+                SessionEntry::Terminal(term) => {
+                    let before =
+                        resolve_profile_or_default(previous_profiles, Some(&term.view.profile_id));
+                    let after =
+                        resolve_profile_or_default(&self.profiles, Some(&term.view.profile_id));
+                    !profile_frame_settings_eq(&before, &after)
+                }
+                SessionEntry::Files(_) => false,
+            })
+            .collect();
+        for (entry, changed) in self.sessions.iter_mut().zip(changed) {
+            if changed && let SessionEntry::Terminal(term) = entry {
                 term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
             }
         }
@@ -241,7 +269,6 @@ pub fn create_engine() -> Engine {
             edit_monitors: HashMap::new(),
             sessions: Vec::new(),
             focused: None,
-            config_revision: 0,
             frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
@@ -324,6 +351,14 @@ impl Engine {
         }
     }
 
+    /// Resolve the active persistent log path using the same rules as the
+    /// logger (`RSTERM_LOG_DIR` override or `<config>/logs/rsterm.log`).
+    pub fn diagnostics_log_path(&self) -> Option<String> {
+        let config_dir = rsterm_data::config_dir();
+        rsterm_logging::active_log_path(config_dir.as_deref())
+            .map(|path| path.display().to_string())
+    }
+
     /// Read and redact a bounded tail of the active persistent log file.
     pub fn diagnostics_log_tail(&self, max_lines: u32, max_bytes: u32) -> Option<String> {
         let config_dir = rsterm_data::config_dir();
@@ -375,9 +410,10 @@ use terminal_helpers::*;
 mod tests {
     use super::{
         EditMonitor, FilePaneState, MAX_PAGE_LINE_BYTES, MAX_TEXT_FILE_BYTES, TEXT_PAGE_BYTES,
-        TextSearchOptions, apply_monitor_result, build_text_search_cache, decode_text_file,
-        expand_local_home, looks_binary_bytes, navigate_local_pane, resolve_local_source_path,
-        search_text_page, split_path_input, split_text_pages, text_search_window_from_cache,
+        TextSearchOptions, apply_monitor_result, apply_text_edit, build_text_search_cache,
+        decode_text_file, expand_local_home, looks_binary_bytes, navigate_local_pane,
+        resolve_local_source_path, search_text_page, split_path_input, split_text_pages,
+        text_line_metrics, text_search_window_from_cache,
     };
 
     #[test]
@@ -440,6 +476,31 @@ mod tests {
         );
         assert!(decode_text_file(vec![0xff, 0xfe]).is_none());
         assert!(decode_text_file(b"abc\0def".to_vec()).is_none());
+    }
+
+    #[test]
+    fn incremental_text_edit_handles_utf16_boundaries_and_metrics() {
+        let original = "a\tb 中文\r\n😀 end";
+        let inserted = apply_text_edit(original, 5, 5, "X").unwrap();
+        assert_eq!(inserted, "a\tb 中X文\r\n😀 end");
+        assert!(apply_text_edit(original, 3, 4, "Z").is_ok());
+        // Surrogate-pair interior offsets are rejected rather than corrupting
+        // the UTF-8 string.
+        let emoji_start = original.encode_utf16().collect::<Vec<_>>();
+        let emoji_index = original.find('😀').unwrap();
+        let _ = emoji_index;
+        let units_before = original[..emoji_index].encode_utf16().count() as u32;
+        assert!(apply_text_edit(original, units_before + 1, units_before + 1, "x").is_err());
+        assert!(apply_text_edit(original, 9, 2, "").is_err());
+        assert_eq!(emoji_start.len(), original.encode_utf16().count());
+
+        let (lines, columns) = text_line_metrics(original);
+        assert_eq!(lines, 2);
+        // "a\tb 中" = 1+3+1+2+1 = 8 display columns using Dart's tab/wide rules.
+        assert_eq!(columns, 10); // second line "😀 end" counts UTF-16 surrogate pair as 4 + space + 3.
+        let (lines, columns) = text_line_metrics("a\tb\n中文\n");
+        assert_eq!(lines, 3);
+        assert_eq!(columns, 5);
     }
 
     #[test]

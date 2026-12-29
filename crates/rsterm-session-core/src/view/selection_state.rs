@@ -245,4 +245,46 @@ mod tests {
         assert_eq!(sensitive[0].line, 1);
         assert_eq!(sensitive[0].col, 5);
     }
+    #[test]
+    fn extracts_soft_wrapped_scrollback_and_trims_trailing_spaces() {
+        let mut term = Terminal::new(3, 5);
+        term.write(b"abcde");
+        term.write(b"f");
+        term.write(b"   \r\nxy   z  ");
+        let screen = &term.screen;
+        // Soft-wrapped logical line: no newline inserted between visual rows.
+        let soft = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 0 }, CellPos { line: 1, col: 4 }),
+        );
+        assert_eq!(soft, "abcdef");
+        // Range crossing physical lines preserves newlines and trims trailing
+        // blanks per extracted line segment.
+        let lower = extract_range_text(
+            screen,
+            (CellPos { line: 0, col: 0 }, CellPos { line: 2, col: 4 }),
+        );
+        assert!(lower.starts_with("abcdef"));
+        assert!(lower.contains('\n'));
+        assert!(!lower.ends_with(' '));
+
+        // Scrollback lines remain selectable using virtual line indices.
+        term.write(b"\r\n\r\n\r\noldest");
+        let screen = &term.screen;
+        let scrollback_line = screen.scrollback_lines().saturating_sub(1);
+        let text = extract_range_text(
+            screen,
+            (
+                CellPos {
+                    line: scrollback_line,
+                    col: 0,
+                },
+                CellPos {
+                    line: scrollback_line,
+                    col: 4,
+                },
+            ),
+        );
+        assert!(!text.is_empty());
+    }
 }

@@ -90,3 +90,142 @@ fn local_file_operations_update_filesystem_and_close_cleans_temp() {
             .contains("not found")
     );
 }
+
+/// `ENGINE-FILES-02`: grid directory previews are bounded per directory and
+/// per batch while still reporting accurate total counts and per-path errors.
+#[test]
+fn preview_children_is_bounded_and_reports_counts() {
+    let dir = TempDir::new("preview");
+    let work = dir.path().join("work");
+    let folder = work.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    for name in ["d.txt", "b.txt", "c.txt", "a.txt", ".hidden.txt"] {
+        std::fs::write(folder.join(name), "x").unwrap();
+    }
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let folder_path = folder.to_string_lossy().into_owned();
+    let missing_path = work.join("missing").to_string_lossy().into_owned();
+
+    let previews = engine.files_preview_children(
+        session_id.clone(),
+        "right".into(),
+        vec![
+            folder_path.clone(),
+            missing_path.clone(),
+            folder_path.clone(),
+        ],
+        2,
+    );
+    assert_eq!(previews.len(), 2, "deduplicated and order-preserving");
+    assert_eq!(previews[0].path, folder_path);
+    assert_eq!(previews[0].total, 4, "hidden entry filtered by default");
+    assert_eq!(
+        previews[0].names,
+        vec!["a.txt".to_string(), "b.txt".to_string()]
+    );
+    assert!(previews[0].truncated);
+    assert!(previews[0].error.is_none());
+    assert_eq!(previews[1].path, missing_path);
+    assert!(previews[1].error.is_some());
+    assert_eq!(previews[1].total, 0);
+
+    // The batch accepts at most 12 paths even if the caller sends more.
+    let many: Vec<String> = (0..20).map(|_| folder_path.clone()).collect();
+    assert_eq!(
+        engine
+            .files_preview_children(session_id, "right".into(), many, 99)
+            .len(),
+        1
+    );
+}
+
+/// `ENGINE-FILES-03`: page edits are incremental UTF-16 operations and search
+/// highlights use the same Rust regex semantics as full-text search.
+#[test]
+fn incremental_text_edit_syncs_and_backend_search_highlights() {
+    let dir = TempDir::new("text-edit");
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(dir.path().to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let content = "Hello foo 中\r\nsecond foo".to_string();
+    let (edit, _, first_page) = build_text_edit(
+        "right",
+        "test.txt",
+        false,
+        dir.path().join("test.txt").to_string_lossy().into_owned(),
+        None,
+        content.clone(),
+        content.len() as u64,
+        "m1".into(),
+    );
+    let edit_id = edit.id.clone();
+    assert_eq!(first_page, content);
+    {
+        let mut st = engine.state.lock_recover();
+        let fm = st
+            .sessions
+            .iter_mut()
+            .find_map(|s| match s {
+                SessionEntry::Files(fm) if fm.id == session_id => Some(fm),
+                _ => None,
+            })
+            .expect("file manager session");
+        fm.text_edits.push(edit);
+    }
+
+    let applied =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 6, 9, "bar".into());
+    assert!(applied.ok, "{:?}", applied.error);
+    assert_eq!(applied.revision, 2);
+    assert_eq!(applied.line_count, 2);
+    assert_eq!(applied.newlines, 1);
+    let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
+    assert_eq!(page.content, "Hello bar 中\r\nsecond foo");
+
+    let spans = engine.files_text_search_highlights(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        "(?i)FOO".into(),
+        true,
+        false,
+        true,
+        0,
+        page.content.encode_utf16().count() as u32,
+        100,
+    );
+    assert_eq!(
+        spans.len(),
+        1,
+        "Rust-only inline flag must match: {spans:?}"
+    );
+    assert_eq!(spans[0].start, 20);
+    assert_eq!(spans[0].end, 23);
+
+    // Invalid/unsupported regex syntax yields no spans without panicking.
+    assert!(
+        engine
+            .files_text_search_highlights(
+                session_id.clone(),
+                edit_id.clone(),
+                0,
+                "(?=foo)".into(),
+                true,
+                false,
+                true,
+                0,
+                page.content.encode_utf16().count() as u32,
+                100,
+            )
+            .is_empty()
+    );
+
+    let invalid =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 99, 1, "x".into());
+    assert!(!invalid.ok);
+    assert!(invalid.error.is_some());
+}

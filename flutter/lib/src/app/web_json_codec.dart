@@ -817,6 +817,27 @@ Map<String, dynamic> encodeFileEntryData(FileEntryData value) => {
   'group': value.group == null ? null : (value.group),
 };
 
+DirectoryPreviewData decodeDirectoryPreviewData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return DirectoryPreviewData(
+    path: (m['path'] as String? ?? ''),
+    names: ((m['names'] as List?) ?? const [])
+        .map((e) => (e as String? ?? ''))
+        .toList(growable: false),
+    total: ((m['total'] as num?)?.toInt() ?? 0),
+    truncated: (m['truncated'] as bool? ?? false),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeDirectoryPreviewData(DirectoryPreviewData value) => {
+  'path': value.path,
+  'names': value.names.map((e) => e).toList(growable: false),
+  'total': value.total,
+  'truncated': value.truncated,
+  'error': value.error == null ? null : (value.error),
+};
+
 FileSearchResultData decodeFileSearchResultData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return FileSearchResultData(
@@ -969,6 +990,29 @@ Map<String, dynamic> encodeTextEditEventData(TextEditEventData value) => {
   'name': value.name,
   'kind': value.kind,
   'message': value.message == null ? null : (value.message),
+};
+
+TextEditApplyResultData decodeTextEditApplyResultData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TextEditApplyResultData(
+    ok: (m['ok'] as bool? ?? false),
+    revision: BigInt.parse('${m['revision'] ?? 0}'),
+    lineCount: ((m['lineCount'] as num?)?.toInt() ?? 0),
+    newlines: ((m['newlines'] as num?)?.toInt() ?? 0),
+    maxColumns: ((m['maxColumns'] as num?)?.toInt() ?? 0),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeTextEditApplyResultData(
+  TextEditApplyResultData value,
+) => {
+  'ok': value.ok,
+  'revision': value.revision.toString(),
+  'lineCount': value.lineCount,
+  'newlines': value.newlines,
+  'maxColumns': value.maxColumns,
+  'error': value.error == null ? null : (value.error),
 };
 
 TextPageData decodeTextPageData(Object? raw) {
