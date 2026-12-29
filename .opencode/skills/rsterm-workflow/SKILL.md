@@ -15,9 +15,10 @@ description: Use for any task in the RsTerminal repository (implementation, code
 - 用户偏好：直接汇报结论、根因/证据、改动、验证、提交；问题按风险/价值排优先级；涉及范围、发布策略、治理规则变更等不确定点时先给出选项/问题让用户决定，不偷偷扩 scope。
 - CHANGELOG 风格：保持简洁，按主题归纳用户可见变化，每条 1–2 句；避免逐文件、逐测试或大段实现细节，Release notes 直接复用精炼后的 CHANGELOG。
 - 用户可见文案：设置描述、提示和用户文档要面向最终用户、简洁说明作用与收益；不要暴露 Rust/ANSI/SQLite/BEL/SGR/内部协议/API/缓存等实现细节，技术细节留在架构与开发文档。
+- 版本递增习惯：只要前一个版本已成功发布且无异常，后续改动默认将小版本号（patch）+1 并**仅做本地提交**（不 push、不打 tag、不发布）；+1 后主动告知用户当前版本号。若用户随后指定了其他版本号，则改为用户指定的版本号并 amend 对应的版本提交。
 - 不要手工修改生成文件：`flutter/lib/src/rust/**`、`flutter/rust/src/frb_generated.rs`、`flutter/lib/src/app/web_json_codec.dart`。通过代码生成工具重新生成并一起提交。
 - 文档中不写个人绝对路径、密钥、token；测试不访问真实外网、真实 SSH 主机或真实 `~/.ssh`，使用临时目录/临时端口/可注入 mock。
-- **版本归属**：当前 `VERSION=1.3.4`，1.3.3 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.4**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.3 或更早 tag。
+- **版本归属**：当前 `VERSION=1.3.5`，1.3.4 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.5**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.4 或更早 tag。
 
 ## 1. 架构边界与代码规范
 
