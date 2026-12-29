@@ -351,3 +351,61 @@ fn resize_clamps_terminal_dimensions() {
         .unwrap();
     assert_eq!(rows, 1000);
 }
+
+#[test]
+fn session_info_exposes_stable_identity_and_activity() {
+    let dir = TempDir::new("terminal-session-info");
+    let engine = test_engine(dir.path());
+    let profile = TerminalProfile::default();
+    let (handle, _in_tx) = dummy_handle();
+    let mut config = SavedConnection::new_local("Prod", Some("/bin/sh"));
+    config.conn_type = ConnectionType::Ssh;
+    config.ssh_host = Some("10.0.0.5".into());
+    config.ssh_user = Some("root".into());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &config, &profile);
+    active.core.id = "session-info-test".into();
+    active.core.terminal.screen.title = "vim main.rs".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+
+    let sessions = engine.sessions();
+    let info = sessions
+        .iter()
+        .find(|s| s.id == "session-info-test")
+        .expect("session info");
+    assert_eq!(info.name, "Prod");
+    assert_eq!(info.host.as_deref(), Some("10.0.0.5"));
+    assert_eq!(info.activity.as_deref(), Some("vim main.rs"));
+    assert_eq!(info.label, "vim main.rs");
+
+    {
+        let mut st = engine.state.lock_recover();
+        let term = st
+            .sessions
+            .iter_mut()
+            .find_map(|entry| match entry {
+                SessionEntry::Terminal(term) if term.core.id == "session-info-test" => Some(term),
+                _ => None,
+            })
+            .expect("terminal session");
+        term.core.terminal.screen.title.clear();
+    }
+    let idle = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-test")
+        .expect("idle session info");
+    assert_eq!(idle.name, "Prod");
+    assert_eq!(idle.activity, None);
+    assert_eq!(idle.label, "Prod");
+}

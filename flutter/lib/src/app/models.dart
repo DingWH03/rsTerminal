@@ -16,13 +16,46 @@ T? _nullableField<T>(Object? value, T? current) =>
     identical(value, _unset) ? current : value as T?;
 
 extension SessionInfoX on SessionInfo {
-  /// Files sessions opened without a saved connection are the built-in local
-  /// file manager; their first-line name follows the active UI language.
-  String displayLabel(L10n l10n) {
+  /// Stable first-line session name. Files sessions opened without a saved
+  /// connection are the built-in local file manager and follow UI language.
+  String displayName(L10n l10n) {
     if (kind == 'files' && savedConnectionId == null) {
       return l10n.t('home_file_manager');
     }
-    return label;
+    final stable = name.trim();
+    if (stable.isNotEmpty) return stable;
+    final fallback = label.trim();
+    return fallback;
+  }
+
+  /// Stable identity with the remote host/IP shown once, e.g. `Prod (1.2.3.4)`.
+  String displayIdentity(L10n l10n) {
+    final base = displayName(l10n);
+    final remoteHost = host?.trim() ?? '';
+    if (remoteHost.isEmpty) return base;
+    if (base.isEmpty) return remoteHost;
+    final lowerBase = base.toLowerCase();
+    final lowerHost = remoteHost.toLowerCase();
+    if (lowerBase == lowerHost ||
+        lowerBase.endsWith(' $lowerHost') ||
+        lowerBase.endsWith(':$lowerHost') ||
+        lowerBase.endsWith('($lowerHost)')) {
+      return base;
+    }
+    return '$base ($remoteHost)';
+  }
+
+  /// Backward-compatible helper used by older call sites/tests.
+  String displayLabel(L10n l10n) => displayName(l10n);
+
+  /// Secondary line when connected: active command/title while busy, otherwise
+  /// the working path, with connection type as a final fallback.
+  String sessionSubtitle() {
+    final active = activity?.trim();
+    if (active != null && active.isNotEmpty) return active;
+    final path = cwd?.trim();
+    if (path != null && path.isNotEmpty) return path;
+    return connType;
   }
 }
 

@@ -60,10 +60,22 @@ pub(super) fn session_info(entry: &SessionEntry) -> SessionInfo {
             } else {
                 None
             };
+            let activity = t.activity_label();
+            let label = activity.clone().unwrap_or_else(|| t.idle_label());
             SessionInfo {
                 id: t.core.id.clone(),
                 kind: "terminal".into(),
-                label: t.tab_label(),
+                label,
+                name: {
+                    let name = t.core.name.trim();
+                    if name.is_empty() {
+                        t.core.user_at_host.clone()
+                    } else {
+                        name.to_string()
+                    }
+                },
+                host: t.core.host.clone(),
+                activity,
                 conn_type: t.core.conn_type.as_str().to_string(),
                 saved_connection_id: t.core.saved_conn_id.clone(),
                 profile_id: Some(t.view.profile_id.clone()),
@@ -99,26 +111,32 @@ pub(super) fn session_info(entry: &SessionEntry) -> SessionInfo {
                 key_install_command,
             }
         }
-        SessionEntry::Files(f) => SessionInfo {
-            id: f.id.clone(),
-            kind: "files".into(),
-            label: f.tab_label(),
-            conn_type: "files".into(),
-            saved_connection_id: f.saved_conn_id.clone(),
-            profile_id: None,
-            state: "connected".into(),
-            disconnect_message: None,
-            unread: 0,
-            ports: Vec::new(),
-            active_port: 0,
-            cwd: f
-                .remote
-                .as_ref()
-                .map(|r| r.cwd.clone())
-                .or_else(|| f.left_local.as_ref().map(|p| p.cwd.display().to_string())),
-            title: f.title.clone(),
-            key_install_command: None,
-        },
+        SessionEntry::Files(f) => {
+            let name = f.tab_label();
+            SessionInfo {
+                id: f.id.clone(),
+                kind: "files".into(),
+                label: name.clone(),
+                name,
+                host: f.host.clone(),
+                activity: None,
+                conn_type: "files".into(),
+                saved_connection_id: f.saved_conn_id.clone(),
+                profile_id: None,
+                state: "connected".into(),
+                disconnect_message: None,
+                unread: 0,
+                ports: Vec::new(),
+                active_port: 0,
+                cwd: f
+                    .remote
+                    .as_ref()
+                    .map(|r| r.cwd.clone())
+                    .or_else(|| f.left_local.as_ref().map(|p| p.cwd.display().to_string())),
+                title: f.title.clone(),
+                key_install_command: None,
+            }
+        }
     }
 }
 
@@ -273,6 +291,16 @@ pub(super) fn build_active_session(
             disconnect_message: None,
             saved_conn_id: Some(config.id.clone()),
             name: config.name.clone(),
+            host: if config.conn_type == ConnectionType::Ssh {
+                config
+                    .ssh_host
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(ToString::to_string)
+            } else {
+                None
+            },
             user_at_host,
             handle: opened.handle,
             terminal,
@@ -386,6 +414,19 @@ pub(super) fn reconnect_terminal(
         term.core.ssh_auth = ssh_auth;
         term.core.install_key_public_key = install_key_public_key;
         term.core.disconnect_message = None;
+        if !config.name.trim().is_empty() {
+            term.core.name = config.name.clone();
+        }
+        term.core.host = if config.conn_type == ConnectionType::Ssh {
+            config
+                .ssh_host
+                .as_deref()
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(ToString::to_string)
+        } else {
+            None
+        };
         term.view.want_terminal_focus = true;
         true
     } else {

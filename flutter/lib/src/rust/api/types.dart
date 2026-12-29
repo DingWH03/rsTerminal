@@ -1776,7 +1776,18 @@ class SessionInfo {
 
   /// `terminal` | `files`
   final String kind;
+
+  /// Backward-compatible dynamic label (activity when busy, otherwise name).
   final String label;
+
+  /// Stable session identity shown on the first UI line.
+  final String name;
+
+  /// Remote host/IP shown beside the stable name when applicable.
+  final String? host;
+
+  /// Foreground command or meaningful terminal title while active.
+  final String? activity;
 
   /// `local` | `ssh` | `serial` | `ble` | `files`
   final String connType;
@@ -1800,6 +1811,9 @@ class SessionInfo {
     required this.id,
     required this.kind,
     required this.label,
+    required this.name,
+    this.host,
+    this.activity,
     required this.connType,
     this.savedConnectionId,
     this.profileId,
@@ -1821,6 +1835,9 @@ class SessionInfo {
       id.hashCode ^
       kind.hashCode ^
       label.hashCode ^
+      name.hashCode ^
+      host.hashCode ^
+      activity.hashCode ^
       connType.hashCode ^
       savedConnectionId.hashCode ^
       profileId.hashCode ^
@@ -1841,6 +1858,9 @@ class SessionInfo {
           id == other.id &&
           kind == other.kind &&
           label == other.label &&
+          name == other.name &&
+          host == other.host &&
+          activity == other.activity &&
           connType == other.connType &&
           savedConnectionId == other.savedConnectionId &&
           profileId == other.profileId &&

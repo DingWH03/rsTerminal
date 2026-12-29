@@ -10153,6 +10153,9 @@ impl SseDecode for crate::api::types::SessionInfo {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
         let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_host = <Option<String>>::sse_decode(deserializer);
+        let mut var_activity = <Option<String>>::sse_decode(deserializer);
         let mut var_connType = <String>::sse_decode(deserializer);
         let mut var_savedConnectionId = <Option<String>>::sse_decode(deserializer);
         let mut var_profileId = <Option<String>>::sse_decode(deserializer);
@@ -10168,6 +10171,9 @@ impl SseDecode for crate::api::types::SessionInfo {
             id: var_id,
             kind: var_kind,
             label: var_label,
+            name: var_name,
+            host: var_host,
+            activity: var_activity,
             conn_type: var_connType,
             saved_connection_id: var_savedConnectionId,
             profile_id: var_profileId,
@@ -12296,6 +12302,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SessionInfo {
             self.id.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.label.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.host.into_into_dart().into_dart(),
+            self.activity.into_into_dart().into_dart(),
             self.conn_type.into_into_dart().into_dart(),
             self.saved_connection_id.into_into_dart().into_dart(),
             self.profile_id.into_into_dart().into_dart(),
@@ -13839,6 +13848,9 @@ impl SseEncode for crate::api::types::SessionInfo {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.kind, serializer);
         <String>::sse_encode(self.label, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.host, serializer);
+        <Option<String>>::sse_encode(self.activity, serializer);
         <String>::sse_encode(self.conn_type, serializer);
         <Option<String>>::sse_encode(self.saved_connection_id, serializer);
         <Option<String>>::sse_encode(self.profile_id, serializer);

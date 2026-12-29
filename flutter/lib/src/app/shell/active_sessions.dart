@@ -85,7 +85,7 @@ class ActiveSessionsView extends StatelessWidget {
             ? scheme.error
             : colors.warning;
         final subtitle = s.state == 'connected'
-            ? (s.cwd ?? s.connType)
+            ? s.sessionSubtitle()
             : l10n.t(s.state == 'connecting' ? 'connecting' : 'disconnected');
         void showRowMenu(Offset position) {
           unawaited(
@@ -179,7 +179,7 @@ class ActiveSessionsView extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${index + 1}. ${s.displayLabel(l10n)}',
+                            '${index + 1}. ${s.displayIdentity(l10n)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

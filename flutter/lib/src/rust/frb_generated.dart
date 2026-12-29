@@ -8690,23 +8690,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionInfo dco_decode_session_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return SessionInfo(
       id: dco_decode_String(arr[0]),
       kind: dco_decode_String(arr[1]),
       label: dco_decode_String(arr[2]),
-      connType: dco_decode_String(arr[3]),
-      savedConnectionId: dco_decode_opt_String(arr[4]),
-      profileId: dco_decode_opt_String(arr[5]),
-      state: dco_decode_String(arr[6]),
-      disconnectMessage: dco_decode_opt_String(arr[7]),
-      unread: dco_decode_u_32(arr[8]),
-      ports: dco_decode_list_port_info(arr[9]),
-      activePort: dco_decode_u_32(arr[10]),
-      cwd: dco_decode_opt_String(arr[11]),
-      title: dco_decode_String(arr[12]),
-      keyInstallCommand: dco_decode_opt_String(arr[13]),
+      name: dco_decode_String(arr[3]),
+      host: dco_decode_opt_String(arr[4]),
+      activity: dco_decode_opt_String(arr[5]),
+      connType: dco_decode_String(arr[6]),
+      savedConnectionId: dco_decode_opt_String(arr[7]),
+      profileId: dco_decode_opt_String(arr[8]),
+      state: dco_decode_String(arr[9]),
+      disconnectMessage: dco_decode_opt_String(arr[10]),
+      unread: dco_decode_u_32(arr[11]),
+      ports: dco_decode_list_port_info(arr[12]),
+      activePort: dco_decode_u_32(arr[13]),
+      cwd: dco_decode_opt_String(arr[14]),
+      title: dco_decode_String(arr[15]),
+      keyInstallCommand: dco_decode_opt_String(arr[16]),
     );
   }
 
@@ -10654,6 +10657,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_label = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_host = sse_decode_opt_String(deserializer);
+    var var_activity = sse_decode_opt_String(deserializer);
     var var_connType = sse_decode_String(deserializer);
     var var_savedConnectionId = sse_decode_opt_String(deserializer);
     var var_profileId = sse_decode_opt_String(deserializer);
@@ -10669,6 +10675,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: var_id,
       kind: var_kind,
       label: var_label,
+      name: var_name,
+      host: var_host,
+      activity: var_activity,
       connType: var_connType,
       savedConnectionId: var_savedConnectionId,
       profileId: var_profileId,
@@ -12434,6 +12443,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_String(self.label, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_String(self.host, serializer);
+    sse_encode_opt_String(self.activity, serializer);
     sse_encode_String(self.connType, serializer);
     sse_encode_opt_String(self.savedConnectionId, serializer);
     sse_encode_opt_String(self.profileId, serializer);

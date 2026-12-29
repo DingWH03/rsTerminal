@@ -639,6 +639,8 @@ pub struct FileManagerSession {
     pub id: String,
     /// Stable display name for the session header/sidebar/task switcher.
     pub name: String,
+    /// Remote host/IP for SSH file-manager sessions when known.
+    pub host: Option<String>,
     pub title: String,
     /// Bumped whenever the UI-visible frame data may have changed.
     pub revision: u64,
@@ -695,6 +697,7 @@ impl FileManagerSession {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             name: title.clone(),
+            host: Some(host.to_string()),
             title,
             saved_conn_id: Some(saved_conn_id),
             mode: FileManagerMode::SshSftp,
@@ -749,6 +752,7 @@ impl FileManagerSession {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             name: "File Manager".to_string(),
+            host: None,
             title: "File Manager".to_string(),
             saved_conn_id: None,
             mode: FileManagerMode::LocalDual,

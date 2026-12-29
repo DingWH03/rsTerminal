@@ -118,6 +118,7 @@ SessionInfo _localSession() => const SessionInfo(
   id: 's1',
   kind: 'terminal',
   label: 'local',
+  name: 'local',
   connType: 'local',
   state: 'connected',
   unread: 0,
@@ -207,6 +208,7 @@ void main() {
               id: 's1',
               kind: 'terminal',
               label: 'server',
+              name: 'server',
               connType: 'ssh',
               savedConnectionId: 'c1',
               state: 'connected',
@@ -362,4 +364,144 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('active sessions keep stable identity on the first line', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: bridge.data,
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            const SessionInfo(
+              id: 's1',
+              kind: 'terminal',
+              label: 'vim main.rs',
+              name: 'Prod',
+              host: '10.0.0.5',
+              activity: 'vim main.rs',
+              connType: 'ssh',
+              savedConnectionId: 'c1',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              cwd: '/srv/app',
+              title: 'vim main.rs',
+            ),
+            const SessionInfo(
+              id: 's2',
+              kind: 'terminal',
+              label: 'Dev',
+              name: 'Dev',
+              host: '10.0.0.6',
+              activity: null,
+              connType: 'ssh',
+              savedConnectionId: 'c2',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              cwd: '/home/dev',
+              title: '',
+            ),
+          ];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 260,
+              height: 600,
+              child: ActiveSessionsView(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1. Prod (10.0.0.5)'), findsOneWidget);
+    expect(find.text('vim main.rs'), findsOneWidget);
+    expect(find.text('/srv/app'), findsNothing);
+    expect(find.text('2. Dev (10.0.0.6)'), findsOneWidget);
+    expect(find.text('/home/dev'), findsOneWidget);
+  });
+  testWidgets('task switcher cards use stable identity and activity subtitle', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: bridge.data,
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            const SessionInfo(
+              id: 's1',
+              kind: 'terminal',
+              label: 'vim main.rs',
+              name: 'Prod',
+              host: '10.0.0.5',
+              activity: 'vim main.rs',
+              connType: 'ssh',
+              savedConnectionId: 'c1',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              cwd: '/srv/app',
+              title: 'vim main.rs',
+            ),
+            const SessionInfo(
+              id: 's2',
+              kind: 'terminal',
+              label: 'Dev',
+              name: 'Dev',
+              host: '10.0.0.6',
+              activity: null,
+              connType: 'ssh',
+              savedConnectionId: 'c2',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              cwd: '/home/dev',
+              title: '',
+            ),
+          ];
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(1000, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: TaskSwitcherStage(
+              controller: controller,
+              open: true,
+              onClosed: () {},
+              child: const ColoredBox(color: Colors.black),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1. Prod (10.0.0.5)'), findsOneWidget);
+    expect(find.text('vim main.rs'), findsWidgets);
+    expect(find.text('/srv/app'), findsNothing);
+    expect(find.text('2. Dev (10.0.0.6)'), findsOneWidget);
+    expect(find.text('/home/dev'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

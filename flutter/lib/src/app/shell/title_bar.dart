@@ -128,7 +128,11 @@ class _ActiveWindowTitle extends StatelessWidget {
       final iconColor = session.kind == 'files'
           ? scheme.primary
           : connectionColor(context, session.connType);
-      final cwd = session.cwd;
+      final secondary = session.state == 'connected'
+          ? session.sessionSubtitle()
+          : l10n.t(
+              session.state == 'connecting' ? 'connecting' : 'disconnected',
+            );
       content = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -151,7 +155,7 @@ class _ActiveWindowTitle extends StatelessWidget {
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              '${controller.sessions.indexWhere((s) => s.id == session.id) + 1}. ${session.displayLabel(l10n)}',
+              '${controller.sessions.indexWhere((s) => s.id == session.id) + 1}. ${session.displayIdentity(l10n)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -160,7 +164,7 @@ class _ActiveWindowTitle extends StatelessWidget {
               ),
             ),
           ),
-          if (session.kind == 'terminal' && cwd != null && cwd.isNotEmpty) ...[
+          if (secondary.isNotEmpty) ...[
             const SizedBox(width: 6),
             Text(
               '—',
@@ -169,13 +173,16 @@ class _ActiveWindowTitle extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                cwd,
+                secondary,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,
-                  fontFamily: 'RsTerminalMono',
+                  fontFamily:
+                      session.kind == 'terminal' && session.activity == null
+                      ? 'RsTerminalMono'
+                      : null,
                 ),
               ),
             ),

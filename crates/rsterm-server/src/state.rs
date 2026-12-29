@@ -432,6 +432,12 @@ mod tests {
             std::slice::from_ref(&base),
             std::slice::from_ref(&cwd_changed)
         ));
+        let mut activity_changed = base.clone();
+        activity_changed.activity = Some("vim".into());
+        assert!(sessions_metadata_changed(
+            std::slice::from_ref(&base),
+            std::slice::from_ref(&activity_changed)
+        ));
         let one = [base];
         assert!(sessions_metadata_changed(&one, &[]));
     }
