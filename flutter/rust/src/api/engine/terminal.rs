@@ -13,6 +13,12 @@ impl Engine {
         self.terminal_frame_arc(&id).map(|frame| (*frame).clone())
     }
 
+    /// Async variant of [`Self::terminal_frame`] so Flutter can keep frame
+    /// projection, copying and FFI serialization off its UI isolate.
+    pub fn terminal_frame_async(&self, id: String) -> Option<TerminalFrame> {
+        self.terminal_frame(id)
+    }
+
     /// Project (or reuse) the cached terminal frame and return a shared handle.
     ///
     /// Server-side callers encode from the shared frame outside the engine
@@ -38,93 +44,114 @@ impl Engine {
         id: &str,
         since_revision: Option<u64>,
     ) -> Option<Arc<TerminalFrame>> {
-        let mut st = self.state.lock_recover();
-        let (profile, auto_highlight, view_revision) = {
-            let term = find_terminal(&st.sessions, id)?;
-            if since_revision == Some(term.view.frame_revision)
-                && st
-                    .frame_cache
-                    .get(id)
-                    .is_some_and(|cached| cached.view_revision == term.view.frame_revision)
-            {
+        let slot = self.sessions.get(id)?;
+        slot.note_frame_request();
+        if let Some(frame) = slot.published_frame()
+            && frame.revision == slot.frame_revision()
+        {
+            if since_revision == Some(frame.revision) {
                 return None;
             }
-            let pid = term.view.profile_id.as_str();
-            (
-                resolve_profile_or_default(&st.profiles, Some(pid)),
-                st.prefs.general.terminal_auto_highlight,
-                term.view.frame_revision,
-            )
-        };
-        find_terminal_mut(&mut st.sessions, id)?
-            .core
-            .terminal
-            .screen
-            .flush_auto_colors();
-        let cache_hit = st
-            .frame_cache
-            .get(id)
-            .is_some_and(|cached| cached.view_revision == view_revision);
-        if !cache_hit {
-            let frame = {
-                let term = find_terminal(&st.sessions, id)?;
-                build_frame(term, &profile, view_revision, auto_highlight)
-            };
-            st.frame_cache.insert(
-                id.to_string(),
-                CachedTerminalFrame {
-                    view_revision,
-                    frame: Arc::new(frame),
-                },
-            );
+            return Some(frame);
         }
-        let cached = st.frame_cache.get(id)?;
-        if since_revision == Some(cached.view_revision) {
+        let catalog = self.catalog_snapshot();
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut()?;
+        let view_revision = term.view.frame_revision;
+        if since_revision == Some(view_revision)
+            && term
+                .frame_cache
+                .as_ref()
+                .is_some_and(|cached| cached.view_revision == view_revision)
+        {
             return None;
         }
-        Some(Arc::clone(&cached.frame))
+        let profile =
+            resolve_profile_or_default(&catalog.profiles, Some(term.view.profile_id.as_str()));
+        let auto_highlight = catalog.prefs.general.terminal_auto_highlight;
+        let cache_hit = term
+            .frame_cache
+            .as_ref()
+            .is_some_and(|cached| cached.view_revision == view_revision);
+        if !cache_hit {
+            let frame = build_frame_cached(
+                &term.session,
+                &mut term.row_cache,
+                &profile,
+                view_revision,
+                auto_highlight,
+            );
+            term.frame_cache = Some(CachedTerminalFrame {
+                view_revision,
+                frame: Arc::new(frame),
+            });
+        }
+        let cached = Arc::clone(&term.frame_cache.as_ref()?.frame);
+        slot.publish_frame(Arc::clone(&cached), view_revision);
+        if since_revision == Some(view_revision) {
+            return None;
+        }
+        Some(cached)
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_revision(&self, id: String) -> u64 {
-        let st = self.state.lock_recover();
-        st.sessions
-            .iter()
-            .find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(t.core.files.generation),
-                _ => None,
-            })
+        let Some(slot) = self.sessions.get(&id) else {
+            return 0;
+        };
+        let entry = slot.lock();
+        entry
+            .as_terminal()
+            .map(|term| term.core.files.generation)
             .unwrap_or(0)
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_bytes(&self, id: String, bytes: Vec<u8>) {
-        let st = self.state.lock_recover();
-        if let Some(term) = find_terminal(&st.sessions, &id) {
-            term.send_active(bytes);
+        if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
+            route.send(bytes);
+            return;
+        }
+        if let Some(slot) = self.sessions.get(&id) {
+            let entry = slot.lock();
+            if let Some(term) = entry.as_terminal() {
+                term.send_active(bytes);
+            }
         }
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_text(&self, id: String, text: String) {
-        let st = self.state.lock_recover();
-        if let Some(term) = find_terminal(&st.sessions, &id) {
-            term.send_active(text.into_bytes());
+        if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
+            route.send(text.into_bytes());
+            return;
+        }
+        if let Some(slot) = self.sessions.get(&id) {
+            let entry = slot.lock();
+            if let Some(term) = entry.as_terminal() {
+                term.send_active(text.into_bytes());
+            }
         }
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn paste(&self, id: String, text: String) {
-        let mut st = self.state.lock_recover();
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
+        };
+        let mut entry = slot.lock();
+        if let Some(term) = entry.as_terminal_session_mut() {
             let _ = term.paste_text(&text);
         }
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
-        let mut st = self.state.lock_recover();
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
+        };
+        let mut entry = slot.lock();
+        if let Some(term) = entry.as_terminal_session_mut() {
             let rows = rows.clamp(1, MAX_TERMINAL_ROWS) as usize;
             let cols = cols.clamp(1, MAX_TERMINAL_COLS) as usize;
             if term.view.grid_rows != rows || term.view.grid_cols != cols {
@@ -142,6 +169,7 @@ impl Engine {
                 term.view.last_pty_rows = rows as u16;
                 term.view.last_pty_cols = cols as u16;
                 term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+                slot.set_frame_revision(term.view.frame_revision);
                 term.core.handle.resize(rows as u16, cols as u16);
             }
         }
@@ -149,8 +177,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn scroll(&self, id: String, offset: u32) -> u32 {
-        let mut st = self.state.lock_recover();
-        let Some(term) = find_terminal_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return 0;
+        };
+        let mut entry = slot.lock();
+        let Some(term) = entry.as_terminal_session_mut() else {
             return 0;
         };
         let max = term
@@ -162,27 +193,35 @@ impl Engine {
         if next != term.view.scroll_offset {
             term.view.scroll_offset = next;
             term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+            slot.set_frame_revision(term.view.frame_revision);
         }
         next as u32
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn switch_port(&self, id: String, port: u32) {
-        let mut st = self.state.lock_recover();
-        let switched = if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
-            if term.core.active_port != port as u8 {
-                term.switch_to_port(port as u8);
-                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
         };
-        if switched {
+        let route = {
+            let mut entry = slot.lock();
+            let Some(term) = entry.as_terminal_session_mut() else {
+                return;
+            };
+            if term.core.active_port == port as u8 {
+                return;
+            }
+            term.switch_to_port(port as u8);
+            term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+            slot.set_frame_revision(term.view.frame_revision);
+            input_route_for(term)
+        };
+        {
+            let mut st = self.runtime.lock_recover();
             st.sessions_dirty = true;
+            st.session_info_cache.remove(&id);
         }
+        self.input_routes.lock_recover().insert(id, route);
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -194,8 +233,11 @@ impl Engine {
         end_line: u32,
         end_col: u32,
     ) -> String {
-        let st = self.state.lock_recover();
-        let Some(term) = find_terminal(&st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return String::new();
+        };
+        let entry = slot.lock();
+        let Some(term) = entry.as_terminal() else {
             return String::new();
         };
         extract_range_text(
@@ -228,8 +270,11 @@ impl Engine {
         query: String,
         case_sensitive: bool,
     ) -> Vec<TextSearchMatchData> {
-        let st = self.state.lock_recover();
-        let Some(term) = find_terminal(&st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return Vec::new();
+        };
+        let entry = slot.lock();
+        let Some(term) = entry.as_terminal() else {
             return Vec::new();
         };
         rsterm_session_core::search_screen(&term.core.terminal.screen, &query, case_sensitive, 1000)
@@ -253,8 +298,11 @@ impl Engine {
         release: bool,
         motion: bool,
     ) {
-        let st = self.state.lock_recover();
-        let Some(term) = find_terminal(&st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
+        };
+        let entry = slot.lock();
+        let Some(term) = entry.as_terminal() else {
             return;
         };
         let screen = &term.core.terminal.screen;
@@ -268,8 +316,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_wheel(&self, id: String, delta: i32) {
-        let st = self.state.lock_recover();
-        let Some(term) = find_terminal(&st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
+        };
+        let entry = slot.lock();
+        let Some(term) = entry.as_terminal() else {
             return;
         };
         let screen = &term.core.terminal.screen;

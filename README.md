@@ -95,8 +95,9 @@ Full steps, prerequisites, upgrades, and uninstall notes:
 **For users**
 
 - [User Guide (English)](docs/user-guide/README.md) · [简体中文用户手册](docs/user-guide/zh-CN/README.md)
-- [Getting started](docs/user-guide/getting-started.md) · [Data, backup & reset](docs/user-guide/data-and-backup.md)
-- [Permissions](docs/user-guide/permissions.md) · [Shortcuts](docs/user-guide/shortcuts.md) · [Troubleshooting](docs/user-guide/troubleshooting.md)
+- [Getting started](docs/user-guide/getting-started.md) · [Configuration](docs/user-guide/configuration.md) · [Data, backup & reset](docs/user-guide/data-and-backup.md)
+- [Permissions](docs/user-guide/permissions.md) · [Shortcuts](docs/user-guide/shortcuts.md) · [FAQ](docs/user-guide/faq.md)
+- [Known limitations](docs/user-guide/known-limitations.md) · [Platform support](docs/user-guide/platform-support.md) · [Troubleshooting](docs/user-guide/troubleshooting.md)
 - [Privacy and network access](PRIVACY.md) · [Web deployment & security](docs/web-deployment.md) · [Support](SUPPORT.md)
 
 **For contributors**
@@ -108,8 +109,9 @@ Full steps, prerequisites, upgrades, and uninstall notes:
 
 **Architecture & planning**
 
-- [Architecture](docs/architecture.md) · [Use cases](docs/use-cases.md) · [ADRs](docs/adr/README.md)
-- [Feature roadmap](docs/feature-roadmap.md) · [Iteration workflow](docs/iteration-workflow.md) · [Iteration plan](docs/iteration-plan.md)
+- [Architecture](docs/architecture.md) · [Use cases](docs/use-cases.md) · [Security model](docs/security-model.md) · [ADRs](docs/adr/README.md)
+- [Implemented features](docs/features.md) · [Roadmap & fix plan](docs/roadmap.md) · [Archive](docs/archive/README.md)
+- [Protocols](docs/protocols.md) · [Performance](docs/performance.md) · [Glossary](docs/glossary.md) · [Iteration workflow](docs/iteration-workflow.md)
 
 ## Development quick start
 

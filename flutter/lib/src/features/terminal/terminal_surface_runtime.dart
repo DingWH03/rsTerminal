@@ -287,14 +287,6 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     });
   }
 
-  TerminalFrame? _fetch() {
-    try {
-      return _controller.bridge.terminalFrame(widget.sessionId);
-    } catch (_) {
-      return null;
-    }
-  }
-
   ProfileData? _profile() {
     final session = _controller.sessionById(widget.sessionId);
     return _controller.profileById(session?.profileId);
@@ -303,15 +295,54 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   void _poll({bool force = false}) {
     if (!mounted) return;
     if (_controller.taskSwitcherOpen && !force) return;
+    if (_polling) {
+      _pollPending = true;
+      _pollPendingForce = _pollPendingForce || force;
+      return;
+    }
     final controllerRevision =
         _controller.terminalRevisions[widget.sessionId] ?? 0;
     final revisionChanged = controllerRevision != _lastControllerRevision;
     if (!force && _frame != null && !revisionChanged) return;
-    final frame = _fetch();
+    unawaited(_pollAsync(force: force, controllerRevision: controllerRevision));
+  }
+
+  Future<void> _pollAsync({
+    required bool force,
+    required int controllerRevision,
+  }) async {
+    _polling = true;
+    TerminalFrame? frame;
+    try {
+      frame = await _controller.bridge.terminalFrameAsync(widget.sessionId);
+    } catch (_) {
+      frame = null;
+    } finally {
+      _polling = false;
+    }
+    if (!mounted) return;
     if (frame == null) {
       _scheduleRetry();
-      return;
+    } else {
+      _applyFetchedFrame(
+        frame,
+        force: force,
+        controllerRevision: controllerRevision,
+      );
     }
+    if (_pollPending) {
+      final nextForce = _pollPendingForce;
+      _pollPending = false;
+      _pollPendingForce = false;
+      _poll(force: nextForce);
+    }
+  }
+
+  void _applyFetchedFrame(
+    TerminalFrame frame, {
+    required bool force,
+    required int controllerRevision,
+  }) {
     _applyClipboard(frame);
     _retryTimer?.cancel();
     _retryTimer = null;

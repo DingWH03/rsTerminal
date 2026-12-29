@@ -344,8 +344,8 @@ impl Engine {
             }
         };
         {
-            let st = self.state.lock_recover();
-            if let Some(monitor) = st.edit_monitors.get(&edit_id) {
+            let monitors = self.monitors.lock_recover();
+            if let Some(monitor) = monitors.get(&edit_id) {
                 let mut m = monitor.lock_recover();
                 m.observed_sig = Some((size, modified.clone()));
                 m.pending_event = None;
@@ -366,14 +366,16 @@ impl Engine {
     /// Release a Rust text edit session (working copies are discarded).
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_text_close(&self, id: String, edit_id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
-            fm.text_edits.retain(|edit| edit.id != edit_id);
+        if let Some(slot) = self.sessions.get(&id) {
+            let mut entry = slot.lock();
+            match &mut *entry {
+                SessionEntry::Files(fm) => fm.text_edits.retain(|edit| edit.id != edit_id),
+                SessionEntry::Terminal(term) => {
+                    term.core.text_edits.retain(|edit| edit.id != edit_id)
+                }
+            }
         }
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
-            term.core.text_edits.retain(|edit| edit.id != edit_id);
-        }
-        st.edit_monitors.remove(&edit_id);
+        self.monitors.lock_recover().remove(&edit_id);
         ok_result()
     }
 
@@ -460,8 +462,9 @@ impl Engine {
     }
 
     pub(super) fn clone_text_edit(&self, id: &str, edit_id: &str) -> Option<TextEditState> {
-        let st = self.state.lock_recover();
-        st.sessions.iter().find_map(|s| match s {
+        let slot = self.sessions.get(id)?;
+        let entry = slot.lock();
+        match &*entry {
             SessionEntry::Files(fm) if fm.id == id => fm
                 .text_edits
                 .iter()
@@ -474,6 +477,6 @@ impl Engine {
                 .find(|edit| edit.id == edit_id)
                 .cloned(),
             _ => None,
-        })
+        }
     }
 }

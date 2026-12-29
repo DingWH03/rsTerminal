@@ -8,6 +8,7 @@ members = [
     "crates/rsterm-connection",
     "crates/rsterm-fs",
     "crates/rsterm-config",
+    "crates/rsterm-engine",
     "crates/rsterm-data",
     "crates/rsterm-session-core",
     "crates/rsterm-logging",
@@ -27,9 +28,11 @@ rsterm-platform = { path = "crates/rsterm-platform", default-features = false }
 rsterm-remote = { path = "crates/rsterm-remote" }
 rsterm-highlight = { path = "crates/rsterm-highlight" }
 rsterm-connection = { path = "crates/rsterm-connection" }
+rsterm-engine = { path = "crates/rsterm-engine" }
 rsterm-fs = { path = "crates/rsterm-fs" }
 rsterm-config = { path = "crates/rsterm-config" }
 rsterm-data = { path = "crates/rsterm-data" }
+rsterm-session-core = { path = "crates/rsterm-session-core" }
 rsterm-logging = { path = "crates/rsterm-logging" }
 
 [profile.release]

@@ -106,12 +106,9 @@ fn is_eligible(cell: &Cell) -> bool {
         && cell.ch != '\0'
 }
 
-/// Recompute and store the auto-color category for every cell in `row`.
-pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
-    for cell in row.iter_mut() {
-        cell.set_auto_color(AutoColor::None);
-    }
-
+/// Compute auto-color categories for one row snapshot without mutating it.
+pub fn compute_row_auto_colors(row: &[Cell]) -> Vec<AutoColor> {
+    let mut colors = vec![AutoColor::None; row.len()];
     let mut last_content = None;
     let mut has_eligible = false;
     for (col, cell) in row.iter().enumerate() {
@@ -123,10 +120,10 @@ pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
         }
     }
     let Some(last_content) = last_content else {
-        return;
+        return colors;
     };
     if !has_eligible {
-        return;
+        return colors;
     }
 
     let mut text = String::new();
@@ -145,7 +142,7 @@ pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
         }
     }
     if eligible.is_empty() {
-        return;
+        return colors;
     }
 
     let mut cursor = 0usize;
@@ -159,10 +156,19 @@ pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
         let mut i = cursor;
         while i < eligible.len() && eligible[i].0 < token.end {
             if eligible[i].1 > token.start {
-                row[eligible[i].2].set_auto_color(kind);
+                colors[eligible[i].2] = kind;
             }
             i += 1;
         }
         true
     });
+    colors
+}
+
+/// Recompute and store the auto-color category for every cell in `row`.
+pub(super) fn apply_row_auto_colors(row: &mut [Cell]) {
+    let colors = compute_row_auto_colors(row);
+    for (cell, color) in row.iter_mut().zip(colors) {
+        cell.set_auto_color(color);
+    }
 }

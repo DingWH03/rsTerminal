@@ -1,86 +1,15 @@
 //! Text file detection, paging, search, decoding and edit-session helpers.
 
 use super::*;
-
-pub(super) const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
-pub(super) const MAX_EXTERNAL_OPEN_BYTES: u64 = 512 * 1024 * 1024;
-pub(super) const TEXT_PROBE_BYTES: u64 = 64 * 1024;
-pub(super) const TEXT_PAGE_BYTES: usize = 512 * 1024;
-pub(super) const MAX_PAGE_LINE_BYTES: usize = 16 * 1024;
-#[cfg(test)]
-pub(super) const MAX_SEARCH_MATCHES: usize = 1000;
-
-pub(super) fn check_external_open_size(size: u64) -> Result<(), String> {
-    if size > MAX_EXTERNAL_OPEN_BYTES {
-        return Err(format!(
-            "File is too large to open externally ({size} bytes; limit {MAX_EXTERNAL_OPEN_BYTES} bytes)"
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn split_text_pages(content: String) -> Vec<String> {
-    if content.is_empty() {
-        return vec![String::new()];
-    }
-    let mut pages = Vec::new();
-    let len = content.len();
-    let mut page_start = 0usize;
-    let mut cursor = 0usize;
-
-    let push_range = |pages: &mut Vec<String>, start: usize, end: usize| {
-        if end > start {
-            pages.push(content[start..end].to_string());
-        }
-    };
-
-    while cursor < len {
-        let line_end = content[cursor..]
-            .find('\n')
-            .map(|pos| cursor + pos + 1)
-            .unwrap_or(len);
-        let line_len = line_end - cursor;
-        if line_len > MAX_PAGE_LINE_BYTES {
-            // Do not let an extremely long line force the whole page into a
-            // single unbreakable text paragraph; split it at safe boundaries.
-            if cursor > page_start {
-                push_range(&mut pages, page_start, cursor);
-            }
-            let mut chunk_start = cursor;
-            while line_end - chunk_start > MAX_PAGE_LINE_BYTES {
-                let mut cut = (chunk_start + MAX_PAGE_LINE_BYTES).min(line_end);
-                while cut > chunk_start && !content.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                if cut <= chunk_start {
-                    cut = line_end;
-                }
-                push_range(&mut pages, chunk_start, cut);
-                chunk_start = cut;
-            }
-            page_start = chunk_start;
-            cursor = line_end;
-            continue;
-        }
-        if cursor > page_start && line_end - page_start > TEXT_PAGE_BYTES {
-            push_range(&mut pages, page_start, cursor);
-            page_start = cursor;
-        }
-        cursor = line_end;
-        if cursor - page_start >= TEXT_PAGE_BYTES {
-            push_range(&mut pages, page_start, cursor);
-            page_start = cursor;
-        }
-    }
-    if page_start < len {
-        push_range(&mut pages, page_start, len);
-    }
-    if pages.is_empty() {
-        pages.push(String::new());
-    }
-    pages
-}
-
+#[allow(unused_imports)]
+pub(super) use rsterm_engine::text::{
+    MAX_EXTERNAL_OPEN_BYTES, MAX_PAGE_LINE_BYTES, MAX_SEARCH_MATCHES, MAX_TEXT_FILE_BYTES,
+    TEXT_PAGE_BYTES, TEXT_PROBE_BYTES, TextSearchOptions, apply_text_edit_in_place,
+    build_text_search_cache, check_external_open_size, compile_text_search_regex, decode_text_file,
+    local_file_meta, local_file_sig, looks_binary_bytes, read_local_text, read_remote_text,
+    remote_file_meta, scan_text_page_matches, sig_string, split_text_pages, text_line_metrics,
+    text_line_preview,
+};
 pub(super) fn poll_external_opens(
     opens: &mut [ExternalOpenState],
     out: &mut Vec<ExternalOpenData>,
@@ -150,7 +79,7 @@ pub(super) fn build_text_edit(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn register_text_edit(
-    state: &Mutex<State>,
+    sessions: &SessionRegistry,
     id: &str,
     pane: &str,
     name: &str,
@@ -164,8 +93,11 @@ pub(super) fn register_text_edit(
     let (edit, page_count, first_page) =
         build_text_edit(pane, name, remote, path, client, content, size, modified);
     let edit_id = edit.id.clone();
-    let mut st = state.lock_recover();
-    let Some(fm) = find_files_mut(&mut st.sessions, id) else {
+    let Some(slot) = sessions.get(id) else {
+        return Err("file session not found".into());
+    };
+    let mut entry = slot.lock();
+    let Some(fm) = entry.as_files_mut() else {
         return Err("file session not found".into());
     };
     fm.text_edits.push(edit);
@@ -174,7 +106,7 @@ pub(super) fn register_text_edit(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn register_terminal_text_edit(
-    state: &Mutex<State>,
+    sessions: &SessionRegistry,
     id: &str,
     name: &str,
     remote: bool,
@@ -188,48 +120,15 @@ pub(super) fn register_terminal_text_edit(
         "terminal", name, remote, path, client, content, size, modified,
     );
     let edit_id = edit.id.clone();
-    let mut st = state.lock_recover();
-    let Some(term) = find_terminal_mut(&mut st.sessions, id) else {
+    let Some(slot) = sessions.get(id) else {
+        return Err("terminal session not found".into());
+    };
+    let mut entry = slot.lock();
+    let Some(term) = entry.as_terminal_session_mut() else {
         return Err("terminal session not found".into());
     };
     term.core.text_edits.push(edit);
     Ok((edit_id, page_count, first_page))
-}
-
-pub(super) fn utf16_offset_to_byte(text: &str, offset: u32) -> Option<usize> {
-    let target = offset as usize;
-    let mut units = 0usize;
-    for (byte_index, ch) in text.char_indices() {
-        if units == target {
-            return Some(byte_index);
-        }
-        let len = ch.len_utf16();
-        if units + len > target {
-            return None;
-        }
-        units += len;
-    }
-    (units == target).then_some(text.len())
-}
-
-pub(super) fn apply_text_edit_in_place(
-    text: &mut String,
-    start_utf16: u32,
-    end_utf16: u32,
-    replacement: &str,
-) -> Result<(), String> {
-    if start_utf16 > end_utf16 {
-        return Err("edit start is after end".into());
-    }
-    let start = utf16_offset_to_byte(text, start_utf16)
-        .ok_or_else(|| "edit start is not on a UTF-16 boundary".to_string())?;
-    let end = utf16_offset_to_byte(text, end_utf16)
-        .ok_or_else(|| "edit end is not on a UTF-16 boundary".to_string())?;
-    if start > end || end > text.len() {
-        return Err("edit range is out of bounds".into());
-    }
-    text.replace_range(start..end, replacement);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -258,148 +157,7 @@ pub(super) fn apply_text_edits(
     Ok(out)
 }
 
-/// Line count and display column width matching Flutter's editor metric rules
-/// (tabs to next 4-column stop, wide/non-ASCII UTF-16 units count as 2 columns).
-pub(super) fn text_line_metrics(text: &str) -> (u32, u32) {
-    let mut lines = 1u32;
-    let mut columns = 0u32;
-    let mut max_columns = 0u32;
-    for ch in text.chars() {
-        match ch {
-            '\n' => {
-                max_columns = max_columns.max(columns);
-                lines = lines.saturating_add(1);
-                columns = 0;
-            }
-            '\t' => columns += 4 - (columns % 4),
-            '\r' => {}
-            _ => {
-                let width = if ch as u32 > 0x7f {
-                    2 * ch.len_utf16() as u32
-                } else {
-                    1
-                };
-                columns += width;
-            }
-        }
-    }
-    max_columns = max_columns.max(columns);
-    (lines, max_columns)
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct TextSearchOptions {
-    pub(super) case_sensitive: bool,
-    pub(super) whole_word: bool,
-    pub(super) regex: bool,
-}
-
-pub(super) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-pub(super) const MAX_CACHED_SEARCH_MATCHES: usize = 200_000;
-
-pub(super) fn compile_text_search_regex(
-    query: &str,
-    options: TextSearchOptions,
-) -> Result<regex::Regex, String> {
-    let raw_pattern = if options.regex {
-        query.to_string()
-    } else {
-        regex::escape(query)
-    };
-    let pattern = if options.case_sensitive {
-        raw_pattern
-    } else {
-        format!("(?i){raw_pattern}")
-    };
-    regex::Regex::new(&pattern).map_err(|e| format!("Invalid regex: {e}"))
-}
-
-pub(super) fn scan_text_page_matches(
-    page: &str,
-    re: &regex::Regex,
-    whole_word: bool,
-    mut on_match: impl FnMut(usize, usize, usize, usize),
-) {
-    let mut byte_cursor = 0usize;
-    let mut utf16_cursor = 0usize;
-    for m in re.find_iter(page) {
-        let start = m.start();
-        let end = m.end();
-        if start == end {
-            continue;
-        }
-        if whole_word {
-            let before_word = page[..start].chars().next_back().is_some_and(is_word_char);
-            let after_word = page[end..].chars().next().is_some_and(is_word_char);
-            if before_word || after_word {
-                continue;
-            }
-        }
-        if start < byte_cursor {
-            continue;
-        }
-        if start > byte_cursor {
-            utf16_cursor += page[byte_cursor..start]
-                .chars()
-                .map(char::len_utf16)
-                .sum::<usize>();
-        }
-        let match_len: usize = page[start..end].chars().map(char::len_utf16).sum();
-        on_match(start, end, utf16_cursor, match_len);
-        utf16_cursor += match_len;
-        byte_cursor = end;
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_text_search_cache(
-    pages: &[String],
-    page_indices: &[usize],
-    query: &str,
-    options: TextSearchOptions,
-    all_pages: bool,
-    page_index: u32,
-) -> Result<TextSearchCache, String> {
-    let re = compile_text_search_regex(query, options)?;
-    let mut cache = TextSearchCache {
-        query: query.to_string(),
-        case_sensitive: options.case_sensitive,
-        whole_word: options.whole_word,
-        regex: options.regex,
-        all_pages,
-        page_index,
-        matches: Vec::new(),
-        total: 0,
-        complete: true,
-    };
-    for &index in page_indices {
-        let page = &pages[index];
-        scan_text_page_matches(
-            page,
-            &re,
-            options.whole_word,
-            |byte_start, byte_end, offset, length| {
-                cache.total = cache.total.saturating_add(1);
-                if cache.matches.len() < MAX_CACHED_SEARCH_MATCHES {
-                    cache.matches.push(TextSearchMatchSpan {
-                        page_index: index as u32,
-                        byte_start: byte_start as u32,
-                        byte_end: byte_end as u32,
-                        offset: offset as u32,
-                        length: length as u32,
-                    });
-                } else {
-                    cache.complete = false;
-                }
-            },
-        );
-    }
-    Ok(cache)
-}
-
 pub(super) fn text_search_window_from_cache(
     cache: &TextSearchCache,
     pages: &[String],
@@ -499,35 +257,6 @@ pub(super) fn search_text_page(
     Ok(())
 }
 
-pub(super) fn text_line_preview(page: &str, byte_index: usize) -> String {
-    let line_start = page[..byte_index].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let line_end = page[byte_index..]
-        .find('\n')
-        .map(|p| byte_index + p)
-        .unwrap_or(page.len());
-    let line = page[line_start..line_end].trim_end_matches('\r');
-    if line.char_indices().nth(140).is_some() {
-        let cut = line
-            .char_indices()
-            .nth(139)
-            .map(|(index, _)| index)
-            .unwrap_or(line.len());
-        format!("{}…", &line[..cut])
-    } else {
-        line.to_string()
-    }
-}
-
-pub(super) fn split_stem_ext(name: &str) -> (String, String) {
-    if let Some(dot) = name.rfind('.')
-        && dot > 0
-        && dot + 1 < name.len()
-    {
-        return (name[..dot].to_string(), name[dot..].to_string());
-    }
-    (name.to_string(), String::new())
-}
-
 pub(super) enum FileSource {
     Local(PathBuf),
     Remote(Arc<SftpClient>, String),
@@ -579,21 +308,6 @@ pub(super) fn resolve_file_source(
     }
 }
 
-pub(super) fn looks_binary_bytes(bytes: &[u8]) -> bool {
-    if bytes.contains(&0) {
-        return true;
-    }
-    let total = bytes.len();
-    if total == 0 {
-        return false;
-    }
-    let control = bytes
-        .iter()
-        .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t'))
-        .count();
-    control * 20 > total
-}
-
 pub(super) fn resolve_terminal_file_source(
     term: &ActiveSession,
     name: &str,
@@ -619,87 +333,6 @@ pub(super) fn resolve_terminal_file_source(
         }
         _ => Err("this session has no filesystem".into()),
     }
-}
-
-pub(super) fn decode_text_file(bytes: Vec<u8>) -> Option<String> {
-    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
-        return None;
-    }
-    let mut text = String::from_utf8(bytes).ok()?;
-    if text.contains('\0') {
-        return None;
-    }
-    if text.starts_with('\u{feff}') {
-        text.replace_range(0..'\u{feff}'.len_utf8(), "");
-    }
-    Some(text)
-}
-
-pub(super) fn read_local_text(path: &Path, size: u64) -> Result<Option<String>, String> {
-    use std::io::Read;
-    if size > MAX_TEXT_FILE_BYTES {
-        return Ok(None);
-    }
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let probe_len = size.min(TEXT_PROBE_BYTES) as usize;
-    let mut bytes = vec![0u8; probe_len];
-    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-    if looks_binary_bytes(&bytes) {
-        return Ok(None);
-    }
-    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    Ok(decode_text_file(bytes))
-}
-
-pub(super) fn read_remote_text(
-    client: &SftpClient,
-    path: &str,
-    size: u64,
-) -> Result<Option<String>, String> {
-    if size > MAX_TEXT_FILE_BYTES {
-        return Ok(None);
-    }
-    if size <= TEXT_PROBE_BYTES {
-        let bytes = if size == 0 {
-            Vec::new()
-        } else {
-            client.read_bytes(path, size)?
-        };
-        if looks_binary_bytes(&bytes) {
-            return Ok(None);
-        }
-        return Ok(decode_text_file(bytes));
-    }
-    let probe = client.read_bytes(path, TEXT_PROBE_BYTES)?;
-    if looks_binary_bytes(&probe) {
-        return Ok(None);
-    }
-    let bytes = client.read_bytes(path, size)?;
-    Ok(decode_text_file(bytes))
-}
-
-pub(super) fn local_file_meta(path: &Path) -> Result<(u64, String), String> {
-    let info = entry_info::local_entry_info(path)?;
-    Ok((info.size, info.modified))
-}
-
-pub(super) fn remote_file_meta(client: &SftpClient, path: &str) -> Result<(u64, String), String> {
-    let info = client.entry_info(path)?;
-    Ok((info.size, info.modified))
-}
-
-pub(super) fn local_file_sig(path: &Path) -> Result<(u64, Option<std::time::SystemTime>), String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok((meta.len(), meta.modified().ok()))
-}
-
-pub(super) fn sig_string(sig: &(u64, Option<std::time::SystemTime>)) -> String {
-    let nanos = sig
-        .1
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{}:{nanos}", sig.0)
 }
 
 pub(super) fn file_open_error(pane: &str, name: &str, message: &str) -> FileOpenData {

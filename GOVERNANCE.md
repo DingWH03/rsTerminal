@@ -23,9 +23,10 @@ final decision maker for project scope, releases, and security handling.
 - **Design changes**: significant changes to architecture, persistence formats,
   network/security defaults, or UI framework conventions should be explained in
   an issue or ADR (`docs/adr/`) before or with the implementation.
-- **Roadmap and priorities**: tracked in `docs/feature-roadmap.md` and
-  `docs/iteration-plan.md`; user reports and maintainability/security risks are
-  weighed together. Opening an issue or PR does not guarantee acceptance.
+- **Roadmap and priorities**: delivered capabilities are listed in
+  `docs/features.md`; planned features and active fix/engineering tasks are
+  tracked in `docs/roadmap.md`; user reports and maintainability/security risks
+  are weighed together. Opening an issue or PR does not guarantee acceptance.
 - **Security**: handled privately and with priority according to
   [SECURITY.md](SECURITY.md). The maintainer coordinates disclosure timing.
 - **CI/release authority**: only maintainers can push protected branches, add

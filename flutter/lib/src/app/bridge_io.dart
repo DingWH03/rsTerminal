@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 
 import '../rust/api/engine.dart';
@@ -29,6 +31,16 @@ class Bridge extends BridgeContract {
   /// instead of waiting for the idle backoff interval.
   @override
   void Function()? onUserInput;
+
+  Stream<void>? _runtimeWakeEvents;
+
+  @override
+  Stream<void>? get runtimeWakeEvents {
+    final current = engine;
+    if (current == null) return null;
+    return _runtimeWakeEvents ??=
+        (current.runtimeWakeStream() as Stream<dynamic>).map<void>((_) {});
+  }
 
   /// Web-only cookie exchange hook; native bridges need no authentication step.
   @override
@@ -228,6 +240,9 @@ class Bridge extends BridgeContract {
   // ── terminal ──
   @override
   TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
+  @override
+  Future<TerminalFrame?> terminalFrameAsync(String id) =>
+      engine.terminalFrameAsync(id: id);
   @override
   int terminalFilesRevision(String id) =>
       engine.terminalFilesRevision(id: id).toInt();

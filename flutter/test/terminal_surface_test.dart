@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -73,12 +74,27 @@ class _TerminalBridge extends Bridge {
   }
 }
 
-TerminalFrame _frame() {
+class _AsyncFrameBridge extends _TerminalBridge {
+  _AsyncFrameBridge(super.frame);
+
+  final List<Completer<TerminalFrame?>> pending = [];
+  int asyncCalls = 0;
+
+  @override
+  Future<TerminalFrame?> terminalFrameAsync(String id) {
+    asyncCalls++;
+    final completer = Completer<TerminalFrame?>();
+    pending.add(completer);
+    return completer.future;
+  }
+}
+
+TerminalFrame _frame({BigInt? revision}) {
   const rows = 3;
   const cols = 20;
   return TerminalFrame(
     sessionId: 's1',
-    revision: BigInt.zero,
+    revision: revision ?? BigInt.zero,
     rows: rows,
     cols: cols,
     cursorRow: 0,
@@ -160,11 +176,15 @@ BootstrapData _bootstrap() {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late L10n l10n;
+
+  setUpAll(() async {
+    l10n = await L10n.load('en');
+  });
 
   testWidgets('terminal sends hardware input and copies the mouse selection', (
     tester,
   ) async {
-    final l10n = await L10n.load('en');
     final bridge = _TerminalBridge(_frame());
     final controller = AppController(
       bridge: bridge,
@@ -360,6 +380,58 @@ void main() {
     await tester.pump();
     expect(find.text('zhong'), findsNothing);
     expect(bridge.sentText.last, '中');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('async terminal frame polling coalesces in-flight updates', (
+    tester,
+  ) async {
+    final bridge = _AsyncFrameBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    final surfaceController = TerminalSurfaceController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: SizedBox(
+              width: 640,
+              height: 240,
+              child: TerminalSurface(
+                sessionId: 's1',
+                surfaceController: surfaceController,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    controller.terminalRevisions['s1'] = 1;
+    controller.terminalPulse.value++;
+    await tester.pump();
+    expect(bridge.asyncCalls, 1);
+
+    controller.terminalRevisions['s1'] = 2;
+    controller.terminalPulse.value++;
+    await tester.pump();
+    expect(bridge.asyncCalls, 1, reason: 'in-flight fetch should be reused');
+
+    bridge.pending.first.complete(_frame(revision: BigInt.one));
+    await tester.pump();
+    expect(bridge.asyncCalls, 2);
+
+    bridge.pending.last.complete(_frame(revision: BigInt.two));
+    await tester.pump();
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

@@ -54,15 +54,12 @@ fn local_file_operations_update_filesystem_and_close_cleans_temp() {
     std::fs::create_dir_all(&external_temp).unwrap();
     std::fs::write(external_temp.join("copy.txt"), "temp").unwrap();
     {
-        let mut st = engine.state.lock_recover();
-        let fm = st
+        let slot = engine
             .sessions
-            .iter_mut()
-            .find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == session_id => Some(f),
-                _ => None,
-            })
+            .get(&session_id)
             .expect("file manager session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file manager session");
         fm.external_opens.push(ExternalOpenState {
             id: "external-open".into(),
             pane: "right".into(),
@@ -89,6 +86,44 @@ fn local_file_operations_update_filesystem_and_close_cleans_temp() {
             .unwrap_or_default()
             .contains("not found")
     );
+}
+
+/// `ENGINE-FILES-05`: local pane enumeration runs on background threads and
+/// is committed by later ticks without holding the Engine lock during I/O.
+#[test]
+fn local_pane_listing_completes_asynchronously() {
+    let dir = TempDir::new("async-local-listing");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("visible.txt"), "x").unwrap();
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let id = opened.id.expect("file manager session id");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut loaded = false;
+    while Instant::now() < deadline {
+        engine.tick();
+        if let Some(frame) = engine.files_frame(id.clone()) {
+            let right = frame
+                .panes
+                .iter()
+                .find(|pane| pane.pane == "right")
+                .expect("right pane");
+            if !right.loading
+                && right
+                    .entries
+                    .iter()
+                    .any(|entry| entry.name == "visible.txt")
+            {
+                loaded = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(loaded, "local pane listing never completed");
 }
 
 /// `ENGINE-FILES-02`: grid directory previews are bounded per directory and
@@ -165,15 +200,12 @@ fn incremental_text_edit_syncs_and_backend_search_highlights() {
     let edit_id = edit.id.clone();
     assert_eq!(first_page, content);
     {
-        let mut st = engine.state.lock_recover();
-        let fm = st
+        let slot = engine
             .sessions
-            .iter_mut()
-            .find_map(|s| match s {
-                SessionEntry::Files(fm) if fm.id == session_id => Some(fm),
-                _ => None,
-            })
+            .get(&session_id)
             .expect("file manager session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file manager session");
         fm.text_edits.push(edit);
     }
 
@@ -283,15 +315,12 @@ fn batched_edits_and_reload_keep_revisions_monotonic() {
     );
     let edit_id = edit.id.clone();
     {
-        let mut st = engine.state.lock_recover();
-        let fm = st
+        let slot = engine
             .sessions
-            .iter_mut()
-            .find_map(|s| match s {
-                SessionEntry::Files(fm) if fm.id == session_id => Some(fm),
-                _ => None,
-            })
+            .get(&session_id)
             .expect("file manager session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file manager session");
         fm.text_edits.push(edit);
     }
 

@@ -118,6 +118,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _highlightTruncated = false;
   bool _highlightRequestInFlight = false;
   bool _highlightRequestQueued = false;
+  int _highlightPollFailures = 0;
   bool _highlightInitialized = false;
   int _highlightEpoch = 0;
   Timer? _highlightRequestTimer;

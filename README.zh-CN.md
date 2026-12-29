@@ -61,8 +61,9 @@ Flutter 界面，覆盖桌面、Android 与浏览器。
 **用户**
 
 - [简体中文用户手册](docs/user-guide/zh-CN/README.md) · [User Guide (English)](docs/user-guide/README.md)
-- [快速开始](docs/user-guide/zh-CN/getting-started.md) · [数据、备份与重置](docs/user-guide/zh-CN/data-and-backup.md)
-- [权限与隐私](docs/user-guide/zh-CN/permissions.md) · [快捷键](docs/user-guide/zh-CN/shortcuts.md) · [故障排查](docs/user-guide/zh-CN/troubleshooting.md)
+- [快速开始](docs/user-guide/zh-CN/getting-started.md) · [配置参考](docs/user-guide/zh-CN/configuration.md) · [数据、备份与重置](docs/user-guide/zh-CN/data-and-backup.md)
+- [权限与隐私](docs/user-guide/zh-CN/permissions.md) · [快捷键](docs/user-guide/zh-CN/shortcuts.md) · [常见问题](docs/user-guide/zh-CN/faq.md)
+- [已知限制](docs/user-guide/zh-CN/known-limitations.md) · [平台支持](docs/user-guide/zh-CN/platform-support.md) · [故障排查](docs/user-guide/zh-CN/troubleshooting.md)
 - [隐私与网络访问](PRIVACY.md) · [Web 部署与安全](docs/web-deployment.md) · [支持与版本策略](SUPPORT.md)
 
 **贡献者**
@@ -74,8 +75,9 @@ Flutter 界面，覆盖桌面、Android 与浏览器。
 
 **架构与规划**
 
-- [架构说明](docs/architecture.md) · [用例与交互](docs/use-cases.md) · [ADR](docs/adr/README.md)
-- [功能路线](docs/feature-roadmap.md) · [迭代协作规范](docs/iteration-workflow.md) · [问题计划](docs/iteration-plan.md)
+- [架构说明](docs/architecture.md) · [用例与交互](docs/use-cases.md) · [安全模型](docs/security-model.md) · [ADR](docs/adr/README.md)
+- [已实现功能](docs/features.md) · [路线图与修复计划](docs/roadmap.md) · [归档](docs/archive/README.md)
+- [协议参考](docs/protocols.md) · [性能](docs/performance.md) · [术语表](docs/glossary.md) · [迭代协作规范](docs/iteration-workflow.md)
 
 ## 开发快速开始
 

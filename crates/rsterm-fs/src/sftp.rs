@@ -187,6 +187,20 @@ impl SftpClient {
         }
     }
 
+    /// Attach a wake callback to this client's connection notifier.
+    pub fn set_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
+        if let Some(repaint) = &self.repaint {
+            repaint.set_wake(wake);
+        }
+    }
+
+    /// Allow another wake after the UI has polled this client's pending work.
+    pub fn clear_repaint_pending(&self) {
+        if let Some(repaint) = &self.repaint {
+            repaint.clear_repaint_pending();
+        }
+    }
+
     pub fn is_connected(&self) -> bool {
         matches!(*lock_status(&self.status), SftpStatus::Connected)
     }

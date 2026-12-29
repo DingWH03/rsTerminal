@@ -276,10 +276,18 @@ pub enum FileActivePane {
     LeftLocal,
 }
 
+pub type LocalPaneListing = (
+    Result<Vec<FileEntry>, String>,
+    Option<std::time::SystemTime>,
+    Option<(u64, u64)>,
+);
+
 pub struct FilePaneState {
     pub cwd: PathBuf,
     /// Editable path bar buffer (synced from `cwd` when not focused).
     pub path_edit: String,
+    /// In-flight background local listing and the directory it belongs to.
+    pub pending_local: Option<(PathBuf, std::sync::mpsc::Receiver<LocalPaneListing>)>,
     /// Last `list_dir` result (unfiltered).
     pub all_entries: Vec<FileEntry>,
     /// Derived display list (filter + sort).
@@ -314,6 +322,7 @@ impl FilePaneState {
         Self {
             cwd: start,
             path_edit,
+            pending_local: None,
             all_entries: Vec::new(),
             entries: Vec::new(),
             selected: HashSet::new(),
@@ -693,7 +702,13 @@ impl FileManagerSession {
         saved_conn_id: String,
     ) -> Result<Self, String> {
         let fallback_name = format!("{}@{host}", auth.username);
-        let client = SftpClient::connect(host, port, auth, jump_hosts, None)?;
+        let client = SftpClient::connect(
+            host,
+            port,
+            auth,
+            jump_hosts,
+            Some(rsterm_connection::RepaintNotifier::default()),
+        )?;
         let title = fallback_name.clone();
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),

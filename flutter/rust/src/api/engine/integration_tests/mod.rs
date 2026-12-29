@@ -12,6 +12,7 @@ mod concurrency;
 mod diagnostics;
 mod files;
 mod lock;
+mod perf;
 mod terminal;
 
 /// Unique temp directory removed automatically on drop.
@@ -54,7 +55,10 @@ fn test_engine(config_dir: &Path) -> Engine {
     let users = persist.list_auth_users();
     let ssh_keys = persist.list_ssh_keys();
     Engine {
-        state: Arc::new(Mutex::new(State {
+        input_routes: Arc::new(Mutex::new(HashMap::new())),
+        tick_gate: Arc::new(Mutex::new(())),
+        sessions: Arc::new(SessionRegistry::new()),
+        catalog: Arc::new(Mutex::new(Arc::new(Catalog {
             persist,
             prefs,
             profiles,
@@ -62,16 +66,17 @@ fn test_engine(config_dir: &Path) -> Engine {
             commands,
             users,
             ssh_keys,
-            file_open_jobs: HashMap::new(),
-            file_open_by_session: HashMap::new(),
-            edit_monitors: HashMap::new(),
-            sessions: Vec::new(),
+            persistence_gate: Arc::new(Mutex::new(())),
+        }))),
+        jobs: Arc::new(Mutex::new(JobStore::new())),
+        monitors: Arc::new(Mutex::new(MonitorStore::new())),
+        prompts: Arc::new(Mutex::new(PromptStore::new())),
+        runtime: Arc::new(Mutex::new(RuntimeState {
             focused: None,
-            frame_cache: HashMap::new(),
             sessions_dirty: false,
             command_finish_seen: HashMap::new(),
-            host_key_prompts: Vec::new(),
-            persistence_gate: Arc::new(Mutex::new(())),
+            session_info_cache: HashMap::new(),
+            runtime_wake: Arc::new(crate::runtime_wake::RuntimeWake::default()),
         })),
     }
 }

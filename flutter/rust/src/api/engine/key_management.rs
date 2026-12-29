@@ -44,7 +44,7 @@ impl Engine {
         if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.ssh_keys.push(key);
         sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
@@ -106,7 +106,7 @@ impl Engine {
         if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.ssh_keys.push(key);
         sort_ssh_keys(&mut st.ssh_keys);
         OpResult {
@@ -137,7 +137,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let mut key = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
                 return err_result("SSH key not found");
             };
@@ -155,7 +155,7 @@ impl Engine {
                 return err_result(e);
             }
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(current) = st.ssh_keys.iter_mut().find(|key| key.id == id) {
             current.passphrase = key.passphrase.clone();
             current.passphrase_saved = key.passphrase_saved;
@@ -168,7 +168,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let mut stored = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
                 return err_result("SSH key not found");
             };
@@ -180,7 +180,7 @@ impl Engine {
         if let Err(e) = persist.upsert_ssh_key(&stored) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(key) = st.ssh_keys.iter_mut().find(|key| key.id == id) {
             key.passphrase = None;
             key.passphrase_saved = false;
@@ -196,7 +196,7 @@ impl Engine {
             return err_result("Key name is required");
         }
         let mut key = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(key) = st.ssh_keys.iter().find(|key| key.id == id).cloned() else {
                 return err_result("SSH key not found");
             };
@@ -208,7 +208,7 @@ impl Engine {
         if let Err(e) = persist.upsert_ssh_key(&key) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.ssh_keys.iter().position(|item| item.id == id) {
             st.ssh_keys[pos] = key;
             sort_ssh_keys(&mut st.ssh_keys);
@@ -224,7 +224,7 @@ impl Engine {
         if let Err(e) = persist.delete_ssh_key(&id) {
             return err_result(e.to_string());
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.ssh_keys.retain(|key| key.id != id);
         ok_result()
     }
@@ -232,7 +232,7 @@ impl Engine {
     /// Export a key pair to `<path>` and `<path>.pub`.
     pub fn export_ssh_key(&self, id: String, path: String, overwrite: bool) -> OpResult {
         let key = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             st.ssh_keys.iter().find(|key| key.id == id).cloned()
         };
         let Some(key) = key else {
@@ -258,7 +258,7 @@ impl Engine {
         overwrite: bool,
     ) -> OpResult {
         let key = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             st.ssh_keys.iter().find(|key| key.id == id).cloned()
         };
         let Some(key) = key else {
