@@ -1721,3 +1721,43 @@ fn dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush() {
     assert_eq!(first[0].auto_color(), AutoColor::LogError);
     assert_eq!(first[6].auto_color(), AutoColor::Number);
 }
+
+#[test]
+fn dirty_auto_jobs_respect_per_tick_row_budget() {
+    use crate::screen::{AutoRowTarget, ComputedAutoRow, compute_row_auto_colors};
+    let mut term = Terminal::new(8, 24);
+    term.set_zsh_quirks(false);
+    for _ in 0..5 {
+        term.write(b"ERROR 42\n");
+    }
+    let mut batches = 0;
+    let mut applied = 0usize;
+    loop {
+        let (jobs, truncated) = term.screen.take_dirty_auto_jobs_budgeted(2);
+        if jobs.is_empty() {
+            assert!(!truncated);
+            break;
+        }
+        batches += 1;
+        for job in jobs {
+            assert!(matches!(job.target, AutoRowTarget::Visible(_)));
+            let rows: Vec<ComputedAutoRow> = job
+                .rows
+                .iter()
+                .map(|snapshot| ComputedAutoRow {
+                    start: snapshot.start,
+                    end: snapshot.end,
+                    hash: snapshot.hash,
+                    colors: compute_row_auto_colors(&snapshot.cells),
+                })
+                .collect();
+            assert!(term.screen.apply_auto_color_job(job.target, &rows));
+            applied += rows.len();
+        }
+        if !truncated {
+            break;
+        }
+    }
+    assert!(batches >= 2);
+    assert!(applied >= 5);
+}

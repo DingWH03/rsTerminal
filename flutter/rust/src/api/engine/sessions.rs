@@ -7,6 +7,8 @@ use super::*;
 /// never blocked behind one unbounded parse.
 pub(crate) const TICK_DRAIN_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const TICK_DRAIN_MAX_EVENTS: usize = 256;
+/// Bound auto-color tokenization work per dirty terminal tick.
+const AUTO_COLOR_MAX_ROWS_PER_TICK: usize = 128;
 
 use rsterm_engine::tick_pool::TickPool;
 
@@ -118,9 +120,18 @@ fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> S
                         let route = input_route_for(&term.session);
                         ctx.input_routes.lock_recover().insert(id.clone(), route);
                     }
-                    // Snapshot dirty rows now; tokenization runs after dropping
-                    // the session lock so frame reads/fetches are not blocked.
-                    auto_jobs = term.core.terminal.screen.take_dirty_auto_jobs();
+                    // Snapshot a bounded batch of dirty rows now; tokenization
+                    // runs after dropping the session lock so frame reads/fetches
+                    // are not blocked. Remaining rows stay dirty for the next tick.
+                    let (jobs, auto_backlog) = term
+                        .core
+                        .terminal
+                        .screen
+                        .take_dirty_auto_jobs_budgeted(AUTO_COLOR_MAX_ROWS_PER_TICK);
+                    auto_jobs = jobs;
+                    if auto_backlog {
+                        backlog = true;
+                    }
                     match action {
                         ConnectionViewAction::CloseSession => closed = true,
                         ConnectionViewAction::Reconnect(conn_id)
@@ -851,7 +862,10 @@ impl Engine {
         };
         let file_open_jobs_data = {
             let jobs = self.jobs.lock_recover();
-            jobs.jobs.values().map(|job| job.snapshot()).collect()
+            jobs.jobs
+                .values()
+                .map(|job| file_open_job_snapshot(job))
+                .collect()
         };
         let text_edit_events = poll_text_edit_monitors(
             &self.monitors,

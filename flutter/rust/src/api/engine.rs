@@ -13,14 +13,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use rsterm_config::{
     BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
 };
-use rsterm_connection::sftp_endpoint::SftpProgress;
 use rsterm_connection::{ConnectionPortKind, ConnectionState, enumeration, ssh_keys};
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
@@ -58,6 +57,14 @@ use super::types::{
 
 use crate::lock_recover::LockRecover;
 use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
+#[allow(unused_imports)]
+pub(super) use rsterm_engine::file_jobs::{
+    FileOpenJob, FileSource, JOB_STAGE_CANCELLED, JOB_STAGE_DECODING, JOB_STAGE_DONE,
+    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress, OpenJobPayload,
+    create_private_temp_dir, file_source_key, resolve_file_source, resolve_local_source_path,
+    resolve_terminal_file_source, resolve_text_open_mode, run_local_open_job, run_open_job,
+    run_remote_open_job,
+};
 
 static PLATFORM_INIT: Once = Once::new();
 
@@ -68,19 +75,6 @@ fn ensure_platform() {
         #[cfg(target_os = "android")]
         rsterm_platform::init_android_headless_platform();
     });
-}
-
-pub(super) fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
 }
 
 type CachedTerminalFrame = rsterm_engine::state::CachedTerminalFrame<TerminalFrame>;
