@@ -265,10 +265,34 @@ fn local_shell_uses_zsh_quirks(config: &SavedConnection) -> bool {
     )
 }
 
+/// Resolve the idle SSH identity (`username@host`) from the selected auth user
+/// or the connection's legacy username, so unnamed sessions are identifiable.
+pub(super) fn ssh_user_at_host(config: &SavedConnection, auth_user: Option<&AuthUser>) -> String {
+    let user = auth_user
+        .map(|user| user.username.trim())
+        .filter(|user| !user.is_empty())
+        .or_else(|| {
+            config
+                .ssh_user
+                .as_deref()
+                .map(str::trim)
+                .filter(|user| !user.is_empty())
+        })
+        .unwrap_or("root");
+    let host = config
+        .ssh_host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .unwrap_or("host");
+    rsterm_platform::get().ssh_user_at_host(user, host)
+}
+
 pub(super) fn build_active_session(
     opened: OpenedTerminal,
     config: &SavedConnection,
     profile: &TerminalProfile,
+    auth_user: Option<&AuthUser>,
 ) -> ActiveSession {
     let rows = rsterm_terminal::DEFAULT_GRID_ROWS;
     let cols = rsterm_terminal::DEFAULT_GRID_COLS;
@@ -277,10 +301,7 @@ pub(super) fn build_active_session(
     terminal.set_scrollback_limit(profile.scrollback_lines);
     let user_at_host = match config.conn_type {
         ConnectionType::Local => rsterm_platform::get().local_user_at_host(),
-        ConnectionType::Ssh => rsterm_platform::get().ssh_user_at_host(
-            config.ssh_user.as_deref().unwrap_or("root"),
-            config.ssh_host.as_deref().unwrap_or("host"),
-        ),
+        ConnectionType::Ssh => ssh_user_at_host(config, auth_user),
         _ => String::new(),
     };
     let id = uuid::Uuid::new_v4().to_string();
@@ -414,9 +435,7 @@ pub(super) fn reconnect_terminal(
         term.core.ssh_auth = ssh_auth;
         term.core.install_key_public_key = install_key_public_key;
         term.core.disconnect_message = None;
-        if !config.name.trim().is_empty() {
-            term.core.name = config.name.clone();
-        }
+        term.core.name = config.name.trim().to_string();
         term.core.host = if config.conn_type == ConnectionType::Ssh {
             config
                 .ssh_host
@@ -426,6 +445,11 @@ pub(super) fn reconnect_terminal(
                 .map(ToString::to_string)
         } else {
             None
+        };
+        term.core.user_at_host = match config.conn_type {
+            ConnectionType::Local => rsterm_platform::get().local_user_at_host(),
+            ConnectionType::Ssh => ssh_user_at_host(config, user),
+            _ => String::new(),
         };
         term.view.want_terminal_focus = true;
         true

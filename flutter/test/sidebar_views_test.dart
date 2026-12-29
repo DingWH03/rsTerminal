@@ -425,10 +425,10 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('1. Prod (10.0.0.5)'), findsOneWidget);
+    expect(find.text('1. Prod(10.0.0.5)'), findsOneWidget);
     expect(find.text('vim main.rs'), findsOneWidget);
     expect(find.text('/srv/app'), findsNothing);
-    expect(find.text('2. Dev (10.0.0.6)'), findsOneWidget);
+    expect(find.text('2. Dev(10.0.0.6)'), findsOneWidget);
     expect(find.text('/home/dev'), findsOneWidget);
   });
   testWidgets('task switcher cards use stable identity and activity subtitle', (
@@ -496,10 +496,10 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('1. Prod (10.0.0.5)'), findsOneWidget);
+    expect(find.text('1. Prod(10.0.0.5)'), findsOneWidget);
     expect(find.text('vim main.rs'), findsWidgets);
     expect(find.text('/srv/app'), findsNothing);
-    expect(find.text('2. Dev (10.0.0.6)'), findsOneWidget);
+    expect(find.text('2. Dev(10.0.0.6)'), findsOneWidget);
     expect(find.text('/home/dev'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

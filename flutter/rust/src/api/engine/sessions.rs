@@ -45,7 +45,8 @@ impl Engine {
             &ssh_keys,
         ) {
             Ok(opened) => {
-                let mut active = build_active_session(opened, &config, &profile);
+                let mut active =
+                    build_active_session(opened, &config, &profile, auth_user.as_ref());
                 let id = active.core.id.clone();
                 let mut st = self.state.lock_recover();
                 active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
@@ -81,11 +82,9 @@ impl Engine {
             config.id = uuid::Uuid::new_v4().to_string();
             if config.name.trim().is_empty() {
                 config.name = match config.conn_type {
-                    ConnectionType::Ssh => config
-                        .ssh_host
-                        .clone()
-                        .filter(|host| !host.trim().is_empty())
-                        .unwrap_or_else(|| "SSH".to_string()),
+                    // Keep the temporary SSH name empty so identity defaults to
+                    // username@host instead of duplicating host(host).
+                    ConnectionType::Ssh => String::new(),
                     ConnectionType::Local => "Local Terminal".to_string(),
                     ConnectionType::Serial => config
                         .serial_port
@@ -133,7 +132,8 @@ impl Engine {
             &ssh_keys,
         ) {
             Ok(opened) => {
-                let mut active = build_active_session(opened, &config, &profile);
+                let mut active =
+                    build_active_session(opened, &config, &profile, auth_user.as_ref());
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
                 let mut st = self.state.lock_recover();
@@ -183,7 +183,7 @@ impl Engine {
         }
         match open_terminal(&config, &profile, None, None, &[], &[], &[]) {
             Ok(opened) => {
-                let mut active = build_active_session(opened, &config, &profile);
+                let mut active = build_active_session(opened, &config, &profile, None);
                 if config.id.is_empty() {
                     active.core.saved_conn_id = None;
                 }

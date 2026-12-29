@@ -48,7 +48,7 @@ void main() {
       host: '10.0.0.5',
       savedConnectionId: 'c1',
     );
-    expect(remote.displayIdentity(zh), 'Production (10.0.0.5)');
+    expect(remote.displayIdentity(zh), 'Production(10.0.0.5)');
   });
 
   test(
@@ -65,7 +65,7 @@ void main() {
       );
       expect(
         named.displayIdentity(L10n(en: const {}, zh: const {}, language: 'en')),
-        'Prod (10.0.0.5)',
+        'Prod(10.0.0.5)',
       );
 
       final hostOnly = _session(
@@ -80,6 +80,19 @@ void main() {
           L10n(en: const {}, zh: const {}, language: 'en'),
         ),
         '10.0.0.5',
+      );
+      final defaultName = _session(
+        kind: 'terminal',
+        label: 'root@10.0.0.5',
+        name: 'root@10.0.0.5',
+        host: '10.0.0.5',
+        connType: 'ssh',
+      );
+      expect(
+        defaultName.displayIdentity(
+          L10n(en: const {}, zh: const {}, language: 'en'),
+        ),
+        'root@10.0.0.5',
       );
     },
   );

@@ -28,7 +28,8 @@ extension SessionInfoX on SessionInfo {
     return fallback;
   }
 
-  /// Stable identity with the remote host/IP shown once, e.g. `Prod (1.2.3.4)`.
+  /// Stable identity with the remote host/IP shown once, e.g. `Prod(1.2.3.4)`.
+  /// Unnamed sessions already look like `user@host`, so they stay unchanged.
   String displayIdentity(L10n l10n) {
     final base = displayName(l10n);
     final remoteHost = host?.trim() ?? '';
@@ -37,12 +38,13 @@ extension SessionInfoX on SessionInfo {
     final lowerBase = base.toLowerCase();
     final lowerHost = remoteHost.toLowerCase();
     if (lowerBase == lowerHost ||
+        lowerBase.endsWith('@$lowerHost') ||
         lowerBase.endsWith(' $lowerHost') ||
         lowerBase.endsWith(':$lowerHost') ||
         lowerBase.endsWith('($lowerHost)')) {
       return base;
     }
-    return '$base ($remoteHost)';
+    return '$base($remoteHost)';
   }
 
   /// Backward-compatible helper used by older call sites/tests.

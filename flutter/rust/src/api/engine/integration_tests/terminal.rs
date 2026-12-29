@@ -39,7 +39,7 @@ fn install_terminal_with_profile(
         ssh_auth: None,
         install_key_public_key: None,
     };
-    let mut active = build_active_session(opened, &config, profile);
+    let mut active = build_active_session(opened, &config, profile, None);
     active.core.id = id.to_string();
     engine
         .state
@@ -369,7 +369,7 @@ fn session_info_exposes_stable_identity_and_activity() {
         ssh_auth: None,
         install_key_public_key: None,
     };
-    let mut active = build_active_session(opened, &config, &profile);
+    let mut active = build_active_session(opened, &config, &profile, None);
     active.core.id = "session-info-test".into();
     active.core.terminal.screen.title = "vim main.rs".into();
     engine
@@ -408,4 +408,33 @@ fn session_info_exposes_stable_identity_and_activity() {
     assert_eq!(idle.name, "Prod");
     assert_eq!(idle.activity, None);
     assert_eq!(idle.label, "Prod");
+
+    // Unnamed temporary SSH sessions fall back to username@host.
+    let (handle, _in_tx) = dummy_handle();
+    let mut unnamed = SavedConnection::new_local("", Some("/bin/sh"));
+    unnamed.conn_type = ConnectionType::Ssh;
+    unnamed.ssh_host = Some("10.0.0.9".into());
+    unnamed.ssh_user = Some("alice".into());
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &unnamed, &profile, None);
+    active.core.id = "session-info-default-name".into();
+    engine
+        .state
+        .lock_recover()
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(active)));
+    let default_name = engine
+        .sessions()
+        .into_iter()
+        .find(|s| s.id == "session-info-default-name")
+        .expect("default-name session info");
+    assert_eq!(default_name.name, "alice@10.0.0.9");
+    assert_eq!(default_name.host.as_deref(), Some("10.0.0.9"));
+    assert_eq!(default_name.label, "alice@10.0.0.9");
 }

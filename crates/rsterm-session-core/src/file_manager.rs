@@ -691,8 +691,9 @@ impl FileManagerSession {
         jump_hosts: Vec<rsterm_connection::JumpHostSpec>,
         saved_conn_id: String,
     ) -> Result<Self, String> {
+        let fallback_name = format!("{}@{host}", auth.username);
         let client = SftpClient::connect(host, port, auth, jump_hosts, None)?;
-        let title = format!("Remote: {host}");
+        let title = fallback_name.clone();
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
