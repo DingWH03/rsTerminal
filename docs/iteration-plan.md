@@ -73,6 +73,12 @@
 | [R4-3](#r4-3) | P0 | 进行中 | 文件/编辑器 | 本地复制/编辑器保存原子化、符号链接递归与跨平台路径名校验 | 独立架构与开源成熟度检视（v1.2.8）；补强 R3-1 |
 | [R4-4](#r4-4) | P0 | 进行中 | 安全/发布 | 凭据删除残留、临时文件/IPC 权限与 Android 发布安全 | 独立架构与开源成熟度检视（v1.2.8）；补强 R2-3/R3-1 |
 | [ISSUE-008](#issue-008) | P0 | 待验收 | 发布/启动 | FRB 动态库加载名回退 `UNKNOWN` 导致桌面端/Android 启动无窗口 | 用户反馈（1.3.2/1.3.3 Windows）；修复归入 1.3.4 |
+| [ISSUE-009](#issue-009) | P0 | 待办 | 编辑器/数据 | 编辑器增量同步失败丢弃队列并可能保存旧内容 | 2026-12-29 全量检视（v1.3.4）；关联 R4-3/R4-5 |
+| [ISSUE-010](#issue-010) | P0 | 待办 | 编辑器/生命周期 | 关闭会话/退出应用/独立编辑器未保护未保存文档 | 2026-12-29 全量检视（v1.3.4）；关联 R4-6/ISSUE-019 |
+| [ISSUE-011](#issue-011) | P0 | 待办 | 文件/安全 | SFTP READDIR 与拖拽名称路径遍历可任意写本地文件 | 2026-12-29 全量检视（v1.3.4）；关联 R3-1/R4-3 |
+| [ISSUE-012](#issue-012) | P0 | 待办 | 终端/资源 | CSI 超大数值参数导致终端 CPU 占用或溢出 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-5 |
+| [ISSUE-013](#issue-013) | P0 | 待办 | 启动/健壮性 | 启动期异常无可见错误界面且 EditorIpcServer 失败阻断主界面 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-1 |
+| [ISSUE-014](#issue-014) | P0 | 待办 | 发布/门禁 | 发布产物缺 FRB/动态库/启动校验且下载入口仍指向坏版本 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-008/R4-9/R4-11 |
 | [R2-2](#r2-2) | P1 | 进行中 | 架构/并发 | Engine 锁治理与 panic 中毒防护 | 第二轮检视（v1.2.7）；R3-7a、R4-5 继续扩展 |
 | [R2-3](#r2-3) | P1 | 待办 | 安全/数据 | 凭据系统收尾（系统 keyring 与关闭自动解锁） | 第二轮检视（v1.2.7）；R3-7b、R4-1 继续扩展 |
 | [R2-8](#r2-8) | P1 | 待办 | 数据/持久化 | 数据库写入去抖与合并落盘 | 第二轮检视（v1.2.7）；R3-7c、R4-1 |
@@ -91,6 +97,16 @@
 | [R4-12](#r4-12) | P1 | 待办 | 文档一致性 | 修正文档与实现不一致声明 | 独立架构与开源成熟度检视（v1.2.8）；扩展 D-1 |
 | [ISSUE-001](#issue-001) | P1 | 待验收 | 终端/性能 | 终端帧 revision 失效粒度过粗与重复整帧克隆 | 本轮深度检视（v1.3.2）；关联 R4-5/R4-11 |
 | [ISSUE-003](#issue-003) | P1 | 待办 | 发布/治理 | 分支保护规则集、DCO、Required Checks 与文档/发布流程不一致 | 本轮深度检视（v1.3.2）；关联 R4-9/R4-10/R4-12 |
+| [ISSUE-015](#issue-015) | P1 | 待办 | Windows/编辑器 | Windows 路径含 Editor 误判编辑器模式且独立编辑器入口不可用 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010 |
+| [ISSUE-016](#issue-016) | P1 | 待办 | 终端/并发 | PTY resize 持锁阻塞与 rows/cols 无上限 | 2026-12-29 全量检视（v1.3.4）；关联 R4-5/R4-6 |
+| [ISSUE-017](#issue-017) | P1 | 待办 | Web/安全 | Origin 校验忽略端口/协议且 RPC 缺 Content-Type 校验 | 2026-12-29 全量检视（v1.3.4）；关联 R3-8/R4-7 |
+| [ISSUE-018](#issue-018) | P1 | 待办 | Web/终端 | Web 输入/滚动/resize fire-and-forget 乱序与静默丢失 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/ISSUE-004 |
+| [ISSUE-019](#issue-019) | P1 | 待办 | Web/编辑器 | /editor 窗口复用两次导航丢编辑且关闭不清理文档 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-010/R4-6 |
+| [ISSUE-020](#issue-020) | P1 | 待办 | Web/服务端 | 长轮询限流绕过、打开任务忙轮询、投影陈旧与缓存竞态 | 2026-12-29 全量检视（v1.3.4）；关联 R3-5/R4-6/R4-7 |
+| [ISSUE-021](#issue-021) | P1 | 待办 | 编辑器/并发 | 同一 editId 多客户端编辑无 revision 冲突保护 | 2026-12-29 全量检视（v1.3.4）；关联 ISSUE-009/ISSUE-019 |
+| [ISSUE-022](#issue-022) | P1 | 待办 | 连接/配置 | ConnectionData/UserData copyWith 无法清空 nullable 字段 | 2026-12-29 全量检视（v1.3.4）；关联 R2-3 |
+| [ISSUE-023](#issue-023) | P1 | 待办 | 发布/治理 | Release notes/tag 来源/生成物/锁文件门禁缺失 | 2026-12-29 全量检视（v1.3.4）；关联 R4-9/ISSUE-003/R4-8 |
+| [ISSUE-024](#issue-024) | P1 | 待办 | 解析/输入边界 | 主题颜色/HTTP 解码/RPC 截断/选区超大范围 panic 或空转 | 2026-12-29 全量检视（v1.3.4）；关联 R4-2/R4-7/ISSUE-006 |
 | [R3-8](#r3-8) | P2 | 待验收 | Web/安全 | Web Cookie 解析、Secure Cookie、RPC 凭据来源与 IP 字面量收紧 | 第三轮检视（v1.2.8）；扩展 R2-7 |
 | [R3-9](#r3-9) | P2 | 待验收 | 设置/隐私 | 更新检查 URL 白名单、响应上限与默认联网策略 | 第三轮检视（v1.2.8）；扩展 R2-6 |
 | [R3-10](#r3-10) | P2 | 进行中 | 连接/转发 | 端口转发路由键/连接校验、失败可见性与 SOCKS5 边界 | 第三轮检视（v1.2.8）；端口转发/SOCKS5 后续 |
@@ -99,6 +115,11 @@
 | [ISSUE-005](#issue-005) | P2 | 待验收 | 诊断/一致性 | 诊断日志下沉后 Dart 仍保留重复路径/脱敏/读取实现且缺集成覆盖 | 本轮深度检视（v1.3.2）；关联 R4-11/R4-12 |
 | [ISSUE-006](#issue-006) | P2 | 待验收 | Web/终端 | Web bridge 在 Dart 重写 selectionText，与 Rust 选区语义漂移 | 本轮深度检视（v1.3.2）；关联 R4-8 |
 | [ISSUE-007](#issue-007) | P2 | 待验收 | 文件/性能 | 网格预览预取最多 12 次目录枚举，远端 SFTP N+1 放大 | 本轮深度检视（v1.3.2）；关联 R4-6/R3-1 |
+| [ISSUE-025](#issue-025) | P2 | 待办 | 编辑器 IPC | 编辑器 IPC 清理竞态、断连超时、未认证连接与 remote 桥缺口 | 2026-12-29 全量检视（v1.3.4）；关联 R4-4/R4-6/R4-8 |
+| [ISSUE-026](#issue-026) | P2 | 待办 | 设置/多端 | Web 多标签偏好不同步与并发 savePrefs 旧快照覆盖 | 2026-12-29 全量检视（v1.3.4）；关联 R4-8/R4-12 |
+| [ISSUE-027](#issue-027) | P2 | 待办 | 前端/体验 | noopener 误报、Web 字体导入无效/首帧阻塞、目录拖拽与多页 dirty | 2026-12-29 全量检视（v1.3.4）；关联 R4-9/R3-9 |
+| [ISSUE-028](#issue-028) | P2 | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 | 2026-12-29 全量检视（v1.3.4）；关联 R4-12 |
+| [ISSUE-029](#issue-029) | P2 | 待办 | 打包/供应链 | 重复 deb 构建、Android versionCode、发行包依赖/入口与供应链细节 | 2026-12-29 全量检视（v1.3.4）；关联 R4-4/R4-9/R4-11 |
 
 > 锚点使用 ID 小写形式（如 `#r3-1`）；如编辑器不支持中文标题锚点，可直接按 ID 搜索详情。
 
@@ -115,6 +136,16 @@
 
 > 同阶段内可按依赖并行/拆分提交；每次完成实现后按 `iteration-workflow.md` 执行完整 Rust/Flutter/Web 与版本检查。文档/CHANGELOG 变更按用户审阅要求保持未提交，不自行 push/tag。
 
+
+### 3.1 2026-12-29 全量检视新增问题建议顺序
+
+| 顺序 | 条目 | 完成标志 |
+|------|------|----------|
+| 第 1 批（启动/数据/安全 P0） | `ISSUE-013`、`ISSUE-009`、`ISSUE-010`、`ISSUE-011`、`ISSUE-012`、`ISSUE-014` | 启动失败有可见错误界面；编辑器不再静默丢数据；SFTP/拖拽不可逃逸目标目录；超大 CSI 不冻结；发布产物与启动/质量门禁能拦截坏包并修正下载入口 |
+| 第 2 批（Web/终端/编辑器 P1） | `ISSUE-016`、`ISSUE-017`、`ISSUE-018`、`ISSUE-019`、`ISSUE-020`、`ISSUE-021`、`ISSUE-022`、`ISSUE-024` | PTY resize 不阻塞不 OOM；Web 同机跨端口 CSRF/输入乱序/编辑器窗丢编辑/长轮询绕过修复；并发编辑有 revision 保护；配置可清空；外部输入不 panic |
+| 第 3 批（发布/Windows P1） | `ISSUE-015`、`ISSUE-023` | Windows 主程序路径误判与独立编辑器入口可用；Release notes/tag 来源/生成物/锁文件门禁完整 |
+| 第 4 批（P2 稳定化） | `ISSUE-025`~`ISSUE-029` 及既有活跃项补充 | IPC/偏好/前端一致性/本地化/文档链接/打包供应链问题收口 |
+
 ## 4. 待办详情
 
 ### 4.1 P0 待办
@@ -127,6 +158,7 @@
 - **关联**：新增
 - **进展**：已实现 part 元数据校验（源/目标身份，不匹配丢弃重传）、上传/下载成功后备份替换并失败恢复、下载结果长度校验、SFTP 文件传输全局 4 路信号量、远端到远端唯一私有临时目录与全路径清理；仍需补完整 SFTP 故障/旧 part 回归测试与并发冲突 part 路径细化。
 
+- **2026-12-29 全量检视补充**：SFTP 覆盖上传/下载在临时文件替换后未保留原目标权限（`crates/rsterm-connection/src/sftp_mux.rs:623-735,839-899`），原 0600/可执行权限可能被改写；SFTP READDIR 名称与拖拽路径遍历问题另行登记为 `ISSUE-011`。
 - **现状**：
   - `sftp_mux.rs` 的 `local_part_path` / `remote_part_path` 只按文件名生成固定 `.rsterm-part` 路径，续传只比较 part 文件大小；源文件或目标文件变化后会拼接出损坏文件。
   - `download_file` 在本地目标文件大小等于远端大小时直接判定完成，未校验远端元数据/内容一致性；`upload_file` / `download_file` 递归目录时每个层级各自以 `FuturesUnordered` 限制 4 路，嵌套后会突破全局 4 路。
@@ -151,6 +183,7 @@
 - **关联**：补强 R2-3/R2-8/R3-7
 - **进展**：已实现打开/迁移 fail-closed、迁移前备份与事务/版本上限拒绝、唯一临时文件原子写、跨进程 `app.db.lock`、batch 落盘失败回滚、偏好原子写/损坏隔离及 `RSTERM_DB_PASSWORD` 服务端解锁；剩余待补 UI 状态展示与更完整加密迁移/故障注入验收。
 
+- **2026-12-29 全量检视补充**：`enable_encryption` 先覆盖 `app.db` 再写 meta/key，崩溃窗口可能永久丢失密钥且回滚失败仅 `let _ =`（`crates/rsterm-data/src/persist/mod.rs:359-370`）；`database_needs_unlock` 在 encrypted 文件存在但 meta 缺失时返回 `false`（`db_security.rs:299-314`）；单条 CRUD 在 `save_locked` 失败后不回滚内存 SQLite，产生未落盘幽灵状态（`persist/mod.rs:561-709`）。
 - **现状**：
   - `crates/rsterm-data/src/persist/mod.rs::open` 对数据库反序列化失败、schema 迁移失败仅记录 `info!`，随后仍可能在 `!write_blocked` 下 `migrate_legacy_data()`/`flush()`，将空白或半迁移状态写回原文件；`schema::migrate` 无单事务包裹、无迁移前备份、未拒绝 `user_version > SCHEMA_VERSION`。
   - `db_security.rs::write_atomic` 使用固定 `<path>.tmp`，Windows 在 `rename` 前先 `remove_file` 目标，崩溃窗口会丢数据库；`Persist::batch` 在 `save_locked` 落盘前已释放 savepoint，落盘失败后内存变更仍保留；偏好 `prefs.json` 使用非原子 `std::fs::write`，解析失败回退默认值并覆盖。
@@ -187,6 +220,7 @@
 - **关联**：补强 R3-1
 - **进展**：已新增跨平台路径/保留名校验、本地复制/移动/编辑保存原子临时文件替换、目录复制使用已访问目录集合防止符号链接环路；按设计要求递归文件夹传输不设深度/文件数/总字节上限；本地与远端 `write_bytes` 已走原子替换；冲突检测仍为大小+mtime，待补内容摘要与完整失败恢复测试。
 
+- **2026-12-29 全量检视补充**：终端侧栏 `file_panes.rs:22-103`、`sidebar_files.rs:462-685`、`sftp_mux.rs:590-620,937-950` 仍有跟随符号链接递归/无 visited 与 overwrite 先删目标的旧实现；`dir_size` 递归未见环路保护；SSH 密钥导出非原子见 `R4-4` 补充。
 - **现状**：
   - `crates/rsterm-fs/src/local.rs` 的本地复制直接 `File::create(dst)` 覆盖目标且无临时文件/回滚，取消或失败会留下半截目标；跨文件系统移动依赖先复制后删源。
   - `flutter/rust/src/api/engine/file_text_editor.rs::files_text_save` 本地保存用 `std::fs::write`、远端用 `write_bytes` 直接截断目标；`file_editor.rs` 外部编辑器保存同样直接写；冲突检测仅比较大小+mtime，文档却称“原子写盘”。
@@ -207,6 +241,7 @@
 - **关联**：补强 R2-3/R3-1
 - **进展**：已启用 SQLite `secure_delete` 并验证删除凭据无明文残留，本地 `.rsterm-part` 使用 0600，Android 已关闭自动备份，打开/拖拽/远端复制临时目录改为 0700 私有目录，编辑器 IPC 拒绝空 configDir 相对路径回退；Windows argv、POSIX endpoint 创建窗口、shell rc 安全创建、Android 正式签名与 APK CI 检查待补。
 
+- **2026-12-29 全量检视补充**：SSH 密钥导出先 truncate 私钥再写公钥且无临时文件/回滚，第二次写入失败可能损坏已有私钥（`crates/rsterm-connection/src/ssh_keys.rs:193-236,397-420`）；本地终端子进程继承 `RSTERM_WEB_TOKEN`/`RSTERM_DB_PASSWORD` 等进程环境（`main.rs:46-49`、`local.rs:138-146`）。
 - **现状**：
   - SQLite 未设置 `secure_delete`/删除密钥后未 `VACUUM`，删除/更新的密码和私钥可能残留在数据库空闲页。
   - 本地 `.rsterm-part`、`rsterm-open-*`、`rsterm-drag-*` 等临时文件/目录使用默认权限（通常 0644/0755），本地/bash/zsh 临时 rc 使用可预测名称并通过 `fs::write` 写入；IPC endpoint 用外部 `chmod` 存在窗口，`configDir` 为空时 endpoint 回退相对路径；Windows 编辑器 IPC 通过命令行 argv 传递 token。
@@ -231,6 +266,87 @@
 - **目标**：所有发布平台（Windows/Linux/Android）的 FRB 生成绑定加载正确动态库；后续 codegen 若再次回退 `UNKNOWN` 必须被自动化门禁阻止。
 - **涉及文件**：`flutter/lib/src/rust/frb_generated.dart`、`flutter/rust/src/frb_generated.rs`、`flutter/test/frb_loader_config_test.dart`、`docs/iteration-workflow.md`、`.opencode/skills/rsterm-workflow/SKILL.md`。
 - **验收标准**：`flutter/lib/src/rust/frb_generated.dart` 的 `stem` 为 `rust_lib_rsterm` 且 `ioDirectory` 非 `UNKNOWN`；`flutter test` 包含并通过 `frb_loader_config_test`；Rust/Flutter/Web 全量门禁通过；用户在 Windows（与 Linux/Android 桌面/移动产物）实际启动 1.3.4 显示窗口。
+
+<a id="issue-009"></a>
+### ISSUE-009 编辑器增量同步失败丢弃待同步队列并可能保存旧内容
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-3`、`R4-5`
+- **现状**：
+  - `text_editor_actions.dart:503-561` 在发送前清空 `_pendingPageEdits`，任一 `filesTextApplyEdit` 返回 `!ok` 或抛异常就丢弃失败及其后的排队编辑；`queued.isEmpty && _pageHasUnsyncedEdits` 分支还会直接把未同步状态清为 false。
+  - `text_editor_highlight.dart:57-70` 的 160ms 自动同步会触发该 flush，`text_editor_actions.dart:621-748` 的保存只检查 flush 返回 true 就调用 `filesTextSave` 并清 dirty，可能把 Rust 侧旧内容当成功保存。
+  - 现有测试假桥恒返回 `ok:true` 且主要覆盖单页，失败/异常/多页路径没有回归测试。
+- **目标**：只有后端确认成功的编辑才出队；失败/超时/异常时保留未确认编辑并标记冲突或重新同步，保存必须 fail-closed；覆盖虚拟模式、普通模式、多页。
+- **涉及文件**：`flutter/lib/src/features/files/{text_editor_actions.dart,text_editor_highlight.dart,text_editor_virtual.dart}`、`flutter/test/text_editor_virtual_test.dart`。
+- **验收标准**：注入 `filesTextApplyEdit` 返回失败/异常/前成功后失败，断言 dirty 不清除、保存被阻止或重新同步后再保存，后端最终内容与本地一致。
+
+<a id="issue-010"></a>
+### ISSUE-010 关闭会话/退出应用/独立编辑器未保护未保存文档
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-6`、`ISSUE-019`
+- **现状**：
+  - 主窗口关闭与系统退出直接 `EditorIpcServer.stop()`（`shell.dart:378-382`、`app.dart:132-149`）；Windows 连接 `process.kill()` 无保存确认（`editor_ipc_server.dart:65-72,151-158`），Linux/macOS 编辑器进程成为孤儿且未收到 `main_closed`。
+  - `close_session`/`closeSessions` 不检查会话关联 dirty 文档（`app_controller_sessions.dart:105-128`）；Rust 侧销毁全部 text_edits（`sessions.rs:225-265`）；独立编辑器刷新 snapshot 时直接移除消失文档，不检查 `dirty`（`app_controller_editor.dart:347-359`）。
+  - Android/同进程退出 `PopScope(canPop: controller.sessions.isEmpty)` 与退出确认只统计会话，不检查 `editorDocuments` dirty；已有 `closeAllEditorDocuments` 未接入退出路径。
+- **目标**：会话关闭、应用退出、编辑器断连前执行统一未保存文档确认/保存/放弃/取消流程；取消则不关闭；超时不得静默 kill/丢编辑；保留恢复或备份路径。
+- **涉及文件**：`flutter/lib/src/app/{app.dart,shell.dart,app_controller_sessions.dart,app_controller_editor.dart,editor_ipc_server.dart,editor_ipc_client.dart}`、`flutter/lib/main.dart`、`flutter/rust/src/api/engine/sessions.rs`。
+- **验收标准**：覆盖 dirty 文档下关闭会话/退出/批量关闭/编辑器断连的取消、保存、放弃、超时路径；断言取消不销毁后端文档、放弃后才移除、无静默 kill。
+
+<a id="issue-011"></a>
+### ISSUE-011 SFTP READDIR 与拖拽名称路径遍历可任意写本地文件
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R3-1`、`R4-3`
+- **现状**：
+  - `crates/rsterm-connection/src/sftp_mux.rs:753-783` 递归下载直接 `local.join(entry.file_name())`，恶意 SFTP 服务端返回 `../../` 或绝对路径可逃逸目标目录。
+  - `flutter/rust/src/api/engine/file_operations.rs:213-292` 的 `files_prepare_drag` 未校验 `names` 直接 join `temp_dir`/`cwd` 并下载；`terminal_files_prepare_drag` 已有校验但另一条路径遗漏。
+- **目标**：所有远端条目名和拖拽名称只允许单段相对名，拒绝 `/`、`\\`、`.`、`..`、NUL、绝对路径；最终目标做边界校验确保位于根目录/临时目录内；失败清理临时文件。
+- **涉及文件**：`crates/rsterm-connection/src/sftp_mux.rs`、`flutter/rust/src/api/engine/{file_operations.rs,sidebar_files.rs}`、相关测试。
+- **验收标准**：伪 SFTP 注入恶意 READDIR 名和恶意拖拽参数，断言目标根外无文件创建/覆盖、操作返回错误并清理临时目录。
+
+<a id="issue-012"></a>
+### ISSUE-012 终端 CSI 超大数值参数导致 CPU 占用或溢出
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-2`、`R4-5`
+- **现状**：
+  - `parser.rs:51-55,367-371` 只限制参数数量/缓冲区，不限制单个 CSI 数值；`screen/handler.rs:169-221` 多个光标运算直接与 `n` 相加，`handler.rs:293-336` 的 `L/M/P/@` 按参数值直接循环。
+  - 远端输出 `CSI 999999999L` 等会在持有 Engine 锁的 tick 中执行海量循环；超大 `B/E` 等在 debug 还可能触发 usize 溢出 panic。
+- **目标**：计数类 CSI 参数按屏幕尺寸/区域/缓冲区上限 clamp，光标运算使用饱和算术，批量操作改为有界切片或直接截断，禁止对固定尺寸行无限 insert/remove。
+- **涉及文件**：`crates/rsterm-terminal/src/{parser.rs,screen/handler.rs,screen.rs}`、终端测试。
+- **验收标准**：新增 `usize::MAX`/超大 `L/M/P/@S/T` 与光标移动测试，断言有限时间完成、无 panic、屏幕状态符合 clamp 规则；现有终端测试通过。
+
+<a id="issue-013"></a>
+### ISSUE-013 启动期异常无可见错误界面且 EditorIpcServer 失败阻断主界面
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`ISSUE-008`、`R4-1`
+- **现状**：
+  - `flutter/lib/main.dart:44-121` 在 `runApp()` 前依次 `await RustLib.init()`、`desktopWindow.init()`、`L10n.load()`、`createEngine()/bootstrap`、`EditorIpcServer.start()`，没有顶层 try/catch；Windows/Linux runner 只有首帧回调才显示窗口，任一异常会留下无窗口进程或空白界面。
+  - `editor_ipc_server.dart:111-148` 在 `configDir` 为空、`ServerSocket.bind` 或写 endpoint 文件失败时抛出异常，`main.dart:115-121` 未捕获；编辑器 IPC 非主功能却可阻断主程序。
+  - 错误处理在 `RustLib.init` 之后才安装；Android 启动期原生动态库加载异常也缺少可见降级路径。
+- **目标**：尽早安装启动错误记录；将启动初始化放入可捕获门控或先 `runApp` 启动门/错误页；失败时显示可读错误、日志路径、重试/退出；`EditorIpcServer.start` 失败降级为独立编辑器不可用而非阻断主界面；清理半初始化资源/定时器。
+- **涉及文件**：`flutter/lib/main.dart`、`flutter/lib/src/app/{editor_ipc_server.dart,app.dart}`、`flutter/lib/main_web.dart`（参考错误门）、桌面 runner。
+- **验收标准**：注入 `RustLib.init`/bootstrap/`EditorIpcServer.start` 抛错，断言进入可重试错误页或主界面仍可用；只读配置目录/空 configDir 桌面启动不无窗口驻留。
+
+<a id="issue-014"></a>
+### ISSUE-014 发布产物缺 FRB/动态库/启动校验且下载入口仍指向坏版本
+- **状态**：待办
+- **优先级**：P0
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`ISSUE-008`、`R4-9`、`R4-11`
+- **现状**：
+  - 1.3.2/1.3.3 坏包通过全部质量/构建/发布门禁：`frb_loader_config_test` 只检查源码字符串；`check-release-assets.sh:24-80` 只校验文件名模式与存在；`reusable-build.yml:239-257` 只检查 APK btleplug 类；无产物内 `UNKNOWN.dll`/`libUNKNOWN.so`、动态库存在性、资产完整性或最小启动冒烟。
+  - `README.md`/`README.zh-CN.md`、中英文安装与排障、`SUPPORT.md` 仍通用指向 GitHub Releases/Latest；`v1.3.3` 目前仍是 GitHub Latest（虽已在 Release body 标注警告），下载入口未拦截。
+- **目标**：新增统一产物校验脚本（检查包内动态库、AOT snapshot 不含 `UNKNOWN`、第三方声明、版本/ABI、Android release 签名/versionName/versionCode 等）并在 Master CI 与 Release 共享执行；增加 Linux/Windows/Web 最小启动冒烟；Release 前评估调整 Latest 或明确固定到可用版本；同步 README/安装/排障/SUPPORT 的坏版本警告与修复版本链接。
+- **涉及文件**：`.github/workflows/{reusable-build.yml,master-ci.yml,release.yml}`、`scripts/{check-release-assets.sh,新增产物校验脚本}`、`packaging/**`、`README*.md`、`docs/user-guide/**`、`SUPPORT.md`、`docs/release-process.md`。
+- **验收标准**：构造坏产物/错误 stem 时脚本失败；正常 1.3.4 产物通过；README/安装入口明确提示 1.3.2/1.3.3 不可用；Linux/Web 冒烟在 CI 可运行、Windows 至少产物检查，平台限制如实记录。
 
 ### 4.2 P1 待办
 
@@ -424,6 +540,8 @@
 - **关联**：扩展 R3-6/R4-5
 - **进展**：远程文件的内部/外部打开路径新增 512 MiB 外部临时下载上限与边界测试；`rsterm-open-*`/`rsterm-drag-*`/`rsterm-copy-*` 临时目录统一使用 0700 私有目录助手；剩余会话/打开任务队列总上限、SSH/SFTP 复用与 200 MiB 基准待补。
 
+- **2026-12-29 全量检视补充**：`files_navigate`/`tick`/`terminal_files_info` 等在全局 `state` 锁内执行 `list_dir`/`statvfs`/SFTP stat（`file_manager.rs:145-184`、`sessions.rs:354-405`、`sidebar_files.rs:319-329`）；`files_text_save` 持 `TextEditInner` 锁做远端写入，`editor_snapshot` 持 `State` 锁等待该锁（`file_text_editor.rs:282-308`、`open_files.rs:10-28`）；PTY resize 阻塞锁见 `ISSUE-016`。
+- **2026-12-29 全量检视补充**：本地打开任务仅用 `metadata.len()` 判断 200 MiB 上限，读取循环无 `Take` 字节上限（`open_jobs.rs:363-396`）；取消已完成 external 打开任务未清理临时目录（`open_files.rs:273-285`）；Web 打开任务未取结果导致 `has_open_jobs` 忙轮询见 `ISSUE-020`。
 - **现状**：
   - 无全局会话/连接/打开任务上限；每个 SSH 连接有独立 tokio runtime/线程；独立 SSH 文件管理器通过 `FileManagerSession::open_ssh` 另建 SFTP/SSH 连接，不复用终端连接。
   - `open_jobs.rs` 每次打开文件 `thread::spawn`；`edit_monitor` 每次检查也 spawn；远程文件 `>200 MiB` 走下载到临时文件路径但下载大小无上限；多个 200 MiB 文件并开会放大内存；高亮线程池默认占满可用 CPU；缺少持续内存/延迟基准。
@@ -459,6 +577,7 @@
 - **来源**：独立架构与开源成熟度检视（v1.2.8）
 - **关联**：扩展 P1-4/R3-7
 
+- **2026-12-29 全量检视补充**：30 秒总读截止在 read 返回后才检查可被慢连接拖到约两倍（`http.rs:241-263,309-322`）；写侧仅单次 write 超时无总生命周期；HTTP 解析接受 `HTTP/1.10`、重复 Content-Length/Transfer-Encoding 覆盖、无 Expect 处理；未知 `/api/*` GET/HEAD 落入 SPA HTML 200；`/api/frame` 缺失 rev 默认 `u64::MAX`；token 未校验字符集/长度可直接拼入 Cookie（`main.rs:46-49`、`http.rs:73-76`）；Origin 端口问题见 `ISSUE-017`。
 - **现状**：
   - `crates/rsterm-config/Cargo.toml` 依赖 `rsterm-connection` 仅为复用 SSH prompt 常量，配置层反向依赖连接层；`rsterm-server` 依赖 `rust_lib_rsterm`（`flutter/rust`），后者无条件编译 `frb_generated` 并链接 FRB 依赖。
   - `flutter/rust/src/api/engine/*` 约 8,600 行包含分页/搜索/打开任务/监控/文件编排业务，超出“薄 API/DTO”边界；Web/编辑器 IPC/FRB 无协议版本/能力协商；`web_json_codec.dart` 约 1,431 行、bridge_io/web 手写映射重复。
@@ -539,6 +658,7 @@
 - **来源**：本轮深度检视（v1.3.2），基线 `eda8020`
 - **关联**：`R4-5`（锁内/帧构建重活）、`R4-11`（基准与可观测性）
 - **进展（1.3.3）**：已实现并本地测试：`drain_connection` 的 metrics 事件只更新监控域，不再标记终端变化；`save_prefs` 仅在实际切换 `terminal_auto_highlight` 时推进全部终端，profile 保存/删除/默认切换只失效解析后 theme/bold 设置变化的会话（移除冗余全局 `config_revision`）；Engine 帧缓存改为 `Arc<TerminalFrame>` 并通过 `server_support::terminal_frame_if_changed` 供 Web 按 revision 跳过未变会话；`wire.rs` 直接序列化为 `Arc<RawValue>`，`webPoll` 以共享引用返回且按客户端不再深拷贝/重建；Flutter 帧刷新只处理有变化会话。验证：`ENGINE-TERMINAL-03/04/05`、server `cached_terminal_frame_is_reused_without_reencode_when_revision_matches`、`cargo test --workspace`、Flutter 全量测试通过。剩余：尚未做多终端/多浏览器真实长跑基准（归入 `R4-11`）。
+- **2026-12-29 全量检视补充**：`architecture.md:146` 称编辑器保存原子写盘但远端仍直接 `write_bytes`；`architecture.md:168` 称 DB 原子写但 Windows 回退为先备份再替换；`architecture.md:104`/`use-cases.md:189` 的“原子重命名”未覆盖覆盖失败恢复限制；`docs/testing.md`/`development.md` 的 CI 门禁清单落后于 reusable-quality；`docs/release-process.md` 对 Release 说明校验能力的描述高于脚本实现；`development.md:73` 示例版本仍为 `0.7.2`；`update_checker.dart` 白名单大小写与文档 URL 不一致。
 - **现状**：
   - 事实：`crates/rsterm-session-core/src/drain.rs:98-109` 对每个 metrics 事件（含 `MetricsEvent::Status`）置 `updated=true`。`crates/rsterm-remote/src/status.rs:271-280` 在 `status_brief` 变化时入队 Status，而 `status_brief` 包含两位小数 `load1`、0.1G 精度内存、磁盘首项与 cwd（`status.rs:448-467`）；本地采样间隔约 900ms（`crates/rsterm-remote/src/local.rs:13,35-55`），远端 agent 约每秒上报。`flutter/rust/src/api/engine/sessions.rs:357-361,387-389,420-424` 在 tick 中应用本地状态并 drain 连接，只要 `drain_connection` 返回 true 就递增 `frame_revision`、写入 `changed_ids` 并令 `sessions_dirty=true`，即使终端像素/视口/标题均未变化。结果是约每秒一次的全会话列表操作与帧 revision 变化；Flutter `AppController._tick` 据此更新 `terminalRevisions`/`terminalPulse` 并重建会话列表，Web 后台 tick 对 `changed_ids` 取帧并唤醒/推送变化帧。本地与远端 Status 均走同一路径。
   - 事实：`flutter/rust/src/api/engine/catalog.rs:11-19` 的 `save_prefs` 无条件调用 `st.bump_terminal_frame_revisions()`；`flutter/rust/src/api/engine.rs:129-139` 同时递增全局 `config_revision` 并推进所有终端 `frame_revision`。语言、文件视图/拖拽模式、更新检查提示、编辑器设置等不影响终端帧的偏好（甚至值未变化的保存）也会使所有终端缓存失效。
@@ -578,6 +698,138 @@
   - 维护者确认历史策略与 risks；规则集/分支保护与文档表格逐项一致；required checks 使用实际 job 名称且缺失时阻止合并；Master/Release tag 线性历史或 merge 例外与真实历史/流程一致。
   - 新增/模拟 DCO 检查：缺少 `Signed-off-by` 的提交失败、带签署通过；文档、PR 模板与检查结果一致；历史处理决定有记录。
   - 发布前检查可验证 tag 来源（或明确衔接 `R4-9` 的自动校验），相关文档中不再有“已建议/若已配置”与现状矛盾的模糊表述；本轮只做检视与文档记录，不改 workflow 或 GitHub 设置。
+
+<a id="issue-015"></a>
+### ISSUE-015 Windows 路径含 Editor 误判编辑器模式且独立编辑器入口不可用
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`ISSUE-010`
+- **现状**：
+  - `flutter/windows/runner/main.cpp:26-33` 对完整可执行路径做 `Editor`/`editor` 子串匹配，路径如 `C:\Users\editor\...\rsterm.exe` 会强制加 `--editor` 进入连接失败页，无法打开主界面；Dart `editor_launch.dart` 只匹配 basename。
+  - `editor_ipc_server.dart:125-129` Windows 上不监听端口/不写 endpoint；`packaging/windows/rsTerminal.iss:50` 的开始菜单 `RsTerminal Editor` 直接运行 `rsTerminalEditor.exe --editor`，非 stdio 连接永远找不到主程序（仅主程序 `Process.start` 派生的 stdio 编辑器可用）。
+- **目标**：runner 只按 basename 精确匹配编辑器可执行名（与 Dart 一致）；Windows 独立编辑器要么提供安全发现机制（命名管道/用户隔离端点），要么快捷方式改为主程序命令并通过 stdio 派生，或明确不发布该入口。
+- **涉及文件**：`flutter/windows/runner/main.cpp`、`flutter/lib/src/app/{editor_launch.dart,editor_ipc_server.dart,editor_ipc_client.dart}`、`packaging/windows/{rsTerminal.iss,build-windows.ps1}`。
+- **验收标准**：路径含 `editor` 的主程序仍进入主界面；`rsTerminalEditor.exe` 仍进入编辑器模式；Windows 主程序运行/未运行时从快捷方式打开编辑器有明确可用路径，测试覆盖 basename 判定与派生态。
+
+<a id="issue-016"></a>
+### ISSUE-016 PTY resize 持锁阻塞与 rows/cols 无上限
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-5`、`R4-6`
+- **现状**：
+  - `crates/rsterm-connection/src/lib.rs:118,280-289` 用 `sync_channel(0)`，`resize()` 阻塞发送；`local.rs:250-287` writer 线程在 `write_all` 阻塞时无法消费 resize；`engine/terminal.rs:121-144` 持全局 `state` 锁调用，可能冻结整个 Engine/Web server。
+  - `resize` 不限制 `rows/cols`，`engine/terminal.rs:121-143` 直接按尺寸分配屏幕且 `as u16` 截断 PTY 尺寸；Web RPC `rpc.rs:241-248` 直接透传任意 `u32`，可 OOM/尺寸不一致。
+- **目标**：resize 改为非阻塞合并最新值（latest-value slot）并与 PTY 写解耦；在入口校验并限制 rows/cols 到合理范围/u16，超限返回错误；禁止持全局锁等待 writer。
+- **涉及文件**：`crates/rsterm-connection/src/{lib.rs,local.rs}`、`flutter/rust/src/api/engine/terminal.rs`、`crates/rsterm-server/src/rpc.rs`、`crates/rsterm-terminal/src/screen.rs`。
+- **验收标准**：子进程不读 stdin 填满 PTY 后 resize 立刻返回且 Engine 可响应；`rows/cols=0/65537/1e6` 不崩溃/不 OOM 且返回明确错误。
+
+<a id="issue-017"></a>
+### ISSUE-017 Origin 校验忽略端口/协议且 RPC 缺 Content-Type 校验
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R3-8`、`R4-7`
+- **现状**：
+  - `crates/rsterm-server/src/http.rs:127-176` `request_host` 剥离端口，`origin_host` 复用该逻辑；`HostPolicy::allows_request` 只比较主机名。`SameSite=Strict` Cookie 不区分端口，`/api/rpc` 不校验 `Content-Type`（`main.rs:750-786`）。
+  - 恶意本机页面（如 `http://localhost:9999`）用 `text/plain` 跨源 POST 到 `http://localhost:7337/api/rpc`，Origin 归一化为 `localhost` 通过，可携带同站 Cookie 或默认无 token 模式执行 savePrefs/saveConnection/exportSshKey 等状态变更。
+- **目标**：按 scheme+host+port 完整比较 Origin 与请求 Host/显式允许 origin（处理默认端口/IPv6）；状态变更 API 要求 JSON Content-Type 或自定义头；拒绝 `Origin: null`/跨端口/跨协议；不放行 CORS。
+- **涉及文件**：`crates/rsterm-server/src/{http.rs,main.rs,rpc.rs}`、Web 黑盒测试与部署文档。
+- **验收标准**：新增同主机不同端口/协议、默认端口、IPv6、`Origin: null`、缺失/文本 Content-Type 请求测试；恶意跨端口请求拒绝且合法同源部署通过。
+
+<a id="issue-018"></a>
+### ISSUE-018 Web 输入/滚动/resize fire-and-forget 乱序与静默丢失
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R3-5`、`ISSUE-004`
+- **现状**：
+  - `flutter/lib/src/app/bridge_web.dart:114-129` `_fire` 直接 `unawaited(_rpc(...))`，`432-505` 的 sendBytes/sendText/paste/resize/scroll/sendMouse/sendWheel 各自并发 HTTP 请求，无队列/序号/背压。
+  - 服务端每个连接独立线程执行，顺序不保证；`app_controller.dart:550-568` runCommand 的 sendText 与 Enter 分开、IME 退格与新文本分开，可能乱序/回车先到；请求失败只写日志，用户输入静默丢失。
+- **目标**：按会话串行化输入类 RPC（FIFO/合并连续字节或批量命令+回车），保证服务端按序应用；失败上抛/提示或明确重试策略；可选请求序号/批次号。
+- **涉及文件**：`flutter/lib/src/app/bridge_web.dart`、`flutter/lib/src/app/app_controller.dart`、`flutter/lib/src/features/terminal/terminal_surface.dart`、`crates/rsterm-server/src/{rpc.rs,main.rs}`。
+- **验收标准**：可控乱序传输测试中连续 sendBytes/sendText/resize 实际发送顺序严格等于调用顺序；runCommand 与 IME 替换顺序正确；失败可见。
+
+<a id="issue-019"></a>
+### ISSUE-019 /editor 窗口复用两次导航丢编辑且关闭不清理文档
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`ISSUE-010`、`R4-6`
+- **现状**：
+  - `standalone_editor_page_web.dart:7-9` 固定 `window.open(..., 'rsterm-editor')` 复用同名窗口导致导航/重载，且忽略返回值；`sidebar_files_view.dart:109-116`/`files_page_actions.dart:446-458` 先同步打开一次，`app_controller_editor.dart:12-19` 任务完成后带 `editId` 再打开一次，造成两次导航。
+  - 待同步编辑有 160ms 延迟（`text_editor_highlight.dart:57-62`），导航前无 flush/`beforeunload` 保护，可能丢弃最近编辑；WebEditorPage 无 popup 拦截/关闭清理。
+  - Web 编辑器标签关闭不触发 `filesTextClose`（`open_files.rs:117-158` 保留最多 200 MiB 页面），反复打开大文件累积内存。
+- **目标**：只用同步点击打开一次窗口，后续通过服务端事件/BroadcastChannel/postMessage 更新编辑器标签而非重载；导航前 flush 未同步编辑；处理 popup 拦截提示；关闭页面 best-effort `filesTextClose` 或 TTL 清理文档。
+- **涉及文件**：`flutter/lib/src/app/{standalone_editor_page_web.dart,editor_page.dart,main_web.dart,app_controller_editor.dart}`、`flutter/lib/src/features/files/{sidebar_files_view.dart,files_page_actions.dart}`、`flutter/rust/src/api/engine/open_files.rs`。
+- **验收标准**：模拟已打开 `/editor` 标签再打开新文件不重载、不丢未 flush 编辑；popup 被拦截有提示；关闭标签/超时后 Engine 文档会话释放。
+
+<a id="issue-020"></a>
+### ISSUE-020 长轮询限流绕过、打开任务忙轮询、投影陈旧与缓存竞态
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R3-5`、`R4-6`、`R4-7`
+- **现状**：
+  - `main.rs:769-785` 用 `Value::as_u64` 判断 waitMs 是否占用 LongPollLimiter，而 `rpc.rs:43-55` 的 `p_u64` 接受字符串/浮点；`waitMs:"25000"` 可绕过限流进入长等待。
+  - `rpc.rs:643-645,744-754` 只要 `open_jobs` 非空就把 `changed` 置真，所有客户端（含 editorOnly）每次 webPoll 立即返回形成 16-60Hz 忙轮询；`clients` 按任意 clientId 无上限增长（`state.rs:72`、`rpc.rs:639-647`），仅约 5 分钟清理。
+  - `state.rs:212-239` 的 `sessions_metadata_changed` 只比较 id/state/title/label，遗漏 cwd/unread/ports/focused 等字段变化；`refresh_cache`（`state.rs:220-260`）与后台 tick（`main.rs:264-303`）并发可覆盖新状态、复活关闭会话；缓存锁中毒处理与 tick/`/healthz` 不一致。
+- **目标**：统一解析并严格校验 waitMs；任务状态变化才置 changed 且按 editorOnly 过滤；文件打开任务 TTL/LRU 与关闭/取消清理；客户端游标表有界淘汰；SessionInfo 全字段比较及焦点增量广播；版本化缓存刷新防竞态；统一锁中毒策略并让 `/healthz` 反映。
+- **涉及文件**：`crates/rsterm-server/src/{main.rs,rpc.rs,state.rs}`、`flutter/rust/src/api/engine/open_files.rs`、`flutter/lib/src/app/app_controller.dart`、Web 黑盒测试。
+- **验收标准**：字符串/浮点 waitMs 超限返回 503；有未取任务时 webPoll 不立即忙返回；随机大量 clientId 不无界增长；cwd/unread/ports/focus 变化可被跨客户端收到；并发 refresh/close 不产生幽灵会话。
+
+<a id="issue-021"></a>
+### ISSUE-021 同一 editId 多客户端编辑无 revision 冲突保护
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`ISSUE-009`、`ISSUE-019`
+- **现状**：
+  - 多个 `/editor` 标签或 IPC 客户端可打开同一 `editId`（`editor_snapshot` 全局返回文档，`editor_ipc_server.dart:426-430` 广播），`files_text_apply_edit` 不接收期望 revision（`file_text_editor.rs:64-116`），Flutter 只按本地旧文本计算偏移。
+  - 客户端 A 编辑改变行/长度后，客户端 B 按旧偏移提交会静默写入错误位置并最终保存错乱内容。
+- **目标**：`files_text_apply_edit`/`files_text_update_page` 增加 expected_revision，冲突返回当前 revision/页面并拒绝写入；或对 editId 做单写者租约；客户端收到冲突重新加载/提示，不得继续按旧偏移追加。
+- **涉及文件**：`flutter/rust/src/api/engine/{file_text_editor.rs,file_text.rs,open_files.rs}`、`flutter/lib/src/features/files/text_editor_actions.dart`、FRB/IPC/Web RPC 契约与测试。
+- **验收标准**：Engine 测试同 editId 两客户端基于同一 revision 交错编辑，第二个过期 revision 返回冲突且页面不变；Flutter 冲突后保持 dirty 并重新同步/提示。
+
+<a id="issue-022"></a>
+### ISSUE-022 ConnectionData/UserData copyWith 无法清空 nullable 字段
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R2-3`
+- **现状**：`flutter/lib/src/app/models.dart:20-65,166-184` 的 `copyWith` 对 nullable 字段使用 `value ?? this.value`；`connection_editor.dart:514-522,954-970` 选择认证用户“无”或清空 Shell/WorkingDir/SSH User/BLE 设备时传入 null 无效，保存仍保留旧值，可能继续使用错误认证凭据。
+- **目标**：为 nullable 字段提供显式 sentinel/清除标记，或在编辑器收集草稿时直接构造完整对象；同步检查 UserData；保存后刷新本地列表并验证 payload 与表单一致。
+- **涉及文件**：`flutter/lib/src/app/models.dart`、`flutter/lib/src/features/connections/connection_editor.dart`、相关 widget/单元测试。
+- **验收标准**：`copyWith(authUserId: null)`、`shell: null` 等可清空；widget 测试选择“无”/清空后保存 payload 对应字段为 null，连接编辑行为一致。
+
+<a id="issue-023"></a>
+### ISSUE-023 Release notes/tag 来源/生成物/锁文件门禁缺失
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-9`、`ISSUE-003`、`R4-8`
+- **现状**：
+  - `.github/workflows/release.yml:89-93` 仅用 `generate_release_notes: true` 自动 PR 列表，未从 `CHANGELOG.md` 提取当前版本说明；`check-version.sh:51-55` 只查标题存在不查非空/内容。
+  - `release.yml` 未 `fetch-depth: 0`、未校验 tag 是 `master` 祖先、无 draft/受保护 Environment 审批、无 concurrency；v* 匹配过宽，坏版本会立即公开。
+  - FRB codegen 版本未固定、无生成物漂移检查；Rust/Flutter 构建及 cargo-deny 未统一 `--locked`/enforce-lockfile；`set-version.sh` 不更新 `Cargo.lock`/`flutter/pubspec.lock`，`check-version.sh` 也不校验 lock；`generate_web_codec.py --check` 依赖外部 dart formatter。
+- **目标**：提取/校验 CHANGELOG 作为 Release body；tag 来源/版本格式校验 + draft/Environment 审批；固定 Flutter/FRB codegen 版本并检查生成物漂移；`--locked` 与 lockfile 版本校验；`set-version.sh` 自动同步锁文件或明确两步流程；清晰错误提示无 dart 环境。
+- **涉及文件**：`.github/workflows/{release.yml,reusable-quality.yml,reusable-build.yml}`、`scripts/{check-version.sh,set-version.sh,generate_web_codec.py,新增提取/生成物检查脚本}`、`docs/release-process.md`、`docs/development.md`。
+- **验收标准**：非 master 祖先 tag 被拒；空 CHANGELOG/异常生成物/滞后锁/锁未跟随构建会失败；合法 1.3.4 流程通过；Release 使用当前版本 CHANGELOG 说明或草稿人工确认。
+
+<a id="issue-024"></a>
+### ISSUE-024 主题颜色/HTTP 解码/RPC 截断/选区超大范围 panic 或空转
+- **状态**：待办
+- **优先级**：P1
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-2`、`R4-7`、`ISSUE-006`
+- **现状**：
+  - `crates/rsterm-config/src/theme_import.rs:49-75` 对颜色字符串按字节切片前仅检查长度，非 ASCII 主题颜色可 panic；`readTerminalTheme` 可经 Web RPC 读取任意上传/本地主题。
+  - `crates/rsterm-server/src/http.rs:348-374` `url_decode` 对 `&str` 按字节切片，`%` 后接多字节 UTF-8 会 panic，且路径中 `+` 被误转空格；鉴权前即可触发。
+  - `crates/rsterm-server/src/rpc.rs:39-63` `p_u32` 对 u64 截断、接受字符串/浮点，`mode=4294967296` 可变 0；`selectionText` 的 `endLine` 无上限，`selection_state.rs:75-96` 在持 Engine 锁时逐行空转到极大行号。
+- **目标**：按 bytes/ASCII 校验解析颜色与 URL 百分号编码，路径/查询分开处理；RPC 整数参数用 `try_from` 严格拒绝溢出/负数/非整数并明确兼容规则；选区行范围按屏幕最大虚拟行 clamp/校验。
+- **涉及文件**：`crates/rsterm-config/src/theme_import.rs`、`crates/rsterm-server/src/{http.rs,rpc.rs}`、`crates/rsterm-session-core/src/view/selection_state.rs`、`flutter/rust/src/api/engine/terminal.rs`、相关测试。
+- **验收标准**：非 ASCII 颜色、`%` 后多字节/残缺编码、u32 溢出/浮点/字符串参数、超大 endLine 均不 panic、不长时间占用，返回明确错误/空选区；现有正常语义测试通过。
 
 ### 4.3 P2 待办
 
@@ -737,3 +989,73 @@
 - **验收标准**：
   - 新增契约/Widget 或集成测试（可注入伪造慢目录/SFTP）：网格预览只为可见/邻近目录发起有界请求，单次进入面板的目录枚举请求数/往返数有明确上限且支持取消；远端 SFTP 场景不再默认触发 12 次独立 readdir。
   - 预览条目数/总数据量/并发受上限控制，失败/取消清理状态；现有列表/网格/搜索/拖放与文件测试不回归。
+
+<a id="issue-025"></a>
+### ISSUE-025 编辑器 IPC 清理竞态、断连超时、未认证连接与 remote 桥缺口
+- **状态**：待办
+- **优先级**：P2
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-4`、`R4-6`、`R4-8`
+- **现状**：
+  - `editor_ipc_server.dart:189-215,263` 的 600ms 孤儿文档清理在重连时取消定时器但丢弃 pending 集合，或异步清理在新连接后仍关闭文档；`_stdioOutput` 断开后未清空，`editor_ipc_client.dart:222-240` 请求会挂 120 秒；未认证连接无行长上限/握手超时/连接数限制（`editor_ipc_server.dart:170-249`）。
+  - `bridge_io.dart:73-85` 的 `Bridge.remote.openExternalUrl` 直接调用 null `engine`，独立编辑器关于页链接抛异常；`editor_ipc_server.dart:417-421` 的 `save_prefs` 恒返回成功，主端保存失败也不透传。
+  - `editor_endpoint_path('')` 仍返回相对 `editor-ipc.json`（`editor_ipc_io.dart:18-23`）。
+- **目标**：按连接代次管理待清理文档并在重连/新连接时中止旧清理；断连使所有在途请求立即失败；握手前限制行长、超时与连接数；补齐 remote openExternalUrl/save_prefs 结果透传与空 configDir 拒绝；补 IPC 集成测试。
+- **涉及文件**：`flutter/lib/src/app/{editor_ipc_server.dart,editor_ipc_client.dart,editor_ipc_io.dart,bridge_io.dart,editor_ipc_codec.dart}`、`flutter/test/**`。
+- **验收标准**：重连竞态测试不误关新文档/不漏清理；stdio 断开请求立即失败；超长行/未认证连接/握手超时被拒；remote About 链接与 save_prefs 失败处理有测试。
+
+<a id="issue-026"></a>
+### ISSUE-026 Web 多标签偏好不同步与并发 savePrefs 旧快照覆盖
+- **状态**：待办
+- **优先级**：P2
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-8`、`R4-12`
+- **现状**：
+  - `main_web.dart:72-90` 与 `editor_page.dart` 各自 bootstrap 一份 `PrefsData`，`RuntimeDelta`/webPoll 不推送 prefs；主标签与 `/editor` 改设置互不同步。
+  - `app_controller_prefs.dart:7-20,29-88,120-144` 的 `savePrefs` 基于旧 `prefs` 构造整对象并并发发送，快速连续修改时后写覆盖先写导致设置丢失。
+  - 原生 IPC `EditorIpcServer` 的 `save_prefs` 恒返回成功（同时归入 `ISSUE-025`）。
+- **目标**：Web 协议增加 prefs revision/事件同步（避免回写循环）；前端保存串行化/合并脏字段或使用 revision CAS，失败回滚；增加双标签/并发写入测试。
+- **涉及文件**：`flutter/lib/src/app/{app_controller_prefs.dart,bridge_web.dart,main_web.dart,web_json_codec.dart}`、`crates/rsterm-server/src/{rpc.rs,state.rs}`、FRB/Web codec 生成流程。
+- **验收标准**：一个 Web 客户端保存偏好后另一客户端收到更新；并发两个 setter 最终 payload 同时包含两项修改或明确冲突重试；失败不静默丢设置。
+
+<a id="issue-027"></a>
+### ISSUE-027 noopener 误报、Web 字体导入无效/首帧阻塞、目录拖拽与多页 dirty
+- **状态**：待办
+- **优先级**：P2
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-9`、`R3-9`
+- **现状**：
+  - `bridge_web.dart:166-180` 用 `'noopener,noreferrer'` 打开链接却以返回 null 判定被拦截，正常打开也弹错误提示。
+  - `terminal_fonts_web.dart` 恒回退 `RsTerminalMono`，Web 导入字体显示成功但不生效；`main_web.dart:16-21` 在 `runApp` 前无超时等待 7.9 MiB `RsCjkFallback.ttf`，弱网/挂起时白屏。
+  - `files_page_render.dart:382-392` 列表视图目录分支丢弃 `_wrapDraggable`，目录无法拖出；`text_editor_virtual.dart:347-355`/`text_editor_actions.dart:734-742` 多页文件保存成功后 dirty 永不清除。
+- **目标**：修正外链成功判定并保留安全属性；Web 端隐藏/明确禁用不支持的自定义字体或实现受控字体端点，首帧不阻塞字体加载；列表视图目录恢复拖拽；多页保存后清除文档 dirty 并保留再编辑置脏。
+- **涉及文件**：`flutter/lib/src/app/{bridge_web.dart,main_web.dart}`、`flutter/lib/src/features/{settings/profile_editor.dart,terminal/terminal_fonts_web.dart,terminal/terminal_surface.dart,files/files_page_render.dart,files/text_editor_virtual.dart,files/text_editor_actions.dart}`、相关测试。
+- **验收标准**：外链 helper 单测区分成功/拦截；Web 字体导入无假成功；字体加载挂起不阻塞启动门；列表目录可拖拽；多页保存后 dirty=false 且再次编辑可重新置脏。
+
+<a id="issue-028"></a>
+### ISSUE-028 locale 重复 key/占位符与全仓文档链接门禁
+- **状态**：待办
+- **优先级**：P2
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-12`
+- **现状**：
+  - `flutter/assets/locales/en.yml` 与 `zh-CN.yml` 各存在约 25 个重复 key、11 处值冲突（如 `cursor_bar_blink`/`settings_bell`/`settings_auto_wrap`）；`l10n.dart:48-65` 后者覆盖前者，中文界面出现 `Bar/Block/Underline` 等英文标签。
+  - `flutter/test/l10n_test.dart:8-22` 只用 Set 比较 key 集合，无法发现重复项、占位符 `%{...}` 不一致或空值；quality workflow 无全仓 docs 相对链接检查。
+- **目标**：清理重复 locale key 并统一中英文文案；l10n 测试/脚本增加重复 key、占位符集合、空值检查；新增 docs 相对链接检查脚本并接入 quality；保留合法外部链接/代码块例外。
+- **涉及文件**：`flutter/assets/locales/{en.yml,zh-CN.yml}`、`flutter/lib/src/app/l10n.dart`、`flutter/test/l10n_test.dart`、`.github/workflows/reusable-quality.yml`、新增 `scripts/check-docs-links.sh`。
+- **验收标准**：当前重复 key 测试先失败后修复通过；占位符不一致/空值/断链用例失败；正常全仓文档链接通过。
+
+<a id="issue-029"></a>
+### ISSUE-029 重复 deb 构建、Android versionCode、发行包依赖/入口与供应链细节
+- **状态**：待办
+- **优先级**：P2
+- **来源**：2026-12-29 全量检视（v1.3.4）
+- **关联**：`R4-4`、`R4-9`、`R4-11`
+- **现状**：
+  - `reusable-build.yml:70-71` Linux job 始终构建 deb，`:265-293` 另有 `deb` job，RC/Master/Release 重复构建并用 `merge-multiple` 覆盖同名文件；`develop-ci.yml` 的 `build_deb:false` 与实际不符。
+  - `flutter/pubspec.yaml` 自 1.3.0 起 versionCode 恒为 `+1`，`set-version.sh` 不递增，`build.gradle.kts` 直接使用 Flutter versionCode，侧载升级元数据不递增。
+  - `build-tarball.sh` 安装 `rsTerminal.desktop` 但 `Exec=rsTerminal`，tar 内只有 `rsterm`；`build-rpm.sh` 关闭 `AutoReqProv` 且硬编码 `libxkbcommon0`（Fedora 包名不同），DEB/RPM 依赖未在最小容器验证；Windows MSVC runtime 复制 best-effort 可能静默缺失。
+  - `security.yml:29-33` `cargo install cargo-audit --locked` 未固定版本；`gradle-init.gradle:8-18` 第三方镜像优先级/Dependabot 无 gradle；GPG passphrase 通过命令行参数传递；缺少 actionlint/shellcheck 等 workflow/脚本静态检查。
+- **目标**：统一 deb 构建路径并同步文档；发布版本自动递增/校验 Android build number；修正 tarball desktop/AppImage/deb/rpm/Windows 依赖与 MSVC redist fail-closed 并在最小环境冒烟；固定 cargo-audit/镜像信任边界，补 gradle 更新与静态检查，GPG 改安全传参。
+- **涉及文件**：`.github/workflows/{reusable-build.yml,security.yml}`、`scripts/set-version.sh`、`flutter/pubspec.yaml`、`flutter/android/app/build.gradle.kts`、`packaging/linux/{build-tarball.sh,build-rpm.sh,build-deb.sh}`、`packaging/common/rsTerminal.desktop`、`packaging/windows/build-windows.ps1`、`packaging/android/gradle-init.gradle`、`.github/dependabot.yml`。
+- **验收标准**：工作流只构建一次 deb 且 artifact 不冲突；连续版本 APK versionCode 严格递增；tarball 桌面入口可启动、RPM/DEB 在目标发行版依赖解析通过、Windows 缺 CRT 时明确失败而非静默跳过；供应链/静态检查任务通过。
