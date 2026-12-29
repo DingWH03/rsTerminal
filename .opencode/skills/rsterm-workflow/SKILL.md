@@ -110,11 +110,18 @@ python3 scripts/generate_web_codec.py
 
 ## 4. 文档、问题登记与 ADR
 
-- 架构/流程/安全默认值/难以回退的设计变化：更新 `docs/architecture.md`，必要时在 `docs/adr/NNNN-*.md` 新增 ADR 并更新 `docs/adr/README.md` 索引。
-- 新问题统一登记到 `docs/roadmap.md`（唯一活跃计划入口）：按 `ISSUE-NNN` 递增，更新优先级/状态/目标/验收；完成后把用户能力压缩进 `docs/features.md`，必要的历程摘要归入 `docs/archive/`。
-- 文档修改尽量与代码改动同轮完成；不能实现/验收的差距要写进文档的现状与关联条目，不能保留与实现矛盾的过度声明（见 `R4-12` 与 `ISSUE-001`～`ISSUE-007`）。
-- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节，并遵循上述简洁风格。
-- 不在文档写死个人路径；相对路径从仓库根/文档目录正确解析。
+### 4.1 文档维护规则（ADR-0010）
+
+- **三类活跃文档分工**：
+  - `docs/features.md`：只记已实现能力，按“大特性 → 子特性”组织并标注首次版本；不保留提交哈希、测试函数名、验收过程或长篇进展日志。
+  - `docs/roadmap.md`：唯一活跃计划入口，只维护未完成的计划功能与缺陷/工程修复任务（优先级/状态/目标/验收摘要）；新问题用 `ISSUE-NNN` 递增，历史编号不复用。
+  - `docs/archive/`：只读历史归档，按版本/主题压缩保存旧检视、验收与发布摘要；不再作为活跃事实源。完成项从 roadmap 移除后，用户能力压缩进 features，过程记录必要时归档。
+- **过程文档简化**：`docs/iteration-workflow.md` 等过程规范保留协作规则，但不承载版本进度日志；版本迭代完成后把结果归纳进 `features.md` 或 `archive/`，避免 `iteration-plan` 式无限膨胀。
+- **文档类型与索引**：保持 `docs/README.md` 与用户手册双语索引同步；已有类型包括架构、用例、安全模型、协议、性能、术语、测试、开发、UI、发布、ADR；用户文档包括安装、快速开始、配置参考、数据备份、权限、快捷键、FAQ、已知限制、平台支持、排障、无障碍。新增文档即使暂不能完整填写，也先建页面与索引占位，避免断链。
+- **语言分工**：公开/用户文档英文为主并维护 `docs/user-guide/zh-CN/` 中文镜像；内部功能清单、路线图、架构/安全/协议/性能等工程文档使用中文。标识符与命令保持原样。
+- **决策与同步**：架构/流程/安全默认值/难以回退的设计变化更新 `docs/architecture.md`/`security-model.md`/`protocols.md`/`use-cases.md` 等对应文档，重大决策新增 `docs/adr/NNNN-*.md` 并更新 `docs/adr/README.md`；文档修改尽量与代码改动同轮完成，不能保留与实现矛盾的过度声明（见 `R4-12`）。
+- **验证**：每次文档结构调整后检查全仓 Markdown 相对链接、中英文索引/locale 对齐、`git diff --check`；用户要求先审阅时文档修改保持未提交。文档变更单独使用 `docs:` commit（带 `Signed-off-by`），不夹带业务代码；未经要求不 push。
+- **用户文档与 CHANGELOG**：用户手册双语、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只写在当前 `VERSION` 对应章节，保持简洁、面向最终用户，不写个人绝对路径或密钥。
 
 ## 5. 当前状态与计划入口（续作时先读）
 
