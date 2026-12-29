@@ -116,7 +116,7 @@ docker run -d --name rsterm-web \
   -e RSTERM_WEB_SECURE_COOKIE=1 \
   -e XDG_CONFIG_HOME=/var/lib/rsterm/config \
   -v rsterm-data:/var/lib/rsterm \
-  rsterm-web:1.3.2
+  rsterm-web:1.3.3
 ```
 
 > 注：当前版本直接支持 `--token` / `RSTERM_WEB_TOKEN`，请通过权限受限的 `--env-file`、容器 Secret 环境变量或受控启动包装脚本注入，不要把 token 写入镜像、仓库或共享命令历史。

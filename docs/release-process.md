@@ -83,7 +83,7 @@ chmod 600 flutter/android/signing.properties
 ## 4. 发布前检查清单
 
 ```bash
-./scripts/check-version.sh v1.3.2
+./scripts/check-version.sh v1.3.3
 ./scripts/check-third-party-notices.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
