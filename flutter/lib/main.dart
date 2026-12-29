@@ -14,6 +14,7 @@ import 'src/app/editor_launch.dart';
 import 'src/app/l10n.dart';
 import 'src/app/licenses.dart';
 import 'src/app/platform_services.dart';
+import 'src/app/startup_error_app.dart';
 import 'src/app/window_chrome.dart';
 import 'src/rust/api/engine.dart';
 import 'src/rust/frb_generated.dart';
@@ -43,9 +44,35 @@ String? _argAfter(List<String> args, String flag) {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await _runAppStartup(args);
+  } catch (error, stackTrace) {
+    // Startup failures used to escape before runApp(), leaving a hidden
+    // native window and a process that appeared to be running with no UI.
+    try {
+      stderr.writeln('RsTerminal startup failed: $error');
+      stderr.writeln(stackTrace);
+    } catch (_) {}
+    if (args.contains('--smoke-test')) {
+      exit(1);
+    }
+    runApp(StartupErrorApp(error: error, stackTrace: stackTrace));
+  }
+}
+
+Future<void> _runAppStartup(List<String> args) async {
   registerBundledLicenses();
   NativePlatform.instance.init();
   await RustLib.init();
+  if (args.contains('--smoke-test')) {
+    final engine = createEngine();
+    final bootstrap = engine.bootstrap();
+    if (bootstrap.appVersion.isEmpty) {
+      throw StateError('smoke test bootstrap returned empty version');
+    }
+    stdout.writeln('RSTERM_SMOKE_OK');
+    exit(0);
+  }
   if (_isEditorMode(args)) {
     AppLog.installFlutterErrorHandlers();
     final endpoint =
@@ -113,7 +140,11 @@ Future<void> main(List<String> args) async {
     runtimeTicker: true,
   );
   if (externalEditor) {
-    await EditorIpcServer.instance.start(controller);
+    try {
+      await EditorIpcServer.instance.start(controller);
+    } catch (error) {
+      AppLog.warn('editor IPC unavailable: $error', target: 'rsterm::startup');
+    }
   }
   NativePlatform.instance.onNotificationExit = () {
     unawaited(controller.exitFromNotification());

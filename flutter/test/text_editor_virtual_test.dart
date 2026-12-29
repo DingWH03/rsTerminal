@@ -31,6 +31,7 @@ class _EditorBridge extends Bridge {
   int updatePageCalls = 0;
   int maxApplyReplacementLength = 0;
   int searchHighlightCalls = 0;
+  bool failApplyEdits = false;
   FileSaveResultData? saved;
   final List<PrefsData> savedPrefs = [];
 
@@ -41,9 +42,31 @@ class _EditorBridge extends Bridge {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  ) async {
+    String replacement, {
+    BigInt? expectedRevision,
+  }) async {
     applyEditCalls++;
+    if (failApplyEdits) {
+      return TextEditApplyResultData(
+        ok: false,
+        revision: BigInt.from(_revision),
+        lineCount: 0,
+        newlines: 0,
+        maxColumns: 0,
+        error: 'simulated sync failure',
+      );
+    }
+    if (expectedRevision != null &&
+        expectedRevision != BigInt.from(_revision)) {
+      return TextEditApplyResultData(
+        ok: false,
+        revision: BigInt.from(_revision),
+        lineCount: 0,
+        newlines: 0,
+        maxColumns: 0,
+        error: 'edit conflict: page revision changed',
+      );
+    }
     if (replacement.length > maxApplyReplacementLength) {
       maxApplyReplacementLength = replacement.length;
     }
@@ -130,6 +153,7 @@ class _EditorBridge extends Bridge {
       index: pageIndex,
       pageCount: pageContents.isEmpty ? 1 : pageContents.length,
       content: content,
+      revision: BigInt.from(_revision),
       size: BigInt.from(content.length),
       modified: 'm1',
     );
@@ -916,6 +940,32 @@ void main() {
       dragY: -100,
     );
     expect(position.pixels, lessThan(before));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  testWidgets('failed edit sync keeps queue dirty and blocks save', (
+    tester,
+  ) async {
+    final content = List.generate(2000, (i) => 'line $i').join('\n');
+    final mounted = await _mountEditor(tester, l10n: l10n, content: content);
+    mounted.bridge.failApplyEdits = true;
+    final editor = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.maxLines == null,
+    );
+    await tester.enterText(editor, 'hello!');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(mounted.bridge.applyEditCalls, greaterThan(0));
+    expect(mounted.handle.dirty.value, isTrue);
+    expect(await mounted.handle.save!.call(), isFalse);
+    expect(mounted.bridge.saved, isNull);
+
+    mounted.bridge.failApplyEdits = false;
+    expect(await mounted.handle.save!.call(), isTrue);
+    expect(mounted.bridge.saved, isNotNull);
+    expect(mounted.bridge.updatedPage, 'hello!');
+    expect(mounted.handle.dirty.value, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

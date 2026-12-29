@@ -2,6 +2,9 @@
 
 use super::*;
 
+const MAX_TERMINAL_ROWS: u32 = 1000;
+const MAX_TERMINAL_COLS: u32 = 1000;
+
 impl Engine {
     // ───────────────────────── terminal frames ─────────────────────────
 
@@ -122,8 +125,8 @@ impl Engine {
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let mut st = self.state.lock_recover();
         if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
-            let rows = rows.max(1) as usize;
-            let cols = cols.max(1) as usize;
+            let rows = rows.clamp(1, MAX_TERMINAL_ROWS) as usize;
+            let cols = cols.clamp(1, MAX_TERMINAL_COLS) as usize;
             if term.view.grid_rows != rows || term.view.grid_cols != cols {
                 term.view.grid_rows = rows;
                 term.view.grid_cols = cols;

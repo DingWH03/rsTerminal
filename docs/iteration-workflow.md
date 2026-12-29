@@ -82,6 +82,7 @@
    cd flutter
    flutter_rust_bridge_codegen generate
    ```
+   生成后确认 `lib/src/rust/frb_generated.dart` 中 `stem: 'rust_lib_rsterm'`、`ioDirectory` 不为 `UNKNOWN`：FRB 通过 `cargo metadata` 推导库名，离线缓存缺少平台 crate 等信息时会静默回退 `UNKNOWN`，导致桌面/Android 启动时找不到动态库（1.3.2/1.3.3 回归）；`flutter test` 的 `frb_loader_config_test.dart` 会校验该生成结果。
 3. 运行 Web codec 生成/检查：
    ```bash
    python3 scripts/generate_web_codec.py

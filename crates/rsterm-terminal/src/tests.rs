@@ -1635,3 +1635,25 @@ fn scrollback_visual_rows_trim_default_trailing_cells() {
     assert_eq!(row2.len(), 6);
     assert!(std::mem::size_of::<Cell>() <= 20);
 }
+
+#[test]
+fn oversized_csi_counts_are_clamped_without_panic_or_hang() {
+    let mut term = Terminal::new(24, 80);
+    let huge = u64::MAX;
+    let seq = format!(
+        "\x1b[{huge}A\x1b[{huge}B\x1b[{huge}C\x1b[{huge}D\x1b[{huge}E\x1b[{huge}F\
+         \x1b[{huge}G\x1b[{huge};{huge}H\x1b[{huge}L\x1b[{huge}M\x1b[{huge}P\x1b[{huge}@\
+         \x1b[{huge}S\x1b[{huge}T\x1b[{huge}X\x1b[{huge}d\x1b[1;{huge}r"
+    );
+    term.write(seq.as_bytes());
+    assert!(term.screen.cursor_x < term.screen.cols);
+    assert!(term.screen.cursor_y < term.screen.rows);
+}
+
+#[test]
+fn selftest_negative_csi_params_do_not_panic() {
+    let mut term = Terminal::new(10, 20);
+    term.write(b"\x1b[-1;5H\x1b[-9A\x1b[-9999L\x1b[-9999@");
+    assert!(term.screen.cursor_x < term.screen.cols);
+    assert!(term.screen.cursor_y < term.screen.rows);
+}

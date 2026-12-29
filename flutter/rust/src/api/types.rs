@@ -268,7 +268,7 @@ pub struct CommandData {
 
 // ───────────────────────────── Sessions ─────────────────────────────
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortInfo {
     pub port: u32,
@@ -279,7 +279,7 @@ pub struct PortInfo {
     pub unread: u32,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
@@ -342,6 +342,8 @@ pub struct RuntimeDelta {
     pub text_edit_events: Vec<TextEditEventData>,
     /// First-use SSH host keys waiting for user confirmation.
     pub host_key_prompts: Vec<HostKeyPromptData>,
+    /// Currently focused session when it changed for this poll.
+    pub focused_session_id: Option<String>,
 }
 
 // ───────────────────────────── Terminal ─────────────────────────────
@@ -560,6 +562,7 @@ pub struct TextPageData {
     pub index: u32,
     pub page_count: u32,
     pub content: String,
+    pub revision: u64,
     pub size: u64,
     pub modified: String,
     pub error: Option<String>,

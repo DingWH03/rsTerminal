@@ -40,6 +40,9 @@ jobs:
       - name: Check third-party notices
         run: ./scripts/check-third-party-notices.sh
 
+      - name: Check generated FRB bindings
+        run: ./scripts/check-frb-generated.sh
+
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
@@ -51,22 +54,22 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: cargo check
-        run: cargo check --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
 
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: cargo doc
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --locked --workspace --no-deps
 
       - name: Flutter pub get
         working-directory: flutter
-        run: flutter --no-version-check pub get
+        run: flutter --no-version-check pub get --enforce-lockfile
 
       - name: Check generated Web codec
         run: python3 scripts/generate_web_codec.py --check

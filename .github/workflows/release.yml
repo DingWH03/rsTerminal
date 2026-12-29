@@ -8,12 +8,31 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   version-check:
     name: Version check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Verify stable tag and master ancestry
+        run: |
+          set -euo pipefail
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: release tags must be stable vMAJOR.MINOR.PATCH: ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          git fetch --no-tags origin master:refs/remotes/origin/master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/master; then
+            echo "error: tag commit $GITHUB_SHA is not on master" >&2
+            exit 1
+          fi
 
       - name: Tag and project versions must match
         run: ./scripts/check-version.sh "${GITHUB_REF_NAME}"
@@ -62,6 +81,13 @@ jobs:
             | xargs -0 sha256sum > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Extract release notes from CHANGELOG
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          ./scripts/extract-changelog.sh "$version" > release-notes.md
+          cat release-notes.md
+
       - name: Optional GPG sign SHA256SUMS
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -80,7 +106,7 @@ jobs:
           fi
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import
           gpg --batch --yes --pinentry-mode loopback \
-            --passphrase "${GPG_PASSPHRASE:-}" \
+            --passphrase-file <(printf '%s' "${GPG_PASSPHRASE:-}") \
             --detach-sign --armor \
             --output dist/SHA256SUMS.asc \
             dist/SHA256SUMS
@@ -90,4 +116,6 @@ jobs:
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: release-notes.md
+          draft: true
+          prerelease: false

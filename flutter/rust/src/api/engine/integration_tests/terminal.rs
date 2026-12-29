@@ -330,3 +330,24 @@ fn profile_changes_invalidate_only_terminals_using_that_profile() {
         b0
     );
 }
+
+#[test]
+fn resize_clamps_terminal_dimensions() {
+    let dir = TempDir::new("terminal-resize");
+    let engine = test_engine(dir.path());
+    let id = "terminal-resize-test";
+    let _input = install_terminal(&engine, id);
+    engine.resize(id.to_string(), 0, 0);
+    engine.resize(id.to_string(), 1_000_000, 1_000_000);
+    let rows = engine
+        .state
+        .lock_recover()
+        .sessions
+        .iter()
+        .find_map(|s| match s {
+            SessionEntry::Terminal(t) if t.core.id == id => Some(t.view.grid_rows),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(rows, 1000);
+}

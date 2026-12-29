@@ -228,3 +228,48 @@ fn secure_cookie_switch_marks_login_cookie_secure() {
         assert!(cookie.contains("SameSite=Strict"), "{cookie}");
     }
 }
+
+/// `WEB-AUTH-04`: RPC requires JSON Content-Type and cross-port Origin is
+/// rejected even when the origin host matches the server hostname.
+#[test]
+fn rpc_requires_json_content_type_and_matching_origin_authority() {
+    let env = TestEnv::new("auth-origin-port");
+    let server = env.start_server(&[]);
+    let no_json = http_request(
+        &server.base,
+        "POST",
+        "/api/rpc",
+        &[("Content-Type", "text/plain")],
+        Some(br#"{"method":"webPoll","params":{"waitMs":0}}"#),
+    );
+    assert_eq!(no_json.status, 415, "{:?}", no_json.json());
+    let authority = server
+        .base
+        .strip_prefix("http://")
+        .expect("test server URL");
+    let wrong_port = http_request(
+        &server.base,
+        "POST",
+        "/api/rpc",
+        &[
+            ("Content-Type", "application/json"),
+            (
+                "Origin",
+                &format!("http://{}:9", authority.split(':').next().unwrap()),
+            ),
+        ],
+        Some(br#"{"method":"webPoll","params":{"waitMs":0}}"#),
+    );
+    assert_eq!(wrong_port.status, 403, "{:?}", wrong_port.json());
+    let same_origin = http_request(
+        &server.base,
+        "POST",
+        "/api/rpc",
+        &[
+            ("Content-Type", "application/json"),
+            ("Origin", &format!("http://{authority}")),
+        ],
+        Some(br#"{"method":"webPoll","params":{"waitMs":0}}"#),
+    );
+    assert_eq!(same_origin.status, 200, "{:?}", same_origin.json());
+}

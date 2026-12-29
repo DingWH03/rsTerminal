@@ -375,6 +375,9 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
     let mut need_groups = false;
     for entry in read_dir {
         let name = entry.file_name();
+        if validate_remote_entry_name(&name).is_err() {
+            continue;
+        }
         let meta = entry.metadata();
         if meta.user.as_deref().is_none_or(str::is_empty) && meta.uid.is_some() {
             need_users = true;
@@ -741,6 +744,19 @@ async fn upload_file(
     result
 }
 
+fn validate_remote_entry_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return Err(format!("Invalid remote entry name: {name:?}"));
+    }
+    Ok(())
+}
+
 async fn download_file(
     sftp: &SftpSession,
     remote: &str,
@@ -758,6 +774,7 @@ async fn download_file(
         for entry in read_dir {
             check_cancel(progress)?;
             let name = entry.file_name();
+            validate_remote_entry_name(&name)?;
             let sub_remote = format!("{remote}/{name}");
             let sub_local = local.join(&name);
             let sub_label = format!("Downloading {name}");
@@ -943,6 +960,7 @@ async fn remote_path_bytes(sftp: &SftpSession, path: &str) -> Result<u64, String
     let read_dir = sftp.read_dir(path).await.map_err(|e| e.to_string())?;
     for entry in read_dir {
         let name = entry.file_name();
+        validate_remote_entry_name(&name)?;
         let sub = format!("{path}/{name}");
         total += Box::pin(remote_path_bytes(sftp, &sub)).await?;
     }
@@ -970,6 +988,13 @@ mod tests {
         assert_eq!(resume_offset(101, 100), 0);
     }
 
+    #[test]
+    fn remote_entry_names_reject_traversal_and_separators() {
+        for name in ["", ".", "..", "../x", "a/b", "a\\b", "a\0b"] {
+            assert!(validate_remote_entry_name(name).is_err(), "{name:?}");
+        }
+        assert!(validate_remote_entry_name("normal.txt").is_ok());
+    }
     #[test]
     fn formats_unix_modes_and_epoch_dates() {
         assert_eq!(format_unix_mode(0o755), "rwxr-xr-x (755)");

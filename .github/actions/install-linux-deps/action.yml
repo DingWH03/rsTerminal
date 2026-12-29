@@ -22,7 +22,7 @@ runs:
             libxkbcommon-dev libasound2-dev libudev-dev \
             libwayland-dev libx11-dev libxi-dev libxrandr-dev \
             libegl1-mesa-dev libfontconfig1-dev libfreetype6-dev \
-            libdbus-1-dev zstd libarchive-tools squashfs-tools
+            libdbus-1-dev zstd libarchive-tools squashfs-tools xvfb
         else
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config cmake ninja-build clang \

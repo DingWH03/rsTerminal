@@ -2964,6 +2964,7 @@ fn wire__crate__api__engine__Engine_files_text_apply_edit_impl(
             let api_start = <u32>::sse_decode(&mut deserializer);
             let api_end = <u32>::sse_decode(&mut deserializer);
             let api_replacement = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -2990,6 +2991,7 @@ fn wire__crate__api__engine__Engine_files_text_apply_edit_impl(
                             api_start,
                             api_end,
                             api_replacement,
+                            api_expected_revision,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -10035,6 +10037,7 @@ impl SseDecode for crate::api::types::RuntimeDelta {
             <Vec<crate::api::types::TextEditEventData>>::sse_decode(deserializer);
         let mut var_hostKeyPrompts =
             <Vec<crate::api::types::HostKeyPromptData>>::sse_decode(deserializer);
+        let mut var_focusedSessionId = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::RuntimeDelta {
             sessions: var_sessions,
             sessions_changed: var_sessionsChanged,
@@ -10045,6 +10048,7 @@ impl SseDecode for crate::api::types::RuntimeDelta {
             file_open_jobs: var_fileOpenJobs,
             text_edit_events: var_textEditEvents,
             host_key_prompts: var_hostKeyPrompts,
+            focused_session_id: var_focusedSessionId,
         };
     }
 }
@@ -10378,6 +10382,7 @@ impl SseDecode for crate::api::types::TextPageData {
         let mut var_index = <u32>::sse_decode(deserializer);
         let mut var_pageCount = <u32>::sse_decode(deserializer);
         let mut var_content = <String>::sse_decode(deserializer);
+        let mut var_revision = <u64>::sse_decode(deserializer);
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_modified = <String>::sse_decode(deserializer);
         let mut var_error = <Option<String>>::sse_decode(deserializer);
@@ -10385,6 +10390,7 @@ impl SseDecode for crate::api::types::TextPageData {
             index: var_index,
             page_count: var_pageCount,
             content: var_content,
+            revision: var_revision,
             size: var_size,
             modified: var_modified,
             error: var_error,
@@ -12130,6 +12136,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RuntimeDelta {
             self.file_open_jobs.into_into_dart().into_dart(),
             self.text_edit_events.into_into_dart().into_dart(),
             self.host_key_prompts.into_into_dart().into_dart(),
+            self.focused_session_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12533,6 +12540,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TextPageData {
             self.index.into_into_dart().into_dart(),
             self.page_count.into_into_dart().into_dart(),
             self.content.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
             self.size.into_into_dart().into_dart(),
             self.modified.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
@@ -13687,6 +13695,7 @@ impl SseEncode for crate::api::types::RuntimeDelta {
         <Vec<crate::api::types::FileOpenJobData>>::sse_encode(self.file_open_jobs, serializer);
         <Vec<crate::api::types::TextEditEventData>>::sse_encode(self.text_edit_events, serializer);
         <Vec<crate::api::types::HostKeyPromptData>>::sse_encode(self.host_key_prompts, serializer);
+        <Option<String>>::sse_encode(self.focused_session_id, serializer);
     }
 }
 
@@ -13888,6 +13897,7 @@ impl SseEncode for crate::api::types::TextPageData {
         <u32>::sse_encode(self.index, serializer);
         <u32>::sse_encode(self.page_count, serializer);
         <String>::sse_encode(self.content, serializer);
+        <u64>::sse_encode(self.revision, serializer);
         <u64>::sse_encode(self.size, serializer);
         <String>::sse_encode(self.modified, serializer);
         <Option<String>>::sse_encode(self.error, serializer);

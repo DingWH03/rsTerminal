@@ -37,20 +37,24 @@ fn p_bool(params: &Value, name: &str, default: bool) -> bool {
 }
 
 fn p_u32(params: &Value, name: &str) -> Result<u32, String> {
-    p_u64(params, name).map(|v| v as u32)
+    let value = p_u64(params, name)?;
+    u32::try_from(value).map_err(|_| format!("number parameter out of range: {name}"))
+}
+
+pub(crate) fn parse_wait_ms(params: &Value) -> Result<u64, String> {
+    p_u64(params, "waitMs")
 }
 
 fn p_u64(params: &Value, name: &str) -> Result<u64, String> {
     match params.get(name) {
         Some(Value::Number(n)) => n
             .as_u64()
-            .or_else(|| n.as_f64().map(|v| v.max(0.0) as u64))
-            .ok_or_else(|| format!("invalid number parameter: {name}")),
+            .ok_or_else(|| format!("invalid non-negative integer parameter: {name}")),
         Some(Value::String(s)) => s
             .parse::<u64>()
-            .map_err(|_| format!("invalid number parameter: {name}")),
+            .map_err(|_| format!("invalid non-negative integer parameter: {name}")),
         Some(Value::Null) | None => Ok(0),
-        _ => Err(format!("invalid number parameter: {name}")),
+        _ => Err(format!("invalid non-negative integer parameter: {name}")),
     }
 }
 
@@ -239,11 +243,12 @@ pub(crate) fn dispatch_rpc(
             Ok(json!(null))
         }
         "resize" => {
-            engine.resize(
-                p_str(params, "id")?,
-                p_u32(params, "rows")?,
-                p_u32(params, "cols")?,
-            );
+            let rows = p_u32(params, "rows")?;
+            let cols = p_u32(params, "cols")?;
+            if !(1..=1000).contains(&rows) || !(1..=1000).contains(&cols) {
+                return Err("terminal size must be between 1 and 1000".into());
+            }
+            engine.resize(p_str(params, "id")?, rows, cols);
             Ok(json!(null))
         }
         "scroll" => to_value(engine.scroll(p_str(params, "id")?, p_u32(params, "offset")?)),
@@ -511,6 +516,7 @@ pub(crate) fn dispatch_rpc(
             p_u32(params, "start")?,
             p_u32(params, "end")?,
             p_str(params, "replacement")?,
+            p_u64(params, "expectedRevision").unwrap_or(0),
         )),
         "filesTextSearchHighlights" => to_value(engine.files_text_search_highlights(
             p_str(params, "id")?,
@@ -594,9 +600,9 @@ pub(crate) fn dispatch_rpc(
             | "deleteProfile"
             | "setDefaultProfile"
     ) {
-        refresh_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
+        refresh_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake, &ctx.update_lock)?;
     } else if matches!(method, "scroll" | "resize" | "switchPort") {
-        refresh_frame_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake)?;
+        refresh_frame_cache(&ctx.engine, &ctx.cache, &ctx.poll_wake, &ctx.update_lock)?;
     }
     Ok(RpcReply::Value(result))
 }
@@ -612,9 +618,7 @@ struct PollOutcome {
 /// When `waitMs` is provided, keep the HTTP request open (long poll) until
 /// something visible for this cursor changes or the timeout expires.
 pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<WebPollReply, String> {
-    let wait_ms = p_u64(params, "waitMs")
-        .unwrap_or(0)
-        .min(ctx.max_poll_wait_ms);
+    let wait_ms = parse_wait_ms(params)?.min(ctx.max_poll_wait_ms);
     if wait_ms == 0 {
         return web_poll_once(ctx, params).map(|outcome| outcome.value);
     }
@@ -635,16 +639,33 @@ pub(crate) fn web_poll(ctx: &ServerContext, params: &Value) -> Result<WebPollRep
     }
 }
 
+const MAX_WEB_CLIENT_ID_BYTES: usize = 256;
+const MAX_WEB_CLIENTS: usize = 4096;
+
 fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, String> {
     let client_id = p_opt_str(params, "clientId").unwrap_or_else(|| "default".into());
+    if client_id.len() > MAX_WEB_CLIENT_ID_BYTES {
+        return Err("clientId too long".into());
+    }
     let editor_only = p_bool(params, "editorOnly", false);
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
     let file_open_jobs = ctx.engine.open_jobs();
+    let open_jobs_signature = serde_json::to_string(&file_open_jobs).map_err(|e| e.to_string())?;
     let host_key_prompts = ctx.engine.host_key_prompts();
-    let has_open_jobs = !file_open_jobs.is_empty();
     let mut cache = lock_cache(&ctx.cache)?;
+    let existing = cache.clients.contains_key(&client_id);
     let mut cursor = cache.clients.remove(&client_id).unwrap_or_default();
+    if !existing
+        && cache.clients.len() >= MAX_WEB_CLIENTS
+        && let Some(oldest) = cache
+            .clients
+            .iter()
+            .min_by_key(|(_, cursor)| cursor.last_seen)
+            .map(|(id, _)| id.clone())
+    {
+        cache.clients.remove(&oldest);
+    }
     let was_initialized = cursor.initialized;
     let current_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
     let session_changed = !cursor.initialized || cursor.session_version != cache.session_version;
@@ -725,6 +746,15 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     if !cursor.initialized {
         cursor.event_seq = cache.next_event_seq;
     }
+    let open_jobs_changed = cursor.open_jobs_signature != open_jobs_signature;
+    cursor.open_jobs_signature = open_jobs_signature;
+    let focused_changed = cursor.focused != cache.focused;
+    let focused_session_id = if !was_initialized || focused_changed {
+        cache.focused.clone()
+    } else {
+        None
+    };
+    cursor.focused = cache.focused.clone();
     let events: Vec<TextEditEventData> = cache
         .text_events
         .iter()
@@ -750,7 +780,8 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
         || !files_frame_values.is_empty()
         || !monitor_values.is_empty()
         || !events.is_empty()
-        || has_open_jobs
+        || open_jobs_changed
+        || focused_changed
         || new_host_prompt;
     let sessions_changed = session_changed;
     let delta = RuntimeDelta {
@@ -767,6 +798,7 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
         file_open_jobs,
         text_edit_events: events,
         host_key_prompts,
+        focused_session_id,
     };
     let result = WebPollReply {
         delta,
@@ -793,11 +825,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parameter_helpers_accept_permissive_json_shapes() {
+    fn parameter_helpers_validate_integer_shapes() {
         let params = json!({
             "text": "hello",
             "number": "42",
             "float": 7.9,
+            "negative": -1,
+            "overflow": 4_294_967_296u64,
             "flag": true,
             "list": ["a", "b", 3],
             "bytes": [1, 255, 300],
@@ -806,12 +840,17 @@ mod tests {
         assert_eq!(p_str(&params, "text").unwrap(), "hello");
         assert_eq!(p_opt_str(&params, "missing"), None);
         assert_eq!(p_u64(&params, "number").unwrap(), 42);
-        assert_eq!(p_u32(&params, "float").unwrap(), 7);
+        assert_eq!(p_u32(&params, "number").unwrap(), 42);
+        assert!(p_u64(&params, "float").is_err());
+        assert!(p_u64(&params, "negative").is_err());
+        assert!(p_u32(&params, "overflow").is_err());
         assert!(p_bool(&params, "flag", false));
         assert_eq!(p_vec_str(&params, "list"), vec!["a", "b"]);
         assert_eq!(p_bytes(&params, "bytes"), vec![1, 255, 255]);
         let value: Value = p_json(&params, "payload").unwrap();
         assert_eq!(value["ok"], json!(true));
         assert!(p_str(&params, "missing").is_err());
+        assert_eq!(parse_wait_ms(&json!({"waitMs": "25000"})).unwrap(), 25_000);
+        assert!(parse_wait_ms(&json!({"waitMs": 25.5})).is_err());
     }
 }

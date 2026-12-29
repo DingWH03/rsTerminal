@@ -134,6 +134,7 @@ void main() {
       index: 2,
       pageCount: 4,
       content: 'line 1\nline 2\n',
+      revision: BigInt.from(5),
       size: BigInt.parse('1234567890123'),
       modified: '1700000000',
       error: null,

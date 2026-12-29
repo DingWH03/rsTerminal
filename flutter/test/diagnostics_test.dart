@@ -164,8 +164,9 @@ class _DiagnosticsBridge extends Bridge {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  ) async => TextEditApplyResultData(
+    String replacement, {
+    BigInt? expectedRevision,
+  }) async => TextEditApplyResultData(
     ok: true,
     revision: BigInt.from(2),
     lineCount: 3,

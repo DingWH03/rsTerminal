@@ -8,11 +8,13 @@
 2. 版本唯一来源是根目录 `VERSION`；发版前运行 `./scripts/set-version.sh <version>` 同步 Cargo/Flutter 版本文件，并更新 `CHANGELOG.md` 当前版本章节。
 3. 在已验证的 `master` commit 上创建并推送 `vX.Y.Z` tag。
 4. `Release` workflow（`.github/workflows/release.yml`）在 tag 推送后运行：
-   - 校验 tag 与 `VERSION`/CHANGELOG 一致；
-   - 执行完整质量门禁；
+   - 校验 tag 格式为稳定版 `vX.Y.Z` 且 tag commit 位于 `master` 历史；
+   - 校验 tag 与 `VERSION`/CHANGELOG/lockfile/FRB 生成物一致；
+   - 执行完整质量门禁（含产物内容/动态库/FRB 检查与 Linux/Windows 启停冒烟）；
    - 构建 Linux/Windows/Android/Web 产物；
-   - 校验发布资产集合与 SHA256SUMS；
-   - 若配置了 GPG 私钥则签名，最后创建 GitHub Release。
+   - 校验发布资产集合、版本匹配、动态库与 FRB loader、FRB stem 与 SHA256SUMS；
+   - 从 `CHANGELOG.md` 提取当前版本发布说明；若配置了 GPG 私钥则用安全传参签名；
+   - 先创建 **draft** GitHub Release；维护者核对资产/说明后手动发布（`gh release edit vX.Y.Z --draft=false`），避免坏包直接公开。
 5. `scripts/check-release-assets.sh` 默认要求 `app-*-release.apk` 等 release 资产；debug APK 仅允许在显式设置 `RSTERM_ALLOW_DEBUG_APK=1` 的 CI 冒烟场景出现，不能进入正式 Release。
 6. 治理备注：当前 Master/Release Tag ruleset 启用 `required_linear_history`，与仓库现有 merge-commit 晋升/发布历史存在冲突且 ruleset 未配置 required status checks；`Release` workflow 也尚未自动校验 tag 祖先来自 `master`。规则与流程对齐见 [iteration-plan.md](iteration-plan.md) 的 `ISSUE-003`，tag 来源自动校验由 `R4-9` 跟踪。
 
@@ -83,16 +85,19 @@ chmod 600 flutter/android/signing.properties
 ## 4. 发布前检查清单
 
 ```bash
-./scripts/check-version.sh v1.3.3
+./scripts/check-version.sh v1.3.4
 ./scripts/check-third-party-notices.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 (cd flutter && flutter --no-version-check analyze && flutter --no-version-check test)
 python3 scripts/generate_web_codec.py --check   # 需环境中有 dart 用于格式化比对
+./scripts/check-frb-generated.sh
+./scripts/extract-changelog.sh "$(cat VERSION)" >/dev/null
 ```
 
 - 确认 `CHANGELOG.md` 当前版本条目已写入用户可见变更。
 - 确认 Android secrets 已配置（否则 release workflow 会失败）。
 - 确认发布说明/SHA256SUMS/签名状态与实际情况一致，不把未签名产物描述为已签名。
 - 发布后检查 GitHub Release 资产是否齐全，并在需要时更新 [user-guide/install.md](user-guide/install.md) 中的版本说明。
+- 若发现坏版本：先在对应 GitHub Release 顶部加入中英文“请勿下载”警告，检查是否需要调整 Latest/README/安装排障入口，修复版本发布后再恢复固定版本链接；不要把坏包继续作为当前推荐版本。

@@ -640,6 +640,9 @@ RuntimeDelta decodeRuntimeDelta(Object? raw) {
     hostKeyPrompts: ((m['hostKeyPrompts'] as List?) ?? const [])
         .map((e) => decodeHostKeyPromptData(e))
         .toList(growable: false),
+    focusedSessionId: m['focusedSessionId'] == null
+        ? null
+        : ((m['focusedSessionId'] as String? ?? '')),
   );
 }
 
@@ -663,6 +666,9 @@ Map<String, dynamic> encodeRuntimeDelta(RuntimeDelta value) => {
   'hostKeyPrompts': value.hostKeyPrompts
       .map((e) => encodeHostKeyPromptData(e))
       .toList(growable: false),
+  'focusedSessionId': value.focusedSessionId == null
+      ? null
+      : (value.focusedSessionId),
 };
 
 TerminalCellData decodeTerminalCellData(Object? raw) {
@@ -1021,6 +1027,7 @@ TextPageData decodeTextPageData(Object? raw) {
     index: ((m['index'] as num?)?.toInt() ?? 0),
     pageCount: ((m['pageCount'] as num?)?.toInt() ?? 0),
     content: (m['content'] as String? ?? ''),
+    revision: BigInt.parse('${m['revision'] ?? 0}'),
     size: BigInt.parse('${m['size'] ?? 0}'),
     modified: (m['modified'] as String? ?? ''),
     error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
@@ -1031,6 +1038,7 @@ Map<String, dynamic> encodeTextPageData(TextPageData value) => {
   'index': value.index,
   'pageCount': value.pageCount,
   'content': value.content,
+  'revision': value.revision.toString(),
   'size': value.size.toString(),
   'modified': value.modified,
   'error': value.error == null ? null : (value.error),

@@ -10,6 +10,7 @@ abstract class BridgeContract {
   dynamic get remoteClient;
   void Function()? get onUserInput;
   set onUserInput(void Function()? value);
+  void Function(String message)? onTransportError;
   Future<void> authenticate();
   Future<BootstrapData> bootstrap();
   Future<String?> diagnosticsLogPath();
@@ -295,8 +296,9 @@ abstract class BridgeContract {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  );
+    String replacement, {
+    BigInt? expectedRevision,
+  });
   Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
     String id,
     String editId,

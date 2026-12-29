@@ -248,6 +248,20 @@ impl Engine {
                 for edit_id in edit_ids {
                     st.edit_monitors.remove(&edit_id);
                 }
+                let job_ids: Vec<String> = st
+                    .file_open_jobs
+                    .iter()
+                    .filter(|(_, job)| job.session_id == id)
+                    .map(|(job_id, _)| job_id.clone())
+                    .collect();
+                for job_id in job_ids {
+                    if let Some(job) = st.file_open_jobs.remove(&job_id)
+                        && let Some(dir) = job.discard()
+                    {
+                        temp_dirs.push(dir);
+                    }
+                }
+                st.file_open_by_session.remove(&id);
                 st.sessions.remove(pos);
                 st.frame_cache.remove(&id);
                 st.sessions_dirty = true;
@@ -306,6 +320,27 @@ impl Engine {
             None
         };
         let mut st = self.state.lock_recover();
+        let mut stale_temp_dirs: Vec<PathBuf> = Vec::new();
+        let stale_job_ids: Vec<String> = st
+            .file_open_jobs
+            .iter()
+            .filter(|(_, job)| {
+                job.done.load(Ordering::Relaxed)
+                    && job.created_at.elapsed() > Duration::from_secs(300)
+            })
+            .map(|(job_id, _)| job_id.clone())
+            .collect();
+        for job_id in stale_job_ids {
+            if let Some(job) = st.file_open_jobs.remove(&job_id) {
+                let session_id = job.session_id.clone();
+                if st.file_open_by_session.get(&session_id) == Some(&job_id) {
+                    st.file_open_by_session.remove(&session_id);
+                }
+                if let Some(dir) = job.discard() {
+                    stale_temp_dirs.push(dir);
+                }
+            }
+        }
         let State {
             sessions,
             focused,
@@ -347,6 +382,7 @@ impl Engine {
                     .iter()
                     .map(|prompt| prompt.data.clone())
                     .collect(),
+                focused_session_id: focused.clone(),
             };
         }
         let mut any_terminal_changed = false;
@@ -472,7 +508,7 @@ impl Engine {
             Vec::new()
         };
 
-        RuntimeDelta {
+        let delta = RuntimeDelta {
             sessions: sessions_data,
             sessions_changed,
             closed_ids,
@@ -485,7 +521,13 @@ impl Engine {
                 .iter()
                 .map(|prompt| prompt.data.clone())
                 .collect(),
+            focused_session_id: focused.clone(),
+        };
+        drop(st);
+        for dir in stale_temp_dirs {
+            let _ = std::fs::remove_dir_all(dir);
         }
+        delta
     }
 
     /// Currently pending first-use SSH host key confirmations.

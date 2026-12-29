@@ -2,6 +2,16 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.4
+
+- 修复 1.3.2/1.3.3 桌面端（Windows/Linux）与 Android 启动失败、进程驻留但无窗口/界面的问题：重新生成 FRB 绑定，将动态库加载 stem 从 `cargo metadata` 失败时的 `UNKNOWN` 回退恢复为 `rust_lib_rsterm`（1.3.2 起 `RustLib.init()` 因而查找 `UNKNOWN.dll`/`libUNKNOWN.so`，在 `runApp()` 前抛错留下无窗口进程）；新增生成绑定回归测试并在质量门禁执行。`main()` 增加顶层启动异常兜底与最小 `StartupErrorApp` 错误界面，`EditorIpcServer.start` 失败不再阻塞主界面；新增 `--smoke-test` 启停检查，Linux/Windows 构建与 CI 执行冒烟。
+- 编辑器与文件数据安全：增量页编辑仅在 Rust 确认成功后从待同步队列移除，失败/异常保留未确认编辑并阻止保存；页面返回 revision 并在 `files_text_apply_edit` 校验 `expectedRevision`，过期/冲突时保持 dirty、阻止保存并提示重新加载；关闭会话、批量关闭、退出及独立编辑器通过 IPC 握手请求确认未保存文档（支持取消，快照刷新不静默移除 dirty 文档）；SFTP READDIR 与文件拖拽统一校验单段名称，拒绝路径穿越/分隔符/NUL；本地打开文件读取与 `files_prepare_drag` 增加大小与名称限制。
+- 终端与协议健壮性：CSI 计数参数按屏幕尺寸上限 clamp，超大/负数参数使用饱和运算；PTY resize 改为非阻塞最新值槽，消除 Engine 锁内等待写线程的死锁风险，rows/cols 限制 1..=1000 并在 Engine/Web RPC 校验；本地终端子进程环境移除 `RSTERM_WEB_TOKEN`/`RSTERM_DB_PASSWORD`；主题颜色仅接受 ASCII 十六进制；URL 查询解码按字节处理并保留路径 `+` 语义；RPC 整数字段严格校验字符串/浮点/溢出；选区范围按屏幕虚拟行 clamp；`RuntimeDelta` 增加 `focusedSessionId` 增量、会话元数据完整比较。
+- Web/服务端加固：`/api/rpc` 与 `/api/login` 要求 JSON Content-Type，Origin 按 scheme+主机+端口与 Host authority 精确匹配（拒绝同主机跨端口/跨协议）；长轮询 `waitMs` 在入口与 RPC 共用严格解析，限制单客户端并发等待；缓存更新加互斥锁并恢复锁中毒、限制 `clientId` 长度与客户端 LRU；打开文件任务按签名变化唤醒、支持 TTL/关闭/取消清理并移除忙轮询；Web bridge 按会话 FIFO 串行 RPC 并暴露传输错误；Web 独立编辑器复用已有窗口通过 localStorage/storage 事件聚焦，拦截弹窗提示，`pagehide` 尽力关闭文档。
+- 模型与跨平台一致性：`ConnectionData`/`UserData.copyWith` 支持显式 `null` 清空可空字段；Windows runner 按 basename 精确匹配编辑器可执行文件（含 `editor` 的主程序路径仍进主界面），移除失效的 Windows 独立编辑器快捷方式/副本并补充 MSVC 运行时打包校验；Linux tarball 增加 `rsTerminal` 链接，修正 RPM/DEB 运行依赖与 Gradle 镜像顺序。
+- 发布与供应链门禁：新增/加强 `check-version.sh`（CHANGELOG/lock/FRB 生成物一致性）、FRB 生成物校验、`extract-changelog.sh`、`check-release-assets.sh`（版本精确匹配、tar/zip/deb/APK 内容、动态库与 FRB stem 检查）、`check-apk-contents.sh`（APK 原生库/loader/versionName/签名）与 lockfile 同步脚本；Release workflow 校验稳定 tag 格式与 master 祖先、使用 CHANGELOG 生成发布说明、默认创建 draft Release，质量/构建门禁启用 `--locked`/`--enforce-lockfile`、重复 deb 构建移除；README/安装/排障/SUPPORT/发布文档补充 `v1.3.2`/`v1.3.3` 禁止下载警示与 1.3.4 说明。
+- 修复全量检视 `ISSUE-009`～`ISSUE-024`（6 项 P0、10 项 P1），新增对应 Rust/Flutter/脚本回归测试与文档记录。
+
 ## 1.3.3
 
 - 终端帧性能：metrics 状态采样不再误触发终端帧失效/会话列表重建；无关偏好与未变化的保存不使全部终端失效，Profile 变更仅影响相关会话；Web 多客户端共享预序列化列式帧（`Arc<RawValue>`），`webPoll` 不再逐客户端深拷贝整帧，Flutter Web 使用列式 TypedData 存储并避免逐 cell 对象分配与启用绘制。

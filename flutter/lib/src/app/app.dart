@@ -144,6 +144,9 @@ class _RsTermAppState extends State<RsTermApp> with WidgetsBindingObserver {
       );
       if (!ok) return AppExitResponse.cancel;
     }
+    if (!await controller.requestCloseDocumentsForSession(null)) {
+      return AppExitResponse.cancel;
+    }
     await EditorIpcServer.instance.stop();
     return AppExitResponse.exit;
   }

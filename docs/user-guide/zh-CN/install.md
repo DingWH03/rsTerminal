@@ -1,5 +1,7 @@
 # 安装、升级与卸载
 
+> **请勿下载 `v1.3.2` / `v1.3.3`：** 这两个版本存在严重的启动问题（桌面端与 Android 进程驻留但没有窗口/界面），请使用 **`v1.3.4` 或更高版本**；旧版本仅作为历史保留。
+
 官方产物发布在 [GitHub Releases](https://github.com/DingWH03/rsterm/releases)，通常包含 `SHA256SUMS`。签名状态（GPG/Windows Authenticode 可能未配置、Android release 强制签名）见 [发布流程与签名](../../release-process.md)。
 
 ## Linux x64
@@ -59,10 +61,10 @@ sudo dnf install ./rsterm-<版本>-1.x86_64.rpm
 ## Windows x64
 
 - `rsTerminal_<版本>_windows-x64-setup.exe`：Inno Setup 安装器。
-- `rsTerminal_<版本>_windows-x64-portable.zip`：解压运行 `rsterm.exe` / `rsTerminalEditor.exe`。
+- `rsTerminal_<版本>_windows-x64-portable.zip`：解压运行 `rsterm.exe`。
 - `rsTerminal_<版本>_windows-x64-portable.exe`：单文件 7-Zip SFX 便携版。
 
-当前 Windows 产物**未签名**，SmartScreen 可能提示；请核对 `SHA256SUMS`。升级运行新安装包或替换便携文件即可，配置保留在 `%APPDATA%\rsTerminal\rsTerminal\config`。卸载可通过系统设置或删除便携目录；配置目录需手动删除。
+当前 Windows 产物**未签名**，SmartScreen 可能提示；请核对 `SHA256SUMS`。独立编辑器在 Windows 上由主程序启动（使用继承的 stdio 管道），当前安装包不再提供单独的“RsTerminal Editor”开始菜单快捷方式。升级运行新安装包或替换便携文件即可，配置保留在 `%APPDATA%\rsTerminal\rsTerminal\config`。卸载可通过系统设置或删除便携目录；配置目录需手动删除。
 
 ## Android
 

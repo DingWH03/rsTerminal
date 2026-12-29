@@ -158,27 +158,39 @@ impl TermHandler for Screen {
                 .map(|&v| if v == 0 { d } else { v })
                 .unwrap_or(d)
         };
+        let bounded = |i: usize, default: i64, max: usize| -> usize {
+            let max = max.max(1);
+            let raw = def(i, default);
+            if raw <= 1 {
+                1usize.min(max)
+            } else {
+                (raw as u64).min(max as u64) as usize
+            }
+        };
 
         match final_byte {
             b'A' => {
                 // CUU - cursor up
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.rows);
                 self.cursor_y = self.cursor_y.saturating_sub(n);
             }
             b'B' => {
                 // CUD - cursor down
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.rows);
                 let limit = self.rows.saturating_sub(1);
-                self.cursor_y = (self.cursor_y + n).min(limit);
+                self.cursor_y = self.cursor_y.saturating_add(n).min(limit);
             }
             b'C' => {
                 // CUF - cursor forward (buffer columns in TUIs; display columns for zsh on main)
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.cols.saturating_mul(self.rows).max(self.cols));
                 if self.in_alternate_screen() {
-                    self.cursor_x = (self.cursor_x + n).min(self.cols.saturating_sub(1));
+                    self.cursor_x = self
+                        .cursor_x
+                        .saturating_add(n)
+                        .min(self.cols.saturating_sub(1));
                     self.normalize_cursor_x();
                 } else {
                     // Move by display columns exactly; repeated `CSI 1 C` over a
@@ -189,7 +201,7 @@ impl TermHandler for Screen {
             b'D' => {
                 // CUB - cursor back
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.cols.saturating_mul(self.rows).max(self.cols));
                 if self.in_alternate_screen() {
                     self.cursor_x = self.cursor_x.saturating_sub(n);
                     self.normalize_cursor_x();
@@ -215,28 +227,28 @@ impl TermHandler for Screen {
             b'E' => {
                 // CNL - cursor next line
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.rows);
                 self.cursor_x = 0;
                 let limit = self.rows.saturating_sub(1);
-                self.cursor_y = (self.cursor_y + n).min(limit);
+                self.cursor_y = self.cursor_y.saturating_add(n).min(limit);
             }
             b'F' => {
                 // CPL - cursor previous line
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
+                let n = bounded(0, 1, self.rows);
                 self.cursor_x = 0;
                 self.cursor_y = self.cursor_y.saturating_sub(n);
             }
             b'G' => {
                 // CHA - cursor horizontal absolute
                 self.pending_wrap = false;
-                let n = def(0, 1) as usize;
-                self.cursor_x = (n.saturating_sub(1)).min(self.cols.saturating_sub(1));
+                let n = bounded(0, 1, self.cols);
+                self.cursor_x = n.saturating_sub(1).min(self.cols.saturating_sub(1));
             }
             b'H' | b'f' => {
                 // CUP / HVP - cursor position
-                let row = def(0, 1) as usize;
-                let col = def(1, 1) as usize;
+                let row = bounded(0, 1, self.rows);
+                let col = bounded(1, 1, self.cols);
                 self.set_cursor(row.saturating_sub(1), col.saturating_sub(1));
             }
             b'J' => {
@@ -293,7 +305,7 @@ impl TermHandler for Screen {
             b'L' => {
                 // IL - insert lines
                 self.flush_auto_colors();
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.rows);
                 for _ in 0..n {
                     self.cells.remove(self.scroll_bottom);
                     self.wrapped.remove(self.scroll_bottom);
@@ -305,7 +317,7 @@ impl TermHandler for Screen {
             b'M' => {
                 // DL - delete lines
                 self.flush_auto_colors();
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.rows);
                 for _ in 0..n {
                     self.cells.remove(self.cursor_y);
                     self.wrapped.remove(self.cursor_y);
@@ -316,7 +328,7 @@ impl TermHandler for Screen {
             }
             b'P' => {
                 // DCH - delete characters
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.cols);
                 let row = &mut self.cells[self.cursor_y];
                 for _ in 0..n {
                     row.remove(self.cursor_x);
@@ -326,7 +338,7 @@ impl TermHandler for Screen {
             }
             b'@' => {
                 // ICH - insert characters
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.cols);
                 let row = &mut self.cells[self.cursor_y];
                 for _ in 0..n {
                     row.insert(self.cursor_x, Cell::default());
@@ -336,24 +348,24 @@ impl TermHandler for Screen {
             }
             b'S' => {
                 // SU - scroll up
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.rows);
                 self.scroll_up(n);
             }
             b'T' => {
                 // SD - scroll down
-                let n = (def(0, 1) as usize).max(1);
+                let n = bounded(0, 1, self.rows);
                 self.scroll_down(n);
             }
             b'X' => {
                 // ECH - erase characters
-                let n = (def(0, 1) as usize).max(1);
-                let end = (self.cursor_x + n).min(self.cols);
+                let n = bounded(0, 1, self.cols);
+                let end = self.cursor_x.saturating_add(n).min(self.cols);
                 self.erase_cells_in_row(self.cursor_y, self.cursor_x, end, false);
             }
             b'd' => {
                 // VPA - vertical position absolute
                 self.pending_wrap = false;
-                let row = def(0, 1) as usize;
+                let row = bounded(0, 1, self.rows);
                 self.set_cursor(row.saturating_sub(1), self.cursor_x);
             }
             b'm' => {
@@ -457,8 +469,8 @@ impl TermHandler for Screen {
             }
             b'r' => {
                 // DECSTBM - set scroll region
-                let top = def(0, 1) as usize;
-                let bot = def(1, self.rows as i64) as usize;
+                let top = bounded(0, 1, self.rows);
+                let bot = bounded(1, self.rows as i64, self.rows);
                 self.scroll_top = (top.saturating_sub(1)).min(self.rows.saturating_sub(1));
                 self.scroll_bottom = (bot.saturating_sub(1)).min(self.rows.saturating_sub(1));
                 self.cursor_x = 0;

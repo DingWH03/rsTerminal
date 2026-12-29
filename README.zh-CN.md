@@ -45,6 +45,8 @@ Flutter 界面，覆盖桌面、Android 与浏览器。
 
 ## 下载与安装
 
+> **警告：`v1.3.2` 与 `v1.3.3` 存在严重的启动问题（桌面端与 Android 启动后进程驻留但没有窗口/界面），请勿下载或使用这两个版本。** 请使用 **`v1.3.4` 或更高版本**（或已确认可用的较早版本）。这两个旧版本的 GitHub Release 说明也已标注警示，但历史文件仍保留在发布页。
+
 前往 [GitHub Releases](https://github.com/DingWH03/rsterm/releases) 下载对应平台产物，并尽量核对 `SHA256SUMS`：
 
 - **Linux x64**：`chmod +x rsTerminal_<version>_linux-x86_64.AppImage && ./rsTerminal_<version>_linux-x86_64.AppImage`，或安装 `.deb`/Arch/RPM 包。

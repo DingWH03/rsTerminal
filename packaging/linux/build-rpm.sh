@@ -58,9 +58,15 @@ BuildArch:      $ARCH
 AutoReqProv:    no
 Requires:       gtk3
 Requires:       glib2
+Requires:       libstdc++
+Requires:       libgcc
 Requires:       libglvnd
-Requires:       libxkbcommon0
+Requires:       libxkbcommon
 Requires:       alsa-lib
+Requires:       systemd-libs
+Requires:       dbus-libs
+Requires:       libX11
+Requires:       libXi
 
 %description
 Flutter desktop front-end with a Rust terminal, SSH, serial, BLE and SFTP core.

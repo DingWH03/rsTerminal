@@ -692,11 +692,21 @@ class Bridge extends BridgeContract {
     int pageIndex,
     int start,
     int end,
-    String replacement,
-  ) async {
+    String replacement, {
+    BigInt? expectedRevision,
+  }) async {
+    final expected = expectedRevision ?? BigInt.zero;
     final remote = _remote;
     if (remote != null) {
-      return remote.applyEdit(id, editId, pageIndex, start, end, replacement);
+      return remote.applyEdit(
+        id,
+        editId,
+        pageIndex,
+        start,
+        end,
+        replacement,
+        expectedRevision: expected,
+      );
     }
     return engine.filesTextApplyEdit(
       id: id,
@@ -705,6 +715,7 @@ class Bridge extends BridgeContract {
       start: start,
       end: end,
       replacement: replacement,
+      expectedRevision: expected,
     );
   }
 
