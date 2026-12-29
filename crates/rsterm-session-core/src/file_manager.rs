@@ -639,7 +639,8 @@ pub struct FileManagerSession {
     pub id: String,
     /// Stable display name for the session header/sidebar/task switcher.
     pub name: String,
-    /// Remote host/IP for SSH file-manager sessions when known.
+    /// Remote SSH host/IP copied from the connection configuration
+    /// (`ssh_host`), not the local OS hostname.
     pub host: Option<String>,
     pub title: String,
     /// Bumped whenever the UI-visible frame data may have changed.

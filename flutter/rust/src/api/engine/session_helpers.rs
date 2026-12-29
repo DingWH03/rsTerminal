@@ -328,6 +328,8 @@ pub(super) fn build_active_session(
             disconnect_message: None,
             saved_conn_id: Some(config.id.clone()),
             name,
+            // Identity host always comes from the connection configuration,
+            // never from the OS hostname or the terminal OSC title.
             host: if config.conn_type == ConnectionType::Ssh {
                 config
                     .ssh_host
@@ -467,6 +469,7 @@ pub(super) fn reconnect_terminal(
         } else {
             configured_name.to_string()
         };
+        // Identity host follows the connection configuration, not the OS.
         term.core.host = if config.conn_type == ConnectionType::Ssh {
             config
                 .ssh_host
