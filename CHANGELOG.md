@@ -2,6 +2,12 @@
 
 所有重要变更记录在此文件。版本号以根目录 `VERSION` 为唯一来源。
 
+## 1.3.5
+
+- 编辑器与数据安全：Android 通知栏退出会先确认未保存文档；独立编辑器与 Web 编辑器重连/重载使用正确且单调递增的页面 revision，过期编辑返回冲突；同步队列改为批量原子提交，提升连续输入与大文件编辑流畅度。
+- 体验与文案：精简设置页与提示文案，去除实现细节；编辑器 IPC 关闭握手在编辑器异常断开时立即结束，不再长时间等待。
+- 发布质量：仅 Release 执行打包产物运行时冒烟（Linux/Windows 安装包与 Web 服务端），冒烟启动真实应用壳；完善 CHANGELOG/FRB/锁文件/发布资产校验。
+
 ## 1.3.4
 
 - 修复 1.3.2/1.3.3 桌面端（Windows/Linux）与 Android 启动失败、进程驻留但无窗口/界面的问题：重新生成 FRB 绑定，将动态库加载 stem 从 `cargo metadata` 失败时的 `UNKNOWN` 回退恢复为 `rust_lib_rsterm`（1.3.2 起 `RustLib.init()` 因而查找 `UNKNOWN.dll`/`libUNKNOWN.so`，在 `runApp()` 前抛错留下无窗口进程）；新增生成绑定回归测试并在质量门禁执行。`main()` 增加顶层启动异常兜底与最小 `StartupErrorApp` 错误界面，`EditorIpcServer.start` 失败不再阻塞主界面；新增 `--smoke-test` 启停检查，Linux/Windows 构建与 CI 执行冒烟。
