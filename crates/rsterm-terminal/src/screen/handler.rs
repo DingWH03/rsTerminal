@@ -304,26 +304,28 @@ impl TermHandler for Screen {
             }
             b'L' => {
                 // IL - insert lines
-                self.flush_auto_colors();
                 let n = bounded(0, 1, self.rows);
                 for _ in 0..n {
                     self.cells.remove(self.scroll_bottom);
                     self.wrapped.remove(self.scroll_bottom);
+                    self.dirty_auto_rows.remove(self.scroll_bottom);
                     let blank = self.blank_scroll_row();
                     self.cells.insert(self.cursor_y, blank);
                     self.wrapped.insert(self.cursor_y, false);
+                    self.dirty_auto_rows.insert(self.cursor_y, false);
                 }
             }
             b'M' => {
                 // DL - delete lines
-                self.flush_auto_colors();
                 let n = bounded(0, 1, self.rows);
                 for _ in 0..n {
                     self.cells.remove(self.cursor_y);
                     self.wrapped.remove(self.cursor_y);
+                    self.dirty_auto_rows.remove(self.cursor_y);
                     self.cells
                         .insert(self.scroll_bottom, vec![Cell::default(); self.cols]);
                     self.wrapped.insert(self.scroll_bottom, false);
+                    self.dirty_auto_rows.insert(self.scroll_bottom, false);
                 }
             }
             b'P' => {

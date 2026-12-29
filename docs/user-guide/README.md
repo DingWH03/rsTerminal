@@ -10,11 +10,15 @@ Other languages: [简体中文](zh-CN/README.md)
 
 1. [Install, upgrade and uninstall](install.md)
 2. [Getting started](getting-started.md)
-3. [Data, backup, restore and reset](data-and-backup.md)
-4. [Permissions and privacy](permissions.md)
-5. [Keyboard shortcuts](shortcuts.md)
-6. [Troubleshooting and diagnostics](troubleshooting.md)
-7. [Accessibility and translations](accessibility-i18n.md)
+3. [Configuration reference](configuration.md)
+4. [Data, backup, restore and reset](data-and-backup.md)
+5. [Permissions and privacy](permissions.md)
+6. [Keyboard shortcuts](shortcuts.md)
+7. [Frequently asked questions](faq.md)
+8. [Known limitations](known-limitations.md)
+9. [Platform support](platform-support.md)
+10. [Troubleshooting and diagnostics](troubleshooting.md)
+11. [Accessibility and translations](accessibility-i18n.md)
 
 Related documents:
 
@@ -22,6 +26,7 @@ Related documents:
 - [Web server deployment and security](../web-deployment.md)
 - [Support and platform/version policy](../../SUPPORT.md)
 - [Release process and signing](../release-process.md)
+- [Implemented features](../features.md) · [Roadmap](../roadmap.md)
 
 ## Platform support
 

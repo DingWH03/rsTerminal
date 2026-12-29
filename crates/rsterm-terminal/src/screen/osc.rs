@@ -71,6 +71,7 @@ impl Screen {
                 queries.push((index, self.indexed_rgb(index)));
             } else if let Some(rgb) = parse_color_spec(spec) {
                 self.palette_overrides[index as usize] = Some(rgb);
+                self.palette_override_epoch = self.palette_override_epoch.wrapping_add(1);
             }
         }
         if !queries.is_empty() {
@@ -115,6 +116,7 @@ impl Screen {
     fn handle_osc104(&mut self, rest: &str) {
         if rest.trim().is_empty() {
             self.palette_overrides = [None; 256];
+            self.palette_override_epoch = self.palette_override_epoch.wrapping_add(1);
             return;
         }
         for token in rest.split(';') {
@@ -122,6 +124,7 @@ impl Screen {
                 && index < 256
             {
                 self.palette_overrides[index as usize] = None;
+                self.palette_override_epoch = self.palette_override_epoch.wrapping_add(1);
             }
         }
     }

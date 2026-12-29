@@ -1657,3 +1657,67 @@ fn selftest_negative_csi_params_do_not_panic() {
     assert!(term.screen.cursor_x < term.screen.cols);
     assert!(term.screen.cursor_y < term.screen.rows);
 }
+
+#[test]
+fn dirty_auto_rows_tokenize_from_snapshot_and_apply() {
+    use crate::screen::compute_row_auto_colors;
+    let mut term = Terminal::new(2, 32);
+    term.write(b"ERROR 42");
+    let snapshots = term.screen.take_dirty_auto_rows();
+    assert_eq!(snapshots.len(), 1);
+    let (row, hash, cells) = &snapshots[0];
+    let colors = compute_row_auto_colors(cells);
+    assert!(
+        term.screen
+            .apply_auto_colors_if_row_unchanged(*row, *hash, &colors)
+    );
+    assert_eq!(term.screen.cells[0][0].auto_color(), AutoColor::LogError);
+    assert_eq!(term.screen.cells[0][6].auto_color(), AutoColor::Number);
+
+    // A snapshot computed before a row mutation is rejected and marks the row
+    // dirty again for the next pass.
+    term.write(b"\rWARN");
+    let stale = term.screen.take_dirty_auto_rows();
+    let (row, hash, cells) = &stale[0];
+    let stale_colors = compute_row_auto_colors(cells);
+    term.write(b"\rX");
+    assert!(
+        !term
+            .screen
+            .apply_auto_colors_if_row_unchanged(*row, *hash, &stale_colors)
+    );
+    assert!(!term.screen.take_dirty_auto_rows().is_empty());
+}
+
+#[test]
+fn dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush() {
+    use crate::screen::{AutoRowTarget, ComputedAutoRow, compute_row_auto_colors};
+    let mut term = Terminal::new(2, 40);
+    term.set_zsh_quirks(false);
+    // Two lines on a two-row screen move the first into scrollback while both
+    // are still pending auto-color tokenization.
+    term.write(b"ERROR 12345\nWARN 67890\n");
+    let jobs = term.screen.take_dirty_auto_jobs();
+    assert!(
+        jobs.iter()
+            .any(|job| matches!(job.target, AutoRowTarget::Scrollback { .. }))
+    );
+    for job in jobs {
+        let rows: Vec<ComputedAutoRow> = job
+            .rows
+            .iter()
+            .map(|snapshot| ComputedAutoRow {
+                start: snapshot.start,
+                end: snapshot.end,
+                hash: snapshot.hash,
+                colors: compute_row_auto_colors(&snapshot.cells),
+            })
+            .collect();
+        assert!(term.screen.apply_auto_color_job(job.target, &rows));
+    }
+    // Job markers were retained until phase 3, so a second take is empty.
+    assert!(term.screen.take_dirty_auto_jobs().is_empty());
+    let first = term.screen.scrollback_row(0).expect("first line scrolled");
+    assert_eq!(first[0].auto_color(), AutoColor::LogError);
+    assert_eq!(first[6].auto_color(), AutoColor::Number);
+}

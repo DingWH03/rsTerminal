@@ -28,11 +28,11 @@ impl Engine {
             None,
         }
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return Vec::new();
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return Vec::new();
             };
             match pane_kind(&target_pane) {
@@ -86,11 +86,11 @@ impl Engine {
             None,
         }
         let (names, source) = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return Vec::new();
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return Vec::new();
             };
             let names: Vec<String> = fm
@@ -155,8 +155,11 @@ impl Engine {
         if paths.is_empty() {
             return err_result("No files to import");
         }
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -226,11 +229,14 @@ impl Engine {
             None,
         }
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return FileDragData {
+                    error: Some("file session not found".into()),
+                    ..Default::default()
+                };
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return FileDragData {
                     error: Some("file session not found".into()),
                     ..Default::default()
@@ -339,8 +345,11 @@ impl Engine {
         show_hidden: bool,
         filter: String,
     ) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -392,8 +401,11 @@ impl Engine {
             MissingPane(&'static str),
         }
         let target = {
-            let mut st = self.state.lock_recover();
-            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("file session not found");
+            };
+            let mut entry = slot.lock();
+            let Some(fm) = entry.as_files_mut() else {
                 return err_result("file session not found");
             };
             fm.revision = fm.revision.wrapping_add(1);
@@ -420,8 +432,11 @@ impl Engine {
             Target::UnknownPane => Err("unknown pane".to_string()),
             Target::MissingPane(message) => Err(message.to_string()),
         };
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         match result {
@@ -455,8 +470,11 @@ impl Engine {
             MissingPane(&'static str),
         }
         let target = {
-            let mut st = self.state.lock_recover();
-            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("file session not found");
+            };
+            let mut entry = slot.lock();
+            let Some(fm) = entry.as_files_mut() else {
                 return err_result("file session not found");
             };
             fm.revision = fm.revision.wrapping_add(1);
@@ -506,8 +524,11 @@ impl Engine {
             Target::UnknownPane => Err("unknown pane".to_string()),
             Target::MissingPane(message) => Err(message.to_string()),
         };
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         match result {
@@ -535,8 +556,11 @@ impl Engine {
             MissingPane(&'static str),
         }
         let target = {
-            let mut st = self.state.lock_recover();
-            let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("file session not found");
+            };
+            let mut entry = slot.lock();
+            let Some(fm) = entry.as_files_mut() else {
                 return err_result("file session not found");
             };
             fm.revision = fm.revision.wrapping_add(1);
@@ -611,8 +635,11 @@ impl Engine {
             Target::UnknownPane => Err("unknown pane".to_string()),
             Target::MissingPane(message) => Err(message.to_string()),
         };
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         match result {
@@ -636,8 +663,11 @@ impl Engine {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -711,8 +741,11 @@ impl Engine {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -807,8 +840,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_paste(&self, id: String, pane: String, conflict: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);

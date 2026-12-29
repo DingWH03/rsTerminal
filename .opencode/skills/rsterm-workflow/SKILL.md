@@ -5,7 +5,7 @@ description: Use for any task in the RsTerminal repository (implementation, code
 
 # RsTerminal 开发与交付操作指南
 
-本 skill 适用于 `/home/dwh/code/rust/rsterm` 仓库中的开发、检视、文档、提交、PR 与发布工作。先读本文件，再按需阅读 `docs/iteration-workflow.md`、`docs/development.md`、`docs/architecture.md`、`docs/testing.md`、`docs/iteration-plan.md` 与 `docs/release-process.md`。
+本 skill 适用于 `/home/dwh/code/rust/rsterm` 仓库中的开发、检视、文档、提交、PR 与发布工作。先读本文件，再按需阅读 `docs/iteration-workflow.md`、`docs/development.md`、`docs/architecture.md`、`docs/testing.md`、`docs/features.md`、`docs/roadmap.md`、`docs/security-model.md`、`docs/protocols.md` 与 `docs/release-process.md`。
 
 ## 0. 协作原则与用户习惯
 
@@ -18,7 +18,7 @@ description: Use for any task in the RsTerminal repository (implementation, code
 - 版本递增习惯：只要前一个版本已成功发布且无异常，后续改动默认将小版本号（patch）+1 并**仅做本地提交**（不 push、不打 tag、不发布）；+1 后主动告知用户当前版本号。若用户随后指定了其他版本号，则改为用户指定的版本号并 amend 对应的版本提交。
 - 不要手工修改生成文件：`flutter/lib/src/rust/**`、`flutter/rust/src/frb_generated.rs`、`flutter/lib/src/app/web_json_codec.dart`。通过代码生成工具重新生成并一起提交。
 - 文档中不写个人绝对路径、密钥、token；测试不访问真实外网、真实 SSH 主机或真实 `~/.ssh`，使用临时目录/临时端口/可注入 mock。
-- **版本归属**：当前 `VERSION=1.3.5`，1.3.4 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.5**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.4 或更早 tag。
+- **版本归属**：当前 `VERSION=1.3.6`，1.3.5 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.6**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。未经用户明确要求不要打 tag 或发布；不要再把新改动混入已发布的 1.3.5 或更早 tag。
 
 ## 1. 架构边界与代码规范
 
@@ -37,7 +37,7 @@ description: Use for any task in the RsTerminal repository (implementation, code
   - 大缓冲/队列/缓存必须有上限或取消/合并策略；避免“任一事件触发全部会话/整帧失效”。
   - 终端光标闪烁/选择/滚动/历史输出不能触发全量重算；共享数据的解析/缓存尽量放在 Rust 并随状态保存。
   - 不盲目加依赖；新增依赖需说明用途并同步 `Cargo.lock`/pubspec lock，遵循 `cargo deny` 与第三方声明检查。
-- **文档与代码同步**：行为/架构/安全/默认值变化时同步更新 `docs/architecture.md`、相关 `docs/use-cases.md`、`docs/testing.md`、`docs/iteration-plan.md`、`CHANGELOG.md`，用户可见中文/英文文案同步 `flutter/assets/locales/en.yml` 与 `zh-CN.yml`。
+- **文档与代码同步**：行为/架构/安全/默认值变化时同步更新 `docs/architecture.md`、相关 `docs/use-cases.md`、`docs/security-model.md`、`docs/protocols.md`、`docs/testing.md`、`docs/features.md`、`docs/roadmap.md`、`CHANGELOG.md`，用户可见中文/英文文案同步 `flutter/assets/locales/en.yml` 与 `zh-CN.yml`。
 
 ## 2. 标准工作流程
 
@@ -51,9 +51,9 @@ description: Use for any task in the RsTerminal repository (implementation, code
 
 ### 检视/评审模式补充
 
-- 用户问“检视/评审/是否有问题”时：只读代码与文档（可只读 `gh` 检查 PR/规则/CI），不修改业务代码；若要求写入文档，则新增问题到 `docs/iteration-plan.md` 并同步修正明显失实文档。
-- 新问题遵循 `docs/iteration-plan.md` 规则：下一个编号从 `ISSUE-008` 开始（当前已有 `ISSUE-001`～`ISSUE-007`）；先查重，已有 `R2-*`/`R3-*`/`R4-*`/`ISSUE-*` 不重复建项；每条写清状态、优先级、来源、关联、现状（文件/行号证据）、目标、涉及文件、可验证验收标准。优先级要克制准确，核心业务/安全/架构边界问题才列 P0/P1，低收益优化列 P2。
-- 验收通过后再归档到 `docs/iteration-history.md`；未验证通过前不要标 `已完成`。
+- 用户问“检视/评审/是否有问题”时：只读代码与文档（可只读 `gh` 检查 PR/规则/CI），不修改业务代码；若要求写入文档，则新增问题到 `docs/roadmap.md` 并同步修正明显失实文档。
+- 新问题遵循 `docs/roadmap.md` 规则：沿用下一个 `ISSUE-NNN` 编号；先查重，已有 `R2-*`/`R3-*`/`R4-*`/`ISSUE-*` 不重复建项；活跃条目保持简洁（状态/优先级/目标/验收），长证据只在需要时归档到 `docs/archive/`。优先级要克制准确，核心业务/安全/架构边界问题才列 P0/P1，低收益优化列 P2。
+- 验收通过后将用户能力压缩写入 `docs/features.md`，从 `docs/roadmap.md` 移除；必要过程摘要按版本压缩到 `docs/archive/`；未验证通过前不要标 `已完成`。
 - 背景/临时发现也可交给子终端做只读检视，但在主流程汇总、核对 diff 并保持文档只改 `docs/` 的方案。
 
 ## 3. 验证门禁与命令
@@ -110,27 +110,26 @@ python3 scripts/generate_web_codec.py
 
 ## 4. 文档、问题登记与 ADR
 
-- 架构/流程/安全默认值/难以回退的设计变化：更新 `docs/architecture.md`，必要时在 `docs/adr/NNNN-*.md` 新增 ADR 并更新 `docs/adr/README.md` 索引。
-- 新问题统一登记到 `docs/iteration-plan.md`（唯一活跃问题入口）：按现有 `ISSUE-NNN` 递增（当前下一个 `ISSUE-008`），更新总表、P0/P1/P2 详情与推荐顺序；完成后归档到 `docs/iteration-history.md`。
-- 文档修改尽量与代码改动同轮完成；不能实现/验收的差距要写进文档的现状与关联条目，不能保留与实现矛盾的过度声明（见 `R4-12` 与 `ISSUE-001`～`ISSUE-007`）。
-- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节，并遵循上述简洁风格。
-- 不在文档写死个人路径；相对路径从仓库根/文档目录正确解析。
+### 4.1 文档维护规则（ADR-0010）
 
-## 5. 当前检视基线与问题摘要（续作时先读）
+- **三类活跃文档分工**：
+  - `docs/features.md`：只记已实现能力，按“大特性 → 子特性”组织并标注首次版本；不保留提交哈希、测试函数名、验收过程或长篇进展日志。
+  - `docs/roadmap.md`：唯一活跃计划入口，只维护未完成的计划功能与缺陷/工程修复任务（优先级/状态/目标/验收摘要）；新问题用 `ISSUE-NNN` 递增，历史编号不复用。
+  - `docs/archive/`：只读历史归档，按版本/主题压缩保存旧检视、验收与发布摘要；不再作为活跃事实源。完成项从 roadmap 移除后，用户能力压缩进 features，过程记录必要时归档。
+- **过程文档简化**：`docs/iteration-workflow.md` 等过程规范保留协作规则，但不承载版本进度日志；版本迭代完成后把结果归纳进 `features.md` 或 `archive/`，避免 `iteration-plan` 式无限膨胀。
+- **文档类型与索引**：保持 `docs/README.md` 与用户手册双语索引同步；已有类型包括架构、用例、安全模型、协议、性能、术语、测试、开发、UI、发布、ADR；用户文档包括安装、快速开始、配置参考、数据备份、权限、快捷键、FAQ、已知限制、平台支持、排障、无障碍。新增文档即使暂不能完整填写，也先建页面与索引占位，避免断链。
+- **语言分工**：公开/用户文档英文为主并维护 `docs/user-guide/zh-CN/` 中文镜像；内部功能清单、路线图、架构/安全/协议/性能等工程文档使用中文。标识符与命令保持原样。
+- **决策与同步**：架构/流程/安全默认值/难以回退的设计变化更新 `docs/architecture.md`/`security-model.md`/`protocols.md`/`use-cases.md` 等对应文档，重大决策新增 `docs/adr/NNNN-*.md` 并更新 `docs/adr/README.md`；文档修改尽量与代码改动同轮完成，不能保留与实现矛盾的过度声明（见 `R4-12`）。
+- **验证**：每次文档结构调整后检查全仓 Markdown 相对链接、中英文索引/locale 对齐、`git diff --check`；用户要求先审阅时文档修改保持未提交。文档变更单独使用 `docs:` commit（带 `Signed-off-by`），不夹带业务代码；未经要求不 push。
+- **用户文档与 CHANGELOG**：用户手册双语、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只写在当前 `VERSION` 对应章节，保持简洁、面向最终用户，不写个人绝对路径或密钥。
 
-2026-12-29 快照：已对 1.3.2 做深度检视，子终端把结果写入 `docs/`（**当前工作区有 13 个 `docs/` 文件未提交**，不要误删/误重置）：
+## 5. 当前状态与计划入口（续作时先读）
 
-- `ISSUE-001`（P1）：终端帧 revision 失效粒度过粗；metrics Status 事件经 `drain_connection` 触发 `changed_ids`/`frame_revision`；`save_prefs` 无条件 bump 所有终端；Web 刷新遍历所有终端且缓存命中仍克隆整帧。
-- `ISSUE-002`（P1）：大文本编辑器仍有 Flutter 端整页 `_measureMetrics`/`_computeWrapMetrics`、Dart 搜索高亮正则重算、防抖整页回传 `filesTextUpdatePage`，与 architecture §2.4 / ADR-0004 声明不符。
-- `ISSUE-003`（P1）：分支保护 ruleset 缺 required status checks；Master/Release Tag `required_linear_history` 与 merge-commit 发布流程冲突依赖 admin bypass；最近提交普遍无 DCO `Signed-off-by` 且 CI 不校验；文档/注释与实际治理不一致。
-- `ISSUE-004`（P2）：Web 紧凑帧仍逐 cell 构造 `Value`、`webPoll` 每客户端深拷贝 `Value`；Flutter 解码仍逐 cell 创建 `TerminalCellData`。
-- `ISSUE-005`（P2）：诊断日志虽下沉 Rust，但 Dart 仍保留重复 path/redaction/read 实现并二次脱敏；Web 的 `Log file:` 路径与 server `RSTERM_LOG_DIR` 可能不一致；缺 `diagnosticsLogTail` bridge/RPC/IPC 集成测试。
-- `ISSUE-006`（P2）：`bridge_web.dart` 选区文本在 Dart 重写，和 Rust `extract_range_text` 语义可能漂移。
-- `ISSUE-007`（P2）：文件管理器网格预览每次最多发 12 个 `filesListChildren`（远端 SFTP N+1）。
-
-这些是 1.3.3 的优先改进候选；不要与已有 `R2-*`/`R3-*`/`R4-*` 重复建项，新问题从 `ISSUE-008` 起。
-
-实现进展（1.3.3）：`ISSUE-001`、`ISSUE-002`、`ISSUE-004`、`ISSUE-005`、`ISSUE-006`、`ISSUE-007` 已实现并本地门禁通过，状态更新为待验收；`ISSUE-003` 治理项按用户要求暂缓，`ISSUE-002` 大文本编辑器方案已获用户确认并按增量行指标/折行、Rust 搜索高亮、增量页同步实施。文档修改前/后均检查 `git diff -- docs/`；未经用户确认不提交/推送这批文档。
+- 当前已发布版本：`v1.3.5`；当前开发版本：`1.3.6`（未打 tag/未发布，等用户明确指令后再打 tag）。
+- **活跃功能与修复计划唯一入口**：`docs/roadmap.md`；**已实现功能清单**：`docs/features.md`；**历史检视/验收摘要**：`docs/archive/`；**文档索引**：`docs/README.md`。
+- 历史基线：v1.3.2/v1.3.4 检视中的主要问题已在 1.3.3–1.3.6 修复或转入 roadmap；实现前请以 `roadmap.md` 与代码现状为准，不要沿用旧快照状态。
+- 1.3.5 已发布并设为 GitHub Latest（14 个资产，无 GPG `.asc` 签名）；1.3.2/1.3.3 保留中英文“请勿下载”警告。
+- 1.3.6 已包含：会话主机来自连接配置的说明、CI Android debug APK 内容校验与发布资产模式修复、Gradle/Kotlin/AGP 依赖升级；等待用户要求再创建 `v1.3.6` tag。
 
 ## 6. Git / PR / 分支 / 发布操作习惯
 
@@ -160,8 +159,8 @@ done
 
 ## 7. 当前会话上下文/待办交接
 
-- 已提交并推送的主线：`develop` 最近提交历史含 `f87cab7`…`eda8020`、`2a8b2d8`；`1.3.2` 改动包括 Rust 单元格自动着色、帧投影缓存、Web 紧凑帧、诊断日志尾降下沉等。
-- 未提交工作区：仅 `docs/` 下 13 个检视/文档修正文件（见第 5 节）；当前 `git status --short` 应只显示这些 docs 文件（除非有新的用户改动——先检查，不能覆盖）。
-- 下一步高优先级 1.3.3 工作候选：`ISSUE-001`（帧 revision/重复克隆）、`ISSUE-002`（编辑器 O(N)/重复正则/整页回写）、`ISSUE-003`（发布治理/DCO/required checks 对齐）；P2 `ISSUE-004`～`ISSUE-007` 可按投入产出排期。
-- 与用户的沟通语言：默认中文。汇报要简洁、给证据/文件路径、区分已完成/未验证/待确认；用户问“是否存在架构/文档问题”时要明确区分代码问题、文档问题、外部 GitHub 治理配置问题。
-- 如果后续用户要求把本次文档改动提交：先审阅 `git diff -- docs/` 与文档链接，按仓库规范可单独一个 `docs:` commit（并建议 `-s` 签署 DCO），不要夹带业务代码；未经要求不要 push。
+- 用户偏好中文沟通；汇报简洁，给出结论/根因、改动、验证、commit/PR/发布状态，不夸大未验证平台。
+- 当前分支内容：`master` 为 1.3.6 开发线最新（含 CI 修复与依赖升级），版本号已更新为 `1.3.6`；未经用户明确要求不要打 tag/发布。
+- 后续计划工作先读 `docs/roadmap.md` 与 `docs/features.md`；新增文档/链接需同步 `docs/README.md`、用户手册双语索引，并运行文档相对链接检查。
+- 历史旧路径说明：`docs/iteration-plan.md`、`docs/iteration-history.md`、`docs/feature-roadmap.md` 已删除；历史摘要见 `docs/archive/`，需要原始过程可在 Git 历史中检索。
+- 文档提交单独作为 `docs:` commit（带 `Signed-off-by`），不要夹带业务代码；未经要求不要 push 本地文档提交。

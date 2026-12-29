@@ -62,7 +62,13 @@ class AppController extends ChangeNotifier {
       remote.onDisconnected = () => _fail(l10n.t('editor_main_disconnected'));
       remote.onShowSettings = () => settingsRequestPulse.value++;
     }
-    if (runtimeTicker) _scheduleTick();
+    if (runtimeTicker) {
+      _wakeSubscription = bridge.runtimeWakeEvents?.listen(
+        (_) => _onRuntimeWake(),
+        onError: (_) {},
+      );
+      _scheduleTick();
+    }
   }
 
   final Bridge bridge;
@@ -157,7 +163,10 @@ class AppController extends ChangeNotifier {
   String? lastError;
   bool shuttingDown = false;
   bool _ticking = false;
+  bool _tickPending = false;
   int _idleTicks = 0;
+  int _inputWarmUntilMs = 0;
+  StreamSubscription<void>? _wakeSubscription;
   bool _appBackground = false;
   bool _disposed = false;
   bool _exitingFromNotification = false;
@@ -384,9 +393,12 @@ class AppController extends ChangeNotifier {
       }
     }
     if (hasTerminal) {
-      if (_idleTicks == 0) return const Duration(milliseconds: 16);
+      if (_idleTicks == 0 ||
+          DateTime.now().millisecondsSinceEpoch < _inputWarmUntilMs) {
+        return const Duration(milliseconds: 16);
+      }
       if (_idleTicks < 3) return const Duration(milliseconds: 33);
-      return const Duration(milliseconds: 80);
+      return const Duration(milliseconds: 500);
     }
     return const Duration(milliseconds: 100);
   }
@@ -403,7 +415,10 @@ class AppController extends ChangeNotifier {
       _kickEditorSnapshot();
       return;
     }
-    if (_ticking) return;
+    if (_ticking) {
+      _tickPending = true;
+      return;
+    }
     _tickTimer?.cancel();
     _tickTimer = Timer(Duration.zero, _tick);
   }
@@ -413,6 +428,12 @@ class AppController extends ChangeNotifier {
   void wakeRuntime() {
     if (_disposed || shuttingDown || !runtimeTicker) return;
     _idleTicks = 0;
+    _inputWarmUntilMs = DateTime.now().millisecondsSinceEpoch + 300;
+    _kickTick();
+  }
+
+  void _onRuntimeWake() {
+    if (_disposed || shuttingDown || !runtimeTicker) return;
     _kickTick();
   }
 
@@ -481,7 +502,14 @@ class AppController extends ChangeNotifier {
       _fail('$e');
     } finally {
       _ticking = false;
-      if (!_disposed && !shuttingDown) _scheduleTick();
+      if (!_disposed && !shuttingDown) {
+        if (_tickPending) {
+          _tickPending = false;
+          _scheduleTick(Duration.zero);
+        } else {
+          _scheduleTick();
+        }
+      }
     }
   }
 
@@ -603,6 +631,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _tickTimer?.cancel();
+    _wakeSubscription?.cancel();
+    _wakeSubscription = null;
     _editorSyncTimer?.cancel();
     terminalPulse.dispose();
     settingsRequestPulse.dispose();

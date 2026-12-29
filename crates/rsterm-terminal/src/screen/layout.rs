@@ -15,6 +15,7 @@ const FLAG_WIDE_CONTINUATION: u32 = 1 << 7;
 const AUTO_COLOR_SHIFT: u32 = 8;
 const AUTO_COLOR_MASK: u32 = 0b1111 << AUTO_COLOR_SHIFT;
 const FLAG_LOGICAL_WIDTH_TWO: u32 = 1 << 12;
+const FLAG_AUTO_DIRTY: u32 = 1 << 13;
 
 #[inline]
 const fn flag(meta: u32, mask: u32) -> bool {
@@ -77,7 +78,12 @@ impl LogicalCell {
         cell.ch = ' ';
         cell.set_wide_continuation(true);
         cell.set_auto_color(AutoColor::None);
+        cell.clear_auto_dirty();
         cell
+    }
+
+    pub(super) fn set_auto_color(&mut self, color: AutoColor) {
+        self.meta = (self.meta & !AUTO_COLOR_MASK) | (color.bits() << AUTO_COLOR_SHIFT);
     }
 }
 
@@ -86,7 +92,9 @@ impl LogicalCell {
 /// which may be wider than the terminal and will be wrapped to visual rows during rendering.
 #[derive(Debug, Clone)]
 pub(super) struct LogicalLine {
+    pub id: u64,
     pub cells: Vec<LogicalCell>,
+    pub dirty_auto: bool,
 }
 
 /// One visual row produced by laying out a logical line at a given width.
@@ -100,7 +108,7 @@ pub(super) struct VisualSegment {
 }
 
 /// Fixed-size terminal cell with packed style flags and auto-color category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub ch: char,
     pub fg: Color,
@@ -176,10 +184,25 @@ impl Cell {
         self.meta = (self.meta & !AUTO_COLOR_MASK) | (color.bits() << AUTO_COLOR_SHIFT);
     }
 
+    pub(super) fn clear_auto_dirty(&mut self) {
+        self.meta &= !FLAG_AUTO_DIRTY;
+    }
+
+    /// Style/content identity excluding stored auto-color and dirty bits.
+    pub(super) fn content_hash_parts(&self) -> (u32, Color, Color, u32, u32) {
+        (
+            self.ch as u32,
+            self.fg,
+            self.bg,
+            self.meta & !(AUTO_COLOR_MASK | FLAG_AUTO_DIRTY),
+            self.hyperlink,
+        )
+    }
+
     fn is_plain_blank(&self) -> bool {
         self.fg == Color::Default
             && self.bg == Color::Default
-            && self.meta == 0
+            && (self.meta & !FLAG_AUTO_DIRTY) == 0
             && self.hyperlink == 0
             && (self.ch == ' ' || self.ch == '\0')
     }

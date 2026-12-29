@@ -2,12 +2,324 @@
 
 use super::*;
 
+/// Per-session drain limits per tick. Large bursts are processed across
+/// multiple immediate wakeups so input, frame fetches and other sessions are
+/// never blocked behind one unbounded parse.
+pub(crate) const TICK_DRAIN_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const TICK_DRAIN_MAX_EVENTS: usize = 256;
+
+use rsterm_engine::tick_pool::TickPool;
+
+#[derive(Clone)]
+struct TickContext {
+    catalog: Arc<Catalog>,
+    local_status: Option<RemoteStatus>,
+    runtime_wake: Arc<RuntimeWake>,
+    input_routes: Arc<Mutex<HashMap<String, InputRoute>>>,
+    previous_finish: Arc<HashMap<String, u64>>,
+}
+
+enum SessionTickOutcome {
+    Terminal {
+        id: String,
+        changed: bool,
+        backlog: bool,
+        closed: bool,
+        finish: Option<(u64, Option<CommandCompletion>)>,
+        info: Option<Box<SessionInfo>>,
+    },
+    Files {
+        changed: bool,
+        session_transfers: bool,
+    },
+    Noop,
+}
+
+fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> SessionTickOutcome {
+    let id = slot.id.clone();
+    struct TerminalPhase {
+        changed: bool,
+        backlog: bool,
+        closed: bool,
+        finish: Option<(u64, Option<CommandCompletion>)>,
+        auto_jobs: Vec<rsterm_terminal::screen::DirtyAutoJob>,
+    }
+    let phase = {
+        let mut entry = slot.lock();
+        match &mut *entry {
+            SessionEntry::Files(fm) => {
+                let mut changed = refresh_file_panes(fm);
+                let session_transfers = fm.transfer.is_busy();
+                if session_transfers {
+                    changed = true;
+                }
+                if let Some(done) = fm.transfer.poll() {
+                    apply_transfer_done(fm, done);
+                    refresh_file_panes(fm);
+                    changed = true;
+                }
+                if changed {
+                    fm.revision = fm.revision.wrapping_add(1);
+                }
+                return SessionTickOutcome::Files {
+                    changed,
+                    session_transfers,
+                };
+            }
+            SessionEntry::Terminal(term) => {
+                if term.core.conn_type == ConnectionType::Local
+                    && let Some(status) = ctx.local_status.clone()
+                {
+                    term.core.metrics.apply_agent_status(status);
+                }
+                let mut changed = false;
+                let mut action = ConnectionViewAction::None;
+                let mut backlog = false;
+                let mut closed = false;
+                let mut auto_jobs = Vec::new();
+                if dirty {
+                    // Keep OSC 4/10/11/12 query answers aligned with the active
+                    // terminal profile before draining freshly received output.
+                    let profile = resolve_profile_or_default(
+                        &ctx.catalog.profiles,
+                        Some(term.view.profile_id.as_str()),
+                    );
+                    let theme = &profile.theme;
+                    let fg = (theme.fg.r, theme.fg.g, theme.fg.b);
+                    let bg = (theme.bg.r, theme.bg.g, theme.bg.b);
+                    let cursor = (theme.cursor.r, theme.cursor.g, theme.cursor.b);
+                    let palette = std::array::from_fn(|i| {
+                        let c = theme.ansi_color(i as u8);
+                        (c.r, c.g, c.b)
+                    });
+                    term.core
+                        .terminal
+                        .screen
+                        .set_default_theme_colors(fg, bg, cursor, palette);
+                    term.set_auto_highlight_enabled(
+                        ctx.catalog.prefs.general.terminal_auto_highlight,
+                    );
+                    for state in term.core.inactive_port_states.values_mut() {
+                        state
+                            .terminal
+                            .screen
+                            .set_default_theme_colors(fg, bg, cursor, palette);
+                    }
+                    let route_port_before = term.core.active_port;
+                    let outcome = drain_connection_budgeted(
+                        &mut term.session,
+                        &mut action,
+                        TICK_DRAIN_MAX_BYTES,
+                        TICK_DRAIN_MAX_EVENTS,
+                    );
+                    changed = outcome.changed;
+                    backlog = outcome.more;
+                    if term.core.active_port != route_port_before {
+                        let route = input_route_for(&term.session);
+                        ctx.input_routes.lock_recover().insert(id.clone(), route);
+                    }
+                    // Snapshot dirty rows now; tokenization runs after dropping
+                    // the session lock so frame reads/fetches are not blocked.
+                    auto_jobs = term.core.terminal.screen.take_dirty_auto_jobs();
+                    match action {
+                        ConnectionViewAction::CloseSession => closed = true,
+                        ConnectionViewAction::Reconnect(conn_id)
+                            if reconnect_terminal(
+                                &mut term.session,
+                                &conn_id,
+                                &ctx.catalog.connections,
+                                &ctx.catalog.users,
+                                &ctx.catalog.ssh_keys,
+                            ) =>
+                        {
+                            changed = true;
+                            slot.set_local_terminal(term.core.conn_type == ConnectionType::Local);
+                            attach_runtime_wake_for(
+                                &ctx.runtime_wake,
+                                &term.core.handle.repaint,
+                                &id,
+                            );
+                            ctx.runtime_wake.notify_session(&id);
+                            let route = input_route_for(&term.session);
+                            ctx.input_routes.lock_recover().insert(id.clone(), route);
+                        }
+                        _ => {}
+                    }
+                }
+                tick_session_files(
+                    &mut term.session,
+                    &ctx.catalog.connections,
+                    &ctx.catalog.users,
+                    &ctx.catalog.ssh_keys,
+                );
+                let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
+                let previous = ctx.previous_finish.get(&id).copied().unwrap_or(0);
+                let finish = if finish_seq > previous {
+                    Some((
+                        finish_seq,
+                        Some(CommandCompletion {
+                            session_id: id.clone(),
+                            label: term.tab_label(),
+                            conn_type: term.core.conn_type.as_str().to_string(),
+                            exit_status: term.core.terminal.screen.semantic.last_exit_status,
+                            cwd: term.core.terminal.screen.cwd.clone(),
+                        }),
+                    ))
+                } else if finish_seq < previous {
+                    Some((finish_seq, None))
+                } else {
+                    None
+                };
+                TerminalPhase {
+                    changed,
+                    backlog,
+                    closed,
+                    finish,
+                    auto_jobs,
+                }
+            }
+        }
+    };
+
+    // Phase 2: run auto-color tokenization outside the session lock.
+    let computed: Vec<(
+        rsterm_terminal::screen::AutoRowTarget,
+        Vec<rsterm_terminal::screen::ComputedAutoRow>,
+    )> = phase
+        .auto_jobs
+        .into_iter()
+        .map(|job| {
+            let rows = job
+                .rows
+                .into_iter()
+                .map(|snapshot| {
+                    let colors = rsterm_terminal::screen::compute_row_auto_colors(&snapshot.cells);
+                    rsterm_terminal::screen::ComputedAutoRow {
+                        start: snapshot.start,
+                        end: snapshot.end,
+                        hash: snapshot.hash,
+                        colors,
+                    }
+                })
+                .collect();
+            (job.target, rows)
+        })
+        .collect();
+
+    // Phase 3: apply tokenization + publish the new immutable frame snapshot.
+    let mut changed = phase.changed;
+    let mut backlog = phase.backlog;
+    let mut retry_auto = false;
+    if !computed.is_empty() || changed {
+        let mut entry = slot.lock();
+        if let Some(term) = entry.as_terminal_mut() {
+            let mut applied_any = false;
+            for (target, rows) in &computed {
+                if !term
+                    .core
+                    .terminal
+                    .screen
+                    .apply_auto_color_job(*target, rows)
+                {
+                    retry_auto = true;
+                } else {
+                    applied_any = true;
+                }
+            }
+            if applied_any {
+                changed = true;
+            }
+            if changed {
+                term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+                slot.set_frame_revision(term.view.frame_revision);
+                if slot.frame_wanted() {
+                    let profile = resolve_profile_or_default(
+                        &ctx.catalog.profiles,
+                        Some(term.view.profile_id.as_str()),
+                    );
+                    let revision = term.view.frame_revision;
+                    let frame = Arc::new(build_frame_cached(
+                        &term.session,
+                        &mut term.row_cache,
+                        &profile,
+                        revision,
+                        ctx.catalog.prefs.general.terminal_auto_highlight,
+                    ));
+                    term.frame_cache = Some(CachedTerminalFrame {
+                        view_revision: revision,
+                        frame: Arc::clone(&frame),
+                    });
+                    slot.publish_frame(frame, revision);
+                }
+            }
+        }
+    }
+    if retry_auto {
+        backlog = true;
+    }
+    let info = if changed {
+        let entry = slot.lock();
+        Some(Box::new(session_info(&entry)))
+    } else {
+        None
+    };
+    SessionTickOutcome::Terminal {
+        id,
+        changed,
+        backlog,
+        closed: phase.closed,
+        finish: phase.finish,
+        info,
+    }
+}
+
+fn process_tick_sessions(
+    slots: Vec<Arc<SessionSlot>>,
+    ctx: &TickContext,
+    dirty_sessions: &HashSet<String>,
+    dirty_all: bool,
+) -> Vec<SessionTickOutcome> {
+    if slots.len() <= 1 {
+        return slots
+            .iter()
+            .map(|slot| {
+                let dirty = dirty_all || dirty_sessions.contains(slot.id());
+                process_session_tick(slot, ctx, dirty)
+            })
+            .collect();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pool = TickPool::global();
+    let count = slots.len();
+    for (index, slot) in slots.into_iter().enumerate() {
+        let dirty = dirty_all || dirty_sessions.contains(slot.id());
+        let tx = tx.clone();
+        let ctx = ctx.clone();
+        pool.execute(move || {
+            let outcome = process_session_tick(&slot, &ctx, dirty);
+            let _ = tx.send((index, outcome));
+        });
+    }
+    drop(tx);
+    let mut ordered: Vec<Option<SessionTickOutcome>> = (0..count).map(|_| None).collect();
+    for (index, outcome) in rx {
+        if let Some(slot) = ordered.get_mut(index) {
+            *slot = Some(outcome);
+        }
+    }
+    ordered
+        .into_iter()
+        .map(|outcome| outcome.unwrap_or(SessionTickOutcome::Noop))
+        .collect()
+}
+
 impl Engine {
     // ───────────────────────── sessions ─────────────────────────
 
     pub fn connect(&self, connection_id: String) -> OpResult {
+        let catalog = self.catalog_snapshot();
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
-            let st = self.state.lock_recover();
+            let st = &*catalog;
             let Some(config) = st
                 .connections
                 .iter()
@@ -48,11 +360,15 @@ impl Engine {
                 let mut active =
                     build_active_session(opened, &config, &profile, auth_user.as_ref());
                 let id = active.core.id.clone();
-                let mut st = self.state.lock_recover();
-                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
-                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                let repaint = active.core.handle.repaint.clone();
+                active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
+                self.register_input_route(&active);
+                let mut st = self.runtime.lock_recover();
+                self.sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
+                st.attach_wake(&id, &repaint);
                 OpResult {
                     ok: true,
                     message: None,
@@ -65,8 +381,9 @@ impl Engine {
 
     /// Connect using ad-hoc parameters without saving a connection.
     pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
+        let catalog = self.catalog_snapshot();
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
-            let st = self.state.lock_recover();
+            let st = &*catalog;
             let mut config = connection_from_data(&data);
             if config.conn_type == ConnectionType::Ssh
                 && data.auth_user_id.is_none()
@@ -136,11 +453,15 @@ impl Engine {
                     build_active_session(opened, &config, &profile, auth_user.as_ref());
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
-                let mut st = self.state.lock_recover();
-                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
-                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                let repaint = active.core.handle.repaint.clone();
+                active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
+                self.register_input_route(&active);
+                let mut st = self.runtime.lock_recover();
+                self.sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
+                st.attach_wake(&id, &repaint);
                 OpResult {
                     ok: true,
                     message: None,
@@ -157,8 +478,9 @@ impl Engine {
         shell: Option<String>,
         working_dir: Option<String>,
     ) -> OpResult {
+        let catalog = self.catalog_snapshot();
         let (profile, saved_local) = {
-            let st = self.state.lock_recover();
+            let st = &*catalog;
             let saved = if shell.is_none() && working_dir.is_none() {
                 st.connections
                     .iter()
@@ -188,11 +510,15 @@ impl Engine {
                     active.core.saved_conn_id = None;
                 }
                 let id = active.core.id.clone();
-                let mut st = self.state.lock_recover();
-                active.set_auto_highlight_enabled(st.prefs.general.terminal_auto_highlight);
-                st.sessions.push(SessionEntry::Terminal(Box::new(active)));
+                let repaint = active.core.handle.repaint.clone();
+                active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
+                self.register_input_route(&active);
+                let mut st = self.runtime.lock_recover();
+                self.sessions
+                    .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))));
                 st.focused = Some(id.clone());
                 st.sessions_dirty = true;
+                st.attach_wake(&id, &repaint);
                 OpResult {
                     ok: true,
                     message: None,
@@ -205,73 +531,89 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn sessions(&self) -> Vec<SessionInfo> {
-        let st = self.state.lock_recover();
-        st.sessions.iter().map(session_info).collect()
+        self.sessions
+            .snapshot()
+            .iter()
+            .map(|slot| {
+                let entry = slot.lock();
+                session_info(&entry)
+            })
+            .collect()
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn focus_session(&self, id: String) {
-        let mut st = self.state.lock_recover();
-        if st.sessions.iter().any(|s| session_id(s) == id) {
-            st.focused = Some(id);
+        if self.sessions.get(&id).is_some() {
+            self.runtime.lock_recover().focused = Some(id);
         }
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn focused_session_id(&self) -> Option<String> {
-        self.state.lock_recover().focused.clone()
+        self.runtime.lock_recover().focused.clone()
     }
 
     pub fn close_session(&self, id: String) -> OpResult {
         let (result, temp_dirs) = {
-            let mut st = self.state.lock_recover();
-            if let Some(pos) = st.sessions.iter().position(|s| session_id(s) == id) {
-                let mut edit_ids = Vec::new();
-                let mut temp_dirs = Vec::new();
-                if let SessionEntry::Terminal(t) = &st.sessions[pos] {
-                    t.core.handle.close();
-                    for open in &t.core.external_opens {
-                        if !open.temp_dir.as_os_str().is_empty() {
-                            temp_dirs.push(open.temp_dir.clone());
+            let mut st = self.runtime.lock_recover();
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("session not found");
+            };
+            let mut edit_ids = Vec::new();
+            let mut temp_dirs = Vec::new();
+            {
+                let entry = slot.lock();
+                match &*entry {
+                    SessionEntry::Terminal(t) => {
+                        t.core.handle.close();
+                        for open in &t.core.external_opens {
+                            if !open.temp_dir.as_os_str().is_empty() {
+                                temp_dirs.push(open.temp_dir.clone());
+                            }
                         }
+                        edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
                     }
-                    edit_ids.extend(t.core.text_edits.iter().map(|edit| edit.id.clone()));
-                }
-                if let SessionEntry::Files(fm) = &st.sessions[pos] {
-                    for open in &fm.external_opens {
-                        if !open.temp_dir.as_os_str().is_empty() {
-                            temp_dirs.push(open.temp_dir.clone());
+                    SessionEntry::Files(fm) => {
+                        for open in &fm.external_opens {
+                            if !open.temp_dir.as_os_str().is_empty() {
+                                temp_dirs.push(open.temp_dir.clone());
+                            }
                         }
+                        edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
                     }
-                    edit_ids.extend(fm.text_edits.iter().map(|edit| edit.id.clone()));
                 }
+            }
+            {
+                let mut monitors = self.monitors.lock_recover();
                 for edit_id in edit_ids {
-                    st.edit_monitors.remove(&edit_id);
+                    monitors.remove(&edit_id);
                 }
-                let job_ids: Vec<String> = st
-                    .file_open_jobs
+            }
+            {
+                let mut jobs = self.jobs.lock_recover();
+                let job_ids: Vec<String> = jobs
+                    .jobs
                     .iter()
                     .filter(|(_, job)| job.session_id == id)
                     .map(|(job_id, _)| job_id.clone())
                     .collect();
                 for job_id in job_ids {
-                    if let Some(job) = st.file_open_jobs.remove(&job_id)
+                    if let Some(job) = jobs.jobs.remove(&job_id)
                         && let Some(dir) = job.discard()
                     {
                         temp_dirs.push(dir);
                     }
                 }
-                st.file_open_by_session.remove(&id);
-                st.sessions.remove(pos);
-                st.frame_cache.remove(&id);
-                st.sessions_dirty = true;
-                if st.focused.as_deref() == Some(id.as_str()) {
-                    st.focused = st.sessions.first().map(session_id);
-                }
-                (ok_result(), temp_dirs)
-            } else {
-                (err_result("session not found"), Vec::new())
+                jobs.by_session.remove(&id);
             }
+            self.sessions.remove(&id);
+            self.remove_input_route(&id);
+            st.sessions_dirty = true;
+            st.session_info_cache.remove(&id);
+            if st.focused.as_deref() == Some(id.as_str()) {
+                st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
+            }
+            (ok_result(), temp_dirs)
         };
         for dir in temp_dirs {
             let _ = std::fs::remove_dir_all(dir);
@@ -280,18 +622,15 @@ impl Engine {
     }
 
     pub fn duplicate_session(&self, id: String) -> OpResult {
-        let plan = {
-            let st = self.state.lock_recover();
-            st.sessions
-                .iter()
-                .find(|s| session_id(s) == id)
-                .map(|s| match s {
-                    SessionEntry::Terminal(t) => {
-                        (t.core.saved_conn_id.clone(), Some(t.core.conn_type), false)
-                    }
-                    SessionEntry::Files(f) => (f.saved_conn_id.clone(), None, true),
-                })
-        };
+        let plan = self.sessions.get(&id).map(|slot| {
+            let entry = slot.lock();
+            match &*entry {
+                SessionEntry::Terminal(t) => {
+                    (t.core.saved_conn_id.clone(), Some(t.core.conn_type), false)
+                }
+                SessionEntry::Files(f) => (f.saved_conn_id.clone(), None, true),
+            }
+        });
         match plan {
             Some((Some(conn_id), _, _)) => self.connect(conn_id),
             Some((None, Some(ConnectionType::Local), false)) => {
@@ -304,72 +643,63 @@ impl Engine {
 
     /// Advance every session and report changes. Flutter calls this on a timer.
     pub fn tick(&self) -> RuntimeDelta {
-        let has_local_terminal = {
-            let st = self.state.lock_recover();
-            st.sessions.iter().any(|s| {
-                matches!(
-                    s,
-                    SessionEntry::Terminal(t) if t.core.conn_type == ConnectionType::Local
-                )
-            })
-        };
-        // Sampling reads /proc and mounts; keep it outside the shared state lock.
+        let _tick_guard = self.tick_gate.lock_recover();
+        let catalog = self.catalog_snapshot();
+        let slots = self.sessions.snapshot();
+        for slot in &slots {
+            if !slot.frame_wanted() {
+                slot.clear_published_frame();
+            }
+        }
+        let has_local_terminal = slots.iter().any(|slot| slot.is_local_terminal());
+        // Sampling reads /proc and mounts; keep it outside all engine locks.
         let local_status = if has_local_terminal {
             rsterm_remote::sample_local_status()
         } else {
             None
         };
-        let mut st = self.state.lock_recover();
         let mut stale_temp_dirs: Vec<PathBuf> = Vec::new();
-        let stale_job_ids: Vec<String> = st
-            .file_open_jobs
-            .iter()
-            .filter(|(_, job)| {
-                job.done.load(Ordering::Relaxed)
-                    && job.created_at.elapsed() > Duration::from_secs(300)
-            })
-            .map(|(job_id, _)| job_id.clone())
-            .collect();
-        for job_id in stale_job_ids {
-            if let Some(job) = st.file_open_jobs.remove(&job_id) {
-                let session_id = job.session_id.clone();
-                if st.file_open_by_session.get(&session_id) == Some(&job_id) {
-                    st.file_open_by_session.remove(&session_id);
-                }
-                if let Some(dir) = job.discard() {
-                    stale_temp_dirs.push(dir);
+        let (wake, dirty_sessions, dirty_all, previous_finish) = {
+            let st = self.runtime.lock_recover();
+            let wake = Arc::clone(&st.runtime_wake);
+            let (dirty_sessions, dirty_all) = wake.take_dirty();
+            (
+                wake,
+                dirty_sessions,
+                dirty_all,
+                Arc::new(st.command_finish_seen.clone()),
+            )
+        };
+        {
+            let mut jobs = self.jobs.lock_recover();
+            let stale_job_ids: Vec<String> = jobs
+                .jobs
+                .iter()
+                .filter(|(_, job)| {
+                    job.done.load(Ordering::Relaxed)
+                        && job.created_at.elapsed() > Duration::from_secs(300)
+                })
+                .map(|(job_id, _)| job_id.clone())
+                .collect();
+            for job_id in stale_job_ids {
+                if let Some(job) = jobs.jobs.remove(&job_id) {
+                    let session_id = job.session_id.clone();
+                    if jobs.by_session.get(&session_id) == Some(&job_id) {
+                        jobs.by_session.remove(&session_id);
+                    }
+                    if let Some(dir) = job.discard() {
+                        stale_temp_dirs.push(dir);
+                    }
                 }
             }
         }
-        let State {
-            sessions,
-            focused,
-            sessions_dirty,
-            command_finish_seen,
-            connections,
-            users,
-            ssh_keys,
-            prefs,
-            profiles,
-            file_open_jobs,
-            edit_monitors,
-            host_key_prompts,
-            frame_cache,
-            ..
-        } = &mut *st;
-        let auto_highlight_enabled = prefs.general.terminal_auto_highlight;
-        let profiles: &[TerminalProfile] = profiles;
-        let mut changed_ids = Vec::new();
-        let mut closed_ids = Vec::new();
-        let mut command_completions = Vec::new();
-        let mut has_transfers = false;
-        let connections: &[SavedConnection] = connections;
-        let users: &[AuthUser] = users;
-        let ssh_keys: &[SshKey] = ssh_keys;
-        if sessions.is_empty() && file_open_jobs.is_empty() && edit_monitors.is_empty() {
-            let sessions_changed = *sessions_dirty;
-            *sessions_dirty = false;
-            return RuntimeDelta {
+        if slots.is_empty()
+            && self.jobs.lock_recover().jobs.is_empty()
+            && self.monitors.lock_recover().is_empty()
+        {
+            let st = self.runtime.lock_recover();
+            let sessions_changed = st.sessions_dirty;
+            let delta = RuntimeDelta {
                 sessions: Vec::new(),
                 sessions_changed,
                 closed_ids: Vec::new(),
@@ -378,136 +708,137 @@ impl Engine {
                 command_completions: Vec::new(),
                 file_open_jobs: Vec::new(),
                 text_edit_events: Vec::new(),
-                host_key_prompts: host_key_prompts
+                host_key_prompts: self
+                    .prompts
+                    .lock_recover()
                     .iter()
-                    .map(|prompt| prompt.data.clone())
+                    .map(|p| p.data.clone())
                     .collect(),
-                focused_session_id: focused.clone(),
+                focused_session_id: st.focused.clone(),
             };
-        }
-        let mut any_terminal_changed = false;
-
-        for entry in sessions.iter_mut() {
-            match entry {
-                SessionEntry::Terminal(term) => {
-                    if term.core.conn_type == ConnectionType::Local
-                        && let Some(status) = local_status.clone()
-                    {
-                        term.core.metrics.apply_agent_status(status);
-                    }
-                    // Keep OSC 4/10/11/12 query answers aligned with the active
-                    // terminal profile before draining freshly received output.
-                    let profile =
-                        resolve_profile_or_default(profiles, Some(term.view.profile_id.as_str()));
-                    let theme = &profile.theme;
-                    let fg = (theme.fg.r, theme.fg.g, theme.fg.b);
-                    let bg = (theme.bg.r, theme.bg.g, theme.bg.b);
-                    let cursor = (theme.cursor.r, theme.cursor.g, theme.cursor.b);
-                    let palette = std::array::from_fn(|i| {
-                        let c = theme.ansi_color(i as u8);
-                        (c.r, c.g, c.b)
-                    });
-                    term.core
-                        .terminal
-                        .screen
-                        .set_default_theme_colors(fg, bg, cursor, palette);
-                    term.set_auto_highlight_enabled(auto_highlight_enabled);
-                    for state in term.core.inactive_port_states.values_mut() {
-                        state
-                            .terminal
-                            .screen
-                            .set_default_theme_colors(fg, bg, cursor, palette);
-                    }
-                    let mut action = ConnectionViewAction::None;
-                    let mut changed = false;
-                    while drain_connection(term, &mut action) {
-                        changed = true;
-                    }
-                    // Coalesce visible-row auto-coloring to the tick boundary so
-                    // repeated partial redraws of one row tokenize it only once.
-                    term.core.terminal.screen.flush_auto_colors();
-                    match action {
-                        ConnectionViewAction::CloseSession => {
-                            closed_ids.push(term.core.id.clone());
-                        }
-                        ConnectionViewAction::Reconnect(conn_id) => {
-                            changed =
-                                reconnect_terminal(term, &conn_id, connections, users, ssh_keys)
-                                    || changed;
-                        }
-                        _ => {}
-                    }
-                    tick_session_files(term, connections, users, ssh_keys);
-                    let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
-                    let previous = command_finish_seen.get(&term.core.id).copied().unwrap_or(0);
-                    if finish_seq > previous {
-                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
-                        command_completions.push(CommandCompletion {
-                            session_id: term.core.id.clone(),
-                            label: term.tab_label(),
-                            conn_type: term.core.conn_type.as_str().to_string(),
-                            exit_status: term.core.terminal.screen.semantic.last_exit_status,
-                            cwd: term.core.terminal.screen.cwd.clone(),
-                        });
-                    } else if finish_seq < previous {
-                        // A port switch replaces the active Terminal instance.
-                        command_finish_seen.insert(term.core.id.clone(), finish_seq);
-                    }
-                    if changed {
-                        term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-                        changed_ids.push(term.core.id.clone());
-                        any_terminal_changed = true;
-                    }
-                }
-                SessionEntry::Files(fm) => {
-                    let mut changed = refresh_file_panes(fm);
-                    if fm.transfer.is_busy() {
-                        has_transfers = true;
-                        changed = true;
-                    }
-                    if let Some(done) = fm.transfer.poll() {
-                        apply_transfer_done(fm, done);
-                        refresh_file_panes(fm);
-                        changed = true;
-                    }
-                    if changed {
-                        fm.revision = fm.revision.wrapping_add(1);
-                    }
-                }
+            drop(st);
+            if sessions_changed {
+                self.runtime.lock_recover().sessions_dirty = false;
             }
-        }
-
-        if any_terminal_changed {
-            *sessions_dirty = true;
-        }
-
-        if !closed_ids.is_empty() {
-            sessions.retain(|s| !closed_ids.iter().any(|id| *id == session_id(s)));
-            *sessions_dirty = true;
-            if let Some(current) = focused.clone()
-                && closed_ids.contains(&current)
-            {
-                *focused = sessions.first().map(session_id);
+            for dir in stale_temp_dirs {
+                let _ = std::fs::remove_dir_all(dir);
             }
-            for id in &closed_ids {
-                command_finish_seen.remove(id);
-                frame_cache.remove(id);
-            }
+            return delta;
         }
 
-        let file_open_jobs_data: Vec<FileOpenJobData> =
-            file_open_jobs.values().map(|job| job.snapshot()).collect();
-        let text_edit_events =
-            poll_text_edit_monitors(sessions, edit_monitors, prefs.general.monitor_remote_files);
-
-        let sessions_changed = *sessions_dirty;
-        let sessions_data = if sessions_changed {
-            *sessions_dirty = false;
-            sessions.iter().map(session_info).collect()
-        } else {
-            Vec::new()
+        let ctx = TickContext {
+            catalog,
+            local_status,
+            runtime_wake: Arc::clone(&wake),
+            input_routes: Arc::clone(&self.input_routes),
+            previous_finish,
         };
+        let outcomes = process_tick_sessions(slots, &ctx, &dirty_sessions, dirty_all);
 
+        let mut changed_ids = Vec::new();
+        let mut closed_ids = Vec::new();
+        let mut command_completions = Vec::new();
+        let mut backlog_ids = Vec::new();
+        let mut any_terminal_changed = false;
+        let mut has_transfers = false;
+        let (sessions_changed, focused_session_id, sessions_data) = {
+            let mut st = self.runtime.lock_recover();
+            for outcome in outcomes {
+                match outcome {
+                    SessionTickOutcome::Terminal {
+                        id,
+                        changed,
+                        backlog,
+                        closed,
+                        finish,
+                        info,
+                    } => {
+                        if let Some(info) = info {
+                            st.session_info_cache.insert(id.clone(), *info);
+                        }
+                        if let Some((finish_seq, completion)) = finish {
+                            st.command_finish_seen.insert(id.clone(), finish_seq);
+                            if let Some(completion) = completion {
+                                command_completions.push(completion);
+                            }
+                        }
+                        if closed {
+                            closed_ids.push(id.clone());
+                        }
+                        if backlog {
+                            backlog_ids.push(id.clone());
+                        }
+                        if changed {
+                            changed_ids.push(id);
+                            any_terminal_changed = true;
+                        }
+                    }
+                    SessionTickOutcome::Files {
+                        changed,
+                        session_transfers,
+                    } => {
+                        has_transfers |= session_transfers;
+                        let _ = changed;
+                    }
+                    SessionTickOutcome::Noop => {}
+                }
+            }
+            if any_terminal_changed {
+                st.sessions_dirty = true;
+            }
+            if !closed_ids.is_empty() {
+                let mut routes = self.input_routes.lock_recover();
+                for id in &closed_ids {
+                    self.sessions.remove(id);
+                    st.session_info_cache.remove(id);
+                    routes.remove(id);
+                }
+                st.sessions_dirty = true;
+                if let Some(current) = st.focused.clone()
+                    && closed_ids.contains(&current)
+                {
+                    st.focused = self.sessions.snapshot().first().map(|slot| slot.id.clone());
+                }
+                for id in &closed_ids {
+                    st.command_finish_seen.remove(id);
+                }
+            }
+            let sessions_changed = st.sessions_dirty;
+            st.sessions_dirty = false;
+            let sessions_data = if sessions_changed {
+                let slots = self.sessions.snapshot();
+                let mut data = Vec::with_capacity(slots.len());
+                for slot in slots {
+                    if let Some(info) = st.session_info_cache.get(slot.id()) {
+                        data.push(info.clone());
+                    } else {
+                        let entry = slot.lock();
+                        let info = session_info(&entry);
+                        st.session_info_cache
+                            .insert(slot.id().to_string(), info.clone());
+                        data.push(info);
+                    }
+                }
+                data
+            } else {
+                Vec::new()
+            };
+            (sessions_changed, st.focused.clone(), sessions_data)
+        };
+        let file_open_jobs_data = {
+            let jobs = self.jobs.lock_recover();
+            jobs.jobs.values().map(|job| job.snapshot()).collect()
+        };
+        let text_edit_events = poll_text_edit_monitors(
+            &self.monitors,
+            ctx.catalog.prefs.general.monitor_remote_files,
+        );
+        let host_key_prompts = self
+            .prompts
+            .lock_recover()
+            .iter()
+            .map(|prompt| prompt.data.clone())
+            .collect();
         let delta = RuntimeDelta {
             sessions: sessions_data,
             sessions_changed,
@@ -517,13 +848,12 @@ impl Engine {
             command_completions,
             file_open_jobs: file_open_jobs_data,
             text_edit_events,
-            host_key_prompts: host_key_prompts
-                .iter()
-                .map(|prompt| prompt.data.clone())
-                .collect(),
-            focused_session_id: focused.clone(),
+            host_key_prompts,
+            focused_session_id,
         };
-        drop(st);
+        for id in backlog_ids {
+            wake.notify_session(&id);
+        }
         for dir in stale_temp_dirs {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -533,25 +863,66 @@ impl Engine {
     /// Currently pending first-use SSH host key confirmations.
     #[flutter_rust_bridge::frb(sync)]
     pub fn host_key_prompts(&self) -> Vec<HostKeyPromptData> {
-        let st = self.state.lock_recover();
-        st.host_key_prompts
-            .iter()
-            .map(|prompt| prompt.data.clone())
-            .collect()
+        let prompts = self.prompts.lock_recover();
+        prompts.iter().map(|prompt| prompt.data.clone()).collect()
     }
 
     /// Accept or reject a pending first-use SSH host key prompt.
     pub fn resolve_host_key_prompt(&self, id: String, accept: bool) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(pos) = st
-            .host_key_prompts
-            .iter()
-            .position(|prompt| prompt.data.id == id)
-        else {
+        let mut prompts = self.prompts.lock_recover();
+        let Some(pos) = prompts.iter().position(|prompt| prompt.data.id == id) else {
             return err_result("host key prompt not found or expired");
         };
-        let prompt = st.host_key_prompts.remove(pos);
+        let prompt = prompts.remove(pos);
         let _ = prompt.reply.send(accept);
         ok_result()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TickPool;
+    use std::sync::{Arc, Condvar, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn tick_pool_runs_jobs_concurrently() {
+        let pool = TickPool::new(2);
+        let state = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let (done_tx, done_rx) = mpsc::channel();
+        for _ in 0..2 {
+            let state = Arc::clone(&state);
+            let done_tx = done_tx.clone();
+            pool.execute(move || {
+                let (lock, cv) = &*state;
+                let mut active = lock.lock().unwrap();
+                *active += 1;
+                if *active >= 2 {
+                    cv.notify_all();
+                } else {
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while *active < 2 {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            break;
+                        }
+                        let (guard, _) = cv
+                            .wait_timeout(active, deadline.saturating_duration_since(now))
+                            .unwrap();
+                        active = guard;
+                    }
+                }
+                let _ = done_tx.send(*active);
+            });
+        }
+        drop(done_tx);
+        let first = done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("first tick job did not finish");
+        let second = done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("second tick job did not finish");
+        assert_eq!(first, 2, "tick workers did not overlap");
+        assert_eq!(second, 2, "tick workers did not overlap");
     }
 }

@@ -16,11 +16,17 @@ use rsterm_fs::sftp::{SftpClient, join_remote};
 use crate::connect_params;
 use crate::terminal::ActiveSession;
 
+type LocalListing = (Result<Vec<FileEntry>, String>, Option<(u64, u64)>);
+
 enum PendingOp {
     Home(mpsc::Receiver<Result<String, String>>),
     List {
         path: String,
         rx: mpsc::Receiver<Result<Vec<FileEntry>, String>>,
+    },
+    LocalList {
+        path: String,
+        rx: mpsc::Receiver<LocalListing>,
     },
 }
 
@@ -276,26 +282,25 @@ fn tick_local(session: &mut ActiveSession) {
 
     cache.note_semantic_mark(mark_seq);
 
+    poll_pending(cache);
     if cache.loading
+        && cache.pending.is_none()
         && let Some(cwd) = cache.effective_cwd().map(str::to_string)
     {
-        match local::list_dir(Path::new(&cwd)) {
-            Ok(entries) => {
-                cache.entries = entries;
-                cache.error = None;
-                cache.generation = cache.generation.wrapping_add(1);
-            }
-            Err(e) => {
-                cache.entries.clear();
-                cache.error = Some(e);
-                cache.generation = cache.generation.wrapping_add(1);
-            }
-        }
-        if let Some((total, avail)) = rsterm_fs::entry_info::local_disk_usage(Path::new(&cwd)) {
-            cache.storage_total = total;
-            cache.storage_avail = avail;
-        }
-        cache.loading = false;
+        let path = PathBuf::from(cwd.clone());
+        let (tx, rx) = mpsc::channel();
+        // Local directory listings/statvfs can block on slow or network-backed
+        // mounts; keep them off the Engine state lock and tick thread.
+        std::thread::spawn(move || {
+            let listing = local::list_dir(&path);
+            let usage = if listing.is_ok() {
+                rsterm_fs::entry_info::local_disk_usage(&path)
+            } else {
+                None
+            };
+            let _ = tx.send((listing, usage));
+        });
+        cache.pending = Some(PendingOp::LocalList { path: cwd, rx });
     }
 }
 
@@ -477,6 +482,38 @@ fn poll_pending(cache: &mut SessionFilesCache) {
                 cache.error = Some("SFTP list request disconnected".into());
                 cache.loading = false;
                 cache.touch();
+            }
+        },
+        PendingOp::LocalList { path, rx } => match rx.try_recv() {
+            Ok((listing, usage)) => {
+                if cache.effective_cwd() == Some(path.as_str()) {
+                    match listing {
+                        Ok(entries) => {
+                            cache.entries = entries;
+                            cache.error = None;
+                        }
+                        Err(e) => {
+                            cache.entries.clear();
+                            cache.error = Some(e);
+                        }
+                    }
+                    if let Some((total, avail)) = usage {
+                        cache.storage_total = total;
+                        cache.storage_avail = avail;
+                    }
+                    cache.generation = cache.generation.wrapping_add(1);
+                    cache.loading = false;
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                cache.pending = Some(PendingOp::LocalList { path, rx });
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                if cache.effective_cwd() == Some(path.as_str()) {
+                    cache.error = Some("Local listing thread stopped".into());
+                    cache.loading = false;
+                    cache.generation = cache.generation.wrapping_add(1);
+                }
             }
         },
     }

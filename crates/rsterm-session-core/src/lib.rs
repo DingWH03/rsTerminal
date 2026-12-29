@@ -13,7 +13,7 @@ pub mod transfer;
 pub mod view;
 
 pub use connect_params::{ble_params, local_params, serial_params, ssh_auth, ssh_params};
-pub use drain::{ConnectionViewAction, drain_connection};
+pub use drain::{ConnectionViewAction, DrainOutcome, drain_connection, drain_connection_budgeted};
 pub use file_manager::{
     ConflictPolicy, ExternalOpenState, FileActivePane, FileClipboard, FileClipboardMode,
     FileManagerMode, FileManagerSession, FilePaneState, FileTransferState, InfoDialog, InfoLine,

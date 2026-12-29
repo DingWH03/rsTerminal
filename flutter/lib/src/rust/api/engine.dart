@@ -9,8 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `create_private_temp_dir`, `ensure_platform`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedTerminalFrame`, `PendingHostKeyPrompt`, `SessionEntry`, `State`
+// These functions are ignored because they are not marked as `pub`: `as_files_mut`, `as_files`, `as_terminal_mut`, `as_terminal_session_mut`, `as_terminal`, `attach_wake`, `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `create_private_temp_dir`, `ensure_platform`, `frame_revision`, `frame_wanted`, `get`, `id`, `id`, `is_local_terminal`, `lock`, `new`, `new`, `new`, `new`, `new`, `note_frame_request`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `publish_frame`, `published_frame`, `push`, `register_input_route`, `remove_input_route`, `remove`, `send`, `set_frame_revision`, `set_local_terminal`, `snapshot`, `subscribe_runtime_wake_callback`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedTerminalFrame`, `CatalogGuard`, `Catalog`, `InputRoute`, `JobStore`, `PendingHostKeyPrompt`, `RuntimeState`, `SessionEntry`, `SessionRegistry`, `SessionSlot`, `TerminalEntry`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `deref_mut`, `deref_mut`, `deref`, `deref`
 
 /// Platform config directory used for local IPC discovery files.
 String configDirPath() => RustLib.instance.api.crateApiEngineConfigDirPath();
@@ -502,6 +503,11 @@ abstract class Engine implements RustOpaqueInterface {
     required bool accept,
   });
 
+  /// Subscribe to coalesced runtime wake signals from connection/background
+  /// threads (terminal output, state changes). Flutter listens and triggers
+  /// an immediate `tick()` instead of waiting for the idle poll interval.
+  Stream<int> runtimeWakeStream();
+
   Future<OpResult> saveCommand({required CommandData data});
 
   Future<OpResult> saveConnection({required ConnectionData data});
@@ -630,6 +636,10 @@ abstract class Engine implements RustOpaqueInterface {
   OpResult terminalFilesUp({required String id});
 
   TerminalFrame? terminalFrame({required String id});
+
+  /// Async variant of [`Self::terminal_frame`] so Flutter can keep frame
+  /// projection, copying and FFI serialization off its UI isolate.
+  Future<TerminalFrame?> terminalFrameAsync({required String id});
 
   /// Search the terminal scrollback and visible rows for a query string.
   Future<List<TextSearchMatchData>> terminalSearch({

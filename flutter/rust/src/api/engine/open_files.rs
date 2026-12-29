@@ -8,10 +8,10 @@ impl Engine {
     /// Shared editor window snapshot: open text documents + open jobs.
     #[flutter_rust_bridge::frb(sync)]
     pub fn editor_snapshot(&self) -> EditorSnapshotData {
-        let st = self.state.lock_recover();
         let mut documents = Vec::new();
-        for entry in &st.sessions {
-            match entry {
+        for slot in self.sessions.snapshot() {
+            let entry = slot.lock();
+            match &*entry {
                 SessionEntry::Files(fm) => {
                     for edit in &fm.text_edits {
                         documents.push(text_edit_open_data(&fm.id, edit, false));
@@ -24,15 +24,17 @@ impl Engine {
                 }
             }
         }
-        let jobs = open_job_snapshots(&st);
+        let jobs = {
+            let jobs = self.jobs.lock_recover();
+            open_job_snapshots(&jobs)
+        };
         EditorSnapshotData { documents, jobs }
     }
 
     /// Cheap poll payload for active file-open jobs.
     #[flutter_rust_bridge::frb(sync)]
     pub fn open_jobs(&self) -> Vec<FileOpenJobData> {
-        let st = self.state.lock_recover();
-        open_job_snapshots(&st)
+        open_job_snapshots(&self.jobs.lock_recover())
     }
 
     /// Begin opening a file from a terminal sidebar file list. Serialized per session.
@@ -42,14 +44,24 @@ impl Engine {
         name: String,
         open_mode: String,
     ) -> FileOpenStartData {
-        let mut st = self.state.lock_recover();
-        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
-        let source = match find_terminal(&st.sessions, &id) {
-            Some(term) => resolve_terminal_file_source(term, &name),
+        let catalog = self.catalog_snapshot();
+        let prefer_internal = resolve_text_open_mode(&catalog, &open_mode);
+        let source = match self.sessions.get(&id) {
+            Some(slot) => {
+                let entry = slot.lock();
+                match entry.as_terminal() {
+                    Some(term) => resolve_terminal_file_source(term, &name),
+                    None => Err("session not found".to_string()),
+                }
+            }
             None => Err("session not found".to_string()),
         };
+        let mut jobs = self.jobs.lock_recover();
+        let monitors = self.monitors.lock_recover();
         begin_file_open_locked(
-            &mut st,
+            &mut jobs,
+            &self.sessions,
+            &monitors,
             id,
             "terminal".to_string(),
             name,
@@ -66,32 +78,49 @@ impl Engine {
         name: String,
         open_mode: String,
     ) -> FileOpenStartData {
-        let mut st = self.state.lock_recover();
-        let prefer_internal = resolve_text_open_mode(&st, &open_mode);
-        let source = match st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(&**f),
-            _ => None,
-        }) {
-            Some(fm) => resolve_file_source(fm, &pane, &name),
+        let catalog = self.catalog_snapshot();
+        let prefer_internal = resolve_text_open_mode(&catalog, &open_mode);
+        let source = match self.sessions.get(&id) {
+            Some(slot) => {
+                let entry = slot.lock();
+                match entry.as_files() {
+                    Some(fm) => resolve_file_source(fm, &pane, &name),
+                    None => Err("file session not found".to_string()),
+                }
+            }
             None => Err("file session not found".to_string()),
         };
-        begin_file_open_locked(&mut st, id, pane, name, prefer_internal, source)
+        let mut jobs = self.jobs.lock_recover();
+        let monitors = self.monitors.lock_recover();
+        begin_file_open_locked(
+            &mut jobs,
+            &self.sessions,
+            &monitors,
+            id,
+            pane,
+            name,
+            prefer_internal,
+            source,
+        )
     }
 
     /// Fetch the completed open result. Registers the text edit session or
     /// external-open tracking and removes the job.
     pub fn take_file_open_result(&self, job_id: String, include_content: bool) -> FileOpenData {
-        let mut st = self.state.lock_recover();
-        let Some(job) = st.file_open_jobs.get(&job_id).cloned() else {
-            return file_open_error("", "", "open job not found");
+        let job = {
+            let mut jobs = self.jobs.lock_recover();
+            let Some(job) = jobs.jobs.get(&job_id).cloned() else {
+                return file_open_error("", "", "open job not found");
+            };
+            if !job.done.load(Ordering::Relaxed) {
+                return file_open_error(&job.pane, &job.name, "file open is still in progress");
+            }
+            jobs.jobs.remove(&job_id);
+            if jobs.by_session.get(&job.session_id) == Some(&job_id) {
+                jobs.by_session.remove(&job.session_id);
+            }
+            job
         };
-        if !job.done.load(Ordering::Relaxed) {
-            return file_open_error(&job.pane, &job.name, "file open is still in progress");
-        }
-        st.file_open_jobs.remove(&job_id);
-        if st.file_open_by_session.get(&job.session_id) == Some(&job_id) {
-            st.file_open_by_session.remove(&job.session_id);
-        }
         if let Some(err) = job.error.lock_recover().clone() {
             return file_open_error(&job.pane, &job.name, &err);
         }
@@ -115,6 +144,7 @@ impl Engine {
                 };
                 let page_count = pages.len().max(1) as u32;
                 let edit_id = uuid::Uuid::new_v4().to_string();
+                let monitor_client = if remote { client.clone() } else { None };
                 let edit = TextEditState {
                     id: edit_id.clone(),
                     pane: job.pane.clone(),
@@ -131,23 +161,33 @@ impl Engine {
                 if let Ok(mut inner) = edit.inner.lock() {
                     inner.start_page_highlight(0, &edit.name);
                 }
-                let inserted = if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
-                    fm.text_edits.push(edit);
-                    true
-                } else if let Some(term) = find_terminal_mut(&mut st.sessions, &job.session_id) {
-                    term.core.text_edits.push(edit);
-                    true
+                let inserted = if let Some(slot) = self.sessions.get(&job.session_id) {
+                    let mut entry = slot.lock();
+                    match &mut *entry {
+                        SessionEntry::Files(fm) => {
+                            fm.text_edits.push(edit);
+                            true
+                        }
+                        SessionEntry::Terminal(term) => {
+                            term.core.text_edits.push(edit);
+                            true
+                        }
+                    }
                 } else {
                     false
                 };
                 if !inserted {
                     return file_open_error(&job.pane, &job.name, "session not found");
                 }
-                st.edit_monitors.insert(
+                self.monitors.lock_recover().insert(
                     edit_id.clone(),
                     Arc::new(Mutex::new(EditMonitor {
                         source_key: job.source_key.clone(),
                         session_id: job.session_id.clone(),
+                        name: job.name.clone(),
+                        path: path.clone(),
+                        remote,
+                        client: monitor_client,
                         last_check: Some(Instant::now()),
                         checking: false,
                         observed_sig: Some((size, modified.clone())),
@@ -181,44 +221,46 @@ impl Engine {
                 size,
                 modified,
             } => {
-                let is_terminal = find_terminal(&st.sessions, &job.session_id).is_some();
-                let is_files = find_files_mut(&mut st.sessions, &job.session_id).is_some();
-                if !is_terminal && !is_files {
+                let Some(slot) = self.sessions.get(&job.session_id) else {
                     if !temp_dir.as_os_str().is_empty() {
                         let _ = std::fs::remove_dir_all(&temp_dir);
                     }
                     return file_open_error(&job.pane, &job.name, "session not found");
-                }
-                if !remote {
-                    let existing = if is_terminal {
-                        find_terminal(&st.sessions, &job.session_id).and_then(|term| {
-                            term.core
+                };
+                let (is_terminal, existing) = {
+                    let entry = slot.lock();
+                    let is_terminal = matches!(&*entry, SessionEntry::Terminal(_));
+                    let existing = if !remote {
+                        match &*entry {
+                            SessionEntry::Terminal(term) => term
+                                .core
                                 .external_opens
                                 .iter()
                                 .find(|o| !o.remote && o.local_path == local_path)
-                                .map(|o| o.id.clone())
-                        })
-                    } else {
-                        find_files_mut(&mut st.sessions, &job.session_id).and_then(|fm| {
-                            fm.external_opens
+                                .map(|o| o.id.clone()),
+                            SessionEntry::Files(fm) => fm
+                                .external_opens
                                 .iter()
                                 .find(|o| !o.remote && o.local_path == local_path)
-                                .map(|o| o.id.clone())
-                        })
+                                .map(|o| o.id.clone()),
+                        }
+                    } else {
+                        None
                     };
-                    if let Some(open_id) = existing {
-                        let _ = rsterm_platform::open::open_file(&local_path, job.with_chooser);
-                        return FileOpenData {
-                            kind: "external".into(),
-                            session_id: job.session_id.clone(),
-                            pane: job.pane.clone(),
-                            name: job.name.clone(),
-                            local_path: local_path.display().to_string(),
-                            remote: false,
-                            open_id,
-                            ..Default::default()
-                        };
-                    }
+                    (is_terminal, existing)
+                };
+                if !remote && let Some(open_id) = existing {
+                    let _ = rsterm_platform::open::open_file(&local_path, job.with_chooser);
+                    return FileOpenData {
+                        kind: "external".into(),
+                        session_id: job.session_id.clone(),
+                        pane: job.pane.clone(),
+                        name: job.name.clone(),
+                        local_path: local_path.display().to_string(),
+                        remote: false,
+                        open_id,
+                        ..Default::default()
+                    };
                 }
                 if let Err(e) = rsterm_platform::open::open_file(&local_path, job.with_chooser) {
                     if !temp_dir.as_os_str().is_empty() {
@@ -244,12 +286,15 @@ impl Engine {
                     remote_modified: modified.clone(),
                     local_baseline: baseline,
                 };
-                if is_terminal {
-                    if let Some(term) = find_terminal_mut(&mut st.sessions, &job.session_id) {
-                        term.core.external_opens.push(state);
+                {
+                    let mut entry = slot.lock();
+                    if is_terminal {
+                        if let SessionEntry::Terminal(term) = &mut *entry {
+                            term.core.external_opens.push(state);
+                        }
+                    } else if let SessionEntry::Files(fm) = &mut *entry {
+                        fm.external_opens.push(state);
                     }
-                } else if let Some(fm) = find_files_mut(&mut st.sessions, &job.session_id) {
-                    fm.external_opens.push(state);
                 }
                 FileOpenData {
                     kind: "external".into(),
@@ -275,11 +320,11 @@ impl Engine {
     #[flutter_rust_bridge::frb(sync)]
     pub fn cancel_file_open(&self, job_id: String) -> OpResult {
         let temp_dir = {
-            let mut st = self.state.lock_recover();
-            if let Some(job) = st.file_open_jobs.remove(&job_id) {
+            let mut jobs = self.jobs.lock_recover();
+            if let Some(job) = jobs.jobs.remove(&job_id) {
                 let session_id = job.session_id.clone();
-                if st.file_open_by_session.get(&session_id) == Some(&job_id) {
-                    st.file_open_by_session.remove(&session_id);
+                if jobs.by_session.get(&session_id) == Some(&job_id) {
+                    jobs.by_session.remove(&session_id);
                 }
                 job.discard()
             } else {
@@ -295,8 +340,8 @@ impl Engine {
     /// Stop monitoring one open edit for external changes until it is closed.
     #[flutter_rust_bridge::frb(sync)]
     pub fn mute_text_edit_monitor(&self, session_id: String, edit_id: String) -> OpResult {
-        let st = self.state.lock_recover();
-        let Some(monitor) = st.edit_monitors.get(&edit_id) else {
+        let monitors = self.monitors.lock_recover();
+        let Some(monitor) = monitors.get(&edit_id) else {
             return err_result("text edit session not found");
         };
         let mut m = monitor.lock_recover();
@@ -363,8 +408,8 @@ impl Engine {
             inner.start_page_highlight(0, &handle.name);
             inner.page_revisions.first().copied().unwrap_or(1)
         };
-        let st = self.state.lock_recover();
-        if let Some(monitor) = st.edit_monitors.get(&edit_id) {
+        let monitors = self.monitors.lock_recover();
+        if let Some(monitor) = monitors.get(&edit_id) {
             let mut m = monitor.lock_recover();
             m.observed_sig = Some((size, modified.clone()));
             m.pending_event = None;

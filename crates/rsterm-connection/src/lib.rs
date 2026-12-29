@@ -38,6 +38,7 @@ pub use sftp_endpoint::{
     SftpDirEntry, SftpEndpoint, SftpProgress, SftpRequest, SftpStatInfo, SftpStatus,
 };
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -230,6 +231,8 @@ pub struct ConnectionHandle {
     pub shell_pid: Option<u32>,
     /// Local PTY: latest pending resize consumed by the writer thread without blocking callers.
     resize_slot: Option<ResizeSlot>,
+    /// Input events read from the channel beyond a bounded drain budget.
+    pending_in: VecDeque<ConnIn>,
     _reader_thread: Option<std::thread::JoinHandle<()>>,
     _writer_thread: Option<std::thread::JoinHandle<()>>,
     _pty_child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
@@ -250,6 +253,7 @@ impl ConnectionHandle {
             repaint,
             shell_pid: None,
             resize_slot: None,
+            pending_in: VecDeque::new(),
             _reader_thread: Some(reader_thread),
             _writer_thread: Some(writer_thread),
             _pty_child: None,
@@ -299,14 +303,62 @@ impl ConnectionHandle {
     }
 
     pub fn drain(&mut self) -> Vec<ConnIn> {
+        self.drain_limited(usize::MAX, usize::MAX).0
+    }
+
+    /// Drain pending connection events with byte/event budgets.
+    ///
+    /// Returns `(events, truncated)`. When more data is already queued, the
+    /// leftover is kept in arrival order and `truncated` tells the caller to
+    /// schedule another wake immediately. Bounding each tick keeps one noisy
+    /// terminal (large paste/build log/TUI redraw) from monopolizing the shared
+    /// engine lock while still making forward progress.
+    pub fn drain_limited(&mut self, max_bytes: usize, max_events: usize) -> (Vec<ConnIn>, bool) {
+        let max_events = max_events.max(1);
         let mut events = Vec::new();
-        while let Ok(event) = self.receiver.try_recv() {
-            if let ConnIn::StateChanged(s) = &event {
-                self.state = s.clone()
+        let mut bytes = 0usize;
+        let mut truncated = false;
+
+        loop {
+            let next = if let Some(event) = self.pending_in.pop_front() {
+                Some(event)
+            } else {
+                self.receiver.try_recv().ok()
+            };
+            let Some(event) = next else {
+                break;
+            };
+            let cost = match &event {
+                ConnIn::Data(data) => data.len(),
+                ConnIn::PortData { data, .. } => data.len(),
+                _ => 0,
+            };
+            if !events.is_empty()
+                && (events.len() >= max_events || bytes.saturating_add(cost) > max_bytes)
+            {
+                self.pending_in.push_front(event);
+                truncated = true;
+                break;
             }
+            if let ConnIn::StateChanged(state) = &event {
+                self.state = state.clone();
+            }
+            bytes = bytes.saturating_add(cost);
             events.push(event);
+            if events.len() >= max_events {
+                if !self.pending_in.is_empty() {
+                    truncated = true;
+                    break;
+                }
+                if let Ok(extra) = self.receiver.try_recv() {
+                    self.pending_in.push_back(extra);
+                    truncated = true;
+                }
+                break;
+            }
         }
-        events
+
+        (events, truncated)
     }
 }
 
@@ -322,6 +374,84 @@ impl Drop for ConnectionHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn repaint_notifier_coalesces_until_cleared() {
+        let wake = RepaintNotifier::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let thread_calls = Arc::clone(&calls);
+        wake.set_wake(move || {
+            thread_calls.fetch_add(1, Ordering::SeqCst);
+        });
+        wake.request_repaint();
+        wake.request_repaint();
+        wake.request_repaint();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        wake.clear_repaint_pending();
+        wake.request_repaint();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn drain_limited_preserves_order_and_reports_backlog() {
+        let (out_tx, _out_rx) = std::sync::mpsc::channel();
+        let (in_tx, in_rx) = std::sync::mpsc::channel();
+        let mut handle = ConnectionHandle::new(
+            out_tx,
+            in_rx,
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| {}),
+            RepaintNotifier::default(),
+        );
+        in_tx
+            .send(ConnIn::Data(vec![b'a'; 12]))
+            .expect("enqueue first chunk");
+        in_tx
+            .send(ConnIn::StateChanged(ConnectionState::Connected))
+            .expect("enqueue state");
+        in_tx
+            .send(ConnIn::Data(vec![b'b'; 12]))
+            .expect("enqueue second chunk");
+
+        let (first, truncated) = handle.drain_limited(12, 8);
+        assert!(truncated);
+        assert_eq!(first.len(), 2);
+        assert!(matches!(&first[0], ConnIn::Data(data) if data == &vec![b'a'; 12]));
+        assert!(matches!(
+            first[1],
+            ConnIn::StateChanged(ConnectionState::Connected)
+        ));
+        assert!(matches!(handle.state, ConnectionState::Connected));
+
+        let (second, truncated) = handle.drain_limited(12, 8);
+        assert!(!truncated);
+        assert_eq!(second.len(), 1);
+        assert!(matches!(&second[0], ConnIn::Data(data) if data == &vec![b'b'; 12]));
+
+        // Event count limit also defers zero-cost control events in order.
+        let (out_tx, _out_rx) = std::sync::mpsc::channel();
+        let (in_tx, in_rx) = std::sync::mpsc::channel();
+        let mut handle = ConnectionHandle::new(
+            out_tx,
+            in_rx,
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| {}),
+            RepaintNotifier::default(),
+        );
+        in_tx.send(ConnIn::Data(vec![1])).expect("enqueue data");
+        in_tx
+            .send(ConnIn::StateChanged(ConnectionState::Lost("x".into())))
+            .expect("enqueue state");
+        let (first, truncated) = handle.drain_limited(usize::MAX, 1);
+        assert!(truncated);
+        assert_eq!(first.len(), 1);
+        assert!(matches!(handle.state, ConnectionState::Connecting));
+        let (second, truncated) = handle.drain_limited(usize::MAX, 1);
+        assert!(!truncated);
+        assert_eq!(second.len(), 1);
+        assert!(matches!(handle.state, ConnectionState::Lost(_)));
+    }
 
     #[test]
     fn resize_slot_is_non_blocking_and_keeps_latest_value() {

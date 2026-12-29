@@ -10,8 +10,9 @@ impl Engine {
         connection_id: Option<String>,
         initial_path: Option<String>,
     ) -> OpResult {
+        let catalog = self.catalog_snapshot();
         let (config, user, ssh_key, jump_hosts) = {
-            let st = self.state.lock_recover();
+            let st = &*catalog;
             if let Some(id) = connection_id {
                 let Some(config) = st.connections.iter().find(|c| c.id == id).cloned() else {
                     return err_result("connection not found");
@@ -100,7 +101,7 @@ impl Engine {
             }
         }
 
-        let show_hidden = self.state.lock_recover().prefs.file_manager.show_hidden;
+        let show_hidden = catalog.prefs.file_manager.show_hidden;
         if let Some(remote) = fm.remote.as_mut() {
             remote.show_hidden = show_hidden;
         }
@@ -109,8 +110,16 @@ impl Engine {
         }
         fm.right.show_hidden = show_hidden;
         let id = fm.id.clone();
-        let mut st = self.state.lock_recover();
-        st.sessions.push(SessionEntry::Files(Box::new(fm)));
+        let mut st = self.runtime.lock_recover();
+        if let Some(remote) = fm.remote.as_ref() {
+            let wake = Arc::clone(&st.runtime_wake);
+            let session_id = id.clone();
+            remote
+                .client
+                .set_wake(move || wake.notify_session(&session_id));
+            st.runtime_wake.notify_session(&id);
+        }
+        self.sessions.push(SessionEntry::Files(Box::new(fm)));
         st.focused = Some(id.clone());
         st.sessions_dirty = true;
         OpResult {
@@ -122,72 +131,75 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_frame(&self, id: String) -> Option<FileManagerFrame> {
-        let st = self.state.lock_recover();
-        let fm = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        })?;
+        let slot = self.sessions.get(&id)?;
+        let entry = slot.lock();
+        let fm = entry.as_files()?;
         Some(build_file_frame(fm))
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_revision(&self, id: String) -> u64 {
-        let st = self.state.lock_recover();
-        st.sessions
-            .iter()
-            .find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f.revision),
-                _ => None,
-            })
-            .unwrap_or(0)
+        let Some(slot) = self.sessions.get(&id) else {
+            return 0;
+        };
+        let entry = slot.lock();
+        entry.as_files().map(|fm| fm.revision).unwrap_or(0)
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_navigate(&self, id: String, pane: String, path: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
             return err_result("file session not found");
         };
-        match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => {
-                let Some(remote) = fm.remote.as_mut() else {
-                    return err_result("no remote pane");
-                };
-                // Remote listing is asynchronous: keep the current directory
-                // visible until the target listing succeeds.
-                if path == remote.cwd {
-                    remote.pending_navigate = None;
-                } else {
-                    remote.pending_navigate = Some(path);
+        {
+            let mut entry = slot.lock();
+            let Some(fm) = entry.as_files_mut() else {
+                return err_result("file session not found");
+            };
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => {
+                    let Some(remote) = fm.remote.as_mut() else {
+                        return err_result("no remote pane");
+                    };
+                    // Remote listing is asynchronous: keep the current directory
+                    // visible until the target listing succeeds.
+                    if path == remote.cwd {
+                        remote.pending_navigate = None;
+                    } else {
+                        remote.pending_navigate = Some(path);
+                    }
+                    remote.loading = true;
+                    remote.error = None;
                 }
-                remote.loading = true;
-                remote.error = None;
-            }
-            Some(FileActivePane::LeftLocal) => {
-                let Some(left) = fm.left_local.as_mut() else {
-                    return err_result("no left pane");
-                };
-                if let Err(e) = navigate_local_pane(left, PathBuf::from(path)) {
-                    return err_result(e);
+                Some(FileActivePane::LeftLocal) => {
+                    let Some(left) = fm.left_local.as_mut() else {
+                        return err_result("no left pane");
+                    };
+                    if let Err(e) = navigate_local_pane(left, PathBuf::from(path)) {
+                        return err_result(e);
+                    }
                 }
-            }
-            Some(FileActivePane::Right) => {
-                if let Err(e) = navigate_local_pane(&mut fm.right, PathBuf::from(path)) {
-                    return err_result(e);
+                Some(FileActivePane::Right) => {
+                    if let Err(e) = navigate_local_pane(&mut fm.right, PathBuf::from(path)) {
+                        return err_result(e);
+                    }
                 }
+                None => return err_result("unknown pane"),
             }
-            None => return err_result("unknown pane"),
+            fm.revision = fm.revision.wrapping_add(1);
+            refresh_file_panes(fm);
         }
-        fm.revision = fm.revision.wrapping_add(1);
-        refresh_file_panes(fm);
-        st.sessions_dirty = true;
+        self.runtime.lock_recover().sessions_dirty = true;
         ok_result()
     }
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_refresh(&self, id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -196,8 +208,10 @@ impl Engine {
         }
         if let Some(left) = fm.left_local.as_mut() {
             left.loading = true;
+            left.pending_local = None;
         }
         fm.right.loading = true;
+        fm.right.pending_local = None;
         refresh_file_panes(fm);
         ok_result()
     }
@@ -205,24 +219,26 @@ impl Engine {
     /// Suggestions for the active path bar. Returns full paths (directories
     /// get a trailing separator) capped at 20 entries.
     pub fn files_autocomplete(&self, id: String, pane: String, input: String) -> Vec<String> {
-        let st = self.state.lock_recover();
-        let Some(fm) = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        }) else {
-            return Vec::new();
-        };
-        let (cwd, remote, client) = match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => match fm.remote.as_ref() {
-                Some(r) => (r.cwd.clone(), true, Some(r.client.clone())),
+        let (cwd, remote, client) = {
+            let Some(slot) = self.sessions.get(&id) else {
+                return Vec::new();
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
+                return Vec::new();
+            };
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => match fm.remote.as_ref() {
+                    Some(r) => (r.cwd.clone(), true, Some(r.client.clone())),
+                    None => return Vec::new(),
+                },
+                Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
+                    Some(p) => (p.cwd.display().to_string(), false, None),
+                    None => return Vec::new(),
+                },
+                Some(FileActivePane::Right) => (fm.right.cwd.display().to_string(), false, None),
                 None => return Vec::new(),
-            },
-            Some(FileActivePane::LeftLocal) => match fm.left_local.as_ref() {
-                Some(p) => (p.cwd.display().to_string(), false, None),
-                None => return Vec::new(),
-            },
-            Some(FileActivePane::Right) => (fm.right.cwd.display().to_string(), false, None),
-            None => return Vec::new(),
+            }
         };
         let (parent, prefix) = split_path_input(&input, &cwd, remote);
         let entries = if remote {
@@ -288,11 +304,11 @@ impl Engine {
             None,
         }
         let (source, cancel) = {
-            let mut st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter_mut().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return Vec::new();
+            };
+            let mut entry = slot.lock();
+            let Some(fm) = entry.as_files_mut() else {
                 return Vec::new();
             };
             fm.search_cancel
@@ -332,11 +348,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_search_cancel(&self, id: String) -> OpResult {
-        let st = self.state.lock_recover();
-        let Some(fm) = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        }) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let entry = slot.lock();
+        let Some(fm) = entry.as_files() else {
             return err_result("file session not found");
         };
         fm.search_cancel
@@ -484,11 +500,9 @@ impl PaneListSettings {
 
 impl Engine {
     fn pane_list_settings(&self, id: &str, pane: &str) -> Option<PaneListSettings> {
-        let st = self.state.lock_recover();
-        let fm = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        })?;
+        let slot = self.sessions.get(id)?;
+        let entry = slot.lock();
+        let fm = entry.as_files()?;
         let (source, sort_key, sort_asc, case_sensitive, regex, query, hidden) =
             match pane_kind(pane)? {
                 FileActivePane::Remote => {

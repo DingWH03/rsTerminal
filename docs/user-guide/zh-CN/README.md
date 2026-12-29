@@ -7,13 +7,17 @@ English: [User Guide](../README.md)
 
 1. [安装、升级与卸载](install.md)
 2. [快速开始](getting-started.md)
-3. [数据、备份、恢复与重置](data-and-backup.md)
-4. [权限与隐私](permissions.md)
-5. [快捷键](shortcuts.md)
-6. [故障排查与诊断](troubleshooting.md)
-7. [无障碍与翻译](accessibility-i18n.md)
+3. [配置参考](configuration.md)
+4. [数据、备份、恢复与重置](data-and-backup.md)
+5. [权限与隐私](permissions.md)
+6. [快捷键](shortcuts.md)
+7. [常见问题](faq.md)
+8. [已知限制](known-limitations.md)
+9. [平台支持](platform-support.md)
+10. [故障排查与诊断](troubleshooting.md)
+11. [无障碍与翻译](accessibility-i18n.md)
 
-相关文档：[隐私与网络访问](../../../PRIVACY.md)、[Web 部署与安全](../../web-deployment.md)、[支持与版本策略](../../../SUPPORT.md)、[发布流程与签名](../../release-process.md)。
+相关文档：[隐私与网络访问](../../../PRIVACY.md)、[Web 部署与安全](../../web-deployment.md)、[支持与版本策略](../../../SUPPORT.md)、[发布流程与签名](../../release-process.md)、[已实现功能](../../features.md)、[路线图](../../roadmap.md)。
 
 ## 平台支持
 

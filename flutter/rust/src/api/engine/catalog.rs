@@ -12,7 +12,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let (next, auto_highlight_changed) = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let mut next = st.prefs.clone();
             apply_prefs_data(&mut next, &prefs);
             let changed =
@@ -20,10 +20,12 @@ impl Engine {
             (next, changed)
         };
         rsterm_data::prefs::save_prefs(&next);
-        let mut st = self.state.lock_recover();
-        st.prefs = next;
+        {
+            let mut st = self.catalog();
+            st.prefs = next;
+        }
         if auto_highlight_changed {
-            st.bump_all_terminal_frame_revisions();
+            self.bump_all_terminal_frame_revisions();
         }
         OpResult {
             ok: true,
@@ -78,7 +80,7 @@ impl Engine {
             conn.id = uuid::Uuid::new_v4().to_string();
         }
         if data.ssh_password.is_none() {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             if let Some(existing) = st.connections.iter().find(|c| c.id == conn.id) {
                 conn.ssh_password = existing.ssh_password.clone();
             }
@@ -91,7 +93,7 @@ impl Engine {
                 id: None,
             };
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.connections.iter().position(|c| c.id == conn.id) {
             st.connections[pos] = conn.clone();
         } else {
@@ -114,7 +116,7 @@ impl Engine {
         };
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         let mut new_connections = Vec::new();
         let mut new_users = Vec::new();
         let mut new_keys = Vec::new();
@@ -248,7 +250,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let mut conn = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(conn) = st.connections.iter().find(|c| c.id == id).cloned() else {
                 return err_result("connection not found");
             };
@@ -263,7 +265,7 @@ impl Engine {
         if let Err(e) = persist.upsert_connection(&conn) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.connections.iter().position(|c| c.id == id) {
             st.connections[pos] = conn;
         }
@@ -277,7 +279,7 @@ impl Engine {
         if let Err(e) = persist.delete_connection(&id) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.connections.retain(|c| c.id != id);
         ok_result()
     }
@@ -286,7 +288,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let conn = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(mut conn) = st.connections.iter().find(|c| c.id == id).cloned() else {
                 return err_result("connection not found");
             };
@@ -297,7 +299,7 @@ impl Engine {
         if let Err(e) = persist.upsert_connection(&conn) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.connections.iter().position(|c| c.id == id) {
             st.connections[pos] = conn;
         }
@@ -380,14 +382,21 @@ impl Engine {
         if let Err(e) = persist.upsert_profile(&profile) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
-        let previous_profiles = st.profiles.clone();
-        if let Some(pos) = st.profiles.iter().position(|p| p.id == profile.id) {
-            st.profiles[pos] = profile.clone();
-        } else {
-            st.profiles.push(profile.clone());
-        }
-        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
+        let previous_profiles = {
+            let mut st = self.catalog();
+            let previous = st.profiles.clone();
+            if let Some(pos) = st.profiles.iter().position(|p| p.id == profile.id) {
+                st.profiles[pos] = profile.clone();
+            } else {
+                st.profiles.push(profile.clone());
+            }
+            previous
+        };
+        let current_profiles = self.catalog_snapshot().profiles.clone();
+        self.bump_terminal_frame_revisions_for_profile_change(
+            &previous_profiles,
+            &current_profiles,
+        );
         OpResult {
             ok: true,
             message: None,
@@ -403,10 +412,13 @@ impl Engine {
             return err_result(e.to_string());
         }
         let profiles = persist.list_profiles();
-        let mut st = self.state.lock_recover();
-        let previous_profiles = st.profiles.clone();
-        st.profiles = profiles;
-        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
+        let previous_profiles = {
+            let mut st = self.catalog();
+            let previous = st.profiles.clone();
+            st.profiles = profiles.clone();
+            previous
+        };
+        self.bump_terminal_frame_revisions_for_profile_change(&previous_profiles, &profiles);
         ok_result()
     }
 
@@ -418,10 +430,13 @@ impl Engine {
             return err_result(e);
         }
         let profiles = persist.list_profiles();
-        let mut st = self.state.lock_recover();
-        let previous_profiles = st.profiles.clone();
-        st.profiles = profiles;
-        st.bump_terminal_frame_revisions_for_profile_change(&previous_profiles);
+        let previous_profiles = {
+            let mut st = self.catalog();
+            let previous = st.profiles.clone();
+            st.profiles = profiles.clone();
+            previous
+        };
+        self.bump_terminal_frame_revisions_for_profile_change(&previous_profiles, &profiles);
         ok_result()
     }
 
@@ -438,7 +453,7 @@ impl Engine {
             user.id = uuid::Uuid::new_v4().to_string();
         }
         {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             if data.password.is_none()
                 && let Some(existing) = st.users.iter().find(|u| u.id == user.id)
             {
@@ -458,7 +473,7 @@ impl Engine {
             return err_result(e);
         }
         let users = persist.list_auth_users();
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.users = users;
         let id = user.id.clone();
         OpResult {
@@ -474,7 +489,7 @@ impl Engine {
         let gate = self.persistence_gate();
         let _gate = gate.lock_recover();
         let mut user = {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             let Some(user) = st.users.iter().find(|u| u.id == id).cloned() else {
                 return err_result("User not found");
             };
@@ -492,7 +507,7 @@ impl Engine {
         if let Err(e) = persist.upsert_auth_user(&user) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.users.iter().position(|u| u.id == id) {
             st.users[pos] = user;
         }
@@ -507,7 +522,7 @@ impl Engine {
             return err_result(e.to_string());
         }
         let users = persist.list_auth_users();
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.users = users;
         ok_result()
     }
@@ -522,14 +537,14 @@ impl Engine {
             cmd.id = uuid::Uuid::new_v4().to_string();
         }
         if cmd.sort_order == 0 {
-            let st = self.state.lock_recover();
+            let st = self.catalog();
             cmd.sort_order = st.commands.iter().map(|c| c.sort_order).max().unwrap_or(0) + 1;
         }
         let persist = self.persist_handle();
         if let Err(e) = persist.upsert_command(&cmd) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         if let Some(pos) = st.commands.iter().position(|c| c.id == cmd.id) {
             st.commands[pos] = cmd.clone();
         } else {
@@ -549,7 +564,7 @@ impl Engine {
         if let Err(e) = persist.delete_command(&id) {
             return err_result(e);
         }
-        let mut st = self.state.lock_recover();
+        let mut st = self.catalog();
         st.commands.retain(|c| c.id != id);
         ok_result()
     }

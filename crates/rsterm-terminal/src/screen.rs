@@ -40,15 +40,15 @@ mod osc;
 mod semantic;
 mod termcap;
 
-pub use auto_color::AutoColor;
 use auto_color::*;
+pub use auto_color::{AutoColor, compute_row_auto_colors};
 use layout::*;
 pub use layout::{Cell, cell_display_width, char_display_width};
 use semantic::*;
 pub use semantic::{Osc133Kind, SemanticShell};
 use termcap::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Color {
     Default,
     Indexed(u8),
@@ -84,6 +84,9 @@ pub struct Screen {
     /// Scrollback buffer (newer lines at end) as logical lines
     scrollback: VecDeque<LogicalLine>,
     scrollback_limit: usize,
+    next_logical_id: u64,
+    /// Logical lines whose auto-color pass must be refreshed by the tick worker.
+    dirty_scrollback_ids: VecDeque<u64>,
 
     /// Visual layout cache derived from scrollback + current cols.
     /// Rebuilt when cols changes in resize, appended incrementally in scroll_up.
@@ -203,6 +206,7 @@ pub struct Screen {
     default_cursor_rgb: (u8, u8, u8),
     /// OSC 4 per-index palette overrides (None = profile/default palette).
     palette_overrides: [Option<(u8, u8, u8)>; 256],
+    palette_override_epoch: u64,
     /// OSC 10/11/12 color overrides.
     fg_override: Option<(u8, u8, u8)>,
     bg_override: Option<(u8, u8, u8)>,
@@ -217,6 +221,7 @@ enum Charset {
 
 struct MainScreenState {
     cells: Vec<Vec<Cell>>,
+    dirty_auto_rows: Vec<bool>,
     wrapped: Vec<bool>,
     cursor_x: usize,
     cursor_y: usize,
@@ -227,6 +232,77 @@ struct MainScreenState {
     scroll_bottom: usize,
     origin_mode: bool,
     pending_wrap: bool,
+}
+
+fn row_content_hash(row: &[Cell]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    row.len().hash(&mut hasher);
+    for cell in row {
+        cell.content_hash_parts().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Snapshot of one row queued for lock-free auto-color tokenization.
+#[derive(Clone, Debug)]
+pub struct AutoRowSnapshot {
+    pub start: usize,
+    pub end: usize,
+    pub hash: u64,
+    pub cells: Vec<Cell>,
+}
+
+/// One unit of deferred auto-color work: a visible row or a scrollback line.
+#[derive(Clone, Debug)]
+pub struct DirtyAutoJob {
+    pub target: AutoRowTarget,
+    pub rows: Vec<AutoRowSnapshot>,
+}
+
+/// Target of an auto-color job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoRowTarget {
+    Visible(usize),
+    Scrollback { line_id: u64, cols: usize },
+}
+
+/// Precomputed colors for one row snapshot, applied in phase 3.
+#[derive(Clone, Debug)]
+pub struct ComputedAutoRow {
+    pub start: usize,
+    pub end: usize,
+    pub hash: u64,
+    pub colors: Vec<AutoColor>,
+}
+
+fn apply_colors_to_logical_segment(
+    line: &mut LogicalLine,
+    start: usize,
+    end: usize,
+    cols: usize,
+    colors: &[AutoColor],
+) {
+    let mut x = 0usize;
+    let len = line.cells.len();
+    for lc in line
+        .cells
+        .iter_mut()
+        .take(end.min(len))
+        .skip(start.min(len))
+    {
+        let width = lc.width().max(1);
+        if x < colors.len() {
+            lc.set_auto_color(colors[x]);
+        } else {
+            lc.set_auto_color(AutoColor::None);
+        }
+        if width == 2 && x + 1 < cols {
+            x += 2;
+        } else {
+            x += 1;
+        }
+    }
 }
 
 impl Screen {
@@ -256,6 +332,8 @@ impl Screen {
             tab_stops,
             scrollback: VecDeque::with_capacity(5000),
             scrollback_limit: 5000,
+            next_logical_id: 0,
+            dirty_scrollback_ids: VecDeque::new(),
             visual_cache: Vec::new(),
             visual_starts: Vec::new(),
             visual_wrapped: Vec::new(),
@@ -299,6 +377,7 @@ impl Screen {
             default_bg_rgb: (30, 30, 30),
             default_cursor_rgb: (255, 255, 255),
             palette_overrides: [None; 256],
+            palette_override_epoch: 0,
             fg_override: None,
             bg_override: None,
             cursor_override: None,
@@ -332,6 +411,23 @@ impl Screen {
     fn clear_row_auto_colors(row: &mut [Cell]) {
         for cell in row {
             cell.set_auto_color(AutoColor::None);
+            cell.clear_auto_dirty();
+        }
+    }
+
+    fn new_logical_id(&mut self) -> u64 {
+        let id = self.next_logical_id;
+        self.next_logical_id = self.next_logical_id.wrapping_add(1);
+        id
+    }
+
+    fn logical_line_index(&self, id: u64) -> Option<usize> {
+        self.scrollback.iter().position(|line| line.id == id)
+    }
+
+    fn queue_dirty_scrollback(&mut self, id: u64) {
+        if !self.dirty_scrollback_ids.contains(&id) {
+            self.dirty_scrollback_ids.push_back(id);
         }
     }
 
@@ -346,28 +442,38 @@ impl Screen {
         for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
             *dirty = false;
         }
+        let ids: Vec<u64> = self.dirty_scrollback_ids.drain(..).collect();
+        for id in ids {
+            let Some(idx) = self.logical_line_index(id) else {
+                continue;
+            };
+            {
+                let line = &mut self.scrollback[idx];
+                line.dirty_auto = false;
+                for cell in &mut line.cells {
+                    cell.set_auto_color(AutoColor::None);
+                }
+            }
+            self.refresh_scrollback_line_visuals(idx);
+        }
     }
 
     /// Enable or disable auto-coloring for output written from now on.
     ///
     /// Enabling never retroactively colors rows already on screen or in
-    /// scrollback. Disabling finalizes pending rows written while enabled, then
-    /// subsequent output is stored without auto-colors.
+    /// scrollback. Disabling clears pending (not yet tokenized) markings
+    /// without doing regex tokenization while the session lock is held.
     pub fn set_auto_highlight_enabled(&mut self, enabled: bool) {
         if self.auto_highlight_enabled == enabled {
             return;
         }
-        if enabled {
-            self.clear_pending_auto_rows();
-            self.auto_highlight_enabled = enabled;
-        } else {
-            self.flush_auto_colors();
-            self.auto_highlight_enabled = enabled;
-        }
+        self.clear_pending_auto_rows();
+        self.auto_highlight_enabled = enabled;
     }
 
     /// Recompute stored auto-color categories for rows changed since the last
-    /// flush. Called at frame/tick boundaries and before structural row moves.
+    /// flush. This is a synchronous helper for direct terminal users/tests;
+    /// the Engine schedules [`Self::take_dirty_auto_jobs`] outside its lock.
     pub fn flush_auto_colors(&mut self) {
         let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
         let len = self.dirty_auto_rows.len().min(self.cells.len());
@@ -383,6 +489,298 @@ impl Screen {
         }
         for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
             *dirty = false;
+        }
+        let valid: std::collections::HashSet<u64> = self
+            .scrollback
+            .iter()
+            .filter(|line| line.dirty_auto)
+            .map(|line| line.id)
+            .collect();
+        self.dirty_scrollback_ids.retain(|id| valid.contains(id));
+        let ids: Vec<u64> = self.dirty_scrollback_ids.drain(..).collect();
+        for id in ids {
+            let Some(idx) = self.logical_line_index(id) else {
+                continue;
+            };
+            if enabled {
+                self.flush_scrollback_line(idx);
+            } else {
+                self.clear_scrollback_line_colors(idx);
+            }
+            self.scrollback[idx].dirty_auto = false;
+        }
+    }
+
+    fn refresh_scrollback_line_visuals(&mut self, idx: usize) {
+        let Some(visual_start) = self.visual_starts.get(idx).copied() else {
+            return;
+        };
+        let segments = layout_logical_line_segments(&self.scrollback[idx], self.cols, false);
+        for (offset, segment) in segments.into_iter().enumerate() {
+            let vis = visual_start + offset;
+            if let Some(slot) = self.visual_cache.get_mut(vis) {
+                *slot = compact_visual_row(segment.row);
+            }
+            if let Some(wrapped) = self.visual_wrapped.get_mut(vis) {
+                *wrapped = segment.wrapped;
+            }
+        }
+    }
+
+    fn flush_scrollback_line(&mut self, idx: usize) {
+        let rows: Vec<(usize, usize, Vec<Cell>)> = {
+            let line = &self.scrollback[idx];
+            layout_logical_line_segments(line, self.cols, false)
+                .into_iter()
+                .map(|segment| (segment.start, segment.end, segment.row))
+                .collect()
+        };
+        for (start, end, row) in rows {
+            let colors = compute_row_auto_colors(&row);
+            apply_colors_to_logical_segment(
+                &mut self.scrollback[idx],
+                start,
+                end,
+                self.cols,
+                &colors,
+            );
+        }
+        self.refresh_scrollback_line_visuals(idx);
+    }
+
+    fn clear_scrollback_line_colors(&mut self, idx: usize) {
+        {
+            let line = &mut self.scrollback[idx];
+            for cell in &mut line.cells {
+                cell.set_auto_color(AutoColor::None);
+            }
+        }
+        self.refresh_scrollback_line_visuals(idx);
+    }
+
+    /// Snapshot dirty visible rows and clear their markers. Kept as a small
+    /// compatibility helper for direct screen tests; the Engine uses
+    /// [`Self::take_dirty_auto_jobs`] to include scrollback lines and preserve
+    /// markers until phase 3 applies the result.
+    pub fn take_dirty_auto_rows(&mut self) -> Vec<(usize, u64, Vec<Cell>)> {
+        let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
+        let len = self.dirty_auto_rows.len().min(self.cells.len());
+        let mut out = Vec::new();
+        for y in 0..len {
+            if self.dirty_auto_rows[y] {
+                self.dirty_auto_rows[y] = false;
+                if enabled {
+                    let row = &self.cells[y];
+                    out.push((y, row_content_hash(row), row.clone()));
+                } else {
+                    Self::clear_row_auto_colors(&mut self.cells[y]);
+                }
+            }
+        }
+        for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
+            *dirty = false;
+        }
+        out
+    }
+
+    /// Snapshot all pending auto-color rows (visible + scrollback) without
+    /// clearing dirty markers; markers are cleared only after phase 3 applies
+    /// the computed colors. This makes worker panics safe to retry.
+    pub fn take_dirty_auto_jobs(&mut self) -> Vec<DirtyAutoJob> {
+        let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
+        if !enabled {
+            self.clear_pending_auto_rows();
+            return Vec::new();
+        }
+        let mut jobs = Vec::new();
+        let len = self.dirty_auto_rows.len().min(self.cells.len());
+        for y in 0..len {
+            if self.dirty_auto_rows[y] {
+                let row = &self.cells[y];
+                jobs.push(DirtyAutoJob {
+                    target: AutoRowTarget::Visible(y),
+                    rows: vec![AutoRowSnapshot {
+                        start: 0,
+                        end: row.len(),
+                        hash: row_content_hash(row),
+                        cells: row.clone(),
+                    }],
+                });
+            }
+        }
+        let valid: std::collections::HashSet<u64> = self
+            .scrollback
+            .iter()
+            .filter(|line| line.dirty_auto)
+            .map(|line| line.id)
+            .collect();
+        self.dirty_scrollback_ids.retain(|id| valid.contains(id));
+        let ids: Vec<u64> = self.dirty_scrollback_ids.iter().copied().collect();
+        for id in ids {
+            let Some(idx) = self.logical_line_index(id) else {
+                continue;
+            };
+            let visual_start = self.visual_starts.get(idx).copied().unwrap_or(0);
+            let line = &self.scrollback[idx];
+            let segments = layout_logical_line_segments(line, self.cols, false);
+            let mut rows = Vec::with_capacity(segments.len());
+            for (offset, segment) in segments.into_iter().enumerate() {
+                let cells = self
+                    .visual_cache
+                    .get(visual_start + offset)
+                    .map(|row| row.to_vec())
+                    .unwrap_or_else(|| compact_visual_row(segment.row).into_vec());
+                let hash = row_content_hash(&cells);
+                rows.push(AutoRowSnapshot {
+                    start: segment.start,
+                    end: segment.end,
+                    hash,
+                    cells,
+                });
+            }
+            jobs.push(DirtyAutoJob {
+                target: AutoRowTarget::Scrollback {
+                    line_id: id,
+                    cols: self.cols,
+                },
+                rows,
+            });
+        }
+        jobs
+    }
+
+    /// Apply precomputed auto-color categories only if the row content still
+    /// matches the snapshot hash; otherwise mark it dirty again for a retry.
+    /// Returns `true` when the row was applied (or dropped safely) and `false`
+    /// when the row changed and needs retry.
+    pub fn apply_auto_colors_if_row_unchanged(
+        &mut self,
+        y: usize,
+        hash: u64,
+        colors: &[AutoColor],
+    ) -> bool {
+        self.apply_visible_auto_colors(y, hash, colors)
+    }
+
+    fn apply_visible_auto_colors(&mut self, y: usize, hash: u64, colors: &[AutoColor]) -> bool {
+        let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
+        let Some(row) = self.cells.get_mut(y) else {
+            return false;
+        };
+        if row.len() != colors.len() || row_content_hash(row) != hash {
+            if let Some(dirty) = self.dirty_auto_rows.get_mut(y) {
+                *dirty = true;
+            }
+            return false;
+        }
+        if !enabled {
+            Self::clear_row_auto_colors(row);
+        } else {
+            for (cell, color) in row.iter_mut().zip(colors.iter().copied()) {
+                cell.set_auto_color(color);
+                cell.clear_auto_dirty();
+            }
+        }
+        if let Some(dirty) = self.dirty_auto_rows.get_mut(y) {
+            *dirty = false;
+        }
+        true
+    }
+
+    fn apply_scrollback_auto_job(
+        &mut self,
+        line_id: u64,
+        cols: usize,
+        rows: &[ComputedAutoRow],
+    ) -> bool {
+        let Some(idx) = self.logical_line_index(line_id) else {
+            // Line was evicted from scrollback; dropping is safe.
+            return true;
+        };
+        if self.cols != cols {
+            self.scrollback[idx].dirty_auto = true;
+            self.queue_dirty_scrollback(line_id);
+            return false;
+        }
+        let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
+        let visual_start = self.visual_starts.get(idx).copied().unwrap_or(0);
+        let segments = layout_logical_line_segments(&self.scrollback[idx], cols, false);
+        // Validate every segment hash before mutating anything so the line is
+        // applied atomically and can simply retry on resize/change.
+        let mut matched = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some((seg_idx, _segment)) = segments
+                .iter()
+                .enumerate()
+                .find(|(_, segment)| segment.start == row.start && segment.end == row.end)
+            else {
+                self.scrollback[idx].dirty_auto = true;
+                self.queue_dirty_scrollback(line_id);
+                return false;
+            };
+            let actual_hash = self
+                .visual_cache
+                .get(visual_start + seg_idx)
+                .map(|cells| row_content_hash(cells))
+                .unwrap_or(0);
+            if actual_hash != row.hash {
+                self.scrollback[idx].dirty_auto = true;
+                self.queue_dirty_scrollback(line_id);
+                return false;
+            }
+            matched.push((seg_idx, row.start, row.end, row.colors.len()));
+        }
+        for (row, (seg_idx, start, end, _)) in rows.iter().zip(matched.iter().copied()) {
+            if enabled {
+                apply_colors_to_logical_segment(
+                    &mut self.scrollback[idx],
+                    start,
+                    end,
+                    cols,
+                    &row.colors,
+                );
+                if let Some(vis_row) = self.visual_cache.get_mut(visual_start + seg_idx) {
+                    for (cell, color) in vis_row.iter_mut().zip(row.colors.iter().copied()) {
+                        cell.set_auto_color(color);
+                    }
+                }
+            } else {
+                let line = &mut self.scrollback[idx];
+                let len = line.cells.len();
+                for lc in line
+                    .cells
+                    .iter_mut()
+                    .take(end.min(len))
+                    .skip(start.min(len))
+                {
+                    lc.set_auto_color(AutoColor::None);
+                }
+                if let Some(vis_row) = self.visual_cache.get_mut(visual_start + seg_idx) {
+                    Self::clear_row_auto_colors(vis_row);
+                }
+            }
+        }
+        self.scrollback[idx].dirty_auto = false;
+        true
+    }
+
+    /// Apply one phase-2 auto-color result; returns false when the target
+    /// changed concurrently and must be retried.
+    pub fn apply_auto_color_job(
+        &mut self,
+        target: AutoRowTarget,
+        rows: &[ComputedAutoRow],
+    ) -> bool {
+        match target {
+            AutoRowTarget::Visible(y) => {
+                let Some(row) = rows.first() else {
+                    return true;
+                };
+                self.apply_visible_auto_colors(y, row.hash, &row.colors)
+            }
+            AutoRowTarget::Scrollback { line_id, cols } => {
+                self.apply_scrollback_auto_job(line_id, cols, rows)
+            }
         }
     }
 
@@ -413,37 +811,56 @@ impl Screen {
     }
 
     /// Append a new logical line to scrollback and its visual rows to the cache.
-    fn append_logical_with_visuals(&mut self, cells: Vec<LogicalCell>) {
+    fn append_logical_with_visuals(&mut self, cells: Vec<LogicalCell>, dirty_auto: bool) {
+        let id = self.new_logical_id();
         self.visual_starts.push(self.visual_cache.len());
-        self.scrollback.push_back(LogicalLine { cells });
+        self.scrollback.push_back(LogicalLine {
+            id,
+            cells,
+            dirty_auto,
+        });
         let last = self.scrollback.back().unwrap();
         for segment in layout_logical_line_segments(last, self.cols, false) {
             self.visual_cache.push(compact_visual_row(segment.row));
             self.visual_wrapped.push(segment.wrapped);
         }
+        if dirty_auto {
+            self.queue_dirty_scrollback(id);
+        }
     }
 
     /// Extend the last logical line's cells and recompute its visual rows in the cache.
-    fn extend_last_logical_with_visuals(&mut self, cells: Vec<LogicalCell>) {
+    fn extend_last_logical_with_visuals(&mut self, cells: Vec<LogicalCell>, dirty_auto: bool) {
         if self.scrollback.is_empty() || self.visual_starts.is_empty() {
             // If the first row we ever see is marked as a continuation, there is
             // no previous logical line to attach to.  Preserve it as a new line
             // instead of silently dropping it.
-            self.append_logical_with_visuals(cells);
+            self.append_logical_with_visuals(cells, dirty_auto);
             return;
         }
 
+        let mut queue_id = None;
         if let Some(last) = self.scrollback.back_mut() {
             let old_start = self.visual_starts.pop().unwrap();
             self.visual_cache.truncate(old_start);
             self.visual_wrapped.truncate(old_start);
             last.cells.extend(cells);
+            let was_dirty = last.dirty_auto;
+            if dirty_auto {
+                last.dirty_auto = true;
+                if !was_dirty {
+                    queue_id = Some(last.id);
+                }
+            }
             let new_start = self.visual_cache.len();
             self.visual_starts.push(new_start);
             for segment in layout_logical_line_segments(last, self.cols, false) {
                 self.visual_cache.push(compact_visual_row(segment.row));
                 self.visual_wrapped.push(segment.wrapped);
             }
+        }
+        if let Some(id) = queue_id {
+            self.queue_dirty_scrollback(id);
         }
     }
 
@@ -453,6 +870,7 @@ impl Screen {
     /// reflow.
     fn pop_last_logical_with_visuals(&mut self) -> Option<LogicalLine> {
         let line = self.scrollback.pop_back()?;
+        self.dirty_scrollback_ids.retain(|id| *id != line.id);
         if let Some(start) = self.visual_starts.pop() {
             self.visual_cache.truncate(start);
             self.visual_wrapped.truncate(start);
@@ -491,6 +909,7 @@ impl Screen {
     /// those rows as well instead of leaving them above the cleared viewport.
     fn clear_scrollback(&mut self) {
         self.scrollback.clear();
+        self.dirty_scrollback_ids.clear();
         self.visual_cache.clear();
         self.visual_starts.clear();
         self.visual_wrapped.clear();
@@ -647,7 +1066,6 @@ impl Screen {
     }
 
     fn enter_alternate_screen(&mut self, save_cursor: bool) {
-        self.flush_auto_colors();
         if self.saved_main.is_some() {
             // Nested smcup or recovery: clear alternate buffer again.
             self.cells = vec![vec![Cell::default(); self.cols]; self.rows];
@@ -668,12 +1086,13 @@ impl Screen {
             self.postdisplay_leading_space = false;
             return;
         }
-        self.dirty_auto_rows = vec![false; self.rows];
+        let saved_dirty_rows = std::mem::replace(&mut self.dirty_auto_rows, vec![false; self.rows]);
         let snapshot = MainScreenState {
             cells: std::mem::replace(
                 &mut self.cells,
                 vec![vec![Cell::default(); self.cols]; self.rows],
             ),
+            dirty_auto_rows: saved_dirty_rows,
             wrapped: std::mem::take(&mut self.wrapped),
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
@@ -711,7 +1130,8 @@ impl Screen {
             return;
         };
         self.cells = main.cells;
-        self.dirty_auto_rows = vec![false; self.rows];
+        self.dirty_auto_rows = main.dirty_auto_rows;
+        self.dirty_auto_rows.resize(self.rows, false);
         self.wrapped = main.wrapped;
         self.current_attrs = main.current_attrs;
         self.active_hyperlink = 0;
@@ -817,6 +1237,7 @@ impl Screen {
     fn reflow_visible_main_grid(&mut self, rows: usize, cols: usize) {
         let old_cells = std::mem::take(&mut self.cells);
         let old_wrapped = std::mem::take(&mut self.wrapped);
+        let old_dirty = std::mem::take(&mut self.dirty_auto_rows);
         let old_cursor_y = self.cursor_y;
         let old_cursor_x = self.cursor_x;
 
@@ -874,16 +1295,23 @@ impl Screen {
             // spaces at the segment boundary; they may be real column padding.
             let cells = row_to_logical_cells_with_trim(row, !next_is_cont);
 
+            let row_dirty = old_dirty.get(r).copied().unwrap_or(false);
             if is_cont && !logical_lines.is_empty() {
                 let li = logical_lines.len() - 1;
                 row_to_line[r] = li;
                 row_base_offset[r] = logical_lines[li].cells.len();
                 logical_lines[li].cells.extend(cells);
+                logical_lines[li].dirty_auto |= row_dirty;
             } else {
                 let li = logical_lines.len();
                 row_to_line[r] = li;
                 row_base_offset[r] = 0;
-                logical_lines.push(LogicalLine { cells });
+                let id = self.new_logical_id();
+                logical_lines.push(LogicalLine {
+                    id,
+                    cells,
+                    dirty_auto: row_dirty,
+                });
                 // If the first active row is already a continuation, it belongs
                 // to a logical line whose prefix is above the viewport. Preserve
                 // that continuation flag so a later scroll_up can reconnect it
@@ -903,6 +1331,7 @@ impl Screen {
                 let mut combined = prefix.cells;
                 combined.extend(std::mem::take(&mut logical_lines[0].cells));
                 logical_lines[0].cells = combined;
+                logical_lines[0].dirty_auto |= prefix.dirty_auto;
                 first_wrapped[0] = false;
                 for (r, li) in row_to_line.iter().copied().enumerate() {
                     if li == 0 {
@@ -948,10 +1377,11 @@ impl Screen {
             let cells = line.cells
                 [segment.start.min(line.cells.len())..segment.end.min(line.cells.len())]
                 .to_vec();
+            let dirty = line.dirty_auto;
             if segment.wrapped {
-                self.extend_last_logical_with_visuals(cells);
+                self.extend_last_logical_with_visuals(cells, dirty);
             } else {
-                self.append_logical_with_visuals(cells);
+                self.append_logical_with_visuals(cells, dirty);
             }
         }
         if visible_start > 0 {
@@ -960,14 +1390,17 @@ impl Screen {
 
         self.cells = Vec::with_capacity(rows);
         self.wrapped = Vec::with_capacity(rows);
-        for (_, segment) in visual_rows.iter().skip(visible_start) {
+        self.dirty_auto_rows = Vec::with_capacity(rows);
+        for (li, segment) in visual_rows.iter().skip(visible_start) {
             self.cells.push(segment.row.clone());
             self.wrapped.push(segment.wrapped);
+            self.dirty_auto_rows.push(logical_lines[*li].dirty_auto);
         }
 
         while self.cells.len() < rows {
             self.cells.push(vec![Cell::default(); cols]);
             self.wrapped.push(false);
+            self.dirty_auto_rows.push(false);
         }
 
         let mut new_cursor_y = self.cells.len().saturating_sub(1);
@@ -1023,6 +1456,8 @@ impl Screen {
     ) -> MainScreenState {
         let alt_cells = std::mem::replace(&mut self.cells, main.cells);
         let alt_wrapped = std::mem::replace(&mut self.wrapped, main.wrapped);
+        let main_dirty = std::mem::take(&mut main.dirty_auto_rows);
+        let alt_dirty_rows = std::mem::replace(&mut self.dirty_auto_rows, main_dirty);
         let alt_cursor_x = self.cursor_x;
         let alt_cursor_y = self.cursor_y;
         let alt_saved_cursor_x = self.saved_cursor_x;
@@ -1045,6 +1480,7 @@ impl Screen {
 
         main.cells = std::mem::replace(&mut self.cells, alt_cells);
         main.wrapped = std::mem::replace(&mut self.wrapped, alt_wrapped);
+        main.dirty_auto_rows = std::mem::replace(&mut self.dirty_auto_rows, alt_dirty_rows);
         main.cursor_x = self.cursor_x.min(cols.saturating_sub(1));
         main.cursor_y = self.cursor_y.min(rows.saturating_sub(1));
         main.saved_cursor_x = self.saved_cursor_x.min(cols.saturating_sub(1));
@@ -1149,7 +1585,6 @@ impl Screen {
         if rows == self.rows && cols == self.cols {
             return;
         }
-        self.flush_auto_colors();
 
         let old_rows = self.rows;
         let old_cols = self.cols;
@@ -1168,6 +1603,7 @@ impl Screen {
             // buffer exact-width to avoid stale hidden tails in htop/btop/vim.
             self.cells = Self::resize_grid_exact(&self.cells, old_rows, rows, cols);
             self.wrapped.resize(rows, false);
+            self.dirty_auto_rows.resize(rows, false);
         } else {
             // Main-screen rows are active history too. Convert them to logical
             // lines, wrap at the new width, and keep the bottom of the resulting
@@ -1195,7 +1631,6 @@ impl Screen {
         self.tab_stops = tab_stops;
 
         self.scroll_scratch.clear();
-        self.dirty_auto_rows = vec![false; rows];
         self.pending_wrap = false;
 
         // Re-layout all logical lines in scrollback when width changes.  Do this
@@ -1485,7 +1920,6 @@ impl Screen {
     }
 
     fn scroll_up(&mut self, n: usize) {
-        self.flush_auto_colors();
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         let start = self.scroll_top;
         let use_scrollback = !self.in_alternate_screen();
@@ -1494,6 +1928,10 @@ impl Screen {
             let next_is_wrapped = self.wrapped.get(start + 1).copied().unwrap_or(false);
             let removed = self.cells.remove(start);
             let was_wrapped = self.wrapped.remove(start);
+            let removed_dirty = self.dirty_auto_rows.get(start).copied().unwrap_or(false);
+            if start < self.dirty_auto_rows.len() {
+                self.dirty_auto_rows.remove(start);
+            }
 
             if use_scrollback {
                 // If the following row is a continuation, the removed row is an
@@ -1503,10 +1941,10 @@ impl Screen {
 
                 if was_wrapped {
                     // Continuation of the previous logical line: extend it.
-                    self.extend_last_logical_with_visuals(logical_cells);
+                    self.extend_last_logical_with_visuals(logical_cells, removed_dirty);
                 } else {
                     // New logical line.
-                    self.append_logical_with_visuals(logical_cells);
+                    self.append_logical_with_visuals(logical_cells, removed_dirty);
                 }
 
                 self.trim_scrollback_front();
@@ -1515,18 +1953,22 @@ impl Screen {
             let blank = self.blank_scroll_row();
             self.cells.insert(self.scroll_bottom, blank);
             self.wrapped.insert(self.scroll_bottom, false);
+            self.dirty_auto_rows.insert(self.scroll_bottom, false);
         }
     }
 
     fn scroll_down(&mut self, n: usize) {
-        self.flush_auto_colors();
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         for _ in 0..n {
             let _removed = self.cells.remove(self.scroll_bottom);
             let _w = self.wrapped.remove(self.scroll_bottom);
+            if self.scroll_bottom < self.dirty_auto_rows.len() {
+                self.dirty_auto_rows.remove(self.scroll_bottom);
+            }
             self.cells
                 .insert(self.scroll_top, vec![Cell::default(); self.cols]);
             self.wrapped.insert(self.scroll_top, false);
+            self.dirty_auto_rows.insert(self.scroll_top, false);
         }
     }
 
@@ -1769,6 +2211,10 @@ impl Screen {
 
     pub fn palette_override_rgb(&self, index: u8) -> Option<(u8, u8, u8)> {
         self.palette_overrides[index as usize]
+    }
+
+    pub fn palette_override_epoch(&self) -> u64 {
+        self.palette_override_epoch
     }
 
     pub fn fg_override_rgb(&self) -> Option<(u8, u8, u8)> {

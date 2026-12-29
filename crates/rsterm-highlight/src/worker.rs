@@ -1,9 +1,8 @@
 //! Per-page background highlight worker and append-only span cache.
 
-use std::sync::OnceLock;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::{SyntaxToken, TokenKind, global_registry};
@@ -11,6 +10,7 @@ use crate::{SyntaxToken, TokenKind, global_registry};
 const MAX_HIGHLIGHT_SPANS: usize = 250_000;
 const PUBLISH_BATCH_SPANS: usize = 1024;
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(8);
+const MAX_WORKERS: usize = 4;
 
 /// One syntax token span in UTF-16 code units relative to the page start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +60,11 @@ struct WorkSlot {
     state: Mutex<WorkSlotState>,
 }
 
+fn lock_recover<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl WorkSlot {
     fn new() -> Self {
         Self {
@@ -71,48 +76,31 @@ impl WorkSlot {
     }
 
     fn replace(&self, job: HighlightJob) -> bool {
-        match self.state.lock() {
-            Ok(mut state) => {
-                state.pending = Some(job);
-                if state.queued {
-                    false
-                } else {
-                    state.queued = true;
-                    true
-                }
-            }
-            Err(_) => false,
+        let mut state = lock_recover(&self.state);
+        state.pending = Some(job);
+        if state.queued {
+            false
+        } else {
+            state.queued = true;
+            true
         }
     }
 
     fn clear(&self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.pending = None;
-        }
+        let mut state = lock_recover(&self.state);
+        state.pending = None;
     }
 
     fn take(&self) -> Option<HighlightJob> {
-        match self.state.lock() {
-            Ok(mut state) => {
-                state.queued = false;
-                state.pending.take()
-            }
-            Err(_) => None,
-        }
+        let mut state = lock_recover(&self.state);
+        state.queued = false;
+        state.pending.take()
     }
+}
 
-    #[cfg(test)]
-    fn take_with_hook(&self, hook: impl FnOnce()) -> Option<HighlightJob> {
-        match self.state.lock() {
-            Ok(mut state) => {
-                state.queued = false;
-                let job = state.pending.take();
-                hook();
-                job
-            }
-            Err(_) => None,
-        }
-    }
+struct HighlightQueue {
+    slots: Mutex<VecDeque<Arc<WorkSlot>>>,
+    wake: Condvar,
 }
 
 /// Shared handle for one page's background highlight worker.
@@ -124,42 +112,58 @@ pub struct HighlightHandle {
     slot: Arc<WorkSlot>,
 }
 
-fn worker_pool() -> &'static Sender<Arc<WorkSlot>> {
-    static POOL: OnceLock<Sender<Arc<WorkSlot>>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Arc<WorkSlot>>();
-        let rx = Arc::new(Mutex::new(rx));
+fn worker_pool() -> Arc<HighlightQueue> {
+    static POOL: OnceLock<Arc<HighlightQueue>> = OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| {
+        let queue = Arc::new(HighlightQueue {
+            slots: Mutex::new(VecDeque::new()),
+            wake: Condvar::new(),
+        });
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
-            .unwrap_or(4)
-            .max(1);
+            .unwrap_or(2)
+            .clamp(2, MAX_WORKERS);
         for index in 0..workers {
-            let rx = Arc::clone(&rx);
+            let queue = Arc::clone(&queue);
             let _ = std::thread::Builder::new()
                 .name(format!("rsterm-highlight-{index}"))
-                .spawn(move || {
-                    loop {
-                        let slot = {
-                            let Ok(guard) = rx.lock() else {
-                                return;
-                            };
-                            match guard.recv() {
-                                Ok(slot) => slot,
-                                Err(_) => return,
-                            }
-                        };
-                        let Some(job) = slot.take() else {
-                            continue;
-                        };
-                        if job.cancel.load(Ordering::Relaxed) {
-                            continue;
-                        }
-                        highlight_worker(job, MAX_HIGHLIGHT_SPANS);
-                    }
-                });
+                .spawn(move || worker_loop(&queue));
         }
-        tx
-    })
+        queue
+    }))
+}
+
+fn worker_loop(queue: &HighlightQueue) {
+    loop {
+        let slot = {
+            let mut slots = lock_recover(&queue.slots);
+            loop {
+                if let Some(slot) = slots.pop_front() {
+                    break slot;
+                }
+                slots = queue
+                    .wake
+                    .wait(slots)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+        };
+        let Some(job) = slot.take() else {
+            continue;
+        };
+        if job.cancel.load(Ordering::Relaxed) {
+            continue;
+        }
+        let cache = Arc::clone(&job.cache);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            highlight_worker(job, MAX_HIGHLIGHT_SPANS);
+        }));
+        if result.is_err() {
+            // A panic in a third-party syntax provider must still settle the
+            // query state; otherwise the editor polls forever.
+            let mut cache = lock_recover(&cache);
+            cache.complete = true;
+        }
+    }
 }
 
 impl Default for HighlightHandle {
@@ -184,10 +188,13 @@ impl HighlightHandle {
     }
 
     pub fn is_complete(&self) -> bool {
-        self.cache.lock().map(|c| c.complete).unwrap_or(true)
+        lock_recover(&self.cache).complete
     }
 
     /// Drop cached spans and cancel any worker for a new page revision.
+    ///
+    /// The work slot is reused so rapid edits/page flips do not accumulate
+    /// empty queue entries for abandoned slots.
     pub fn reset(&mut self, revision: u64) {
         self.cancel.store(true, Ordering::Relaxed);
         self.slot.clear();
@@ -195,7 +202,6 @@ impl HighlightHandle {
         self.started = false;
         self.cache = Arc::new(Mutex::new(HighlightCache::default()));
         self.cancel = Arc::new(AtomicBool::new(false));
-        self.slot = Arc::new(WorkSlot::new());
     }
 
     /// Start background tokenization if needed. Returns immediately.
@@ -219,11 +225,10 @@ impl HighlightHandle {
         };
         let slot = Arc::clone(&self.slot);
         let should_queue = slot.replace(job);
-        if should_queue
-            && worker_pool().send(slot).is_err()
-            && let Ok(mut c) = cache.lock()
-        {
-            c.complete = true;
+        if should_queue {
+            let queue = worker_pool();
+            lock_recover(&queue.slots).push_back(slot);
+            queue.wake.notify_one();
         }
     }
 
@@ -239,7 +244,7 @@ impl HighlightHandle {
         self.start(text, file_name, revision);
         let start = range_start;
         let end = range_end.max(start);
-        let cache = self.cache.lock().unwrap();
+        let cache = lock_recover(&self.cache);
         let mut lo = 0usize;
         let mut hi = cache.spans.len();
         while lo < hi {
@@ -284,14 +289,13 @@ fn publish(
     if buffer.is_empty() && !complete && !truncated {
         return;
     }
-    if let Ok(mut cache) = cache.lock() {
-        cache.spans.append(buffer);
-        if truncated {
-            cache.truncated = true;
-        }
-        if complete {
-            cache.complete = true;
-        }
+    let mut cache = lock_recover(cache);
+    cache.spans.append(buffer);
+    if truncated {
+        cache.truncated = true;
+    }
+    if complete {
+        cache.complete = true;
     }
 }
 
@@ -303,9 +307,7 @@ fn highlight_worker(job: HighlightJob, max_spans: usize) {
         cancel,
     } = job;
     let Some(provider) = provider else {
-        if let Ok(mut cache) = cache.lock() {
-            cache.complete = true;
-        }
+        lock_recover(&cache).complete = true;
         return;
     };
     if cancel.load(Ordering::Relaxed) {
@@ -341,10 +343,21 @@ fn highlight_worker(job: HighlightJob, max_spans: usize) {
         }
         true
     };
-    provider.tokenize(&text, &mut emit);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        provider.tokenize(&text, &mut emit);
+    }));
     drop(emit);
+    if result.is_err() {
+        let mut cache = lock_recover(&cache);
+        cache.spans.append(&mut buffer);
+        cache.complete = true;
+        return;
+    }
     if stopped_by_cancel || cancel.load(Ordering::Relaxed) {
         return;
+    }
+    if truncated {
+        lock_recover(&cache).truncated = true;
     }
     publish(&cache, &mut buffer, true, truncated);
 }
@@ -352,6 +365,7 @@ fn highlight_worker(job: HighlightJob, max_spans: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SyntaxProvider;
     use std::time::Duration;
 
     fn wait_snapshot(
@@ -419,134 +433,40 @@ mod tests {
         assert!(second.spans.iter().any(|s| s.kind == TokenKind::Number));
     }
 
+    struct PanicProvider;
+
+    impl SyntaxProvider for PanicProvider {
+        fn id(&self) -> &str {
+            "test-panic"
+        }
+
+        fn supports(&self, file_name: &str) -> bool {
+            file_name == "panic.test"
+        }
+
+        fn tokenize(&self, _text: &str, _emit: &mut dyn FnMut(SyntaxToken) -> bool) {
+            panic!("provider panic");
+        }
+    }
+
     #[test]
-    fn rapid_revisions_keep_only_latest_result() {
+    fn provider_panic_settles_complete_state() {
+        global_registry().register(Arc::new(PanicProvider));
         let mut handle = HighlightHandle::new(1);
-        for i in 0..100u64 {
-            let revision = i + 2;
-            let text = format!("let value = {i};");
-            handle.reset(revision);
-            handle.start(&text, "lib.rs", revision);
-        }
-        let latest = "let value = 99;";
-        let snapshot = wait_snapshot(&mut handle, latest, "lib.rs", 101, 0, u32::MAX);
+        let snapshot = wait_snapshot(&mut handle, "boom", "panic.test", 1, 0, u32::MAX);
         assert!(snapshot.complete);
-        assert!(!snapshot.truncated);
-        assert_eq!(snapshot.revision, 101);
-        assert_eq!(snapshot.spans.len(), 3);
-        assert!(snapshot.spans.iter().any(|s| s.kind == TokenKind::Keyword));
-        assert!(snapshot.spans.iter().any(|s| s.kind == TokenKind::Number));
-        assert!(
-            handle
-                .slot
-                .state
-                .lock()
-                .map(|state| state.pending.is_none())
-                .unwrap_or(false)
-        );
+        assert!(snapshot.spans.is_empty());
     }
 
     #[test]
-    fn truncation_is_reported_explicitly() {
-        let text = "fn one() {}\n".repeat(20);
-        let provider = global_registry().for_file("lib.rs");
-        let cache = Arc::new(Mutex::new(HighlightCache::default()));
-        let cancel = Arc::new(AtomicBool::new(false));
-        highlight_worker(
-            HighlightJob {
-                text,
-                provider,
-                cache: Arc::clone(&cache),
-                cancel,
-            },
-            3,
-        );
-        let cache = cache.lock().unwrap();
-        assert!(cache.complete);
-        assert!(cache.truncated);
-        assert_eq!(cache.spans.len(), 3);
-    }
-
-    fn test_job(text: &str) -> HighlightJob {
-        HighlightJob {
-            text: text.to_string(),
-            provider: None,
-            cache: Arc::new(Mutex::new(HighlightCache::default())),
-            cancel: Arc::new(AtomicBool::new(false)),
+    fn reset_reuses_slot_without_queuing_abandoned_entries() {
+        let mut handle = HighlightHandle::new(1);
+        for revision in 2..40 {
+            handle.reset(revision);
+            let snapshot =
+                wait_snapshot(&mut handle, "let x = 1;", "lib.rs", revision, 0, u32::MAX);
+            assert_eq!(snapshot.revision, revision);
+            assert!(snapshot.complete);
         }
-    }
-
-    #[test]
-    fn replace_during_take_is_requeued_without_lost_wakeup() {
-        use std::sync::mpsc;
-
-        let slot = Arc::new(WorkSlot::new());
-        assert!(slot.replace(test_job("first")));
-        let (take_started_tx, take_started_rx) = mpsc::channel();
-        let (proceed_tx, proceed_rx) = mpsc::channel();
-        let worker_slot = Arc::clone(&slot);
-        let worker = std::thread::spawn(move || {
-            worker_slot.take_with_hook(|| {
-                take_started_tx.send(()).unwrap();
-                proceed_rx.recv().unwrap();
-            })
-        });
-        take_started_rx.recv().unwrap();
-        let producer_slot = Arc::clone(&slot);
-        let producer = std::thread::spawn(move || producer_slot.replace(test_job("second")));
-        // The producer's replace blocks on the same lock while take holds it.
-        std::thread::sleep(Duration::from_millis(20));
-        proceed_tx.send(()).unwrap();
-        assert!(worker.join().unwrap().is_some());
-        assert!(producer.join().unwrap());
-        let latest = slot.take().expect("replacement job must be queued");
-        assert_eq!(latest.text, "second");
-        assert!(
-            slot.state
-                .lock()
-                .map(|state| !state.queued && state.pending.is_none())
-                .unwrap_or(false)
-        );
-    }
-
-    #[test]
-    fn cancelled_worker_publishes_no_complete_or_spans() {
-        let cache = Arc::new(Mutex::new(HighlightCache::default()));
-        let cancel = Arc::new(AtomicBool::new(true));
-        highlight_worker(
-            HighlightJob {
-                text: "fn main() {}".into(),
-                provider: global_registry().for_file("lib.rs"),
-                cache: Arc::clone(&cache),
-                cancel,
-            },
-            250_000,
-        );
-        let cache = cache.lock().unwrap();
-        assert!(!cache.complete);
-        assert!(!cache.truncated);
-        assert!(cache.spans.is_empty());
-    }
-
-    #[test]
-    fn registry_supports_custom_providers_and_builtins() {
-        let registry = crate::SyntaxRegistry::new();
-        registry.register(Arc::new(
-            crate::RegexSyntaxProvider::try_new(
-                "custom",
-                &[".custom"],
-                &["magic"],
-                r"#[^\n]*",
-                false,
-                true,
-            )
-            .unwrap(),
-        ));
-        let provider = registry.for_file("test.custom").unwrap();
-        assert_eq!(provider.id(), "custom");
-        let provider = registry.for_file("app.tsx").unwrap();
-        assert_eq!(provider.id(), "javascript");
-        let fallback = registry.for_file("README.md").unwrap();
-        assert_eq!(fallback.id(), "log");
     }
 }

@@ -13,11 +13,11 @@ impl Engine {
         with_chooser: bool,
     ) -> FileOpenData {
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return file_open_error(&pane, &name, "file session not found");
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return file_open_error(&pane, &name, "file session not found");
             };
             match resolve_file_source(fm, &pane, &name) {
@@ -41,7 +41,7 @@ impl Engine {
                         let (size, modified) =
                             local_file_meta(path).unwrap_or((meta.len(), String::new()));
                         match register_text_edit(
-                            &self.state,
+                            &self.sessions,
                             &id,
                             &pane,
                             &name,
@@ -79,7 +79,7 @@ impl Engine {
                         && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
                     {
                         match register_text_edit(
-                            &self.state,
+                            &self.sessions,
                             &id,
                             &pane,
                             &name,
@@ -121,14 +121,15 @@ impl Engine {
                 let open_id = uuid::Uuid::new_v4().to_string();
                 let baseline = local_file_sig(&path).ok();
                 let existing = {
-                    let st = self.state.lock_recover();
-                    st.sessions.iter().find_map(|s| match s {
-                        SessionEntry::Files(f) if f.id == id => f
-                            .external_opens
+                    let Some(slot) = self.sessions.get(&id) else {
+                        return file_open_error(&pane, &name, "file session not found");
+                    };
+                    let entry = slot.lock();
+                    entry.as_files().and_then(|fm| {
+                        fm.external_opens
                             .iter()
                             .find(|o| !o.remote && o.local_path == path)
-                            .map(|o| o.id.clone()),
-                        _ => None,
+                            .map(|o| o.id.clone())
                     })
                 };
                 if let Some(id) = existing {
@@ -142,20 +143,22 @@ impl Engine {
                         ..Default::default()
                     };
                 }
-                let mut st = self.state.lock_recover();
-                if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
-                    fm.external_opens.push(ExternalOpenState {
-                        id: open_id.clone(),
-                        pane: pane.clone(),
-                        name: name.clone(),
-                        remote_path: path.display().to_string(),
-                        local_path: path.clone(),
-                        temp_dir: PathBuf::new(),
-                        remote: false,
-                        remote_size: 0,
-                        remote_modified: String::new(),
-                        local_baseline: baseline,
-                    });
+                if let Some(slot) = self.sessions.get(&id) {
+                    let mut entry = slot.lock();
+                    if let Some(fm) = entry.as_files_mut() {
+                        fm.external_opens.push(ExternalOpenState {
+                            id: open_id.clone(),
+                            pane: pane.clone(),
+                            name: name.clone(),
+                            remote_path: path.display().to_string(),
+                            local_path: path.clone(),
+                            temp_dir: PathBuf::new(),
+                            remote: false,
+                            remote_size: 0,
+                            remote_modified: String::new(),
+                            local_baseline: baseline,
+                        });
+                    }
                 }
                 FileOpenData {
                     kind: "external".into(),
@@ -170,14 +173,15 @@ impl Engine {
             }
             FileSource::Remote(client, remote_path) => {
                 let existing = {
-                    let st = self.state.lock_recover();
-                    st.sessions.iter().find_map(|s| match s {
-                        SessionEntry::Files(f) if f.id == id => f
-                            .external_opens
+                    let Some(slot) = self.sessions.get(&id) else {
+                        return file_open_error(&pane, &name, "file session not found");
+                    };
+                    let entry = slot.lock();
+                    entry.as_files().and_then(|fm| {
+                        fm.external_opens
                             .iter()
                             .find(|o| o.pane == pane && o.name == name)
-                            .cloned(),
-                        _ => None,
+                            .cloned()
                     })
                 };
                 if let Some(open) = existing {
@@ -197,9 +201,11 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    let mut st = self.state.lock_recover();
-                    if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
-                        fm.external_opens.retain(|o| o.id != open.id);
+                    if let Some(slot) = self.sessions.get(&id) {
+                        let mut entry = slot.lock();
+                        if let Some(fm) = entry.as_files_mut() {
+                            fm.external_opens.retain(|o| o.id != open.id);
+                        }
                     }
                 }
                 let (remote_size, remote_modified) = match remote_file_meta(&client, &remote_path) {
@@ -225,8 +231,12 @@ impl Engine {
                     return file_open_error(&pane, &name, &e);
                 }
                 let open_id = uuid::Uuid::new_v4().to_string();
-                let mut st = self.state.lock_recover();
-                let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+                let Some(slot) = self.sessions.get(&id) else {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return file_open_error(&pane, &name, "file session not found");
+                };
+                let mut entry = slot.lock();
+                let Some(fm) = entry.as_files_mut() else {
                     let _ = std::fs::remove_dir_all(&temp_dir);
                     return file_open_error(&pane, &name, "file session not found");
                 };
@@ -275,11 +285,11 @@ impl Engine {
         force: bool,
     ) -> FileSaveResultData {
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return save_error("file session not found");
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return save_error("file session not found");
             };
             match resolve_file_source(fm, &pane, &name) {
@@ -342,28 +352,33 @@ impl Engine {
 
     /// Poll locally modified temporary copies of remote external files.
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
-        let mut st = self.state.lock_recover();
         let mut out = Vec::new();
-        let mut changed_panes = Vec::new();
-        if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
-            poll_external_opens(&mut fm.external_opens, &mut out, &mut changed_panes);
-            if !changed_panes.is_empty() {
-                for pane in &changed_panes {
-                    mark_pane_loading(fm, pane);
+        let Some(slot) = self.sessions.get(&id) else {
+            return out;
+        };
+        let mut entry = slot.lock();
+        match &mut *entry {
+            SessionEntry::Files(fm) => {
+                let mut changed_panes = Vec::new();
+                poll_external_opens(&mut fm.external_opens, &mut out, &mut changed_panes);
+                if !changed_panes.is_empty() {
+                    for pane in &changed_panes {
+                        mark_pane_loading(fm, pane);
+                    }
+                    fm.revision = fm.revision.wrapping_add(1);
+                    refresh_file_panes(fm);
                 }
-                fm.revision = fm.revision.wrapping_add(1);
-                refresh_file_panes(fm);
             }
-        }
-        if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
-            let mut terminal_changed = Vec::new();
-            poll_external_opens(
-                &mut term.core.external_opens,
-                &mut out,
-                &mut terminal_changed,
-            );
-            if !terminal_changed.is_empty() {
-                term.core.files.reload();
+            SessionEntry::Terminal(term) => {
+                let mut terminal_changed = Vec::new();
+                poll_external_opens(
+                    &mut term.core.external_opens,
+                    &mut out,
+                    &mut terminal_changed,
+                );
+                if !terminal_changed.is_empty() {
+                    term.core.files.reload();
+                }
             }
         }
         out
@@ -377,37 +392,36 @@ impl Engine {
         force: bool,
     ) -> FileSaveResultData {
         let (open, client, is_terminal) = {
-            let st = self.state.lock_recover();
-            if let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) {
-                let Some(open) = fm.external_opens.iter().find(|o| o.id == open_id).cloned() else {
-                    return save_error("open file not found");
-                };
-                let Some(remote) = fm.remote.as_ref() else {
-                    return save_error("no remote pane");
-                };
-                (open, Arc::clone(&remote.client), false)
-            } else if let Some(term) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Terminal(t) if t.core.id == id => Some(&**t),
-                _ => None,
-            }) {
-                let Some(open) = term
-                    .core
-                    .external_opens
-                    .iter()
-                    .find(|o| o.id == open_id)
-                    .cloned()
-                else {
-                    return save_error("open file not found");
-                };
-                let Some(client) = term.core.session_sftp.as_ref() else {
-                    return save_error("SFTP not connected");
-                };
-                (open, Arc::clone(client), true)
-            } else {
+            let Some(slot) = self.sessions.get(&id) else {
                 return save_error("session not found");
+            };
+            let entry = slot.lock();
+            match &*entry {
+                SessionEntry::Files(fm) => {
+                    let Some(open) = fm.external_opens.iter().find(|o| o.id == open_id).cloned()
+                    else {
+                        return save_error("open file not found");
+                    };
+                    let Some(remote) = fm.remote.as_ref() else {
+                        return save_error("no remote pane");
+                    };
+                    (open, Arc::clone(&remote.client), false)
+                }
+                SessionEntry::Terminal(term) => {
+                    let Some(open) = term
+                        .core
+                        .external_opens
+                        .iter()
+                        .find(|o| o.id == open_id)
+                        .cloned()
+                    else {
+                        return save_error("open file not found");
+                    };
+                    let Some(client) = term.core.session_sftp.as_ref() else {
+                        return save_error("SFTP not connected");
+                    };
+                    (open, Arc::clone(client), true)
+                }
             }
         };
         let current = match remote_file_meta(&client, &open.remote_path) {
@@ -429,10 +443,10 @@ impl Engine {
         let (size, modified) =
             remote_file_meta(&client, &open.remote_path).unwrap_or((current.0, current.1));
         let baseline = local_file_sig(&open.local_path).ok();
-        {
-            let mut st = self.state.lock_recover();
+        if let Some(slot) = self.sessions.get(&id) {
+            let mut entry = slot.lock();
             if is_terminal {
-                if let Some(term) = find_terminal_mut(&mut st.sessions, &id) {
+                if let Some(term) = entry.as_terminal_session_mut() {
                     if let Some(state) = term
                         .core
                         .external_opens
@@ -445,7 +459,7 @@ impl Engine {
                     }
                     term.core.files.reload();
                 }
-            } else if let Some(fm) = find_files_mut(&mut st.sessions, &id) {
+            } else if let Some(fm) = entry.as_files_mut() {
                 if let Some(state) = fm.external_opens.iter_mut().find(|o| o.id == open_id) {
                     state.remote_size = size;
                     state.remote_modified = modified.clone();
@@ -466,51 +480,64 @@ impl Engine {
     }
 
     pub(super) fn refresh_files_pane(&self, id: &str, pane: &str) {
-        let mut st = self.state.lock_recover();
-        if let Some(fm) = find_files_mut(&mut st.sessions, id) {
-            fm.revision = fm.revision.wrapping_add(1);
-            mark_pane_loading(fm, pane);
-            refresh_file_panes(fm);
+        if let Some(slot) = self.sessions.get(id) {
+            let mut entry = slot.lock();
+            if let Some(fm) = entry.as_files_mut() {
+                fm.revision = fm.revision.wrapping_add(1);
+                mark_pane_loading(fm, pane);
+                refresh_file_panes(fm);
+            }
         }
     }
 
     pub(super) fn refresh_terminal_files(&self, id: &str) {
-        let mut st = self.state.lock_recover();
-        if let Some(term) = find_terminal_mut(&mut st.sessions, id) {
-            term.core.files.reload();
+        if let Some(slot) = self.sessions.get(id) {
+            let mut entry = slot.lock();
+            if let Some(term) = entry.as_terminal_session_mut() {
+                term.core.files.reload();
+            }
         }
     }
 
     pub fn files_info(&self, id: String, pane: String, name: String) -> Option<EntryInfoData> {
-        let st = self.state.lock_recover();
-        let fm = st.sessions.iter().find_map(|s| match s {
-            SessionEntry::Files(f) if f.id == id => Some(f),
-            _ => None,
-        })?;
-        let info = match pane_kind(&pane) {
-            Some(FileActivePane::Remote) => fm
-                .remote
-                .as_ref()
-                .and_then(|r| r.client.entry_info(&join_remote(&r.cwd, &name)).ok()),
-            Some(FileActivePane::LeftLocal) => fm.left_local.as_ref().and_then(|p| {
-                entry_info::local_entry_info(&local_fs::join_path(&p.cwd, &name)).ok()
-            }),
-            Some(FileActivePane::Right) => {
-                entry_info::local_entry_info(&local_fs::join_path(&fm.right.cwd, &name)).ok()
+        enum InfoSource {
+            Remote(Arc<SftpClient>, String),
+            Local(PathBuf),
+        }
+        let source = {
+            let slot = self.sessions.get(&id)?;
+            let entry = slot.lock();
+            let fm = entry.as_files()?;
+            match pane_kind(&pane) {
+                Some(FileActivePane::Remote) => {
+                    let remote = fm.remote.as_ref()?;
+                    InfoSource::Remote(Arc::clone(&remote.client), join_remote(&remote.cwd, &name))
+                }
+                Some(FileActivePane::LeftLocal) => {
+                    let left = fm.left_local.as_ref()?;
+                    InfoSource::Local(local_fs::join_path(&left.cwd, &name))
+                }
+                Some(FileActivePane::Right) => {
+                    InfoSource::Local(local_fs::join_path(&fm.right.cwd, &name))
+                }
+                None => return None,
             }
-            None => None,
-        }?;
+        };
+        let info = match source {
+            InfoSource::Remote(client, path) => client.entry_info(&path).ok()?,
+            InfoSource::Local(path) => entry_info::local_entry_info(&path).ok()?,
+        };
         Some(entry_info_data(info))
     }
 
     /// Compute a directory's recursive size off the main thread.
     pub fn files_dir_size(&self, id: String, pane: String, name: String) -> u64 {
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return 0;
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return 0;
             };
             match resolve_file_source(fm, &pane, &name) {
@@ -532,11 +559,11 @@ impl Engine {
         mode: u32,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("file session not found");
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return err_result("file session not found");
             };
             match resolve_file_source(fm, &pane, &name) {
@@ -568,11 +595,11 @@ impl Engine {
         group: String,
     ) -> OpResult {
         let source = {
-            let st = self.state.lock_recover();
-            let Some(fm) = st.sessions.iter().find_map(|s| match s {
-                SessionEntry::Files(f) if f.id == id => Some(&**f),
-                _ => None,
-            }) else {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("file session not found");
+            };
+            let entry = slot.lock();
+            let Some(fm) = entry.as_files() else {
                 return err_result("file session not found");
             };
             match resolve_file_source(fm, &pane, &name) {
@@ -601,8 +628,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_cancel(&self, id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -612,8 +642,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_clear(&self, id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);
@@ -623,8 +656,11 @@ impl Engine {
 
     #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_retry(&self, id: String) -> OpResult {
-        let mut st = self.state.lock_recover();
-        let Some(fm) = find_files_mut(&mut st.sessions, &id) else {
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("file session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(fm) = entry.as_files_mut() else {
             return err_result("file session not found");
         };
         fm.revision = fm.revision.wrapping_add(1);

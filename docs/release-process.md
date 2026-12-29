@@ -16,7 +16,7 @@
    - 从 `CHANGELOG.md` 提取当前版本发布说明；若配置了 GPG 私钥则用安全传参签名；
    - 先创建 **draft** GitHub Release；维护者核对资产/说明后手动发布（`gh release edit vX.Y.Z --draft=false`），避免坏包直接公开。
 5. `scripts/check-release-assets.sh` 默认要求 `app-*-release.apk` 等 release 资产；debug APK 仅允许在显式设置 `RSTERM_ALLOW_DEBUG_APK=1` 的 CI 冒烟场景出现，不能进入正式 Release。
-6. 治理备注：当前 Master/Release Tag ruleset 启用 `required_linear_history`，与仓库现有 merge-commit 晋升/发布历史存在冲突且 ruleset 未配置 required status checks；`Release` workflow 已校验稳定 tag 格式与 tag commit 位于 `master` 历史。规则与流程对齐见 [iteration-plan.md](iteration-plan.md) 的 `ISSUE-003`。
+6. 治理备注：当前 Master/Release Tag ruleset 启用 `required_linear_history`，与仓库现有 merge-commit 晋升/发布历史存在冲突且 ruleset 未配置 required status checks；`Release` workflow 已校验稳定 tag 格式与 tag commit 位于 `master` 历史。规则与流程对齐见 [roadmap.md](roadmap.md) 的 `ISSUE-003`。
 
 > 当前 `master`/`develop`/`RC` CI 的 Android 构建是 **debug 签名**的冒烟 APK（文件名 `app-*-debug.apk`），只用于验证构建与类检查；正式 `Release` 才构建签名 release APK。
 

@@ -14,7 +14,8 @@
 | [0006](0006-ssh-proxyjump-port-forwarding.md) | SSH ProxyJump 与端口转发 | Accepted | 多级跳板、-L/-R/-D、schema v7 |
 | [0007](0007-host-monitor-sampling-layout.md) | 主机监视采样与侧边栏布局 | Accepted | 60 秒历史、网络、磁盘 60 秒刷新 |
 | [0008](0008-persistence-schema-and-secrets.md) | 数据库迁移、配置兼容与凭据边界 | Accepted | schema 迁移、DTO 脱敏、偏好默认值 |
-| [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Accepted | 方案拍板、提交/打包门禁、文档结构 |
+| [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Superseded in part by 0010 | 方案拍板、提交/打包门禁、文档结构 |
+| [0010](0010-documentation-information-architecture.md) | 文档信息架构：功能清单、路线图与历史归档 | Accepted | features/roadmap/archive、公开与内部文档分层、缺失文档补齐 |
 
 ## ADR 状态约定
 
@@ -35,5 +36,7 @@
 
 - 架构现状：[../architecture.md](../architecture.md)
 - 用例与交互：[../use-cases.md](../use-cases.md)
+- 已实现功能：[../features.md](../features.md)
+- 路线与修复计划：[../roadmap.md](../roadmap.md)
 - 每轮迭代流程：[../iteration-workflow.md](../iteration-workflow.md)
 - 分支与提交类型：[../development.md](../development.md)
