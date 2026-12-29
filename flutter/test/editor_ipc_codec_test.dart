@@ -77,6 +77,7 @@ void main() {
       editId: 'e1',
       pageCount: 9,
       pageSize: 131072,
+      pageRevision: BigInt.from(7),
       message: null,
     );
     expect(fileOpenFromJson(fileOpenToJson(open)), open);
@@ -144,5 +145,34 @@ void main() {
     expect(decodedHighlight.spans.single.start, 2);
     expect(decodedHighlight.spans.single.end, 6);
     expect(decodedHighlight.spans.single.kind, 'keyword');
+  });
+  test('revision and batch edit codecs reject invalid payloads', () {
+    expect(parseExpectedRevision(BigInt.from(3)), BigInt.from(3));
+    expect(parseExpectedRevision('4'), BigInt.from(4));
+    expect(() => parseExpectedRevision(null), throwsFormatException);
+    expect(() => parseExpectedRevision(0), throwsFormatException);
+    expect(() => parseExpectedRevision(-1), throwsFormatException);
+    expect(() => parseExpectedRevision('1.5'), throwsFormatException);
+    expect(() => parseExpectedRevision(''), throwsFormatException);
+    final edits = [
+      const TextEditOperationData(start: 0, end: 1, replacement: 'x'),
+    ];
+    final decoded = textEditOperationsFromJson(textEditOperationsToJson(edits));
+    expect(decoded.single.start, 0);
+    expect(decoded.single.end, 1);
+    expect(decoded.single.replacement, 'x');
+    expect(() => textEditOperationsFromJson([]), throwsFormatException);
+    expect(
+      () => textEditOperationsFromJson([
+        {'start': 0, 'end': 1},
+      ]),
+      throwsFormatException,
+    );
+    expect(
+      () => textEditOperationsFromJson([
+        {'start': 2, 'end': 1, 'replacement': ''},
+      ]),
+      throwsFormatException,
+    );
   });
 }

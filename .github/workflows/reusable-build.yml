@@ -21,6 +21,9 @@ on:
       android_release:
         type: boolean
         default: false
+      run_smoke:
+        type: boolean
+        default: false
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -62,12 +65,8 @@ jobs:
           flutter --no-version-check pub get --enforce-lockfile
           flutter --no-version-check build linux --release
       - name: Smoke test Linux bundle
-        run: |
-          set -euo pipefail
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/rsterm-smoke-config"
-          rm -rf "$XDG_CONFIG_HOME"
-          mkdir -p "$XDG_CONFIG_HOME"
-          timeout 30s xvfb-run -a ./flutter/build/linux/x64/release/bundle/rsterm --smoke-test
+        if: inputs.run_smoke
+        run: ./scripts/smoke-linux-desktop.sh bundle ./flutter/build/linux/x64/release/bundle/rsterm
       - name: Build Linux portable tarball
         run: ./packaging/linux/build-tarball.sh x64
       - name: Build AppImage
@@ -84,6 +83,15 @@ jobs:
         run: ./packaging/web/build-linux-server.sh
       - name: Build Linux web server AppImage
         run: ./packaging/web/build-linux-server-appimage.sh x64
+      - name: Smoke test Linux packages and Web server
+        if: inputs.run_smoke
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          ./scripts/smoke-linux-desktop.sh tarball "dist/rsTerminal_${version}_linux-x64.tar.gz"
+          ./scripts/smoke-linux-desktop.sh appimage "dist/rsTerminal_${version}_linux-x86_64.AppImage"
+          ./scripts/smoke-web.sh tarball "dist/rsTerminal-web_${version}_linux-x64.tar.gz"
+          ./scripts/smoke-web.sh appimage "dist/rsTerminal-web-server_${version}_linux-x86_64.AppImage"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
@@ -118,18 +126,19 @@ jobs:
           flutter --no-version-check pub get --enforce-lockfile
           flutter --no-version-check build windows --release
       - name: Smoke test Windows bundle
+        if: inputs.run_smoke
         shell: pwsh
-        run: |
-          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'rsterm-smoke-appdata'
-          New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
-          $exe = Resolve-Path 'flutter\build\windows\x64\runner\Release\rsterm.exe'
-          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory (Split-Path $exe) -PassThru -Wait
-          if ($p.ExitCode -ne 0) {
-            throw "Windows smoke test failed with exit code $($p.ExitCode)"
-          }
+        run: ./scripts/smoke-windows.ps1 -Kind bundle -Path flutter\build\windows\x64\runner\Release
       - name: Package Windows installer and portable builds
         shell: pwsh
         run: ./packaging/windows/build-windows.ps1
+      - name: Smoke test Windows portable zip and installer
+        if: inputs.run_smoke
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          ./scripts/smoke-windows.ps1 -Kind portable-zip -Path "dist\rsTerminal_${version}_windows-x64-portable.zip"
+          ./scripts/smoke-windows.ps1 -Kind installer -Path "dist\rsTerminal_${version}_windows-x64-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:
@@ -333,6 +342,12 @@ jobs:
           flutter --no-version-check build linux --release
       - name: Build .deb
         run: ./packaging/linux/build-deb.sh amd64 x64
+      - name: Smoke test .deb package
+        if: inputs.run_smoke
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          ./scripts/smoke-linux-desktop.sh deb "dist/rsTerminal_${version}-1_amd64.deb"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.upload_artifacts
         with:

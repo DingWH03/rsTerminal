@@ -998,20 +998,6 @@ class Bridge extends BridgeContract {
     }),
   );
   @override
-  Future<OpResult> filesTextUpdatePage(
-    String id,
-    String editId,
-    int pageIndex,
-    String content,
-  ) async => decodeOpResult(
-    await _rpc('filesTextUpdatePage', {
-      'id': id,
-      'editId': editId,
-      'pageIndex': pageIndex,
-      'content': content,
-    }),
-  );
-  @override
   Future<TextEditApplyResultData> filesTextApplyEdit(
     String id,
     String editId,
@@ -1020,17 +1006,41 @@ class Bridge extends BridgeContract {
     int end,
     String replacement, {
     BigInt? expectedRevision,
-  }) async => decodeTextEditApplyResultData(
-    await _rpc('filesTextApplyEdit', {
-      'id': id,
-      'editId': editId,
-      'pageIndex': pageIndex,
-      'start': start,
-      'end': end,
-      'replacement': replacement,
-      'expectedRevision': (expectedRevision ?? BigInt.zero).toString(),
-    }),
-  );
+  }) async {
+    final expected = requireExpectedRevision(expectedRevision);
+    return decodeTextEditApplyResultData(
+      await _rpc('filesTextApplyEdit', {
+        'id': id,
+        'editId': editId,
+        'pageIndex': pageIndex,
+        'start': start,
+        'end': end,
+        'replacement': replacement,
+        'expectedRevision': expected.toString(),
+      }),
+    );
+  }
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdits(
+    String id,
+    String editId,
+    int pageIndex,
+    List<TextEditOperationData> edits, {
+    BigInt? expectedRevision,
+  }) async {
+    final expected = requireExpectedRevision(expectedRevision);
+    return decodeTextEditApplyResultData(
+      await _rpc('filesTextApplyEdits', {
+        'id': id,
+        'editId': editId,
+        'pageIndex': pageIndex,
+        'edits': [for (final edit in edits) encodeTextEditOperationData(edit)],
+        'expectedRevision': expected.toString(),
+      }),
+    );
+  }
+
   @override
   Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
     String id,

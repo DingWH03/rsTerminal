@@ -31,15 +31,10 @@ Click **Local Terminal** or use `Ctrl+Shift+T`. It starts your default shell
 and colors are under Settings → Terminal; keyboard, IME, paste, search
 (`Ctrl+Shift+F`, `F3`/`Shift+F3` to cycle matches), URL links, and mouse
 reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
-one page. Main-screen terminal output without ANSI colors can be auto-colored with the
-editor's syntax/log rules: the Rust terminal core batches row tokenization to
-the tick/frame boundary, stores the category on the cell like an ANSI
-foreground, keeps it through scrollback/reflow, and chooses a dark/light
-palette from the terminal background. Only new output written while the
-setting is enabled is colored; earlier history is not retroactively colored and
-alternate-screen UIs (vim/top/htop) stay untouched. Disable it under
-Settings → Terminal → Terminal behavior if you prefer plain text. Resize the
-window or sidebar to reflow the terminal.
+one page. Plain terminal text can be colored automatically to make command
+output and logs easier to read; only new output is colored after enabling.
+You can turn this off under Settings → Terminal → Terminal behavior if you
+prefer plain text. Resize the window or sidebar to reflow the terminal.
 
 ## Connections
 
@@ -112,6 +107,7 @@ Serial/BLE sessions have no host metrics or filesystem.
 
 ## Updates and privacy
 
-Startup update checks are opt-in and only call GitHub's public Releases API;
-see [PRIVACY.md](../../PRIVACY.md). Manual checks from About work regardless of
-the startup setting. RsTerminal never auto-downloads or installs updates.
+Startup update checks are opt-in and only request public release information
+from GitHub; see [PRIVACY.md](../../PRIVACY.md). Manual checks from About work
+regardless of the startup setting. RsTerminal never auto-downloads or installs
+updates.

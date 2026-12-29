@@ -81,6 +81,7 @@ Map<String, dynamic> fileOpenToJson(FileOpenData d) => {
   'editId': d.editId,
   'pageCount': d.pageCount,
   'pageSize': d.pageSize,
+  'pageRevision': d.pageRevision.toString(),
   'message': d.message,
 };
 
@@ -98,6 +99,7 @@ FileOpenData fileOpenFromJson(Map<dynamic, dynamic> m) => FileOpenData(
   editId: m['editId'] as String? ?? '',
   pageCount: (m['pageCount'] as num?)?.toInt() ?? 0,
   pageSize: (m['pageSize'] as num?)?.toInt() ?? 0,
+  pageRevision: BigInt.parse('${m['pageRevision'] ?? 0}'),
   message: m['message'] as String?,
 );
 
@@ -112,6 +114,56 @@ OpResult opResultFromJson(Map<dynamic, dynamic> m) => OpResult(
   message: m['message'] as String?,
   id: m['id'] as String?,
 );
+
+BigInt parseExpectedRevision(Object? raw) {
+  BigInt? value;
+  if (raw is BigInt) {
+    value = raw;
+  } else if (raw is int) {
+    value = BigInt.from(raw);
+  } else if (raw is String && RegExp(r'^[0-9]+$').hasMatch(raw)) {
+    value = BigInt.parse(raw);
+  }
+  if (value == null || value <= BigInt.zero) {
+    throw const FormatException('expectedRevision must be a positive integer');
+  }
+  return value;
+}
+
+List<Map<String, dynamic>> textEditOperationsToJson(
+  List<TextEditOperationData> edits,
+) => [
+  for (final edit in edits)
+    {'start': edit.start, 'end': edit.end, 'replacement': edit.replacement},
+];
+
+List<TextEditOperationData> textEditOperationsFromJson(Object? raw) {
+  if (raw is! List || raw.isEmpty) {
+    throw const FormatException('edits must be a non-empty list');
+  }
+  final result = <TextEditOperationData>[];
+  for (final item in raw) {
+    if (item is! Map) {
+      throw const FormatException('edit operation must be an object');
+    }
+    final start = item['start'];
+    final end = item['end'];
+    final replacement = item['replacement'];
+    if (start is! int ||
+        end is! int ||
+        start < 0 ||
+        end < start ||
+        start > 0xffffffff ||
+        end > 0xffffffff ||
+        replacement is! String) {
+      throw const FormatException('invalid edit operation');
+    }
+    result.add(
+      TextEditOperationData(start: start, end: end, replacement: replacement),
+    );
+  }
+  return result;
+}
 
 Map<String, dynamic> textPageToJson(TextPageData p) => {
   'index': p.index,
@@ -285,6 +337,18 @@ Map<String, dynamic> textEditApplyResultToJson(TextEditApplyResultData value) =>
       'maxColumns': value.maxColumns,
       'error': value.error,
     };
+
+TextEditApplyResultData textEditApplyResultFromJson(Object? raw) {
+  final m = Map<dynamic, dynamic>.from(raw as Map);
+  return TextEditApplyResultData(
+    ok: m['ok'] as bool? ?? false,
+    revision: BigInt.parse('${m['revision'] ?? 0}'),
+    lineCount: (m['lineCount'] as num?)?.toInt() ?? 0,
+    newlines: (m['newlines'] as num?)?.toInt() ?? 0,
+    maxColumns: (m['maxColumns'] as num?)?.toInt() ?? 0,
+    error: m['error'] as String?,
+  );
+}
 
 Map<String, dynamic> textHighlightSpanToJson(TextHighlightSpanData value) => {
   'start': value.start,

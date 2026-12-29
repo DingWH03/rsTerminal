@@ -256,7 +256,8 @@ class _TerminalPainter extends CustomPainter {
 
   /// Paint one glyph at its exact grid column. Fallback fonts (Braille, CJK,
   /// symbol fonts) can have different advance widths from the primary mono
-  /// font, so always anchor at the cell x and horizontally fit when needed.
+  /// font, so center the natural glyph in its cell span and only compress
+  /// glyphs that exceed the available width (never stretch CJK wider).
   void _paintGlyph(
     Canvas canvas,
     int code,
@@ -270,15 +271,19 @@ class _TerminalPainter extends CustomPainter {
     final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$code';
     final tp = _TerminalGlyphCache.get(key, style, String.fromCharCode(code));
     final dy = y + (metrics.height - tp.height) / 2;
-    final scaleX = tp.width > 0.01 ? expectedWidth / tp.width : 1.0;
-    if ((scaleX - 1.0).abs() > 0.05) {
+    final placement = placeTerminalGlyph(
+      cellX: x,
+      cellWidth: expectedWidth,
+      glyphWidth: tp.width,
+    );
+    if (placement.scaleX < 1.0) {
       canvas.save();
-      canvas.translate(x, dy);
-      canvas.scale(scaleX, 1.0);
+      canvas.translate(placement.dx, dy);
+      canvas.scale(placement.scaleX, 1.0);
       tp.paint(canvas, Offset.zero);
       canvas.restore();
     } else {
-      tp.paint(canvas, Offset(x, dy));
+      tp.paint(canvas, Offset(placement.dx, dy));
     }
     _paintDecorations(canvas, x, y, expectedWidth, fg, flags);
   }

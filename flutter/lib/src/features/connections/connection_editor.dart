@@ -329,9 +329,6 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
               children: [
                 LabeledField(
                   label: l10n.t('dialog_name'),
-                  hint: widget.existing == null
-                      ? l10n.t('dialog_name_temporary_hint')
-                      : null,
                   child: TextField(
                     controller: _name,
                     autofocus: true,
@@ -611,6 +608,12 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     ),
   ];
 
+  String _connectionIdentity(ConnectionData connection) {
+    final l10n = widget.controller.l10n;
+    return '${connection.displayName(l10n, widget.controller.users)} '
+        '(${connection.sshHost ?? ''}:${connection.sshPort ?? 22})';
+  }
+
   ConnectionData? _jumpConnection(String token) {
     for (final connection in widget.controller.connections) {
       if (connection.connType == 'ssh' &&
@@ -681,9 +684,9 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                 child: Text(
                   _jumpConnection(_proxyJumps[index]) == null
                       ? _proxyJumps[index]
-                      : '${_jumpConnection(_proxyJumps[index])!.name} '
-                            '(${_jumpConnection(_proxyJumps[index])!.sshHost ?? ''}:'
-                            '${_jumpConnection(_proxyJumps[index])!.sshPort ?? 22})',
+                      : _connectionIdentity(
+                          _jumpConnection(_proxyJumps[index])!,
+                        ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -706,10 +709,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
             for (final connection in candidates)
               DropdownMenuItem(
                 value: connection.id,
-                child: Text(
-                  '${connection.name} '
-                  '(${connection.sshHost ?? ''}:${connection.sshPort ?? 22})',
-                ),
+                child: Text(_connectionIdentity(connection)),
               ),
           ],
           onChanged: candidates.isEmpty
@@ -913,10 +913,6 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     bool includePassword = true,
   }) {
     final l10n = widget.controller.l10n;
-    if (forSave && _name.text.trim().isEmpty) {
-      setState(() => _error = l10n.t('dialog_name'));
-      return null;
-    }
     final portText = _sshPort.text.trim();
     final port = portText.isEmpty ? 22 : int.tryParse(portText);
     if (port == null || port < 1 || port > 65535) {

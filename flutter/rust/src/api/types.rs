@@ -285,7 +285,14 @@ pub struct SessionInfo {
     pub id: String,
     /// `terminal` | `files`
     pub kind: String,
+    /// Backward-compatible dynamic label (activity when busy, otherwise name).
     pub label: String,
+    /// Stable session identity shown on the first UI line.
+    pub name: String,
+    /// Remote host/IP shown beside the stable name when applicable.
+    pub host: Option<String>,
+    /// Foreground command or meaningful terminal title while active.
+    pub activity: Option<String>,
     /// `local` | `ssh` | `serial` | `ble` | `files`
     pub conn_type: String,
     pub saved_connection_id: Option<String>,
@@ -493,6 +500,8 @@ pub struct FileOpenData {
     /// Number of 128 KiB pages in the text edit session.
     pub page_count: u32,
     pub page_size: u32,
+    /// Revision of the first page in the text edit session (0 for non-text).
+    pub page_revision: u64,
     pub message: Option<String>,
 }
 
@@ -544,7 +553,16 @@ pub struct TextEditEventData {
     pub message: Option<String>,
 }
 
-/// Result of applying one incremental UTF-16 edit to a page working copy.
+/// One incremental UTF-16 edit operation relative to the evolving page text.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEditOperationData {
+    pub start: u32,
+    pub end: u32,
+    pub replacement: String,
+}
+
+/// Result of applying incremental UTF-16 edits to a page working copy.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextEditApplyResultData {

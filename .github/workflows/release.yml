@@ -50,6 +50,7 @@ jobs:
       build_deb: true
       upload_artifacts: true
       android_release: true
+      run_smoke: true
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

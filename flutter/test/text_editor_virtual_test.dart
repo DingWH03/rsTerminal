@@ -20,32 +20,28 @@ class _EditorBridge extends Bridge {
     this._source, {
     this.pageContents = const [],
     this.pageNewlines = const [],
-  });
+    int initialRevision = 1,
+  }) : _revision = initialRevision;
 
   final String _source;
   final List<String> pageContents;
   final List<int> pageNewlines;
   String? updatedPage;
-  int _revision = 1;
+  int _revision;
+  BigInt? lastExpectedRevision;
   int applyEditCalls = 0;
-  int updatePageCalls = 0;
   int maxApplyReplacementLength = 0;
   int searchHighlightCalls = 0;
   bool failApplyEdits = false;
   FileSaveResultData? saved;
   final List<PrefsData> savedPrefs = [];
 
-  @override
-  Future<TextEditApplyResultData> filesTextApplyEdit(
-    String id,
-    String editId,
-    int pageIndex,
-    int start,
-    int end,
-    String replacement, {
+  Future<TextEditApplyResultData> _applyOperations(
+    List<TextEditOperationData> edits, {
     BigInt? expectedRevision,
   }) async {
     applyEditCalls++;
+    lastExpectedRevision = expectedRevision;
     if (failApplyEdits) {
       return TextEditApplyResultData(
         ok: false,
@@ -67,15 +63,22 @@ class _EditorBridge extends Bridge {
         error: 'edit conflict: page revision changed',
       );
     }
-    if (replacement.length > maxApplyReplacementLength) {
-      maxApplyReplacementLength = replacement.length;
+    var current = updatedPage ?? _source;
+    for (final edit in edits) {
+      if (edit.replacement.length > maxApplyReplacementLength) {
+        maxApplyReplacementLength = edit.replacement.length;
+      }
+      final clampedStart = edit.start.clamp(0, current.length);
+      final clampedEnd = edit.end.clamp(clampedStart, current.length);
+      current = current.replaceRange(
+        clampedStart,
+        clampedEnd,
+        edit.replacement,
+      );
     }
-    final current = updatedPage ?? _source;
-    final clampedStart = start.clamp(0, current.length);
-    final clampedEnd = end.clamp(clampedStart, current.length);
-    updatedPage = current.replaceRange(clampedStart, clampedEnd, replacement);
+    updatedPage = current;
     _revision++;
-    final lines = updatedPage!.split('\n');
+    final lines = current.split('\n');
     var maxColumns = 0;
     for (final line in lines) {
       var columns = 0;
@@ -97,6 +100,28 @@ class _EditorBridge extends Bridge {
       error: null,
     );
   }
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdit(
+    String id,
+    String editId,
+    int pageIndex,
+    int start,
+    int end,
+    String replacement, {
+    BigInt? expectedRevision,
+  }) => _applyOperations([
+    TextEditOperationData(start: start, end: end, replacement: replacement),
+  ], expectedRevision: expectedRevision);
+
+  @override
+  Future<TextEditApplyResultData> filesTextApplyEdits(
+    String id,
+    String editId,
+    int pageIndex,
+    List<TextEditOperationData> edits, {
+    BigInt? expectedRevision,
+  }) => _applyOperations(edits, expectedRevision: expectedRevision);
 
   @override
   Future<List<TextHighlightSpanData>> filesTextSearchHighlights(
@@ -162,18 +187,6 @@ class _EditorBridge extends Bridge {
   @override
   Future<OpResult> savePrefs(PrefsData prefs) async {
     savedPrefs.add(prefs);
-    return const OpResult(ok: true);
-  }
-
-  @override
-  Future<OpResult> filesTextUpdatePage(
-    String id,
-    String editId,
-    int pageIndex,
-    String content,
-  ) async {
-    updatePageCalls++;
-    updatedPage = content;
     return const OpResult(ok: true);
   }
 
@@ -333,8 +346,9 @@ _mountEditor(
   required String content,
   bool wrap = false,
   bool search = false,
+  int initialRevision = 1,
 }) async {
-  final bridge = _EditorBridge(content);
+  final bridge = _EditorBridge(content, initialRevision: initialRevision);
   final controller = AppController(
     bridge: bridge,
     bootstrap: _bootstrap(editorWordWrap: wrap, editorShowSearch: search),
@@ -357,6 +371,7 @@ _mountEditor(
       editId: 'edit1',
       pageCount: 1,
       pageSize: 512 * 1024,
+      pageRevision: BigInt.from(initialRevision),
     ),
   );
   addTearDown(handle.disposeNotifiers);
@@ -486,6 +501,7 @@ void main() {
           editId: 'edit1',
           pageCount: 1,
           pageSize: 512 * 1024,
+          pageRevision: BigInt.one,
         ),
       );
       addTearDown(handle.disposeNotifiers);
@@ -563,7 +579,6 @@ void main() {
       // Saving flushes queued incremental edits through the bridge.
       expect(await handle.save!(), isTrue);
       expect(bridge.applyEditCalls, greaterThan(0));
-      expect(bridge.updatePageCalls, 0);
       expect(bridge.maxApplyReplacementLength, lessThan(100));
       expect(bridge.updatedPage, startsWith('Xline 0 '));
       expect(bridge.updatedPage, endsWith('line 4999 ${'x' * 24}'));
@@ -670,6 +685,7 @@ void main() {
           editId: 'edit1',
           pageCount: 2,
           pageSize: 512 * 1024,
+          pageRevision: BigInt.one,
         ),
       );
       addTearDown(handle.disposeNotifiers);
@@ -793,6 +809,7 @@ void main() {
         editId: 'edit1',
         pageCount: 1,
         pageSize: 512 * 1024,
+        pageRevision: BigInt.one,
       ),
     );
     addTearDown(handle.disposeNotifiers);
@@ -966,6 +983,30 @@ void main() {
     expect(mounted.bridge.saved, isNotNull);
     expect(mounted.bridge.updatedPage, 'hello!');
     expect(mounted.handle.dirty.value, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  testWidgets('first batched edit uses the revision from FileOpenData', (
+    tester,
+  ) async {
+    final mounted = await _mountEditor(
+      tester,
+      l10n: l10n,
+      content: 'hello',
+      initialRevision: 5,
+    );
+    final editor = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.maxLines == null,
+    );
+    await tester.enterText(editor, 'hello!');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(mounted.bridge.applyEditCalls, greaterThan(0));
+    expect(mounted.bridge.lastExpectedRevision, BigInt.from(5));
+    expect(await mounted.handle.save!.call(), isTrue);
+    expect(mounted.bridge.saved, isNotNull);
+    expect(mounted.bridge.updatedPage, 'hello!');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

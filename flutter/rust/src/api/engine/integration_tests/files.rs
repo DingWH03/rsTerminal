@@ -244,7 +244,143 @@ fn incremental_text_edit_syncs_and_backend_search_highlights() {
     );
 
     let invalid =
-        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 99, 1, "x".into(), 0);
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 99, 1, "x".into(), 2);
     assert!(!invalid.ok);
     assert!(invalid.error.is_some());
+    let missing_revision =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 0, 1, "x".into(), 0);
+    assert!(!missing_revision.ok);
+    assert!(
+        missing_revision
+            .error
+            .unwrap_or_default()
+            .contains("expected revision")
+    );
+}
+
+/// `ENGINE-FILES-04`: batched edits apply atomically once per revision, and
+/// reload keeps page revisions monotonic so stale clients cannot overwrite
+/// newly loaded content or bypass revision checks.
+#[test]
+fn batched_edits_and_reload_keep_revisions_monotonic() {
+    let dir = TempDir::new("text-batch-reload");
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(dir.path().to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let file_path = dir.path().join("batch.txt");
+    let content = "one\ntwo\n".to_string();
+    std::fs::write(&file_path, &content).unwrap();
+    let (edit, _, _) = build_text_edit(
+        "right",
+        "batch.txt",
+        false,
+        file_path.to_string_lossy().into_owned(),
+        None,
+        content.clone(),
+        content.len() as u64,
+        "m1".into(),
+    );
+    let edit_id = edit.id.clone();
+    {
+        let mut st = engine.state.lock_recover();
+        let fm = st
+            .sessions
+            .iter_mut()
+            .find_map(|s| match s {
+                SessionEntry::Files(fm) if fm.id == session_id => Some(fm),
+                _ => None,
+            })
+            .expect("file manager session");
+        fm.text_edits.push(edit);
+    }
+
+    let batch = engine.files_text_apply_edits(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        vec![
+            TextEditOperationData {
+                start: 0,
+                end: 3,
+                replacement: "ONE".into(),
+            },
+            TextEditOperationData {
+                start: 4,
+                end: 4,
+                replacement: "X".into(),
+            },
+        ],
+        1,
+    );
+    assert!(batch.ok, "{:?}", batch.error);
+    assert_eq!(batch.revision, 2);
+    assert_eq!(batch.line_count, 3);
+    assert_eq!(batch.newlines, 2);
+    assert_eq!(batch.max_columns, 4);
+    let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
+    assert_eq!(page.content, "ONE\nXtwo\n");
+    assert_eq!(page.revision, 2);
+
+    let conflict = engine.files_text_apply_edits(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        vec![TextEditOperationData {
+            start: 0,
+            end: 1,
+            replacement: "Z".into(),
+        }],
+        1,
+    );
+    assert!(!conflict.ok);
+    assert_eq!(conflict.revision, 2);
+    assert!(
+        conflict
+            .error
+            .unwrap_or_default()
+            .contains("revision changed")
+    );
+    let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
+    assert_eq!(page.content, "ONE\nXtwo\n", "failed batch must be atomic");
+
+    let zero = engine.files_text_apply_edits(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        vec![TextEditOperationData {
+            start: 0,
+            end: 1,
+            replacement: "Z".into(),
+        }],
+        0,
+    );
+    assert!(!zero.ok);
+    assert_eq!(zero.revision, 2);
+
+    std::fs::write(&file_path, "reloaded\ncontent\n").unwrap();
+    let reloaded = engine.files_text_reload(session_id.clone(), edit_id.clone());
+    assert_eq!(reloaded.kind, "text");
+    assert_eq!(reloaded.page_revision, 3);
+    let page = engine.files_text_page(session_id.clone(), edit_id.clone(), 0);
+    assert_eq!(page.revision, 3);
+    assert_eq!(page.content, "reloaded\ncontent\n");
+
+    let stale =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 0, 1, "S".into(), 2);
+    assert!(!stale.ok);
+    assert_eq!(stale.revision, 3);
+    assert!(stale.error.unwrap_or_default().contains("revision changed"));
+    let applied =
+        engine.files_text_apply_edit(session_id.clone(), edit_id.clone(), 0, 0, 1, "R".into(), 3);
+    assert!(applied.ok, "{:?}", applied.error);
+    assert_eq!(applied.revision, 4);
+
+    let snapshot = engine.editor_snapshot();
+    let doc = snapshot
+        .documents
+        .iter()
+        .find(|doc| doc.edit_id == edit_id)
+        .expect("open document in snapshot");
+    assert_eq!(doc.page_revision, 4);
 }

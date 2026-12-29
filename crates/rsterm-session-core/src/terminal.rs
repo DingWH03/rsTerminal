@@ -51,6 +51,8 @@ pub struct TerminalSessionCore {
     pub disconnect_message: Option<String>,
     pub saved_conn_id: Option<String>,
     pub name: String,
+    /// Remote host/IP for SSH sessions when known.
+    pub host: Option<String>,
     pub user_at_host: String,
     pub handle: rsterm_connection::ConnectionHandle,
     pub terminal: Terminal,
@@ -278,21 +280,35 @@ impl ActiveSession {
         action
     }
 
-    pub fn tab_label(&self) -> String {
+    /// Foreground command or meaningful terminal title while busy, if any.
+    pub fn activity_label(&self) -> Option<String> {
         match self.core.conn_type {
-            ConnectionType::Serial | ConnectionType::Ble => self.core.name.clone(),
+            ConnectionType::Serial | ConnectionType::Ble => None,
             ConnectionType::Local | ConnectionType::Ssh => {
                 if let Some(cmd) =
                     rsterm_platform::get().foreground_command(self.core.handle.shell_pid)
                 {
-                    return rsterm_platform::get().truncate_label(&cmd, 32);
+                    let label = rsterm_platform::get().truncate_label(&cmd, 32);
+                    if !label.trim().is_empty() {
+                        return Some(label);
+                    }
                 }
                 let title = self.core.terminal.screen.title.trim();
                 if !title.is_empty()
                     && !rsterm_platform::get().title_is_idle_host(title, &self.core.user_at_host)
                 {
-                    return rsterm_platform::get().truncate_label(title, 32);
+                    return Some(rsterm_platform::get().truncate_label(title, 32));
                 }
+                None
+            }
+        }
+    }
+
+    /// Stable idle label used when no activity label is shown.
+    pub fn idle_label(&self) -> String {
+        match self.core.conn_type {
+            ConnectionType::Serial | ConnectionType::Ble => self.core.name.clone(),
+            ConnectionType::Local | ConnectionType::Ssh => {
                 // Prefer the saved connection name / host label over the
                 // generic `user@host`, so multiple sessions stay distinguishable.
                 let name = self.core.name.trim();
@@ -302,6 +318,10 @@ impl ActiveSession {
                 self.core.user_at_host.clone()
             }
         }
+    }
+
+    pub fn tab_label(&self) -> String {
+        self.activity_label().unwrap_or_else(|| self.idle_label())
     }
 
     pub fn sidebar_has_new_window(&self) -> bool {

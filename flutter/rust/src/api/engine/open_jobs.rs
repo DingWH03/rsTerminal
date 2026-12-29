@@ -220,6 +220,7 @@ pub(super) fn text_edit_open_data(
         edit_id: edit.id.clone(),
         page_count: inner.pages.len().max(1) as u32,
         page_size: TEXT_PAGE_BYTES as u32,
+        page_revision: inner.page_revisions.first().copied().unwrap_or(1),
         ..Default::default()
     }
 }
@@ -261,6 +262,7 @@ pub(super) fn existing_text_open_data(
                 edit_id: edit.id.clone(),
                 page_count,
                 page_size: TEXT_PAGE_BYTES as u32,
+                page_revision: inner.page_revisions.first().copied().unwrap_or(1),
                 ..Default::default()
             });
         }

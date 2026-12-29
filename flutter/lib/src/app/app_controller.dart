@@ -35,7 +35,8 @@ class AppController extends ChangeNotifier {
     this.editorUiHost = true,
     this.managesOpenJobs = true,
     this.runtimeTicker = true,
-  }) {
+    Future<void> Function()? exitApp,
+  }) : exitApp = exitApp ?? NativePlatform.instance.exitApp {
     prefs = bootstrap.prefs;
     profiles = List.of(bootstrap.profiles);
     connections = List.of(bootstrap.connections);
@@ -65,6 +66,9 @@ class AppController extends ChangeNotifier {
   }
 
   final Bridge bridge;
+
+  /// Platform exit hook, injectable for tests.
+  final Future<void> Function() exitApp;
 
   /// Whether this controller renders editor tabs/documents (mobile main
   /// window or the standalone editor process).
@@ -156,6 +160,7 @@ class AppController extends ChangeNotifier {
   int _idleTicks = 0;
   bool _appBackground = false;
   bool _disposed = false;
+  bool _exitingFromNotification = false;
   String _lastBackgroundSyncKey = '';
   Timer? _tickTimer;
 
@@ -334,19 +339,28 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> exitFromNotification() async {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    _tickTimer?.cancel();
-    final ids = sessions.map((s) => s.id).toList();
-    for (final id in ids) {
-      try {
-        await bridge.closeSession(id);
-      } catch (_) {}
+    if (shuttingDown || _exitingFromNotification || _disposed) return;
+    _exitingFromNotification = true;
+    try {
+      // Protection for unsaved editor documents must run before marking the
+      // controller as shutting down, otherwise cancelling keeps the UI dead.
+      if (!await requestCloseDocumentsForSession(null)) return;
+      if (shuttingDown || _disposed) return;
+      shuttingDown = true;
+      _tickTimer?.cancel();
+      final ids = sessions.map((s) => s.id).toList(growable: false);
+      for (final id in ids) {
+        try {
+          await bridge.closeSession(id);
+        } catch (_) {}
+      }
+      sessions = const [];
+      _syncBackgroundService();
+      notifyListeners();
+      await exitApp();
+    } finally {
+      _exitingFromNotification = false;
     }
-    sessions = const [];
-    _syncBackgroundService();
-    notifyListeners();
-    await NativePlatform.instance.exitApp();
   }
 
   void _kickEditorSnapshot() {

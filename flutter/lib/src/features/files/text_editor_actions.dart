@@ -524,22 +524,19 @@ extension _TextEditorActions on _TextEditorDocumentState {
       final completer = Completer<bool>();
       _pageSyncFuture = completer.future;
       var ok = true;
-      var processed = 0;
       try {
-        for (final edit in queued) {
-          if (!mounted) {
-            ok = false;
-            break;
-          }
-          final res = await AppScope.of(context).bridge.filesTextApplyEdit(
-            widget.sessionId,
-            _data.editId,
-            _pageIndex,
-            edit.start,
-            edit.end,
-            edit.replacement,
-            expectedRevision: _pageRevision,
-          );
+        if (!mounted) {
+          ok = false;
+        } else {
+          final res = await AppScope.of(context).bridge
+              .filesTextApplyEdits(widget.sessionId, _data.editId, _pageIndex, [
+                for (final edit in queued)
+                  TextEditOperationData(
+                    start: edit.start,
+                    end: edit.end,
+                    replacement: edit.replacement,
+                  ),
+              ], expectedRevision: _pageRevision);
           if (!res.ok) {
             if (res.error?.contains('revision') == true) {
               _pageSyncUnknown = true;
@@ -548,10 +545,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
               setState(() => _error = res.error ?? 'edit sync failed');
             }
             ok = false;
-            break;
+          } else {
+            _pageRevision = res.revision;
           }
-          _pageRevision = res.revision;
-          processed++;
         }
       } catch (e) {
         _pageSyncUnknown = true;
@@ -560,8 +556,8 @@ extension _TextEditorActions on _TextEditorDocumentState {
         }
         ok = false;
       } finally {
-        if (processed > 0) {
-          final remove = math.min(processed, _pendingPageEdits.length);
+        if (ok) {
+          final remove = math.min(queued.length, _pendingPageEdits.length);
           _pendingPageEdits.removeRange(0, remove);
         }
         if (ok && _pendingPageEdits.isEmpty) {
@@ -795,7 +791,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
       setState(() {
         _pageIndex = 0;
         _pageCount = data.pageCount <= 0 ? 1 : data.pageCount;
-        _pageRevision = BigInt.one;
+        _pageRevision = data.pageRevision > BigInt.zero
+            ? data.pageRevision
+            : BigInt.one;
         _size = data.size;
         _modified = data.modified;
         _syncedPageText = data.content;

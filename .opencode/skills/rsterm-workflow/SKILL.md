@@ -13,9 +13,12 @@ description: Use for any task in the RsTerminal repository (implementation, code
 - 只有用户明确要求时才执行 `git push`、创建/合并 PR、打 tag、创建 GitHub Release。默认只做本地 commit（甚至保持未提交，取决于用户要求）。
 - 用户要求“提交”时：先跑完整验证门禁，再按特性拆分 Conventional Commits；提交后汇报 commit hash、测试结果、变更摘要与未验证平台。不得声称未验证的 Windows/IME/真实 SSH/Android 设备结果已验证。
 - 用户偏好：直接汇报结论、根因/证据、改动、验证、提交；问题按风险/价值排优先级；涉及范围、发布策略、治理规则变更等不确定点时先给出选项/问题让用户决定，不偷偷扩 scope。
+- CHANGELOG 风格：保持简洁，按主题归纳用户可见变化，每条 1–2 句；避免逐文件、逐测试或大段实现细节，Release notes 直接复用精炼后的 CHANGELOG。
+- 用户可见文案：设置描述、提示和用户文档要面向最终用户、简洁说明作用与收益；不要暴露 Rust/ANSI/SQLite/BEL/SGR/内部协议/API/缓存等实现细节，技术细节留在架构与开发文档。
+- 版本递增习惯：只要前一个版本已成功发布且无异常，后续改动默认将小版本号（patch）+1 并**仅做本地提交**（不 push、不打 tag、不发布）；+1 后主动告知用户当前版本号。若用户随后指定了其他版本号，则改为用户指定的版本号并 amend 对应的版本提交。
 - 不要手工修改生成文件：`flutter/lib/src/rust/**`、`flutter/rust/src/frb_generated.rs`、`flutter/lib/src/app/web_json_codec.dart`。通过代码生成工具重新生成并一起提交。
 - 文档中不写个人绝对路径、密钥、token；测试不访问真实外网、真实 SSH 主机或真实 `~/.ssh`，使用临时目录/临时端口/可注入 mock。
-- **版本归属**：当前 `VERSION=1.3.4`，1.3.3 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.4**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.3 或更早 tag。
+- **版本归属**：当前 `VERSION=1.3.5`，1.3.4 及更早版本已发布。后续功能/修复/文档改进默认归入 **1.3.5**；升版本时使用 `./scripts/set-version.sh X.Y.Z` 同步 `VERSION`、Cargo workspace、Flutter pubspec，并更新 `CHANGELOG.md` 对应版本章节。不要再把新改动混入已发布的 1.3.4 或更早 tag。
 
 ## 1. 架构边界与代码规范
 
@@ -110,7 +113,7 @@ python3 scripts/generate_web_codec.py
 - 架构/流程/安全默认值/难以回退的设计变化：更新 `docs/architecture.md`，必要时在 `docs/adr/NNNN-*.md` 新增 ADR 并更新 `docs/adr/README.md` 索引。
 - 新问题统一登记到 `docs/iteration-plan.md`（唯一活跃问题入口）：按现有 `ISSUE-NNN` 递增（当前下一个 `ISSUE-008`），更新总表、P0/P1/P2 详情与推荐顺序；完成后归档到 `docs/iteration-history.md`。
 - 文档修改尽量与代码改动同轮完成；不能实现/验收的差距要写进文档的现状与关联条目，不能保留与实现矛盾的过度声明（见 `R4-12` 与 `ISSUE-001`～`ISSUE-007`）。
-- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节。
+- 用户手册中英文（`docs/user-guide/` 与 `docs/user-guide/zh-CN/`）、locale（`flutter/assets/locales/en.yml`、`zh-CN.yml`）同步；`CHANGELOG.md` 条目只能写在当前 `VERSION` 对应章节，并遵循上述简洁风格。
 - 不在文档写死个人路径；相对路径从仓库根/文档目录正确解析。
 
 ## 5. 当前检视基线与问题摘要（续作时先读）
@@ -148,8 +151,11 @@ done
   - 功能/修复 PR：通常 PR 到 `develop`（依赖 Dependabot PR 有时直接到 master，已观察到 Dependabot 用 squash 合并，release promotion 用 merge commit）。
   - 发布晋升：`develop → RC` PR 标题沿用 `Develop`；`RC → master` 标题沿用 `RcX.Y.Z`；用户明确要求强合时用 `gh pr merge <n> --merge --admin`（或依赖 PR 的 `--squash --admin`），不要擅自改历史。
   - 保持 develop/RC/master 一致：master 新增改动后同步到 develop（例如 `git merge --no-ff origin/master -m "merge: 同步 master 到 develop"` 并 push），再创建 `develop → RC` PR 和必要时的 `RC → master` 同步 PR；最后核对三个 tree hash 相同。
-  - 发布：先确认 `VERSION`/`CHANGELOG`/`scripts/check-version.sh vX.Y.Z`，完成门禁；在 master 上创建并 push `vX.Y.Z` tag（当前仓库 tag 是轻量 tag，`git tag vX.Y.Z <commit>`，push 后 Release workflow 触发）；监控 `gh run list --workflow Release` 与 `gh release view vX.Y.Z`，Release 成功以 workflow publish 实际创建 GitHub Release 为准，不要提前声称已发布。
-  - 当前 Release workflow 使用 Android secrets（`ANDROID_KEYSTORE_BASE64` 等已配置）与可选 GPG secrets；`download-artifact`/`upload-artifact` 已同步新版本；发布后检查 assets/SHA256SUMS/签名说明与 `docs/release-process.md` 一致。
+  - 发布：先确认 `VERSION`/`CHANGELOG`/`scripts/check-version.sh vX.Y.Z`，完成门禁；在 master 上创建并 push `vX.Y.Z` tag（`git tag -a vX.Y.Z -m "RsTerminal vX.Y.Z"`，push 后 Release workflow 触发）；监控 `gh run list --workflow Release`，workflow 成功只代表已创建 **draft** Release，不要提前声称已发布。
+  - Draft 发布流程：Release workflow 使用 `draft: true`，先把构建产物、`SHA256SUMS` 和 CHANGELOG 发布说明放进草稿；全部 job 通过后用 `gh release view vX.Y.Z --json isDraft,assets,body` 核对资产数量/名称/说明，确认无误后执行 `gh release edit vX.Y.Z --draft=false --latest`，再次验证 `isDraft=false`、`publishedAt` 存在且成为 Latest。草稿对普通访问者不可见，不算已发布。
+  - 运行时冒烟只在 Release 开启：`release.yml` 传入 `run_smoke: true`，覆盖 Linux bundle/tarball/AppImage/deb、Windows bundle/portable zip/installer、Web tarball/AppImage；脚本为 `scripts/smoke-linux-desktop.sh`、`scripts/smoke-web.sh`、`scripts/smoke-windows.ps1`。develop/RC/master 门禁不需要重复运行这些冒烟。
+  - 当前 Release workflow 使用 Android secrets（`ANDROID_KEYSTORE_BASE64` 等已配置）与可选 GPG secrets（未配置时发布无 `.asc` 签名并告警）；`download-artifact`/`upload-artifact` 已同步新版本；发布后检查 assets/SHA256SUMS/签名说明与 `docs/release-process.md` 一致。
+  - 坏版本处理：已发布版本发现严重问题且需保留历史时，不删除资产，先在对应 GitHub Release 顶部加中英文“请勿下载”警告，再发布修复版本并设为 Latest。
   - 当前 1.3.2 快照：tag `v1.3.2` 已推送，Release run `52338596968` 当时仍在进行构建阶段（Linux/deb 已过、Windows/Android 尚在进行，GitHub Release 尚未出现）；继续之前先用 `gh run view 52338596968` 和 `gh release view v1.3.2` 查实时状态，不要把该快照当永久事实。
 
 ## 7. 当前会话上下文/待办交接

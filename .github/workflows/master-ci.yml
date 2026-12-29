@@ -1,4 +1,4 @@
-# Final master merge gate: full matrix + packaging smoke checks.
+# Final master merge gate: full matrix + packaging validation checks.
 # Configure this workflow's `gate` job as a Required Status Check on master.
 name: Master CI
 

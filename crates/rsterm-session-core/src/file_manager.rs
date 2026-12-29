@@ -167,16 +167,23 @@ impl TextEditInner {
 
     /// Update one page and its cached newline metadata.
     pub fn set_page(&mut self, page_index: usize, content: String) -> bool {
+        let newlines = count_newlines(&content);
+        self.replace_page(page_index, content, newlines)
+    }
+
+    /// Update one page when the caller already computed its newline count
+    /// (for example from a batched incremental edit).
+    pub fn replace_page(&mut self, page_index: usize, content: String, newlines: u32) -> bool {
         let Some(page) = self.pages.get_mut(page_index) else {
             return false;
         };
         if *page == content {
             return false;
         }
-        if let Some(newlines) = self.page_newlines.get_mut(page_index) {
-            *newlines = count_newlines(&content);
-        }
         *page = content;
+        if let Some(slot) = self.page_newlines.get_mut(page_index) {
+            *slot = newlines;
+        }
         self.search_cache = None;
         let revision = self
             .page_revisions
@@ -194,13 +201,22 @@ impl TextEditInner {
         true
     }
 
-    /// Replace all pages after reload, resetting cached highlights.
+    /// Replace all pages after reload, keeping revisions monotonic across
+    /// reloads so stale clients cannot pass revision checks with old offsets.
     pub fn replace_pages(&mut self, pages: Vec<String>) {
+        let next_revision = self
+            .page_revisions
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+            .max(1);
         self.page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
-        self.page_revisions = vec![1; pages.len()];
+        self.page_revisions = vec![next_revision; pages.len()];
         self.highlights = pages
             .iter()
-            .map(|_| rsterm_highlight::HighlightHandle::new(1))
+            .map(|_| rsterm_highlight::HighlightHandle::new(next_revision))
             .collect();
         self.pages = pages;
         self.search_cache = None;
@@ -623,6 +639,8 @@ pub struct FileManagerSession {
     pub id: String,
     /// Stable display name for the session header/sidebar/task switcher.
     pub name: String,
+    /// Remote host/IP for SSH file-manager sessions when known.
+    pub host: Option<String>,
     pub title: String,
     /// Bumped whenever the UI-visible frame data may have changed.
     pub revision: u64,
@@ -673,12 +691,14 @@ impl FileManagerSession {
         jump_hosts: Vec<rsterm_connection::JumpHostSpec>,
         saved_conn_id: String,
     ) -> Result<Self, String> {
+        let fallback_name = format!("{}@{host}", auth.username);
         let client = SftpClient::connect(host, port, auth, jump_hosts, None)?;
-        let title = format!("Remote: {host}");
+        let title = fallback_name.clone();
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             name: title.clone(),
+            host: Some(host.to_string()),
             title,
             saved_conn_id: Some(saved_conn_id),
             mode: FileManagerMode::SshSftp,
@@ -733,6 +753,7 @@ impl FileManagerSession {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             name: "File Manager".to_string(),
+            host: None,
             title: "File Manager".to_string(),
             saved_conn_id: None,
             mode: FileManagerMode::LocalDual,
@@ -774,6 +795,20 @@ mod tests {
         assert!(!inner.set_page(1, "line 3\nline 4\nline 5\n".to_string()));
         inner.release_other_highlights(1);
         assert_eq!(inner.highlights.len(), 2);
+    }
+
+    #[test]
+    fn page_revisions_stay_monotonic_across_replace_pages() {
+        let mut inner = TextEditInner::new(vec!["one".to_string()], 3, "m".to_string());
+        assert_eq!(inner.page_revisions, vec![1]);
+        assert!(inner.set_page(0, "two".to_string()));
+        assert_eq!(inner.page_revisions, vec![2]);
+        inner.replace_pages(vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(inner.page_revisions, vec![3, 3]);
+        assert_eq!(inner.page_newlines, vec![0, 0]);
+        assert!(inner.set_page(1, "b\nc".to_string()));
+        assert_eq!(inner.page_revisions, vec![3, 4]);
+        assert_eq!(inner.page_newlines, vec![0, 1]);
     }
 
     #[test]

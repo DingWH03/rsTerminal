@@ -169,6 +169,7 @@ impl Engine {
                     edit_id,
                     page_count,
                     page_size: TEXT_PAGE_BYTES as u32,
+                    page_revision: 1,
                     ..Default::default()
                 }
             }
@@ -264,6 +265,7 @@ impl Engine {
                     edit_id: String::new(),
                     page_count: 0,
                     page_size: 0,
+                    page_revision: 0,
                     message: None,
                 }
             }
@@ -353,13 +355,14 @@ impl Engine {
         let pages = split_text_pages(content);
         let first_page = pages.first().cloned().unwrap_or_default();
         let page_count = pages.len() as u32;
-        {
+        let page_revision = {
             let mut inner = handle.inner.lock_recover();
             inner.replace_pages(pages);
             inner.size = size;
             inner.modified = modified.clone();
             inner.start_page_highlight(0, &handle.name);
-        }
+            inner.page_revisions.first().copied().unwrap_or(1)
+        };
         let st = self.state.lock_recover();
         if let Some(monitor) = st.edit_monitors.get(&edit_id) {
             let mut m = monitor.lock_recover();
@@ -384,6 +387,7 @@ impl Engine {
             edit_id,
             page_count,
             page_size: TEXT_PAGE_BYTES as u32,
+            page_revision,
             ..Default::default()
         }
     }
