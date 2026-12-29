@@ -72,8 +72,10 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-FILES-02` | `preview_children_is_bounded_and_reports_counts` | `files.rs` | 批量目录预览去重、按过滤/排序返回名称与总数、limit 截断标记、缺失目录错误，且路径数受 12 上限约束 |
 | `ENGINE-FILES-03` | `incremental_text_edit_syncs_and_backend_search_highlights` | `files.rs` | 页级增量 UTF-16 编辑应用到 Rust 页副本并更新 revision/行指标；`(?i)` 内联标志高亮与 Rust 搜索语义一致；非法 regex 返回空；越界编辑报错 |
 | `ENGINE-FILES-04` | `batched_edits_and_reload_keep_revisions_monotonic` | `files.rs` | 批量 UTF-16 编辑原子应用且只推进一次 revision；过期/缺失 revision 拒绝且页面不变；重载后页 revision 单调递增，旧客户端冲突、新 revision 可继续编辑，快照携带正确 `pageRevision` |
+| `ENGINE-FILES-05` | `local_pane_listing_completes_asynchronously` | `files.rs` | 本地文件面板目录枚举在后台线程执行，后续 tick 提交条目并结束 loading 状态，不阻塞 Engine 状态锁 |
 | `ENGINE-DIAG-01` | `diagnostics_log_path_and_tail_follow_override_and_redact` | `diagnostics.rs` | `RSTERM_LOG_DIR` 覆盖下 Engine 返回解析日志路径；尾部按 maxLines/maxBytes 截断并脱敏密码/PEM；缺失日志返回 None |
-| `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使状态锁中毒后，保存连接与 bootstrap 仍可恢复执行，落盘数据在重开数据库后存在 |
+| `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使 Catalog 与 Runtime 两把锁都中毒后，保存连接、bootstrap、会话读取与文件管理器打开仍可恢复执行，落盘数据在重开数据库后存在 |
+| `ENGINE-LOCK-02` | `catalog_mutation_does_not_wait_for_runtime_lock` | `lock.rs` | 持住 Runtime 锁模拟长 tick 时，Catalog 连接保存仍在不等待 Runtime 锁的情况下完成并落盘，验证两锁域独立 |
 | `ENGINE-CONCURRENCY-01` | `concurrent_catalog_writes_are_serialized_without_lost_updates` | `concurrency.rs` | 多线程并发切换同一连接收藏状态不丢更新（偶数次后仍未收藏）；并发保存多个不同连接全部同时存在于内存与磁盘 |
 | `ENGINE-TERMINAL-01` | `terminal_frame_caches_projection_and_applies_shared_palette` | `terminal.rs` | 终端输出后帧投影缓存生效、复用相同 revision；自动着色使用共享 `SyntaxPalette` 深/浅配色；关闭开关会失效缓存并隐藏已存类别但保留单元格类别；备用屏幕不着色 |
 | `ENGINE-TERMINAL-02` | `terminal_frame_revisions_are_per_session_and_config_bumps_all` | `terminal.rs` | 某终端输出只推进自身 revision，未变终端 revision 稳定；切换会影响终端帧的配置/开关后所有终端 revision 推进 |
@@ -81,8 +83,17 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-TERMINAL-04` | `save_prefs_only_invalidates_frames_when_auto_highlight_changes` | `terminal.rs` | 保存语言/文件视图/更新偏好或相同配置不改变终端 revision；`terminal_auto_highlight` 实际变化才推进全部终端 |
 | `ENGINE-TERMINAL-05` | `profile_changes_invalidate_only_terminals_using_that_profile` | `terminal.rs` | 相同 profile 保存不失效；修改 palette 只推进解析该 profile 的会话 revision，其他 profile 会话稳定 |
 | `ENGINE-TERMINAL-06` | `session_info_exposes_stable_identity_and_activity` | `terminal.rs` | `SessionInfo` 暴露稳定名称、SSH 主机、活动命令/标题；空闲/未命名 SSH 回退 `username@host`（优先认证用户），串口未命名回退端口 |
+| `ENGINE-TERMINAL-INPUT-01` | `input_routing_bypasses_state_lock` | `terminal.rs` | 全局状态锁被持有时 `send_bytes` 仍通过独立输入路由投递到连接发送端，不阻塞在 `tick()` 上 |
+| `ENGINE-TERMINAL-07` | `bounded_drain_schedules_immediate_wake_for_backlog` | `terminal.rs` | 超过单 tick 字节预算的输出按顺序保留，首次 tick 只处理预算内数据并立即触发后续唤醒；排空后不再重复唤醒 |
+| `ENGINE-TERMINAL-08` | `session_locks_are_independent` | `terminal.rs` | 持有一个终端的会话锁时，另一个终端的帧投影仍可立即完成，不等待无关会话锁 |
+| `ENGINE-TERMINAL-09` | `parallel_tick_advances_multiple_dirty_terminals` | `terminal.rs` | 多个脏终端由并行 tick 推进，返回的 `changed_ids` 仍保持稳定会话顺序 |
+| `ENGINE-TERMINAL-10` | `parallel_tick_does_not_wait_for_busy_unrelated_session` | `terminal.rs` | 一个终端锁被占用时，并行 tick 仍能推进另一个脏终端并使其帧更新 |
+| `ENGINE-TERMINAL-11` | `published_frame_snapshot_read_bypasses_session_lock` | `terminal.rs` | 首次取帧发布不可变快照后，重复取帧在会话锁被占用时仍能立即返回当前 revision 快照 |
+| `ENGINE-TERMINAL-12` | `dirty_row_projection_reuses_unchanged_rows` | `terminal.rs` | 仅修改一行时行级投影缓存复用其余未变化行，输出内容正确 |
+| `ENGINE-PERF-01` | `parallel_tick_smoke_measures_four_terminals` | `perf.rs` | 4 个脏终端并行 tick 均按稳定顺序返回变化，并输出本地耗时快照 |
+| `ENGINE-LOCK-03` | `metadata_stores_do_not_depend_on_runtime_lock` | `lock.rs` | 持有 Runtime 锁时，文件打开任务与主机密钥提示读取仍可立即完成 |
 
-> 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚、Web 帧缓存复用/80x200 紧凑编码、选区软换行/滚动缓冲等），全量门禁仍必须执行 `cargo test --workspace`。
+> 说明：矩阵只列出“风险级集成用例”；对应模块内还有既有单元测试（例如长轮询 generation/limiter、锁 Helper、持久化加密/迁移/批量回滚、Web 帧缓存复用/80x200 紧凑编码、选区软换行/滚动缓冲等），全量门禁仍必须执行 `cargo test --workspace`。本轮新增/强化的底层单元测试包括 `drain_limited_preserves_order_and_reports_backlog`（`rsterm-connection`）、`callback_listeners_receive_wake_notifications` / `dirty_sessions_merge_and_drain_once` / `closed_stream_listener_is_removed`（`rsterm-engine::runtime_wake`）、`engine_wake_interrupts_tick_wait`（`rsterm-server`）、`tick_pool_runs_jobs_concurrently`（`rsterm-engine`）、`dirty_auto_rows_tokenize_from_snapshot_and_apply` / `dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush`（`rsterm-terminal`）、`row_cache_invalidates_when_osc_palette_override_changes`（`rsterm-terminal::frame`）、`provider_panic_settles_complete_state` / `reset_reuses_slot_without_queuing_abandoned_entries`（`rsterm-highlight`）。`scripts/check-engine-boundary.sh` 用于验证已抽离边界（无 FRB 依赖、帧/自动着色与文件/文本/会话辅助不回流到 API 层）。
 
 ### 3.3 Flutter 契约/单元测试（与集成矩阵配套）
 
@@ -98,6 +109,8 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-IPC-01` | `closing editor connection finishes pending close-handshake immediately` | `flutter/test/editor_ipc_lifecycle_test.dart` | 编辑器在主端等待关闭确认期间断连时，握手立即按取消完成，不阻塞到 30 秒超时 |
 | `FLUTTER-SESSION-01` | `session identity shows host once and never shows a dynamic activity` / `secondary line prefers activity when busy and cwd when idle` / `unnamed connection titles use username@host fallback` / `saving a connection allows an empty name` | `flutter/test/session_label_test.dart`、`connection_editor_test.dart` | 会话首行稳定身份 `Name(IP)`/`username@host`、第二行活动优先/空闲路径；未命名连接列表回退；保存连接可留空名称；Activity 页与任务切换器同步展示 |
 | `FLUTTER-TERMINAL-01` | `wide fallback glyphs are centered without horizontal stretching` / `oversized glyphs are compressed to stay inside their cells` | `flutter/test/terminal_glyph_layout_test.dart` | 宽 CJK 字形保持自然比例居中、仅超宽字形按需压缩 |
+| `FLUTTER-WAKE-01` | `runtime wake stream triggers an immediate tick` / `a wake during an in-flight tick runs one more tick` | `flutter/test/runtime_wake_test.dart` | 运行时唤醒事件立即触发 tick；tick 进行中收到的唤醒不会丢失，完成后补跑一次 |
+| `FLUTTER-FRAME-01` | `async terminal frame polling coalesces in-flight updates` | `flutter/test/terminal_surface_test.dart` | 主终端异步取帧期间的新刷新只标记待处理而不重复发起请求，前一次返回后再拉取最新帧 |
 
 ### 3.4 发布产物运行时冒烟（仅 Release）
 

@@ -6,11 +6,12 @@
 
 | 领域 | 目标 |
 |------|------|
-| 终端帧 | 单个终端输出/滚动只失效自身帧；metrics/无关偏好不触发帧重算与 Web 推送；Web 多客户端共享预序列化帧，避免逐客户端深拷贝与逐 cell 对象分配 |
+| 终端帧 | 单个终端输出/滚动只失效自身帧；metrics/无关偏好不触发帧重算与 Web 推送；Web 多客户端共享预序列化帧，避免逐客户端深拷贝与逐 cell 对象分配；输出/状态到达推送唤醒 UI，输入走独立路由表；会话 worker 发布不可变帧快照，重复取帧无会话锁，行级缓存只重投影变化行，自动着色分词在会话锁外完成 |
 | 编辑器 | 大文件分页加载、只挂载可视窗口；单键编辑只扫描受影响行/片段；批量编辑一次提交，搜索与高亮在 Rust 后台线程池执行且队列有界可合并 |
 | 文件管理 | 大目录/网格预览有界批处理并限制并发（本地 6/远端 2 预算，单批最多 12 路径）；重文件 I/O 与 SFTP 操作不占全局 Engine 锁 |
-| Web 服务端 | keep-alive 复用连接，长轮询按数据域唤醒，空闲不忙轮询；静态资源流式 Range 发送不整文件读入内存 |
+| Web 服务端 | keep-alive 复用连接，长轮询按数据域唤醒，tick 线程由 Engine 事件立即唤醒、超时兜底，空闲不忙轮询；Web 桥接复用单个 HTTP client；静态资源流式 Range 发送不整文件读入内存 |
 | 启动与交互 | 启动异常尽早显示错误而非无窗口驻留；会话切换/侧栏/任务切换器动画在减少动画设置下跳过 |
+| 锁域隔离 | Catalog（配置/凭据/持久化）、`RuntimeState` 元数据、`JobStore`/`MonitorStore`/`PromptStore` 与每会话 `SessionSlot`/会话级帧快照使用独立锁；配置写盘不等待 tick/会话，取帧同 revision 直接读快照；多脏终端通过持久 worker 池并行推进并按会话顺序合并；唤醒携带脏会话，空闲终端跳过输出解析/主题对齐；SSH 连接运行时隔离共享 SFTP/转发任务 |
 | 资源上限 | 终端解析缓冲区、打开/传输任务、长轮询、连接数与后台线程有明确上限或可配置限制，取消/失败路径清理临时资源 |
 
 ## 2. 已有基线记录
@@ -21,6 +22,8 @@
 - **大文本编辑器增量指标**（1.3.3–1.3.4）：512 KiB 页面单键编辑扫描约 136 code units / 约 173µs（本地 Dart VM 记录）；正式 200 MiB/跨端基准待纳入流水线（`R4-11`）。
 - **终端帧缓存/失效**（1.3.2–1.3.3）：`ENGINE-TERMINAL-01`–`05` 验证帧复用、metrics 不失效、无关偏好不失效、Profile 只影响相关会话。
 - **Android 构建/启动**（1.3.4–1.3.6）：CI 每次构建 debug APK 并校验内容；Release 产物由 Linux/Windows/Web 运行时冒烟脚本覆盖（详见 [testing.md](testing.md)）。
+- **Engine 深化优化**（1.3.6 开发线）：`ENGINE-PERF-01` 记录 4 个脏终端并行 tick 耗时快照（本地 debug 构建约 66 ms）；`ENGINE-TERMINAL-11` 验证已发布帧快照读取不等待会话锁；`ENGINE-TERMINAL-12` 验证单行变化时其他行复用；`dirty_auto_rows_tokenize_from_snapshot_and_apply` / `dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush` 验证自动着色快照、滚动缓冲锁外任务与过期/重试语义；`row_cache_invalidates_when_osc_palette_override_changes` 验证 OSC 4 调色板变化使行缓存失效；`ENGINE-LOCK-03` 验证元数据存储独立于 Runtime 锁；SSH runtime 与首块零复制通过全量回归与编译检查。
+- **交互延迟与锁边界**（1.3.6 开发线）：`FLUTTER-WAKE-01` 验证唤醒即时 tick 与在途 tick 合并；`ENGINE-TERMINAL-INPUT-01` 验证 Runtime 锁被持有时 `send_bytes` 仍可直接投递连接；`ENGINE-LOCK-02` 验证 Catalog 保存不等待 Runtime 锁；`ENGINE-TERMINAL-07` 验证大输出按预算分批并触发续帧；`ENGINE-TERMINAL-08`/`09`/`10` 验证会话锁独立、多脏终端并行 tick 与忙会话不阻塞其他终端；`tick_pool_runs_jobs_concurrently` 验证持久 worker 池任务重叠执行；`ENGINE-FILES-05` 验证本地目录枚举异步提交；`FLUTTER-FRAME-01` 验证异步取帧合并在途刷新；`engine_wake_interrupts_tick_wait` 验证 Web tick 可被 Engine 事件打断等待；暂未形成固定 release 延迟基准。
 
 ## 3. 测量与回归方法
 
