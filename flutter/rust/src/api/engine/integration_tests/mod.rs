@@ -56,6 +56,7 @@ fn test_engine(config_dir: &Path) -> Engine {
     let ssh_keys = persist.list_ssh_keys();
     Engine {
         input_routes: Arc::new(Mutex::new(HashMap::new())),
+        drag_temp_dirs: Arc::new(Mutex::new(HashMap::new())),
         tick_gate: Arc::new(Mutex::new(())),
         sessions: Arc::new(SessionRegistry::new()),
         catalog: Arc::new(Mutex::new(Arc::new(Catalog {

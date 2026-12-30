@@ -306,6 +306,7 @@ impl Engine {
                     ));
                 }
                 let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
+                self.track_drag_temp_dir(&id, &temp_dir);
                 FileDragData {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
@@ -337,6 +338,8 @@ impl Engine {
         {
             return err_result("refusing to remove non-drag temporary directory");
         }
+        self.forget_drag_temp_dir(&path);
+        self.forget_drag_temp_dir(&canonical);
         match std::fs::remove_dir_all(&canonical) {
             Ok(()) => ok_result(),
             Err(e) => err_result(e.to_string()),

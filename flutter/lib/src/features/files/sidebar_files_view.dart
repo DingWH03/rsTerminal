@@ -359,16 +359,11 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             context: context,
             position: position,
             devicePixelRatio: dpr,
-            session: session,
             names: [name],
             localData: payload,
             allowedOperations: _dragOutOperations(),
             prepare: () =>
                 controller.bridge.terminalFilesPrepareDrag(sessionId, [name]),
-            cleanupTempDir: (dir) async {
-              _tempDirs.remove(dir);
-              controller.bridge.filesCleanupTempDir(dir);
-            },
             onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {

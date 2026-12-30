@@ -54,7 +54,6 @@ extension _FilesPageDrag on _FilesPageState {
             context: context,
             position: position,
             devicePixelRatio: dpr,
-            session: session,
             names: names,
             localData: payload,
             allowedOperations: _dragOutOperations(),
@@ -63,10 +62,6 @@ extension _FilesPageDrag on _FilesPageState {
               pane.pane,
               names,
             ),
-            cleanupTempDir: (dir) async {
-              _tempDirs.remove(dir);
-              controller.bridge.filesCleanupTempDir(dir);
-            },
             onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {

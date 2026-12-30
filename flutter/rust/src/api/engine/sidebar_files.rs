@@ -496,6 +496,7 @@ impl Engine {
                     ));
                 }
                 let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
+                self.track_drag_temp_dir(&id, &temp_dir);
                 FileDragData {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),

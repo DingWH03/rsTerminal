@@ -87,6 +87,7 @@ type JobStore = rsterm_engine::state::JobStore<FileOpenJob>;
 type PendingHostKeyPrompt = rsterm_engine::state::PendingPrompt<HostKeyPromptData>;
 type MonitorStore = HashMap<String, Arc<Mutex<EditMonitor>>>;
 type PromptStore = Vec<PendingHostKeyPrompt>;
+type DragTempDirStore = Arc<Mutex<HashMap<String, Vec<PathBuf>>>>;
 
 use rsterm_engine::state::Catalog;
 use rsterm_engine::state::CatalogGuard;
@@ -111,6 +112,9 @@ pub struct Engine {
     monitors: Arc<Mutex<MonitorStore>>,
     prompts: Arc<Mutex<PromptStore>>,
     input_routes: Arc<Mutex<HashMap<String, InputRoute>>>,
+    /// Temporary directories materialized for remote drag-out, keyed by source
+    /// session so they live until the session ends (or the UI releases them).
+    drag_temp_dirs: DragTempDirStore,
     /// Serializes complete `tick()` passes while per-session work still runs
     /// in parallel inside a tick.
     tick_gate: Arc<Mutex<()>>,
@@ -125,6 +129,7 @@ static SHARED_JOBS: OnceLock<Arc<Mutex<JobStore>>> = OnceLock::new();
 static SHARED_MONITORS: OnceLock<Arc<Mutex<MonitorStore>>> = OnceLock::new();
 static SHARED_PROMPTS: OnceLock<Arc<Mutex<PromptStore>>> = OnceLock::new();
 static SHARED_INPUT_ROUTES: OnceLock<Arc<Mutex<HashMap<String, InputRoute>>>> = OnceLock::new();
+static SHARED_DRAG_TEMP_DIRS: OnceLock<DragTempDirStore> = OnceLock::new();
 static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
@@ -264,11 +269,37 @@ pub fn create_engine() -> Engine {
         input_routes: Arc::clone(
             SHARED_INPUT_ROUTES.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
         ),
+        drag_temp_dirs: Arc::clone(
+            SHARED_DRAG_TEMP_DIRS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
+        ),
         tick_gate: Arc::clone(SHARED_TICK_GATE.get_or_init(|| Arc::new(Mutex::new(())))),
     }
 }
 
 impl Engine {
+    pub(super) fn track_drag_temp_dir(&self, session_id: &str, dir: &Path) {
+        self.drag_temp_dirs
+            .lock_recover()
+            .entry(session_id.to_string())
+            .or_default()
+            .push(dir.to_path_buf());
+    }
+
+    fn take_drag_temp_dirs(&self, session_id: &str) -> Vec<PathBuf> {
+        self.drag_temp_dirs
+            .lock_recover()
+            .remove(session_id)
+            .unwrap_or_default()
+    }
+
+    fn forget_drag_temp_dir(&self, dir: &Path) {
+        let mut map = self.drag_temp_dirs.lock_recover();
+        for dirs in map.values_mut() {
+            dirs.retain(|candidate| candidate != dir);
+        }
+        map.retain(|_, dirs| !dirs.is_empty());
+    }
+
     fn catalog(&self) -> CatalogGuard<'_> {
         CatalogGuard(self.catalog.lock_recover())
     }

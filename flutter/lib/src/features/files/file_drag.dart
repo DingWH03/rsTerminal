@@ -32,11 +32,6 @@ Uint8List _dropEffectBytes(int effect) {
   return bytes;
 }
 
-/// Native drop targets (Explorer especially) can keep copying files after the
-/// drag session reports completion on Windows; keep remote-drag materialized
-/// temp files around long enough for that copy to finish.
-const _dragTempCleanupDelay = Duration(minutes: 10);
-
 /// Renders a small, self-contained drag ghost image synchronously off-screen.
 ///
 /// The default super_drag_and_drop widget snapshotter requires an extra frame
@@ -144,12 +139,10 @@ Future<DragConfiguration?> configureFileDrag({
   required BuildContext context,
   required Offset position,
   required double devicePixelRatio,
-  required DragSession session,
   required List<String> names,
   required Object? localData,
   required List<DropOperation> allowedOperations,
   required FutureOr<FileDragData> Function() prepare,
-  required Future<void> Function(String tempDir) cleanupTempDir,
   required void Function(String message) onError,
   void Function(String tempDir)? onTempDir,
 }) async {
@@ -169,18 +162,10 @@ Future<DragConfiguration?> configureFileDrag({
   if (!context.mounted) return null;
   final tempDir = data.tempDir;
   if (tempDir != null) {
+    // The desktop target (Explorer especially) may still be copying after the
+    // drag session ends. Keep the materialized files until the owning session
+    // or page is disposed; the Engine also tracks them per session.
     onTempDir?.call(tempDir);
-    void onCompleted() {
-      session.dragCompleted.removeListener(onCompleted);
-      unawaited(
-        Future<void>.delayed(
-          _dragTempCleanupDelay,
-          () => cleanupTempDir(tempDir),
-        ),
-      );
-    }
-
-    session.dragCompleted.addListener(onCompleted);
   }
   final items = <DragConfigurationItem>[];
   for (var i = 0; i < names.length; i++) {

@@ -53,6 +53,10 @@ fn local_file_operations_update_filesystem_and_close_cleans_temp() {
     let external_temp = dir.path().join("external-open-temp");
     std::fs::create_dir_all(&external_temp).unwrap();
     std::fs::write(external_temp.join("copy.txt"), "temp").unwrap();
+    let drag_temp = dir.path().join("drag-temp");
+    std::fs::create_dir_all(&drag_temp).unwrap();
+    std::fs::write(drag_temp.join("materialized.txt"), "drag").unwrap();
+    engine.track_drag_temp_dir(&session_id, &drag_temp);
     {
         let slot = engine
             .sessions
@@ -77,6 +81,7 @@ fn local_file_operations_update_filesystem_and_close_cleans_temp() {
     let closed = engine.close_session(session_id.clone());
     assert!(closed.ok, "{:?}", closed.message);
     assert!(!external_temp.exists());
+    assert!(!drag_temp.exists());
     assert!(engine.sessions().is_empty());
     let after_close = engine.files_create_dir(session_id, "right".into(), "late".into());
     assert!(!after_close.ok);
