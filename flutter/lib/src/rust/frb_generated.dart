@@ -8059,12 +8059,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FileDragData dco_decode_file_drag_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return FileDragData(
       paths: dco_decode_list_String(arr[0]),
       tempDir: dco_decode_opt_String(arr[1]),
-      error: dco_decode_opt_String(arr[2]),
+      shellIdList: dco_decode_opt_list_prim_u_8_strict(arr[2]),
+      error: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -8609,6 +8610,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_64(raw);
+  }
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
   }
 
   @protected
@@ -9620,10 +9627,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_paths = sse_decode_list_String(deserializer);
     var var_tempDir = sse_decode_opt_String(deserializer);
+    var var_shellIdList = sse_decode_opt_list_prim_u_8_strict(deserializer);
     var var_error = sse_decode_opt_String(deserializer);
     return FileDragData(
       paths: var_paths,
       tempDir: var_tempDir,
+      shellIdList: var_shellIdList,
       error: var_error,
     );
   }
@@ -10530,6 +10539,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_u_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
     } else {
       return null;
     }
@@ -11679,6 +11699,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_String(self.paths, serializer);
     sse_encode_opt_String(self.tempDir, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.shellIdList, serializer);
     sse_encode_opt_String(self.error, serializer);
   }
 
@@ -12440,6 +12461,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_u_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
     }
   }
 

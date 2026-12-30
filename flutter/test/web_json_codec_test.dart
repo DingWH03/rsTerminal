@@ -235,4 +235,15 @@ void main() {
     }
     expect(checked, 55);
   });
+  test('file drag DTO round-trips Windows shell id list bytes', () {
+    final drag = FileDragData(
+      paths: const [r'C:\Users\demo\file.txt'],
+      tempDir: null,
+      shellIdList: Uint8List.fromList([1, 2, 3, 4]),
+      error: null,
+    );
+    final decoded = decodeFileDragData(encodeFileDragData(drag));
+    expect(decoded.paths, drag.paths);
+    expect(decoded.shellIdList, [1, 2, 3, 4]);
+  });
 }

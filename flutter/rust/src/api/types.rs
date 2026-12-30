@@ -673,6 +673,8 @@ pub struct FileDragData {
     pub paths: Vec<String>,
     /// Temporary directory that should be removed after the drag finishes.
     pub temp_dir: Option<String>,
+    /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
+    pub shell_id_list: Option<Vec<u8>>,
     pub error: Option<String>,
 }
 

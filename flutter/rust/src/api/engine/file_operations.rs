@@ -259,17 +259,21 @@ impl Engine {
         };
         match source {
             DragSource::Local(cwd) => {
-                let paths = names
+                let paths: Vec<String> = names
                     .iter()
                     .map(|name| {
-                        local_fs::join_path(&cwd, name)
-                            .to_string_lossy()
-                            .into_owned()
+                        rsterm_platform::dnd::normalize_drag_path(
+                            local_fs::join_path(&cwd, name)
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
                     })
                     .collect();
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
                 FileDragData {
                     paths,
                     temp_dir: None,
+                    shell_id_list,
                     error: None,
                 }
             }
@@ -297,11 +301,15 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    paths.push(local_path.to_string_lossy().into_owned());
+                    paths.push(rsterm_platform::dnd::normalize_drag_path(
+                        local_path.to_string_lossy().into_owned(),
+                    ));
                 }
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
                 FileDragData {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    shell_id_list,
                     error: None,
                 }
             }

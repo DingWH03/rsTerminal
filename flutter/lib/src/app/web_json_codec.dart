@@ -1198,6 +1198,13 @@ FileDragData decodeFileDragData(Object? raw) {
         .map((e) => (e as String? ?? ''))
         .toList(growable: false),
     tempDir: m['tempDir'] == null ? null : ((m['tempDir'] as String? ?? '')),
+    shellIdList: m['shellIdList'] == null
+        ? null
+        : (Uint8List.fromList(
+            (m['shellIdList'] as List? ?? const [])
+                .map((e) => (e as num).toInt())
+                .toList(growable: false),
+          )),
     error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
   );
 }
@@ -1205,6 +1212,9 @@ FileDragData decodeFileDragData(Object? raw) {
 Map<String, dynamic> encodeFileDragData(FileDragData value) => {
   'paths': value.paths.map((e) => e).toList(growable: false),
   'tempDir': value.tempDir == null ? null : (value.tempDir),
+  'shellIdList': value.shellIdList == null
+      ? null
+      : (value.shellIdList!.toList(growable: false)),
   'error': value.error == null ? null : (value.error),
 };
 

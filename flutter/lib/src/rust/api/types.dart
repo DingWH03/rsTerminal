@@ -551,15 +551,24 @@ class FileDragData {
 
   /// Temporary directory that should be removed after the drag finishes.
   final String? tempDir;
+
+  /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
+  final Uint8List? shellIdList;
   final String? error;
 
-  const FileDragData({required this.paths, this.tempDir, this.error});
+  const FileDragData({
+    required this.paths,
+    this.tempDir,
+    this.shellIdList,
+    this.error,
+  });
 
   static Future<FileDragData> default_() =>
       RustLib.instance.api.crateApiTypesFileDragDataDefault();
 
   @override
-  int get hashCode => paths.hashCode ^ tempDir.hashCode ^ error.hashCode;
+  int get hashCode =>
+      paths.hashCode ^ tempDir.hashCode ^ shellIdList.hashCode ^ error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -568,6 +577,7 @@ class FileDragData {
           runtimeType == other.runtimeType &&
           paths == other.paths &&
           tempDir == other.tempDir &&
+          shellIdList == other.shellIdList &&
           error == other.error;
 }
 

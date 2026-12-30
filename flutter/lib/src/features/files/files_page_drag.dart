@@ -41,6 +41,7 @@ extension _FilesPageDrag on _FilesPageState {
       'cwd': pane.cwd,
       'names': names,
     };
+    final controller = _controller;
     return Builder(
       builder: (context) => BaseDraggableWidget(
         hitTestBehavior: HitTestBehavior.translucent,
@@ -49,7 +50,6 @@ extension _FilesPageDrag on _FilesPageState {
             _lastDragPointerKind != PointerDeviceKind.touch,
         dragConfiguration: (position, session) async {
           final dpr = MediaQuery.devicePixelRatioOf(context);
-          final isRemote = pane.pane == 'remote';
           return configureFileDrag(
             context: context,
             position: position,
@@ -58,28 +58,19 @@ extension _FilesPageDrag on _FilesPageState {
             names: names,
             localData: payload,
             allowedOperations: _dragOutOperations(),
-            prepare: () {
-              if (!isRemote) {
-                return FileDragData(
-                  paths: [for (final name in names) _joinPath(pane.cwd, name)],
-                );
-              }
-              return _controller.bridge.filesPrepareDrag(
-                widget.sessionId,
-                pane.pane,
-                names,
-              );
-            },
+            prepare: () => controller.bridge.filesPrepareDrag(
+              widget.sessionId,
+              pane.pane,
+              names,
+            ),
             cleanupTempDir: (dir) async {
               _tempDirs.remove(dir);
-              _controller.bridge.filesCleanupTempDir(dir);
+              controller.bridge.filesCleanupTempDir(dir);
             },
             onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {
-                _error(
-                  _controller.l10n.t('fm_drag_failed', {'error': message}),
-                );
+                _error(controller.l10n.t('fm_drag_failed', {'error': message}));
               }
             },
           );

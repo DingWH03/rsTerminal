@@ -1,10 +1,41 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:super_clipboard/super_clipboard.dart'
+    show PlatformFormat, SimplePlatformCodec, SimpleValueFormat;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
+import '../../app/platform_info.dart';
 import '../../rust/api/types.dart';
+
+Object? _encodeRawBytes(Uint8List value, PlatformFormat format) => value;
+
+final _shellIdListFormat = SimpleValueFormat<Uint8List>(
+  windows: SimplePlatformCodec<Uint8List>(
+    formats: const ['Shell IDList Array'],
+    onEncode: _encodeRawBytes,
+  ),
+);
+
+final _preferredDropEffectFormat = SimpleValueFormat<Uint8List>(
+  windows: SimplePlatformCodec<Uint8List>(
+    formats: const ['Preferred DropEffect'],
+    onEncode: _encodeRawBytes,
+  ),
+);
+
+Uint8List _dropEffectBytes(int effect) {
+  final bytes = Uint8List(4);
+  ByteData.sublistView(bytes).setUint32(0, effect, Endian.little);
+  return bytes;
+}
+
+/// Native drop targets (Explorer especially) can keep copying files after the
+/// drag session reports completion on Windows; keep remote-drag materialized
+/// temp files around long enough for that copy to finish.
+const _dragTempCleanupDelay = Duration(minutes: 10);
 
 /// Renders a small, self-contained drag ghost image synchronously off-screen.
 ///
@@ -141,7 +172,12 @@ Future<DragConfiguration?> configureFileDrag({
     onTempDir?.call(tempDir);
     void onCompleted() {
       session.dragCompleted.removeListener(onCompleted);
-      unawaited(cleanupTempDir(tempDir));
+      unawaited(
+        Future<void>.delayed(
+          _dragTempCleanupDelay,
+          () => cleanupTempDir(tempDir),
+        ),
+      );
     }
 
     session.dragCompleted.addListener(onCompleted);
@@ -154,6 +190,18 @@ Future<DragConfiguration?> configureFileDrag({
         ? data.paths[i]
         : data.paths.first;
     item.add(Formats.fileUri(Uri.file(path)));
+    if (appIsWindows && i == 0) {
+      final shellIds = data.shellIdList;
+      if (shellIds != null && shellIds.isNotEmpty) {
+        item.add(_shellIdListFormat(shellIds));
+      }
+      final preferMove =
+          allowedOperations.contains(DropOperation.move) &&
+          !allowedOperations.contains(DropOperation.copy);
+      item.add(
+        _preferredDropEffectFormat(_dropEffectBytes(preferMove ? 2 : 1)),
+      );
+    }
     items.add(
       DragConfigurationItem(
         item: item,

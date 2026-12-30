@@ -354,8 +354,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         isLocationDraggable: (_) =>
             _lastDragPointerKind != PointerDeviceKind.touch,
         dragConfiguration: (position, session) async {
-          final sessionInfo = controller.sessionById(sessionId);
-          final local = sessionInfo?.connType == 'local';
           final dpr = MediaQuery.devicePixelRatioOf(context);
           return configureFileDrag(
             context: context,
@@ -365,14 +363,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             names: [name],
             localData: payload,
             allowedOperations: _dragOutOperations(),
-            prepare: () {
-              if (local) {
-                return FileDragData(paths: [_joinSidebarPath(cwd, name)]);
-              }
-              return controller.bridge.terminalFilesPrepareDrag(sessionId, [
-                name,
-              ]);
-            },
+            prepare: () =>
+                controller.bridge.terminalFilesPrepareDrag(sessionId, [name]),
             cleanupTempDir: (dir) async {
               _tempDirs.remove(dir);
               controller.bridge.filesCleanupTempDir(dir);
