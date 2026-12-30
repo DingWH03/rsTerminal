@@ -126,7 +126,7 @@
 | `ISSUE-033` | 待验收 | 自动着色后台化与事件驱动调度 | 自动着色分词移出会话锁/使用有界任务，按会话预算与 generation 丢弃过期结果；Web/Flutter 降低固定轮询，改由事件唤醒加低频兜底 |
 | `ISSUE-034` | 待验收 | 零拷贝传输与 SSH/SFTP 隔离 | 终端字节收集避免首块复制并保持顺序；SSH 读/写与共享 SFTP/转发任务使用独立 Tokio worker 隔离，回归测试覆盖顺序与打包 |
 | `ISSUE-035` | 待验收 | Runtime 元数据拆分 | 文件打开任务、编辑监视器、主机密钥提示等拆为独立锁域；tick 合并只锁短临界区，增加并发/锁域测试 |
-| `ISSUE-036` | 进行中 | 无头 Engine crate 收敛 | 已抽出 `rsterm-terminal::frame`、自动着色锁外任务与 `rsterm-engine`（状态类型、输入路由、TickPool、RuntimeWake、文件面板/文本/会话连接辅助，以及文件源解析、私有临时目录、异步打开任务、SFTP 进度与 EditMonitor 轮询核心）；剩余 DTO 工作流编排与 Web 服务端解耦继续推进；`scripts/check-engine-boundary.sh` 防止已抽离逻辑回流 |
+| `ISSUE-036` | 进行中 | 无头 Engine crate 收敛 | 已抽出 `rsterm-terminal::frame`、自动着色锁外任务与 `rsterm-engine`（状态类型、输入路由、TickPool、RuntimeWake、文件面板/文本/会话连接辅助、文件源解析、私有临时目录、异步打开任务、SFTP 进度、编辑修改监视核心与文件操作错误摘要/日志）；剩余 DTO 工作流编排与 Web 服务端解耦继续推进；`scripts/check-engine-boundary.sh` 防止已抽离逻辑回流 |
 
 ## 4. 建议推进顺序
 
