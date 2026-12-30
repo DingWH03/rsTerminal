@@ -583,30 +583,46 @@ impl Screen {
         out
     }
 
-    /// Snapshot all pending auto-color rows (visible + scrollback) without
-    /// clearing dirty markers; markers are cleared only after phase 3 applies
-    /// the computed colors. This makes worker panics safe to retry.
+    /// Snapshot all pending auto-color work without a row budget.
     pub fn take_dirty_auto_jobs(&mut self) -> Vec<DirtyAutoJob> {
+        self.take_dirty_auto_jobs_budgeted(usize::MAX).0
+    }
+
+    /// Snapshot pending auto-color work for one tick with a visual-row budget.
+    ///
+    /// Dirty markers remain set until phase 3 applies the result; when the
+    /// budget is exhausted the remaining rows stay dirty and are returned on a
+    /// subsequent tick via the immediate backlog wake.
+    pub fn take_dirty_auto_jobs_budgeted(&mut self, max_rows: usize) -> (Vec<DirtyAutoJob>, bool) {
         let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
         if !enabled {
             self.clear_pending_auto_rows();
-            return Vec::new();
+            return (Vec::new(), false);
         }
+        let budget = max_rows.max(1);
         let mut jobs = Vec::new();
+        let mut used_rows = 0usize;
+        let mut truncated = false;
         let len = self.dirty_auto_rows.len().min(self.cells.len());
         for y in 0..len {
-            if self.dirty_auto_rows[y] {
-                let row = &self.cells[y];
-                jobs.push(DirtyAutoJob {
-                    target: AutoRowTarget::Visible(y),
-                    rows: vec![AutoRowSnapshot {
-                        start: 0,
-                        end: row.len(),
-                        hash: row_content_hash(row),
-                        cells: row.clone(),
-                    }],
-                });
+            if !self.dirty_auto_rows[y] {
+                continue;
             }
+            if used_rows >= budget {
+                truncated = true;
+                break;
+            }
+            let row = &self.cells[y];
+            jobs.push(DirtyAutoJob {
+                target: AutoRowTarget::Visible(y),
+                rows: vec![AutoRowSnapshot {
+                    start: 0,
+                    end: row.len(),
+                    hash: row_content_hash(row),
+                    cells: row.clone(),
+                }],
+            });
+            used_rows += 1;
         }
         let valid: std::collections::HashSet<u64> = self
             .scrollback
@@ -615,38 +631,53 @@ impl Screen {
             .map(|line| line.id)
             .collect();
         self.dirty_scrollback_ids.retain(|id| valid.contains(id));
-        let ids: Vec<u64> = self.dirty_scrollback_ids.iter().copied().collect();
-        for id in ids {
-            let Some(idx) = self.logical_line_index(id) else {
-                continue;
-            };
-            let visual_start = self.visual_starts.get(idx).copied().unwrap_or(0);
-            let line = &self.scrollback[idx];
-            let segments = layout_logical_line_segments(line, self.cols, false);
-            let mut rows = Vec::with_capacity(segments.len());
-            for (offset, segment) in segments.into_iter().enumerate() {
-                let cells = self
-                    .visual_cache
-                    .get(visual_start + offset)
-                    .map(|row| row.to_vec())
-                    .unwrap_or_else(|| compact_visual_row(segment.row).into_vec());
-                let hash = row_content_hash(&cells);
-                rows.push(AutoRowSnapshot {
-                    start: segment.start,
-                    end: segment.end,
-                    hash,
-                    cells,
-                });
+        if !truncated {
+            if used_rows >= budget {
+                truncated = !self.dirty_scrollback_ids.is_empty();
+            } else {
+                let ids: Vec<u64> = self.dirty_scrollback_ids.iter().copied().collect();
+                for id in ids {
+                    let Some(idx) = self.logical_line_index(id) else {
+                        continue;
+                    };
+                    let visual_start = self.visual_starts.get(idx).copied().unwrap_or(0);
+                    let line = &self.scrollback[idx];
+                    let segments = layout_logical_line_segments(line, self.cols, false);
+                    let row_count = segments.len().max(1);
+                    // The first job may exceed the budget when it is a single
+                    // very long wrapped logical line; keeping it avoids starving
+                    // that line forever. Later jobs must fit the remaining budget.
+                    if !jobs.is_empty() && used_rows + row_count > budget {
+                        truncated = true;
+                        break;
+                    }
+                    let mut rows = Vec::with_capacity(segments.len());
+                    for (offset, segment) in segments.into_iter().enumerate() {
+                        let cells = self
+                            .visual_cache
+                            .get(visual_start + offset)
+                            .map(|row| row.to_vec())
+                            .unwrap_or_else(|| compact_visual_row(segment.row).into_vec());
+                        let hash = row_content_hash(&cells);
+                        rows.push(AutoRowSnapshot {
+                            start: segment.start,
+                            end: segment.end,
+                            hash,
+                            cells,
+                        });
+                    }
+                    jobs.push(DirtyAutoJob {
+                        target: AutoRowTarget::Scrollback {
+                            line_id: id,
+                            cols: self.cols,
+                        },
+                        rows,
+                    });
+                    used_rows += row_count;
+                }
             }
-            jobs.push(DirtyAutoJob {
-                target: AutoRowTarget::Scrollback {
-                    line_id: id,
-                    cols: self.cols,
-                },
-                rows,
-            });
         }
-        jobs
+        (jobs, truncated)
     }
 
     /// Apply precomputed auto-color categories only if the row content still

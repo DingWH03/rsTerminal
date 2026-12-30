@@ -342,6 +342,14 @@ class Bridge extends BridgeContract {
     List<String> names,
   ) async => engine.terminalFilesPrepareDrag(id: id, names: names);
   @override
+  Future<FileDragChunkData> filesDragStreamRead(
+    String streamId,
+    int maxBytes,
+  ) async => engine.filesDragStreamRead(streamId: streamId, maxBytes: maxBytes);
+  @override
+  void filesDragStreamClose(String streamId) =>
+      engine.filesDragStreamClose(streamId: streamId);
+  @override
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -523,7 +531,6 @@ class Bridge extends BridgeContract {
     List<String> names,
   ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
   @override
-  void filesCleanupTempDir(String dir) => engine.filesCleanupTempDir(dir: dir);
   @override
   Future<OpResult> filesImportExternal(
     String id,

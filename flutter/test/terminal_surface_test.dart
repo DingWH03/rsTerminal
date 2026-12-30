@@ -11,6 +11,7 @@ import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/features/terminal/terminal_input.dart';
+import 'package:rsterm/src/features/terminal/terminal_page.dart';
 import 'package:rsterm/src/features/terminal/terminal_surface.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 
@@ -19,14 +20,19 @@ import 'test_support.dart';
 class _TerminalBridge extends Bridge {
   _TerminalBridge(this.frame);
 
-  final TerminalFrame frame;
+  TerminalFrame frame;
   final List<List<int>> sentBytes = [];
+  final List<(String, String)> pasted = [];
   final List<String> sentText = [];
   final List<int> scrollOffsets = [];
   int selectionCalls = 0;
 
   @override
   TerminalFrame? terminalFrame(String id) => frame;
+
+  @override
+  Future<TerminalFrame?> terminalFrameAsync(String id) async =>
+      terminalFrame(id);
 
   @override
   void sendBytes(String id, Uint8List bytes) {
@@ -37,6 +43,11 @@ class _TerminalBridge extends Bridge {
   @override
   void sendText(String id, String text) {
     sentText.add(text);
+  }
+
+  @override
+  void paste(String id, String text) {
+    pasted.add((id, text));
   }
 
   @override
@@ -89,7 +100,11 @@ class _AsyncFrameBridge extends _TerminalBridge {
   }
 }
 
-TerminalFrame _frame({BigInt? revision}) {
+TerminalFrame _frame({
+  BigInt? revision,
+  BigInt? clipboardSeq,
+  String clipboardText = '',
+}) {
   const rows = 3;
   const cols = 20;
   return TerminalFrame(
@@ -110,8 +125,8 @@ TerminalFrame _frame({BigInt? revision}) {
     title: 'test',
     cwd: '/tmp',
     bellSeq: BigInt.zero,
-    clipboardSeq: BigInt.zero,
-    clipboardText: '',
+    clipboardSeq: clipboardSeq ?? BigInt.zero,
+    clipboardText: clipboardText,
     cursorColor: null,
     cells: List.generate(rows * cols, (index) {
       final code = index < 5 ? 'hello'.codeUnitAt(index) : 32;
@@ -126,7 +141,11 @@ TerminalFrame _frame({BigInt? revision}) {
   );
 }
 
-BootstrapData _bootstrap() {
+BootstrapData _bootstrap({
+  bool confirmCopy = true,
+  bool confirmPaste = true,
+  bool statusBar = true,
+}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: 'test',
@@ -155,8 +174,10 @@ BootstrapData _bootstrap() {
       fileViewMode: 'details',
       filePaneLayout: 'dual',
       fileShowHidden: false,
-      terminalStatusBar: true,
+      terminalStatusBar: statusBar,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: confirmCopy,
+      terminalConfirmPaste: confirmPaste,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -433,6 +454,251 @@ void main() {
     bridge.pending.last.complete(_frame(revision: BigInt.two));
     await tester.pump();
 
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('osc 52 clipboard writes respect the copy confirmation switch', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(confirmCopy: false, statusBar: false),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+
+    String? clipboardText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final surfaceController = TerminalSurfaceController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: SizedBox(
+              width: 640,
+              height: 240,
+              child: TerminalSurface(
+                sessionId: 's1',
+                surfaceController: surfaceController,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+
+    bridge.frame = _frame(
+      revision: BigInt.one,
+      clipboardSeq: BigInt.one,
+      clipboardText: 'from osc 52',
+    );
+    controller.terminalRevisions['s1'] = 1;
+    controller.terminalPulse.value++;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(clipboardText, 'from osc 52');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('osc 52 clipboard writes confirm by default', (tester) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(confirmCopy: true, statusBar: false),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+
+    String? clipboardText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final surfaceController = TerminalSurfaceController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: SizedBox(
+              width: 640,
+              height: 240,
+              child: TerminalSurface(
+                sessionId: 's1',
+                surfaceController: surfaceController,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+
+    bridge.frame = _frame(
+      revision: BigInt.one,
+      clipboardSeq: BigInt.one,
+      clipboardText: 'confirm me',
+    );
+    controller.terminalRevisions['s1'] = 1;
+    controller.terminalPulse.value++;
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(clipboardText, isNull);
+    await tester.tap(find.text(l10n.t('terminal_clipboard_confirm')));
+    await tester.pumpAndSettle();
+    expect(clipboardText, 'confirm me');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('multiline paste confirmation respects the paste switch', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(confirmPaste: false, statusBar: false),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    controller.sessions = [
+      const SessionInfo(
+        id: 's1',
+        number: 1,
+        kind: 'terminal',
+        label: 'local',
+        name: 'local',
+        connType: 'local',
+        state: 'connected',
+        unread: 0,
+        ports: [],
+        activePort: 0,
+        title: 'Local',
+      ),
+    ];
+
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return {'text': 'echo 1\necho 2'};
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: const Scaffold(body: TerminalPage(sessionId: 's1')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    tester.widget<TerminalSurface>(find.byType(TerminalSurface)).onPaste!();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(bridge.pasted.single.$1, 's1');
+    expect(bridge.pasted.single.$2, 'echo 1\necho 2');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('multiline paste confirmation can be accepted', (tester) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(confirmPaste: true, statusBar: false),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    controller.sessions = [
+      const SessionInfo(
+        id: 's1',
+        number: 1,
+        kind: 'terminal',
+        label: 'local',
+        name: 'local',
+        connType: 'local',
+        state: 'connected',
+        unread: 0,
+        ports: [],
+        activePort: 0,
+        title: 'Local',
+      ),
+    ];
+
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return {'text': 'echo 1\necho 2'};
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: const Scaffold(body: TerminalPage(sessionId: 's1')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    tester.widget<TerminalSurface>(find.byType(TerminalSurface)).onPaste!();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(bridge.pasted, isEmpty);
+    await tester.tap(find.text(l10n.t('terminal_paste_multiline_confirm')));
+    await tester.pumpAndSettle();
+    expect(bridge.pasted.single.$2, 'echo 1\necho 2');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

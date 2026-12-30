@@ -21,9 +21,22 @@ void main() {
     expect(en.length, greaterThan(100));
   });
 
+  test('locale catalogues keep top-level keys unindented', () async {
+    for (final asset in ['assets/locales/en.yml', 'assets/locales/zh-CN.yml']) {
+      final raw = await rootBundle.loadString(asset);
+      expect(
+        RegExp(r'^[ \t]+[A-Za-z0-9_]+:', multiLine: true).hasMatch(raw),
+        isFalse,
+        reason: '$asset has an indented top-level locale key',
+      );
+    }
+  });
+
   test('reuses the Rust locale catalogues', () async {
     final en = await L10n.load('en');
     final zh = await L10n.load('zh_cn');
+    expect(en.t('terminal_keyboard_hide'), 'Hide keyboard');
+    expect(zh.t('terminal_keyboard_hide'), '收起键盘');
     expect(en.t('copy'), 'Copy');
     expect(zh.t('copy'), '复制');
     expect(en.t('quit_with_sessions_body', {'count': 3}), contains('3'));

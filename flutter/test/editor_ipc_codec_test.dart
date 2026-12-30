@@ -23,6 +23,8 @@ void main() {
       fileShowHidden: true,
       terminalStatusBar: false,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: false,
+      terminalConfirmPaste: false,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff010203]),
       functionPaneWidth: 280,
@@ -38,6 +40,8 @@ void main() {
     expect(decoded.paneAccentColors.toList(), [0xff010203]);
     expect(decoded.functionPaneWidth, 280);
     expect(decoded.terminalAutoHighlight, isTrue);
+    expect(decoded.terminalConfirmCopy, isFalse);
+    expect(decoded.terminalConfirmPaste, isFalse);
     expect(decoded.checkUpdates, isTrue);
     expect(decoded.updateCheckPrompted, isTrue);
     expect(decoded.shortcuts.single.chord, 'Ctrl+S');

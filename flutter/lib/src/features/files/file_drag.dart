@@ -1,10 +1,46 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:super_clipboard/super_clipboard.dart'
+    show
+        PlatformFormat,
+        SimpleFileFormat,
+        SimplePlatformCodec,
+        SimpleValueFormat,
+        VirtualFileEventSinkProvider,
+        WriteProgress;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
+import '../../app/platform_info.dart';
 import '../../rust/api/types.dart';
+
+Object? _encodeRawBytes(Uint8List value, PlatformFormat format) => value;
+
+final _shellIdListFormat = SimpleValueFormat<Uint8List>(
+  windows: SimplePlatformCodec<Uint8List>(
+    formats: const ['Shell IDList Array'],
+    onEncode: _encodeRawBytes,
+  ),
+);
+
+final _preferredDropEffectFormat = SimpleValueFormat<Uint8List>(
+  windows: SimplePlatformCodec<Uint8List>(
+    formats: const ['Preferred DropEffect'],
+    onEncode: _encodeRawBytes,
+  ),
+);
+
+const _virtualFileFormat = SimpleFileFormat(
+  mimeTypes: ['application/octet-stream'],
+);
+
+Uint8List _dropEffectBytes(int effect) {
+  final bytes = Uint8List(4);
+  ByteData.sublistView(bytes).setUint32(0, effect, Endian.little);
+  return bytes;
+}
 
 /// Renders a small, self-contained drag ghost image synchronously off-screen.
 ///
@@ -107,20 +143,73 @@ TargetedWidgetSnapshot buildFileDragSnapshot(
   );
 }
 
+/// Streams one remote file into a native virtual-file provider without
+/// materializing a full temporary copy. Runs until EOF, cancellation or error.
+Future<void> streamVirtualFile({
+  required FileDragStreamData file,
+  required Future<FileDragChunkData> Function(String streamId, int maxBytes)
+  readChunk,
+  required void Function(String streamId) closeStream,
+  required VirtualFileEventSinkProvider sinkProvider,
+  required WriteProgress progress,
+  int chunkBytes = 256 * 1024,
+}) async {
+  var cancelled = false;
+  void onCancel() => cancelled = true;
+  progress.onCancel.addListener(onCancel);
+  EventSink? sink;
+  var closeSink = true;
+  try {
+    sink = sinkProvider(fileSize: file.size.toInt());
+    while (!cancelled) {
+      final chunk = await readChunk(file.streamId, chunkBytes);
+      if (cancelled) break;
+      if (chunk.error != null) {
+        throw StateError(chunk.error!);
+      }
+      if (chunk.data.isNotEmpty) {
+        sink.add(chunk.data);
+      }
+      if (chunk.done) {
+        sink.close();
+        closeSink = false;
+        break;
+      }
+    }
+  } catch (e) {
+    if (!cancelled && sink != null) {
+      try {
+        sink.addError(e.toString());
+      } catch (_) {}
+      closeSink = false;
+    }
+  } finally {
+    progress.onCancel.removeListener(onCancel);
+    if (sink != null && closeSink && !cancelled) {
+      try {
+        sink.close();
+      } catch (_) {}
+    }
+    try {
+      closeStream(file.streamId);
+    } catch (_) {}
+  }
+}
+
 /// Creates a native drag configuration synchronously for local files (and after
 /// async preparation for remote files) with a reliable custom drag image.
 Future<DragConfiguration?> configureFileDrag({
   required BuildContext context,
   required Offset position,
   required double devicePixelRatio,
-  required DragSession session,
   required List<String> names,
   required Object? localData,
   required List<DropOperation> allowedOperations,
   required FutureOr<FileDragData> Function() prepare,
-  required Future<void> Function(String tempDir) cleanupTempDir,
+  required Future<FileDragChunkData> Function(String streamId, int maxBytes)
+  readStream,
+  required void Function(String streamId) closeStream,
   required void Function(String message) onError,
-  void Function(String tempDir)? onTempDir,
 }) async {
   if (names.isEmpty) return null;
   FileDragData data;
@@ -131,22 +220,71 @@ Future<DragConfiguration?> configureFileDrag({
     onError('$e');
     return null;
   }
-  if (data.error != null || data.paths.isEmpty) {
+  void closeVirtualStreams() {
+    for (final file in data.virtualFiles) {
+      try {
+        closeStream(file.streamId);
+      } catch (_) {}
+    }
+  }
+
+  if (data.error != null || (data.paths.isEmpty && data.virtualFiles.isEmpty)) {
+    closeVirtualStreams();
     onError(data.error ?? 'empty');
     return null;
   }
-  if (!context.mounted) return null;
-  final tempDir = data.tempDir;
-  if (tempDir != null) {
-    onTempDir?.call(tempDir);
-    void onCompleted() {
-      session.dragCompleted.removeListener(onCompleted);
-      unawaited(cleanupTempDir(tempDir));
-    }
-
-    session.dragCompleted.addListener(onCompleted);
+  if (!context.mounted) {
+    closeVirtualStreams();
+    return null;
   }
+  // Materialized temporary directories are tracked by the Engine per source
+  // session and removed only when that session closes, not when the drag ends
+  // or the file page is disposed.
   final items = <DragConfigurationItem>[];
+  if (data.virtualFiles.isNotEmpty) {
+    if (!appIsWindows) {
+      closeVirtualStreams();
+      onError('virtual file drag is not supported on this platform');
+      return null;
+    }
+    for (var i = 0; i < data.virtualFiles.length; i++) {
+      final file = data.virtualFiles[i];
+      final item = DragItem(localData: localData, suggestedName: file.name);
+      item.addVirtualFile(
+        format: _virtualFileFormat,
+        provider: (sinkProvider, progress) {
+          unawaited(
+            streamVirtualFile(
+              file: file,
+              readChunk: readStream,
+              closeStream: closeStream,
+              sinkProvider: sinkProvider,
+              progress: progress,
+            ),
+          );
+        },
+      );
+      if (appIsWindows && i == 0) {
+        item.add(_preferredDropEffectFormat(_dropEffectBytes(1)));
+      }
+      final snapshotNames = names.isNotEmpty ? names : [file.name];
+      items.add(
+        DragConfigurationItem(
+          item: item,
+          image: buildFileDragSnapshot(
+            context,
+            snapshotNames,
+            position,
+            devicePixelRatio,
+          ),
+        ),
+      );
+    }
+    return DragConfiguration(
+      items: items,
+      allowedOperations: const [DropOperation.copy],
+    );
+  }
   for (var i = 0; i < names.length; i++) {
     final name = names[i].split(RegExp(r'[/\\]')).last;
     final item = DragItem(localData: localData, suggestedName: name);
@@ -154,6 +292,18 @@ Future<DragConfiguration?> configureFileDrag({
         ? data.paths[i]
         : data.paths.first;
     item.add(Formats.fileUri(Uri.file(path)));
+    if (appIsWindows && i == 0) {
+      final shellIds = data.shellIdList;
+      if (shellIds != null && shellIds.isNotEmpty) {
+        item.add(_shellIdListFormat(shellIds));
+      }
+      final preferMove =
+          allowedOperations.contains(DropOperation.move) &&
+          !allowedOperations.contains(DropOperation.copy);
+      item.add(
+        _preferredDropEffectFormat(_dropEffectBytes(preferMove ? 2 : 1)),
+      );
+    }
     items.add(
       DragConfigurationItem(
         item: item,

@@ -4,6 +4,8 @@
 //! Flutter/FRB adapter. It intentionally has no dependency on
 //! `flutter_rust_bridge`, Flutter DTOs, or the desktop shell.
 
+pub mod edit_monitor;
+pub mod file_jobs;
 pub mod file_panes;
 pub mod input_route;
 pub mod runtime_wake;

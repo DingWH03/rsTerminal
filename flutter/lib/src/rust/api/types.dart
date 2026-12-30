@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -545,21 +545,62 @@ class ExternalOpenData {
           signature == other.signature;
 }
 
+class FileDragChunkData {
+  final Uint8List data;
+  final bool done;
+  final String? error;
+
+  const FileDragChunkData({required this.data, required this.done, this.error});
+
+  static Future<FileDragChunkData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragChunkDataDefault();
+
+  @override
+  int get hashCode => data.hashCode ^ done.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragChunkData &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          done == other.done &&
+          error == other.error;
+}
+
 class FileDragData {
   /// Local filesystem paths that can be handed to the OS drag source.
   final List<String> paths;
 
-  /// Temporary directory that should be removed after the drag finishes.
+  /// Temporary directory materialized for drag-out; it is kept until the
+  /// owning source session closes.
   final String? tempDir;
+
+  /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
+  final Uint8List? shellIdList;
+
+  /// Remote files exposed as virtual files for direct Windows drag-out.
+  final List<FileDragStreamData> virtualFiles;
   final String? error;
 
-  const FileDragData({required this.paths, this.tempDir, this.error});
+  const FileDragData({
+    required this.paths,
+    this.tempDir,
+    this.shellIdList,
+    required this.virtualFiles,
+    this.error,
+  });
 
   static Future<FileDragData> default_() =>
       RustLib.instance.api.crateApiTypesFileDragDataDefault();
 
   @override
-  int get hashCode => paths.hashCode ^ tempDir.hashCode ^ error.hashCode;
+  int get hashCode =>
+      paths.hashCode ^
+      tempDir.hashCode ^
+      shellIdList.hashCode ^
+      virtualFiles.hashCode ^
+      error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -568,7 +609,36 @@ class FileDragData {
           runtimeType == other.runtimeType &&
           paths == other.paths &&
           tempDir == other.tempDir &&
+          shellIdList == other.shellIdList &&
+          virtualFiles == other.virtualFiles &&
           error == other.error;
+}
+
+class FileDragStreamData {
+  final String streamId;
+  final String name;
+  final BigInt size;
+
+  const FileDragStreamData({
+    required this.streamId,
+    required this.name,
+    required this.size,
+  });
+
+  static Future<FileDragStreamData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragStreamDataDefault();
+
+  @override
+  int get hashCode => streamId.hashCode ^ name.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragStreamData &&
+          runtimeType == other.runtimeType &&
+          streamId == other.streamId &&
+          name == other.name &&
+          size == other.size;
 }
 
 class FileEntryData {
@@ -1338,6 +1408,13 @@ class PrefsData {
   /// the built-in editor syntax/log highlighting palette.
   final bool terminalAutoHighlight;
 
+  /// Show a confirmation dialog before terminal applications write to the
+  /// system clipboard via OSC 52.
+  final bool terminalConfirmCopy;
+
+  /// Show a confirmation dialog before pasting multiple lines.
+  final bool terminalConfirmPaste;
+
   /// `copy` | `move`
   final String fileDragMode;
   final Uint32List paneAccentColors;
@@ -1362,6 +1439,8 @@ class PrefsData {
     required this.fileShowHidden,
     required this.terminalStatusBar,
     required this.terminalAutoHighlight,
+    required this.terminalConfirmCopy,
+    required this.terminalConfirmPaste,
     required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
@@ -1390,6 +1469,8 @@ class PrefsData {
       fileShowHidden.hashCode ^
       terminalStatusBar.hashCode ^
       terminalAutoHighlight.hashCode ^
+      terminalConfirmCopy.hashCode ^
+      terminalConfirmPaste.hashCode ^
       fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
@@ -1417,6 +1498,8 @@ class PrefsData {
           fileShowHidden == other.fileShowHidden &&
           terminalStatusBar == other.terminalStatusBar &&
           terminalAutoHighlight == other.terminalAutoHighlight &&
+          terminalConfirmCopy == other.terminalConfirmCopy &&
+          terminalConfirmPaste == other.terminalConfirmPaste &&
           fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&

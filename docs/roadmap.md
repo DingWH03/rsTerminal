@@ -111,6 +111,7 @@
 | `ISSUE-027` | 待办 | 前端/体验 | noopener 误报、Web 字体导入/首帧阻塞、目录拖拽与多页 dirty 细节 |
 | `ISSUE-028` | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 |
 | `ISSUE-029` | 待办 | 打包/供应链 | Android versionCode 递增、发行版依赖/入口验证、cargo-audit 固定与静态检查（部分已修） |
+| `ISSUE-037` | 待验收 | 文件/拖拽 | Windows 远端普通文件拖出已实现虚拟文件流式直写（256 KiB 分块，不先完整落临时副本）；Linux/远端目录/无法直写场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理；待 Windows 真机拖出验收，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
 
 ### 3.4 Engine 深化优化计划（1.3.6 开发线）
 
@@ -124,7 +125,7 @@
 | `ISSUE-033` | 待验收 | 自动着色后台化与事件驱动调度 | 自动着色分词移出会话锁/使用有界任务，按会话预算与 generation 丢弃过期结果；Web/Flutter 降低固定轮询，改由事件唤醒加低频兜底 |
 | `ISSUE-034` | 待验收 | 零拷贝传输与 SSH/SFTP 隔离 | 终端字节收集避免首块复制并保持顺序；SSH 读/写与共享 SFTP/转发任务使用独立 Tokio worker 隔离，回归测试覆盖顺序与打包 |
 | `ISSUE-035` | 待验收 | Runtime 元数据拆分 | 文件打开任务、编辑监视器、主机密钥提示等拆为独立锁域；tick 合并只锁短临界区，增加并发/锁域测试 |
-| `ISSUE-036` | 进行中 | 无头 Engine crate 收敛 | 已抽出 `rsterm-terminal::frame`、自动着色锁外任务与 `rsterm-engine`（状态类型、输入路由、TickPool、RuntimeWake、文件面板/文本/会话连接辅助）；继续按 DTO 边界下沉剩余会话/文件/编辑器工作流，Web 服务端逐步改为直接依赖无头 crate，并用 `scripts/check-engine-boundary.sh` 防止已抽离逻辑回流桥接层 |
+| `ISSUE-036` | 进行中 | 无头 Engine crate 收敛 | 已抽出 `rsterm-terminal::frame`、自动着色锁外任务与 `rsterm-engine`（状态类型、输入路由、TickPool、RuntimeWake、文件面板/文本/会话连接辅助，以及文件源解析、私有临时目录、异步打开任务、SFTP 进度与 EditMonitor 轮询核心）；剩余 DTO 工作流编排与 Web 服务端解耦继续推进；`scripts/check-engine-boundary.sh` 防止已抽离逻辑回流 |
 
 ## 4. 建议推进顺序
 

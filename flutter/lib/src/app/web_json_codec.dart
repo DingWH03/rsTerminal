@@ -150,6 +150,8 @@ PrefsData decodePrefsData(Object? raw) {
     fileShowHidden: (m['fileShowHidden'] as bool? ?? false),
     terminalStatusBar: (m['terminalStatusBar'] as bool? ?? false),
     terminalAutoHighlight: (m['terminalAutoHighlight'] as bool? ?? false),
+    terminalConfirmCopy: (m['terminalConfirmCopy'] as bool? ?? false),
+    terminalConfirmPaste: (m['terminalConfirmPaste'] as bool? ?? false),
     fileDragMode: (m['fileDragMode'] as String? ?? ''),
     paneAccentColors: Uint32List.fromList(
       (m['paneAccentColors'] as List? ?? const [])
@@ -183,6 +185,8 @@ Map<String, dynamic> encodePrefsData(PrefsData value) => {
   'fileShowHidden': value.fileShowHidden,
   'terminalStatusBar': value.terminalStatusBar,
   'terminalAutoHighlight': value.terminalAutoHighlight,
+  'terminalConfirmCopy': value.terminalConfirmCopy,
+  'terminalConfirmPaste': value.terminalConfirmPaste,
   'fileDragMode': value.fileDragMode,
   'paneAccentColors': value.paneAccentColors.toList(growable: false),
   'functionPaneWidth': value.functionPaneWidth == null
@@ -1194,6 +1198,16 @@ FileDragData decodeFileDragData(Object? raw) {
         .map((e) => (e as String? ?? ''))
         .toList(growable: false),
     tempDir: m['tempDir'] == null ? null : ((m['tempDir'] as String? ?? '')),
+    shellIdList: m['shellIdList'] == null
+        ? null
+        : (Uint8List.fromList(
+            (m['shellIdList'] as List? ?? const [])
+                .map((e) => (e as num).toInt())
+                .toList(growable: false),
+          )),
+    virtualFiles: ((m['virtualFiles'] as List?) ?? const [])
+        .map((e) => decodeFileDragStreamData(e))
+        .toList(growable: false),
     error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
   );
 }
@@ -1201,6 +1215,46 @@ FileDragData decodeFileDragData(Object? raw) {
 Map<String, dynamic> encodeFileDragData(FileDragData value) => {
   'paths': value.paths.map((e) => e).toList(growable: false),
   'tempDir': value.tempDir == null ? null : (value.tempDir),
+  'shellIdList': value.shellIdList == null
+      ? null
+      : (value.shellIdList!.toList(growable: false)),
+  'virtualFiles': value.virtualFiles
+      .map((e) => encodeFileDragStreamData(e))
+      .toList(growable: false),
+  'error': value.error == null ? null : (value.error),
+};
+
+FileDragStreamData decodeFileDragStreamData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return FileDragStreamData(
+    streamId: (m['streamId'] as String? ?? ''),
+    name: (m['name'] as String? ?? ''),
+    size: BigInt.parse('${m['size'] ?? 0}'),
+  );
+}
+
+Map<String, dynamic> encodeFileDragStreamData(FileDragStreamData value) => {
+  'streamId': value.streamId,
+  'name': value.name,
+  'size': value.size.toString(),
+};
+
+FileDragChunkData decodeFileDragChunkData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return FileDragChunkData(
+    data: Uint8List.fromList(
+      (m['data'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+    done: (m['done'] as bool? ?? false),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeFileDragChunkData(FileDragChunkData value) => {
+  'data': value.data.toList(growable: false),
+  'done': value.done,
   'error': value.error == null ? null : (value.error),
 };
 

@@ -50,6 +50,8 @@ String buildDiagnosticsText({
     ..writeln('  update_check_prompted=${prefs.updateCheckPrompted}')
     ..writeln('  text_open_mode=${prefs.textOpenMode}')
     ..writeln('  terminal_status_bar=${prefs.terminalStatusBar}')
+    ..writeln('  terminal_confirm_copy=${prefs.terminalConfirmCopy}')
+    ..writeln('  terminal_confirm_paste=${prefs.terminalConfirmPaste}')
     ..writeln('  file_view_mode=${prefs.fileViewMode}')
     ..writeln('  file_pane_layout=${prefs.filePaneLayout}');
   final tail = logTail?.trim();

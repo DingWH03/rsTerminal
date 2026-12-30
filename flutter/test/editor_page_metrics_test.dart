@@ -35,12 +35,12 @@ void main() {
   test('large page single-key edit only scans the affected line region', () {
     final line = '${'x' * 120} 中文\tvalue';
     final buffer = StringBuffer();
-    for (var i = 0; i < 4200; i++) {
+    for (var i = 0; i < 16000; i++) {
       if (i > 0) buffer.write('\n');
       buffer.write('$i $line');
     }
     final page = buffer.toString();
-    expect(page.length, greaterThan(512 * 1024));
+    expect(page.length, greaterThan(2 * 1024 * 1024));
 
     final metrics = EditorPageMetrics()..reset(page);
     final start = page.length ~/ 2;
@@ -50,7 +50,7 @@ void main() {
     watch.stop();
     // ignore: avoid_print
     print(
-      '512KiB page incremental metrics edit: ${watch.elapsedMicroseconds} us, '
+      '2MiB page incremental metrics edit: ${watch.elapsedMicroseconds} us, '
       'scanned ${metrics.lastEditScannedCodeUnits} code units',
     );
     final expected = EditorPageMetrics()..reset(next);

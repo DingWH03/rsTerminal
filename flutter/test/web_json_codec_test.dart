@@ -24,6 +24,8 @@ void main() {
       fileShowHidden: true,
       terminalStatusBar: false,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: false,
+      terminalConfirmPaste: true,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff112233, 0xff445566]),
       functionPaneWidth: 320,
@@ -47,6 +49,8 @@ void main() {
     expect(decoded.editorSearchWidth, 280);
     expect(decoded.terminalStatusBar, isFalse);
     expect(decoded.terminalAutoHighlight, isTrue);
+    expect(decoded.terminalConfirmCopy, isFalse);
+    expect(decoded.terminalConfirmPaste, isTrue);
     expect(decoded.fileDragMode, 'move');
     expect(decoded.paneAccentColors.toList(), [0xff112233, 0xff445566]);
     expect(decoded.functionPaneWidth, 320);
@@ -229,6 +233,27 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 55);
+    expect(checked, 57);
+  });
+  test('file drag DTO round-trips Windows shell id list bytes', () {
+    final drag = FileDragData(
+      paths: const [r'C:\Users\demo\file.txt'],
+      tempDir: null,
+      shellIdList: Uint8List.fromList([1, 2, 3, 4]),
+      virtualFiles: [
+        FileDragStreamData(
+          streamId: 'stream-1',
+          name: 'remote.bin',
+          size: BigInt.from(12),
+        ),
+      ],
+      error: null,
+    );
+    final decoded = decodeFileDragData(encodeFileDragData(drag));
+    expect(decoded.paths, drag.paths);
+    expect(decoded.shellIdList, [1, 2, 3, 4]);
+    expect(decoded.virtualFiles.single.streamId, 'stream-1');
+    expect(decoded.virtualFiles.single.name, 'remote.bin');
+    expect(decoded.virtualFiles.single.size, BigInt.from(12));
   });
 }

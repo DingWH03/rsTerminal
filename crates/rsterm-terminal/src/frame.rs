@@ -93,6 +93,11 @@ struct CachedProjectedRow {
     links: Vec<FrameLink>,
 }
 
+/// Upper bound for retained projected row cells per terminal view (~2 MiB for
+/// `FrameCell` plus Vec/link overhead). Huge custom grids fall back to full
+/// projection without retaining a second full-grid row cache.
+const MAX_CACHED_FRAME_CELLS: usize = 128 * 1024;
+
 pub struct FrameRowCache {
     context: Option<RowProjectionContext>,
     rows: Vec<CachedProjectedRow>,
@@ -106,6 +111,10 @@ impl FrameRowCache {
             rows: Vec::new(),
             last_reused_rows: 0,
         }
+    }
+
+    pub fn cached_cells(&self) -> usize {
+        self.rows.iter().map(|row| row.cells.len()).sum()
     }
 }
 
@@ -266,7 +275,11 @@ pub fn build_frame_cached(
         bg_override,
         palette_epoch,
     };
-    if cache.context.as_ref() != Some(&context) {
+    let cache_enabled = rows.saturating_mul(cols) <= MAX_CACHED_FRAME_CELLS;
+    if !cache_enabled {
+        cache.rows.clear();
+        cache.context = None;
+    } else if cache.context.as_ref() != Some(&context) {
         cache.rows.clear();
         cache.context = Some(context);
     }
@@ -279,11 +292,15 @@ pub fn build_frame_cached(
             screen.line_at_virtual(start + row)
         };
         let hash = hash_row(line, cols);
-        let reused = cache
-            .rows
-            .get(row)
-            .filter(|cached| cached.hash == hash)
-            .cloned();
+        let reused = if cache_enabled {
+            cache
+                .rows
+                .get(row)
+                .filter(|cached| cached.hash == hash)
+                .cloned()
+        } else {
+            None
+        };
         let projected = if let Some(mut cached) = reused {
             cache.last_reused_rows += 1;
             for link in &mut cached.links {
@@ -304,12 +321,14 @@ pub fn build_frame_cached(
         };
         next_rows.push(projected);
     }
-    cache.rows = next_rows;
     let mut cells = Vec::with_capacity(rows * cols);
     let mut links = Vec::new();
-    for row in &cache.rows {
+    for row in &next_rows {
         cells.extend_from_slice(&row.cells);
         links.extend(row.links.iter().cloned());
+    }
+    if cache_enabled {
+        cache.rows = next_rows;
     }
     let cursor_row = screen.cursor_viewport_row(rows, offset);
     TerminalFrameData {
@@ -569,5 +588,38 @@ mod tests {
         );
         assert_eq!(second.cells[0].code, 'X' as u32);
         assert_eq!(second.cells[0].fg, 0xFF00_FF00);
+    }
+
+    #[test]
+    fn row_cache_is_bounded_for_very_large_grids() {
+        let mut term = Terminal::new(400, 400);
+        term.write(b"X");
+        let mut cache = FrameRowCache::new();
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (17, 17, 17),
+            palette: [(0, 0, 0); 16],
+        };
+        let view = FrameView {
+            session_id: "huge",
+            rows: 400,
+            cols: 400,
+            scroll_offset: 0,
+        };
+        let first = build_frame_cached(
+            &term.screen,
+            FrameView { ..view },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut cache,
+        );
+        assert_eq!(first.cells.len(), 160_000);
+        assert_eq!(cache.cached_cells(), 0);
+        let second = build_frame_cached(&term.screen, view, &theme, false, 2, false, 0, &mut cache);
+        assert_eq!(second.revision, 2);
+        assert_eq!(cache.last_reused_rows, 0);
     }
 }

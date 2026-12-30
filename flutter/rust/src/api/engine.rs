@@ -13,14 +13,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use rsterm_config::{
     BellStyle, CursorStyle, KeyboardMode, Language, Rgba, TerminalTheme, TerminalType, UiTheme,
 };
-use rsterm_connection::sftp_endpoint::SftpProgress;
 use rsterm_connection::{ConnectionPortKind, ConnectionState, enumeration, ssh_keys};
 use rsterm_data::Persist;
 use rsterm_data::persist::types::{
@@ -46,18 +45,27 @@ use rsterm_session_core::{
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData,
     DirectoryPreviewData, DiskStatusData, EditorSnapshotData, EntryInfoData, EnvVarData,
-    ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame, FileOpenData, FileOpenJobData,
-    FileOpenStartData, FilePaneData, FileSaveResultData, FileSearchResultData, HostKeyPromptData,
-    ImportedThemeData, MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData,
-    RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, ShortcutData,
-    SshKeyData, SyntaxPaletteData, SystemSshKeyData, TerminalCellData, TerminalFrame,
-    TerminalLinkData, TextEditApplyResultData, TextEditEventData, TextEditOperationData,
-    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    ExternalOpenData, FileDragChunkData, FileDragData, FileDragStreamData, FileEntryData,
+    FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
+    FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
+    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
+    SystemSshKeyData, TerminalCellData, TerminalFrame, TerminalLinkData, TextEditApplyResultData,
+    TextEditEventData, TextEditOperationData, TextHighlightData, TextHighlightSpanData,
+    TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData,
+    TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;
 use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
+#[allow(unused_imports)]
+pub(super) use rsterm_engine::file_jobs::{
+    FileOpenJob, FileSource, JOB_STAGE_CANCELLED, JOB_STAGE_DECODING, JOB_STAGE_DONE,
+    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress, OpenJobPayload,
+    create_private_temp_dir, file_source_key, resolve_file_source, resolve_local_source_path,
+    resolve_terminal_file_source, resolve_text_open_mode, run_local_open_job, run_open_job,
+    run_remote_open_job,
+};
 
 static PLATFORM_INIT: Once = Once::new();
 
@@ -70,19 +78,6 @@ fn ensure_platform() {
     });
 }
 
-pub(super) fn create_private_temp_dir(prefix: &str) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("{prefix}{}", uuid::Uuid::new_v4()));
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
-
 type CachedTerminalFrame = rsterm_engine::state::CachedTerminalFrame<TerminalFrame>;
 type TerminalEntry = rsterm_engine::state::TerminalEntry<TerminalFrame>;
 type SessionEntry = rsterm_engine::state::SessionEntry<TerminalFrame>;
@@ -93,6 +88,8 @@ type JobStore = rsterm_engine::state::JobStore<FileOpenJob>;
 type PendingHostKeyPrompt = rsterm_engine::state::PendingPrompt<HostKeyPromptData>;
 type MonitorStore = HashMap<String, Arc<Mutex<EditMonitor>>>;
 type PromptStore = Vec<PendingHostKeyPrompt>;
+type DragTempDirStore = Arc<Mutex<HashMap<String, Vec<PathBuf>>>>;
+type DragStreamStore = drag_stream::DragStreamStore;
 
 use rsterm_engine::state::Catalog;
 use rsterm_engine::state::CatalogGuard;
@@ -117,6 +114,11 @@ pub struct Engine {
     monitors: Arc<Mutex<MonitorStore>>,
     prompts: Arc<Mutex<PromptStore>>,
     input_routes: Arc<Mutex<HashMap<String, InputRoute>>>,
+    /// Temporary directories materialized for remote drag-out, keyed by source
+    /// session so they live until the session ends (or the UI releases them).
+    drag_temp_dirs: DragTempDirStore,
+    /// On-demand SFTP streams backing Windows virtual-file drag-out.
+    drag_streams: DragStreamStore,
     /// Serializes complete `tick()` passes while per-session work still runs
     /// in parallel inside a tick.
     tick_gate: Arc<Mutex<()>>,
@@ -131,6 +133,8 @@ static SHARED_JOBS: OnceLock<Arc<Mutex<JobStore>>> = OnceLock::new();
 static SHARED_MONITORS: OnceLock<Arc<Mutex<MonitorStore>>> = OnceLock::new();
 static SHARED_PROMPTS: OnceLock<Arc<Mutex<PromptStore>>> = OnceLock::new();
 static SHARED_INPUT_ROUTES: OnceLock<Arc<Mutex<HashMap<String, InputRoute>>>> = OnceLock::new();
+static SHARED_DRAG_TEMP_DIRS: OnceLock<DragTempDirStore> = OnceLock::new();
+static SHARED_DRAG_STREAMS: OnceLock<DragStreamStore> = OnceLock::new();
 static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
@@ -138,6 +142,13 @@ static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Disable native Windows virtual-file drag streams (used by the headless Web
+/// server, whose browser clients cannot consume them).
+#[flutter_rust_bridge::frb(ignore)]
+pub fn set_direct_file_drag_enabled(enabled: bool) {
+    drag_stream::set_direct_file_drag_enabled(enabled);
 }
 
 /// Platform config directory used for local IPC discovery files.
@@ -270,11 +281,32 @@ pub fn create_engine() -> Engine {
         input_routes: Arc::clone(
             SHARED_INPUT_ROUTES.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
         ),
+        drag_temp_dirs: Arc::clone(
+            SHARED_DRAG_TEMP_DIRS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
+        ),
+        drag_streams: Arc::clone(
+            SHARED_DRAG_STREAMS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
+        ),
         tick_gate: Arc::clone(SHARED_TICK_GATE.get_or_init(|| Arc::new(Mutex::new(())))),
     }
 }
 
 impl Engine {
+    pub(super) fn track_drag_temp_dir(&self, session_id: &str, dir: &Path) {
+        self.drag_temp_dirs
+            .lock_recover()
+            .entry(session_id.to_string())
+            .or_default()
+            .push(dir.to_path_buf());
+    }
+
+    fn take_drag_temp_dirs(&self, session_id: &str) -> Vec<PathBuf> {
+        self.drag_temp_dirs
+            .lock_recover()
+            .remove(session_id)
+            .unwrap_or_default()
+    }
+
     fn catalog(&self) -> CatalogGuard<'_> {
         CatalogGuard(self.catalog.lock_recover())
     }
@@ -416,6 +448,7 @@ impl Engine {
 }
 
 mod catalog;
+mod drag_stream;
 mod dto;
 mod edit_monitor;
 mod file_editor;
@@ -763,7 +796,7 @@ mod tests {
 
     #[test]
     fn text_pages_balance_large_pages_and_long_lines() {
-        let log = "2026 INFO hello world\n".repeat(40_000);
+        let log = "2026 INFO hello world\n".repeat(140_000);
         let pages = split_text_pages(log.clone());
         assert!(pages.len() >= 2);
         assert_eq!(pages.concat(), log);
@@ -774,11 +807,16 @@ mod tests {
                 .all(|p| p.split('\n').all(|line| line.len() <= MAX_PAGE_LINE_BYTES))
         );
 
-        let long = "x".repeat(TEXT_PAGE_BYTES + 1024);
+        let long = "x".repeat(MAX_PAGE_LINE_BYTES * 3 + 1024);
         let pages = split_text_pages(long.clone());
         assert_eq!(pages.concat(), long);
-        assert!(pages.len() >= 2);
-        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+        assert!(pages.len() >= 3);
+        assert!(pages.iter().all(|p| p.len() <= MAX_PAGE_LINE_BYTES));
+        assert!(
+            pages
+                .first()
+                .is_some_and(|p| p.len() == MAX_PAGE_LINE_BYTES)
+        );
     }
 
     #[test]

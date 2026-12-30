@@ -122,6 +122,7 @@ fn input_routing_bypasses_state_lock() {
 fn bounded_drain_schedules_immediate_wake_for_backlog() {
     let dir = TempDir::new("terminal-drain-budget");
     let engine = test_engine(dir.path());
+    engine.catalog().prefs.general.terminal_auto_highlight = false;
     let (handle, in_tx) = dummy_handle();
     let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
     let opened = OpenedTerminal {
@@ -133,6 +134,7 @@ fn bounded_drain_schedules_immediate_wake_for_backlog() {
     };
     let mut active = build_active_session(opened, &config, &TerminalProfile::default(), None);
     active.core.id = "drain-backlog".into();
+    active.set_auto_highlight_enabled(false);
     engine
         .runtime
         .lock_recover()

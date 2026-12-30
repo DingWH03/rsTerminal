@@ -57,7 +57,14 @@ promise of a specific release date.
   pipeline.
 - **File manager**: archive browsing/extraction, image/PDF previews and batch
   rename are not yet available; SFTP resume/overwrite edge cases and
-  cross-platform path rules are still being hardened in the roadmap.
+  cross-platform path rules are still being hardened in the roadmap. On
+  Windows, dragging regular remote files out streams them directly when
+  possible; unsupported cases and non-Windows platforms materialize a local
+  temporary copy. The temporary copy's lifetime is bound to the source session:
+  switching or destroying the file page does not delete it. Closing the source
+  session before the target finishes copying interrupts either the direct
+  stream or the temporary-copy transfer, so wait for the target copy to finish
+  before closing the source session.
 - **BLE / serial**: hardware-specific behavior depends on OS drivers,
   permissions and device support; some BLE scanners/adapters may not be
   available in every environment.

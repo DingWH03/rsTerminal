@@ -110,6 +110,11 @@ def decode_non_option(type_name: str, expr: str, dto_names: set[str]) -> str:
             "Uint32List.fromList("
             f"({expr} as List? ?? const []).map((e) => (e as num).toInt()).toList(growable: false))"
         )
+    if type_name == "Vec<u8>":
+        return (
+            "Uint8List.fromList("
+            f"({expr} as List? ?? const []).map((e) => (e as num).toInt()).toList(growable: false))"
+        )
     vec_inner = split_generic(type_name, "Vec")
     if vec_inner is not None:
         item = decode_item(vec_inner, "e", dto_names)
@@ -143,7 +148,8 @@ def decode_item(type_name: str, var: str, dto_names: set[str]) -> str:
 def encode_expr(type_name: str, access: str, dto_names: set[str]) -> str:
     inner = split_generic(type_name, "Option")
     if inner is not None:
-        inner_access = f"{access}!" if is_dto(inner, dto_names) else access
+        needs_unwrap = is_dto(inner, dto_names) or split_generic(inner, "Vec") is not None
+        inner_access = f"{access}!" if needs_unwrap else access
         inner_expr = encode_non_option(inner, inner_access, dto_names)
         return f"{access} == null ? null : ({inner_expr})"
     return encode_non_option(type_name, access, dto_names)
@@ -156,7 +162,7 @@ def encode_non_option(type_name: str, access: str, dto_names: set[str]) -> str:
         return f"{access}.toString()"
     if type_name == "i64":
         return f"int.parse({access}.toString())"
-    if type_name == "Vec<u32>":
+    if type_name in ("Vec<u32>", "Vec<u8>"):
         return f"{access}.toList(growable: false)"
     vec_inner = split_generic(type_name, "Vec")
     if vec_inner is not None:

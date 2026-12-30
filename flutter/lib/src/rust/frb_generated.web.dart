@@ -146,7 +146,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FileDragChunkData dco_decode_file_drag_chunk_data(dynamic raw);
+
+  @protected
   FileDragData dco_decode_file_drag_data(dynamic raw);
+
+  @protected
+  FileDragStreamData dco_decode_file_drag_stream_data(dynamic raw);
 
   @protected
   FileEntryData dco_decode_file_entry_data(dynamic raw);
@@ -209,6 +215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExternalOpenData> dco_decode_list_external_open_data(dynamic raw);
+
+  @protected
+  List<FileDragStreamData> dco_decode_list_file_drag_stream_data(dynamic raw);
 
   @protected
   List<FileEntryData> dco_decode_list_file_entry_data(dynamic raw);
@@ -344,6 +353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   PortForwardData dco_decode_port_forward_data(dynamic raw);
@@ -590,7 +602,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FileDragChunkData sse_decode_file_drag_chunk_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FileDragData sse_decode_file_drag_data(SseDeserializer deserializer);
+
+  @protected
+  FileDragStreamData sse_decode_file_drag_stream_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FileEntryData sse_decode_file_entry_data(SseDeserializer deserializer);
@@ -669,6 +691,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExternalOpenData> sse_decode_list_external_open_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FileDragStreamData> sse_decode_list_file_drag_stream_data(
     SseDeserializer deserializer,
   );
 
@@ -852,6 +879,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   PortForwardData sse_decode_port_forward_data(SseDeserializer deserializer);
@@ -1161,7 +1191,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_drag_chunk_data(
+    FileDragChunkData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_file_drag_data(FileDragData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_drag_stream_data(
+    FileDragStreamData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_file_entry_data(FileEntryData self, SseSerializer serializer);
@@ -1262,6 +1304,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_external_open_data(
     List<ExternalOpenData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_file_drag_stream_data(
+    List<FileDragStreamData> self,
     SseSerializer serializer,
   );
 
@@ -1489,6 +1537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_port_forward_data(
