@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/features/files/file_drag.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 import 'package:super_clipboard/super_clipboard.dart';
@@ -119,4 +121,39 @@ void main() {
       expect(closed, ['stream-1']);
     },
   );
+
+  testWidgets('unsupported virtual-file platforms release stream handles', (
+    tester,
+  ) async {
+    if (Platform.isWindows) return;
+    final closed = <String>[];
+    String? error;
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            context = ctx;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final result = await configureFileDrag(
+      context: context,
+      position: Offset.zero,
+      devicePixelRatio: 1,
+      names: const ['remote.bin'],
+      localData: null,
+      allowedOperations: const [],
+      prepare: () => FileDragData(paths: const [], virtualFiles: [_file(5)]),
+      readStream: (_, _) async =>
+          FileDragChunkData(data: Uint8List(0), done: true),
+      closeStream: closed.add,
+      onError: (message) => error = message,
+    );
+    expect(result, isNull);
+    expect(error, contains('not supported'));
+    expect(closed, ['stream-1']);
+  });
 }

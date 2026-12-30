@@ -221,11 +221,23 @@ Future<DragConfiguration?> configureFileDrag({
     onError('$e');
     return null;
   }
+  void closeVirtualStreams() {
+    for (final file in data.virtualFiles) {
+      try {
+        closeStream(file.streamId);
+      } catch (_) {}
+    }
+  }
+
   if (data.error != null || (data.paths.isEmpty && data.virtualFiles.isEmpty)) {
+    closeVirtualStreams();
     onError(data.error ?? 'empty');
     return null;
   }
-  if (!context.mounted) return null;
+  if (!context.mounted) {
+    closeVirtualStreams();
+    return null;
+  }
   final tempDir = data.tempDir;
   if (tempDir != null) {
     // The desktop target (Explorer especially) may still be copying after the
@@ -236,6 +248,7 @@ Future<DragConfiguration?> configureFileDrag({
   final items = <DragConfigurationItem>[];
   if (data.virtualFiles.isNotEmpty) {
     if (!appIsWindows) {
+      closeVirtualStreams();
       onError('virtual file drag is not supported on this platform');
       return null;
     }

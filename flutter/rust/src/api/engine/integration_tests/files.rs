@@ -431,3 +431,33 @@ fn drag_stream_missing_id_reports_error_and_close_is_idempotent() {
     engine.files_drag_stream_close("missing".into());
     engine.files_drag_stream_close("missing".into());
 }
+
+/// `ENGINE-FILES-07`: a failed temporary-directory cleanup stays tracked so
+/// session close can retry instead of leaking the directory.
+#[test]
+fn failed_drag_temp_cleanup_keeps_directory_tracked() {
+    let dir = TempDir::new("drag-cleanup");
+    let engine = test_engine(&dir.path().join("config"));
+    // A regular file under temp with the drag prefix passes the path checks
+    // but remove_dir_all fails with NotADirectory.
+    let fake_dir = std::env::temp_dir().join(format!(
+        "rsterm-drag-not-a-dir-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::write(&fake_dir, b"x").unwrap();
+    engine.track_drag_temp_dir("session-a", &fake_dir);
+
+    let result = engine.files_cleanup_temp_dir(fake_dir.to_string_lossy().into_owned());
+    assert!(!result.ok);
+    assert!(fake_dir.exists());
+    assert!(
+        engine
+            .drag_temp_dirs
+            .lock()
+            .unwrap()
+            .get("session-a")
+            .is_some_and(|dirs| dirs.contains(&fake_dir)),
+        "failed cleanup must remain registered for session-close retry"
+    );
+    std::fs::remove_file(&fake_dir).unwrap();
+}

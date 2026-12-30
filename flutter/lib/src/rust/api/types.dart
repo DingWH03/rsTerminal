@@ -572,7 +572,8 @@ class FileDragData {
   /// Local filesystem paths that can be handed to the OS drag source.
   final List<String> paths;
 
-  /// Temporary directory that should be removed after the drag finishes.
+  /// Temporary directory materialized for drag-out; it is kept until the
+  /// owning session closes or the file page releases it.
   final String? tempDir;
 
   /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.

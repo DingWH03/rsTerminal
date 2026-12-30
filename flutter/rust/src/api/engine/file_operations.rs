@@ -383,10 +383,19 @@ impl Engine {
         {
             return err_result("refusing to remove non-drag temporary directory");
         }
-        self.forget_drag_temp_dir(&path);
-        self.forget_drag_temp_dir(&canonical);
         match std::fs::remove_dir_all(&canonical) {
-            Ok(()) => ok_result(),
+            Ok(()) => {
+                self.forget_drag_temp_dir(&path);
+                self.forget_drag_temp_dir(&canonical);
+                ok_result()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_drag_temp_dir(&path);
+                self.forget_drag_temp_dir(&canonical);
+                ok_result()
+            }
+            // Keep the directory tracked when removal fails so the owning
+            // session can retry cleanup when it closes.
             Err(e) => err_result(e.to_string()),
         }
     }

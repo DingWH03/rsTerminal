@@ -1761,3 +1761,42 @@ fn dirty_auto_jobs_respect_per_tick_row_budget() {
     assert!(batches >= 2);
     assert!(applied >= 5);
 }
+
+#[test]
+fn dirty_auto_jobs_do_not_report_backlog_when_all_rows_fit_budget() {
+    use crate::screen::{AutoRowTarget, ComputedAutoRow, compute_row_auto_colors};
+    let mut term = Terminal::new(8, 24);
+    term.set_zsh_quirks(false);
+    for _ in 0..30 {
+        term.write(b"ERROR 42\n");
+    }
+    let (jobs, truncated) = term.screen.take_dirty_auto_jobs_budgeted(128);
+    assert!(!jobs.is_empty());
+    assert!(
+        !truncated,
+        "all dirty visible and scrollback rows fit within the tick budget"
+    );
+    for job in jobs {
+        let rows: Vec<ComputedAutoRow> = job
+            .rows
+            .iter()
+            .map(|snapshot| ComputedAutoRow {
+                start: snapshot.start,
+                end: snapshot.end,
+                hash: snapshot.hash,
+                colors: compute_row_auto_colors(&snapshot.cells),
+            })
+            .collect();
+        let target = match &job.target {
+            AutoRowTarget::Visible(y) => AutoRowTarget::Visible(*y),
+            AutoRowTarget::Scrollback { line_id, cols } => AutoRowTarget::Scrollback {
+                line_id: *line_id,
+                cols: *cols,
+            },
+        };
+        assert!(term.screen.apply_auto_color_job(target, &rows));
+    }
+    let (remaining, truncated) = term.screen.take_dirty_auto_jobs_budgeted(128);
+    assert!(remaining.is_empty());
+    assert!(!truncated);
+}

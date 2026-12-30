@@ -16,7 +16,14 @@ pub(super) struct DragStreamEntry {
     pub(super) size: u64,
 }
 
-pub(super) type DragStreamStore = Arc<Mutex<HashMap<String, Arc<Mutex<DragStreamEntry>>>>>;
+pub(super) struct DragStreamHandle {
+    entry: Mutex<DragStreamEntry>,
+    /// Serializes chunk reads without holding the entry state lock during the
+    /// blocking SFTP round trip, so session cleanup stays responsive.
+    read_guard: Mutex<()>,
+}
+
+pub(super) type DragStreamStore = Arc<Mutex<HashMap<String, Arc<DragStreamHandle>>>>;
 
 static DIRECT_FILE_DRAG_ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -39,13 +46,16 @@ impl Engine {
         size: u64,
     ) -> Option<FileDragStreamData> {
         let stream_id = uuid::Uuid::new_v4().to_string();
-        let entry = Arc::new(Mutex::new(DragStreamEntry {
-            session_id: session_id.to_string(),
-            client,
-            remote_path,
-            offset: 0,
-            size,
-        }));
+        let entry = Arc::new(DragStreamHandle {
+            entry: Mutex::new(DragStreamEntry {
+                session_id: session_id.to_string(),
+                client,
+                remote_path,
+                offset: 0,
+                size,
+            }),
+            read_guard: Mutex::new(()),
+        });
         let mut streams = self.drag_streams.lock_recover();
         if streams.len() >= 1024 {
             return None;
@@ -59,15 +69,18 @@ impl Engine {
     }
 
     pub fn files_drag_stream_read(&self, stream_id: String, max_bytes: u32) -> FileDragChunkData {
-        let Some(entry) = self.drag_streams.lock_recover().get(&stream_id).cloned() else {
+        let Some(handle) = self.drag_streams.lock_recover().get(&stream_id).cloned() else {
             return FileDragChunkData {
                 error: Some("drag stream not found".into()),
                 done: true,
                 ..Default::default()
             };
         };
+        // Serialize reads on one virtual-file stream. A second concurrent read
+        // must not fetch from the same offset and duplicate bytes.
+        let _read_guard = handle.read_guard.lock_recover();
         let (client, remote_path, offset, size) = {
-            let state = entry.lock_recover();
+            let state = handle.entry.lock_recover();
             if state.offset >= state.size {
                 return FileDragChunkData {
                     done: true,
@@ -85,7 +98,7 @@ impl Engine {
         let remaining = size.saturating_sub(offset).min(u64::from(limit));
         match client.read_range(&remote_path, offset, remaining) {
             Ok(data) => {
-                let mut state = entry.lock_recover();
+                let mut state = handle.entry.lock_recover();
                 let read = data.len() as u64;
                 state.offset = state.offset.saturating_add(read).min(state.size);
                 let done = read < remaining || state.offset >= state.size;
@@ -111,6 +124,6 @@ impl Engine {
     pub(super) fn remove_drag_streams_for_session(&self, session_id: &str) {
         self.drag_streams
             .lock_recover()
-            .retain(|_, entry| entry.lock_recover().session_id != session_id);
+            .retain(|_, handle| handle.entry.lock_recover().session_id != session_id);
     }
 }
