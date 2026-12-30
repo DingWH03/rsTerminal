@@ -113,6 +113,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-IPC-01` | `closing editor connection finishes pending close-handshake immediately` | `flutter/test/editor_ipc_lifecycle_test.dart` | 编辑器在主端等待关闭确认期间断连时，握手立即按取消完成，不阻塞到 30 秒超时 |
 | `FLUTTER-SESSION-01` | `session identity shows host once and never shows a dynamic activity` / `secondary line prefers activity when busy and cwd when idle` / `unnamed connection titles use username@host fallback` / `saving a connection allows an empty name` | `flutter/test/session_label_test.dart`、`connection_editor_test.dart` | 会话首行稳定身份 `Name(IP)`/`username@host`、第二行活动优先/空闲路径；未命名连接列表回退；保存连接可留空名称；Activity 页与任务切换器同步展示 |
 | `FLUTTER-TERMINAL-01` | `wide fallback glyphs are centered without horizontal stretching` / `oversized glyphs are compressed to stay inside their cells` | `flutter/test/terminal_glyph_layout_test.dart` | 宽 CJK 字形保持自然比例居中、仅超宽字形按需压缩 |
+| `FLUTTER-TERMINAL-02` | `full keyboard emits text, modifiers and symbols` / `special keyboard exposes function and arrow keys` / `function strip toggles in full layout` | `flutter/test/virtual_keyboard_test.dart` | 虚拟键盘全键盘/功能键/符号层/修饰键/Fn 行回调与窄屏无溢出，保持原输入回调契约 |
 | `FLUTTER-WAKE-01` | `runtime wake stream triggers an immediate tick` / `a wake during an in-flight tick runs one more tick` | `flutter/test/runtime_wake_test.dart` | 运行时唤醒事件立即触发 tick；tick 进行中收到的唤醒不会丢失，完成后补跑一次 |
 | `FLUTTER-FRAME-01` | `async terminal frame polling coalesces in-flight updates` | `flutter/test/terminal_surface_test.dart` | 主终端异步取帧期间的新刷新只标记待处理而不重复发起请求，前一次返回后再拉取最新帧 |
 
