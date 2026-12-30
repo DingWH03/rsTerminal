@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn text_pages_balance_large_pages_and_long_lines() {
-        let log = "2026 INFO hello world\n".repeat(40_000);
+        let log = "2026 INFO hello world\n".repeat(140_000);
         let pages = split_text_pages(log.clone());
         assert!(pages.len() >= 2);
         assert_eq!(pages.concat(), log);
@@ -768,11 +768,16 @@ mod tests {
                 .all(|p| p.split('\n').all(|line| line.len() <= MAX_PAGE_LINE_BYTES))
         );
 
-        let long = "x".repeat(TEXT_PAGE_BYTES + 1024);
+        let long = "x".repeat(MAX_PAGE_LINE_BYTES * 3 + 1024);
         let pages = split_text_pages(long.clone());
         assert_eq!(pages.concat(), long);
-        assert!(pages.len() >= 2);
-        assert!(pages.iter().all(|p| p.len() <= TEXT_PAGE_BYTES));
+        assert!(pages.len() >= 3);
+        assert!(pages.iter().all(|p| p.len() <= MAX_PAGE_LINE_BYTES));
+        assert!(
+            pages
+                .first()
+                .is_some_and(|p| p.len() == MAX_PAGE_LINE_BYTES)
+        );
     }
 
     #[test]
