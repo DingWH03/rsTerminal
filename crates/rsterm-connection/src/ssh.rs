@@ -50,6 +50,17 @@ fn reap_finished_sftp_tasks(tasks: &mut tokio::task::JoinSet<()>) {
     }
 }
 
+/// Abort outstanding background tasks and wait at most `wait` for them to
+/// finish. Shutdown must never let a stuck SFTP/forward task block the SSH
+/// session loop or the caller closing the session.
+async fn abort_and_drain_tasks(tasks: &mut tokio::task::JoinSet<()>, wait: Duration) {
+    tasks.abort_all();
+    let drained = timeout(wait, async { while tasks.join_next().await.is_some() {} }).await;
+    if drained.is_err() {
+        log::warn!("background tasks did not stop within {wait:?}; continuing shutdown");
+    }
+}
+
 fn normalize_reverse_host(host: &str) -> String {
     let host = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
     if host.is_empty() || host == "localhost" {
@@ -809,8 +820,20 @@ async fn run_ssh_session(
             req = sftp_async_rx.recv() => {
                 match req {
                     Some(SftpRequest::Shutdown) | None => {
-                        while sftp_tasks.join_next().await.is_some() {}
-                        sftp_mux::close_all_read_streams(&sftp_streams).await;
+                        abort_and_drain_tasks(
+                            &mut sftp_tasks,
+                            Duration::from_millis(500),
+                        )
+                        .await;
+                        if timeout(
+                            Duration::from_millis(500),
+                            sftp_mux::close_all_read_streams(&sftp_streams),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            log::warn!("closing SFTP read streams timed out");
+                        }
                         sftp_session = None;
                     }
                     Some(req) => {
@@ -841,31 +864,54 @@ async fn run_ssh_session(
     for task in forward_tasks {
         task.abort();
     }
-    sftp_tasks.abort_all();
-    while sftp_tasks.join_next().await.is_some() {}
-    if let Some(ch) = agent_ch.take() {
-        let _ = ch.close().await;
+    abort_and_drain_tasks(&mut sftp_tasks, Duration::from_millis(800)).await;
+    if let Some(ch) = agent_ch.take()
+        && timeout(Duration::from_secs(1), ch.close()).await.is_err()
+    {
+        log::warn!("status agent channel close timed out");
     }
     if let Some(sftp) = sftp_session.as_ref() {
-        if let Some(path) = agent_remote.as_ref() {
-            let _ = sftp.remove_file(path).await;
-        }
-        for path in &cleanup_files {
-            let _ = sftp.remove_file(path).await;
-        }
-        if let Some(dir) = cleanup_dir.as_deref() {
-            let _ = sftp.remove_dir(dir).await;
+        let cleanup = async {
+            if let Some(path) = agent_remote.as_ref() {
+                let _ = sftp.remove_file(path).await;
+            }
+            for path in &cleanup_files {
+                let _ = sftp.remove_file(path).await;
+            }
+            if let Some(dir) = cleanup_dir.as_deref() {
+                let _ = sftp.remove_dir(dir).await;
+            }
+        };
+        if timeout(Duration::from_secs(2), cleanup).await.is_err() {
+            log::warn!("SFTP session cleanup timed out");
         }
     }
 
-    let _ = channel.close().await;
-    let _ = handle
-        .disconnect(Disconnect::ByApplication, "", "English")
-        .await;
+    if timeout(Duration::from_secs(1), channel.close())
+        .await
+        .is_err()
+    {
+        log::warn!("PTY channel close timed out");
+    }
+    if timeout(
+        Duration::from_secs(1),
+        handle.disconnect(Disconnect::ByApplication, "", "English"),
+    )
+    .await
+    .is_err()
+    {
+        log::warn!("SSH disconnect timed out");
+    }
     for jump in &jump_handles {
-        let _ = jump
-            .disconnect(Disconnect::ByApplication, "", "English")
-            .await;
+        if timeout(
+            Duration::from_secs(1),
+            jump.disconnect(Disconnect::ByApplication, "", "English"),
+        )
+        .await
+        .is_err()
+        {
+            log::warn!("SSH jump host disconnect timed out");
+        }
     }
     Ok(())
 }
@@ -1082,5 +1128,19 @@ mod tests {
         assert!(!tasks.is_empty());
         reap_finished_sftp_tasks(&mut tasks);
         assert!(tasks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn shutdown_drain_returns_bounded_for_stuck_tasks() {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let started = std::time::Instant::now();
+        abort_and_drain_tasks(&mut tasks, Duration::from_millis(50)).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown must not wait for stuck background tasks"
+        );
     }
 }

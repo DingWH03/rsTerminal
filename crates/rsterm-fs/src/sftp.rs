@@ -593,10 +593,28 @@ fn sftp_worker(
             sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
         }));
     }
-    for task in tasks {
-        let _ = rt.block_on(task);
+    for task in &tasks {
+        task.abort();
     }
-    rt.block_on(sftp_mux::close_all_read_streams(&read_streams));
+    if rt
+        .block_on(timeout(Duration::from_millis(500), async {
+            for task in tasks {
+                let _ = task.await;
+            }
+        }))
+        .is_err()
+    {
+        log::warn!("SFTP worker shutdown timed out waiting for background tasks");
+    }
+    if rt
+        .block_on(timeout(
+            Duration::from_millis(500),
+            sftp_mux::close_all_read_streams(&read_streams),
+        ))
+        .is_err()
+    {
+        log::warn!("SFTP worker shutdown timed out closing read streams");
+    }
     Ok(())
 }
 

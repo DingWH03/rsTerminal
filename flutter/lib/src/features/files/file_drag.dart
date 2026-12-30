@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -154,6 +155,7 @@ Future<void> streamVirtualFile({
   required WriteProgress progress,
   int chunkBytes = 1024 * 1024,
 }) async {
+  const writeSliceBytes = 16 * 1024;
   var cancelled = false;
   void onCancel() => cancelled = true;
   progress.onCancel.addListener(onCancel);
@@ -167,9 +169,23 @@ Future<void> streamVirtualFile({
       if (chunk.error != null) {
         throw StateError(chunk.error!);
       }
-      if (chunk.data.isNotEmpty) {
-        sink.add(chunk.data);
+      // The native virtual-file sink writes in 16 KiB native calls and may
+      // spill large streams to temp files synchronously. Slice writes and
+      // yield to the event loop so a large remote drag cannot freeze UI
+      // painting, input or cancellation.
+      final data = chunk.data;
+      for (var offset = 0; offset < data.length; offset += writeSliceBytes) {
+        if (cancelled) break;
+        final end = math.min(offset + writeSliceBytes, data.length);
+        final slice = offset == 0 && end == data.length
+            ? data
+            : Uint8List.sublistView(data, offset, end);
+        sink.add(slice);
+        if (end < data.length) {
+          await Future<void>.delayed(Duration.zero);
+        }
       }
+      if (cancelled) break;
       if (chunk.done) {
         sink.close();
         closeSink = false;

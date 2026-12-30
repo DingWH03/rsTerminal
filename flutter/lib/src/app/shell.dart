@@ -26,6 +26,7 @@ import '../shared/widgets.dart';
 import '../shared/motion.dart';
 import '../shared/window_title_bar.dart';
 import 'app.dart';
+import 'app_log.dart';
 import 'app_icons.dart';
 import 'app_nav_icons.dart';
 import 'app_tokens.dart';
@@ -73,6 +74,7 @@ class _RootShellState extends State<RootShell> {
   String? _notifiedUpdateVersion;
   bool _autoUpdateCheckStarted = false;
   bool _updateConsentPromptShown = false;
+  bool _closingWindow = false;
 
   @override
   void initState() {
@@ -376,11 +378,28 @@ class _RootShellState extends State<RootShell> {
   }
 
   Future<void> _closeWindow(AppController controller) async {
-    if (!await _confirmQuit(controller) || !mounted) return;
-    if (!await controller.requestCloseDocumentsForSession(null)) return;
-    if (!mounted) return;
-    await EditorIpcServer.instance.stop();
-    await desktopWindow.close();
+    if (_closingWindow) return;
+    _closingWindow = true;
+    try {
+      if (!await _confirmQuit(controller) || !mounted) return;
+      if (!await controller.requestCloseDocumentsForSession(null)) return;
+      if (!mounted) return;
+      await EditorIpcServer.instance.stop();
+      await desktopWindow.close().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () async {
+          AppLog.warn(
+            'desktop window close timed out; forcing process exit',
+            target: 'rsterm::window',
+          );
+          await controller.exitApp();
+        },
+      );
+    } catch (e) {
+      AppLog.warn('window close failed: $e', target: 'rsterm::window');
+    } finally {
+      _closingWindow = false;
+    }
   }
 
   void _openSidebarTab(SidebarTab tab, {required bool openDrawer}) {

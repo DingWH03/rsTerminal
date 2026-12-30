@@ -70,6 +70,7 @@ impl Engine {
         })
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_drag_stream_read(&self, stream_id: String, max_bytes: u32) -> FileDragChunkData {
         let Some(handle) = self.drag_streams.lock_recover().get(&stream_id).cloned() else {
             return FileDragChunkData {
@@ -137,13 +138,21 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_drag_stream_close(&self, stream_id: String) {
         let removed = self.drag_streams.lock_recover().remove(&stream_id);
         if let Some(handle) = removed {
             let client = Arc::clone(&handle.entry.lock_recover().client);
             client.close_read_stream(&stream_id);
         }
+    }
+
+    pub async fn files_drag_stream_read_offload(
+        &self,
+        stream_id: String,
+        max_bytes: u32,
+    ) -> FileDragChunkData {
+        let engine = self.clone();
+        super::offload(move || engine.files_drag_stream_read(stream_id, max_bytes)).await
     }
 
     pub(super) fn remove_drag_streams_for_session(&self, session_id: &str) {

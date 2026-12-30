@@ -275,16 +275,40 @@ pub fn refresh_file_panes(fm: &mut FileManagerSession) -> bool {
     changed
 }
 
-pub fn navigate_local_pane(pane: &mut FilePaneState, path: PathBuf) -> Result<(), String> {
-    let entries = local_fs::list_dir(&path)?;
+/// Result of a blocking local directory listing, computed outside locks.
+pub struct LocalPaneListing {
+    entries: Vec<rsterm_fs::FileEntry>,
+    dir_mtime: Option<std::time::SystemTime>,
+    storage: Option<(u64, u64)>,
+}
+
+/// Enumerate one local directory and its filesystem usage. Callers must run
+/// this off the engine/session locks (and off the Flutter UI isolate).
+pub fn list_local_pane(path: &Path) -> Result<LocalPaneListing, String> {
+    let entries = local_fs::list_dir(path)?;
+    let dir_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let storage = entry_info::local_disk_usage(path);
+    Ok(LocalPaneListing {
+        entries,
+        dir_mtime,
+        storage,
+    })
+}
+
+/// Apply a previously computed local listing to a pane. Cheap and lock-safe.
+pub fn apply_local_pane_listing(
+    pane: &mut FilePaneState,
+    path: PathBuf,
+    listing: LocalPaneListing,
+) {
     pane.cwd = path;
     pane.pending_local = None;
-    pane.apply_listing(entries);
+    pane.apply_listing(listing.entries);
     pane.error = None;
     pane.loading = false;
-    pane.dir_mtime = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
+    pane.dir_mtime = listing.dir_mtime;
     pane.last_poll = Some(Instant::now());
-    match entry_info::local_disk_usage(&pane.cwd) {
+    match listing.storage {
         Some((total, avail)) => {
             pane.storage_total = total;
             pane.storage_avail = avail;
@@ -294,6 +318,11 @@ pub fn navigate_local_pane(pane: &mut FilePaneState, path: PathBuf) -> Result<()
             pane.storage_avail = 0;
         }
     }
+}
+
+pub fn navigate_local_pane(pane: &mut FilePaneState, path: PathBuf) -> Result<(), String> {
+    let listing = list_local_pane(&path)?;
+    apply_local_pane_listing(pane, path, listing);
     Ok(())
 }
 

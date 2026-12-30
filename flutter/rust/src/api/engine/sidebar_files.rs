@@ -5,7 +5,6 @@ use super::*;
 impl Engine {
     // ───────────────────────── sidebar files ─────────────────────────
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files(&self, id: String) -> Option<SessionFilesData> {
         let slot = self.sessions.get(&id)?;
         let entry = slot.lock();
@@ -28,6 +27,7 @@ impl Engine {
     }
 
     /// Open a file from a terminal session's sidebar file list.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_open(
         &self,
         id: String,
@@ -58,9 +58,13 @@ impl Engine {
                     if meta.is_dir() {
                         return file_open_error(&pane, &name, "Not a file");
                     }
-                    if meta.len() <= MAX_TEXT_FILE_BYTES
-                        && let Ok(Some(content)) = read_local_text(path, meta.len())
-                    {
+                    let local_text = (|| {
+                        if meta.len() > MAX_TEXT_FILE_BYTES {
+                            return None;
+                        }
+                        read_local_text(path, meta.len()).ok().flatten()
+                    })();
+                    if let Some(content) = local_text {
                         let (size, modified) =
                             local_file_meta(path).unwrap_or((meta.len(), String::new()));
                         match register_terminal_text_edit(
@@ -96,10 +100,15 @@ impl Engine {
                     }
                 }
                 FileSource::Remote(client, remote_path) => {
-                    if let Ok((size, modified)) = remote_file_meta(client, remote_path)
-                        && size <= MAX_TEXT_FILE_BYTES
-                        && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
-                    {
+                    let remote_text = (|| {
+                        let (size, modified) = remote_file_meta(client, remote_path).ok()?;
+                        if size > MAX_TEXT_FILE_BYTES {
+                            return None;
+                        }
+                        let content = read_remote_text(client, remote_path, size).ok().flatten()?;
+                        Some((size, modified, content))
+                    })();
+                    if let Some((size, modified, content)) = remote_text {
                         match register_terminal_text_edit(
                             &self.sessions,
                             &id,
@@ -311,7 +320,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_enter(&self, id: String, name: String) -> OpResult {
         if let Err(e) = rsterm_fs::validate_entry_name(&name) {
             return err_result(e);
@@ -343,6 +351,7 @@ impl Engine {
     }
 
     /// Navigate a terminal sidebar explicitly to a typed path.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_navigate(&self, id: String, path: String) -> OpResult {
         let trimmed = path.trim();
         if trimmed.is_empty() {
@@ -430,6 +439,7 @@ impl Engine {
     }
 
     /// Rename one entry in the terminal sidebar's current directory.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_rename(
         &self,
         id: String,
@@ -521,6 +531,7 @@ impl Engine {
     }
 
     /// Delete one or more entries in the terminal sidebar's current directory.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_delete(&self, id: String, names: Vec<String>) -> OpResult {
         if let Err(e) = names
             .iter()
@@ -612,7 +623,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_up(&self, id: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {
             return err_result("session not found");
@@ -626,7 +636,7 @@ impl Engine {
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_info(&self, id: String, name: String) -> Option<EntryInfoData> {
         let source = {
             let slot = self.sessions.get(&id)?;
@@ -641,7 +651,7 @@ impl Engine {
         Some(entry_info_data(info))
     }
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_set_permissions(&self, id: String, name: String, mode: u32) -> OpResult {
         let source = {
             let Some(slot) = self.sessions.get(&id) else {
@@ -673,6 +683,7 @@ impl Engine {
 
     /// Compute a directory's recursive size on a worker thread so large
     /// folders do not block the properties dialog or engine lock.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_dir_size(&self, id: String, name: String) -> u64 {
         let source = {
             let Some(slot) = self.sessions.get(&id) else {
@@ -694,6 +705,7 @@ impl Engine {
     }
 
     /// Materialize terminal sidebar entries as local paths for dragging out.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_prepare_drag(&self, id: String, names: Vec<String>) -> FileDragData {
         if let Err(e) = names
             .iter()
@@ -756,18 +768,26 @@ impl Engine {
                         ..Default::default()
                     };
                 };
-                if drag_stream::direct_drag_streams_supported()
-                    && let [name] = names.as_slice()
-                    && let remote_path = join_remote(&cwd, name)
-                    && let Ok((false, size)) = client.file_probe(&remote_path)
-                    && let Some(file) = self.register_drag_stream(
+                let direct = (|| {
+                    if !drag_stream::direct_drag_streams_supported() {
+                        return None;
+                    }
+                    let [name] = names.as_slice() else {
+                        return None;
+                    };
+                    let remote_path = join_remote(&cwd, name);
+                    let Ok((false, size)) = client.file_probe(&remote_path) else {
+                        return None;
+                    };
+                    self.register_drag_stream(
                         &id,
                         Arc::clone(&client),
                         remote_path,
                         name.clone(),
                         size,
                     )
-                {
+                })();
+                if let Some(file) = direct {
                     return FileDragData {
                         virtual_files: vec![file],
                         error: None,
@@ -816,6 +836,7 @@ impl Engine {
     }
 
     /// Copy or move external/OS-dropped paths into a terminal sidebar folder.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_import_external(
         &self,
         id: String,
@@ -919,6 +940,7 @@ impl Engine {
     }
 
     /// Copy or move entries inside the same terminal sidebar (drag to folder).
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_move_copy(
         &self,
         id: String,
@@ -1047,7 +1069,7 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_files_set_owner(
         &self,
         id: String,
@@ -1085,5 +1107,110 @@ impl Engine {
             }
             Err(e) => err_result(e),
         }
+    }
+
+    // Offloaded FRB entries for blocking local/SFTP operations. The sync
+    // methods above remain available to the shared server/tests while Flutter
+    // runs these on the blocking pool instead of the UI isolate or FRB pool.
+    pub async fn terminal_files_open_offload(
+        &self,
+        id: String,
+        name: String,
+        with_chooser: bool,
+    ) -> FileOpenData {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_open(id, name, with_chooser)).await
+    }
+
+    pub async fn terminal_files_navigate_offload(&self, id: String, path: String) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_navigate(id, path)).await
+    }
+
+    pub async fn terminal_files_rename_offload(
+        &self,
+        id: String,
+        old_name: String,
+        new_name: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_rename(id, old_name, new_name)).await
+    }
+
+    pub async fn terminal_files_delete_offload(&self, id: String, names: Vec<String>) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_delete(id, names)).await
+    }
+
+    pub async fn terminal_files_info_offload(
+        &self,
+        id: String,
+        name: String,
+    ) -> Option<EntryInfoData> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_info(id, name)).await
+    }
+
+    pub async fn terminal_files_set_permissions_offload(
+        &self,
+        id: String,
+        name: String,
+        mode: u32,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_set_permissions(id, name, mode)).await
+    }
+
+    pub async fn terminal_files_dir_size_offload(&self, id: String, name: String) -> u64 {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_dir_size(id, name)).await
+    }
+
+    pub async fn terminal_files_prepare_drag_offload(
+        &self,
+        id: String,
+        names: Vec<String>,
+    ) -> FileDragData {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_prepare_drag(id, names)).await
+    }
+
+    pub async fn terminal_files_import_external_offload(
+        &self,
+        id: String,
+        dest_dir: String,
+        paths: Vec<String>,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || {
+            engine.terminal_files_import_external(id, dest_dir, paths, cut, conflict)
+        })
+        .await
+    }
+
+    pub async fn terminal_files_move_copy_offload(
+        &self,
+        id: String,
+        names: Vec<String>,
+        dest_dir: String,
+        cut: bool,
+        conflict: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_move_copy(id, names, dest_dir, cut, conflict))
+            .await
+    }
+
+    pub async fn terminal_files_set_owner_offload(
+        &self,
+        id: String,
+        name: String,
+        owner: String,
+        group: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_files_set_owner(id, name, owner, group)).await
     }
 }

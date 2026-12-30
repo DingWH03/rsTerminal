@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -74,23 +75,35 @@ class _SidebarBridge extends Bridge {
   Future<BootstrapData> bootstrap() async => data;
 
   @override
-  int monitorRevision(String id) => 1;
+  Future<int> monitorRevision(String id) async => 1;
 
   @override
-  MonitorData monitor(String id) =>
+  Future<MonitorData> monitor(String id) async =>
       monitorData ?? const MonitorData(available: false, history: []);
 
   @override
-  int terminalFilesRevision(String id) => 1;
+  Future<int> terminalFilesRevision(String id) async => 1;
 
   @override
-  SessionFilesData? terminalFiles(String id) => filesData;
+  Future<SessionFilesData?> terminalFiles(String id) async => filesData;
 
   @override
-  TerminalFrame? terminalFrame(String id) => null;
+  Future<FileManagerFrame?> filesFrame(String id) async => null;
+}
+
+class _SlowSidebarBridge extends _SidebarBridge {
+  _SlowSidebarBridge(super.data, {super.filesData});
+
+  int revisionCalls = 0;
+  final pendingRevisions = <Completer<int>>[];
 
   @override
-  FileManagerFrame? filesFrame(String id) => null;
+  Future<int> terminalFilesRevision(String id) {
+    revisionCalls++;
+    final completer = Completer<int>();
+    pendingRevisions.add(completer);
+    return completer.future;
+  }
 }
 
 BootstrapData _bootstrap({
@@ -314,7 +327,7 @@ void main() {
     expect(closed, 1);
   });
 
-  testWidgets('monitor view renders initial data before the first frame ends', (
+  testWidgets('monitor view renders initial data after async poll', (
     tester,
   ) async {
     final bridge = _SidebarBridge(
@@ -339,6 +352,7 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
     expect(find.text(l10n.t('sidebar_monitor_cpu')), findsOneWidget);
     expect(find.text(l10n.t('sidebar_monitor_waiting_hint')), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -346,7 +360,7 @@ void main() {
   });
 
   testWidgets(
-    'sidebar files renders initial data before the first frame ends',
+    'sidebar files renders initial data after async poll',
     (tester) async {
       final bridge = _SidebarBridge(
         _bootstrap(),
@@ -392,6 +406,7 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
       expect(find.text('/tmp/demo'), findsOneWidget);
       expect(find.text('README.md'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -811,5 +826,66 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('sidebar files poll does not overlap while a fetch is pending', (
+    tester,
+  ) async {
+    final bridge = _SlowSidebarBridge(
+      _bootstrap(),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 600, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(bridge.revisionCalls, 1);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      bridge.revisionCalls,
+      1,
+      reason: 'timer ticks must not queue another poll while one is in flight',
+    );
+    bridge.pendingRevisions.first.complete(1);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('/tmp/demo'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    for (final pending in bridge.pendingRevisions) {
+      if (!pending.isCompleted) pending.complete(1);
+    }
   });
 }

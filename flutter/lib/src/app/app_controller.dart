@@ -67,6 +67,11 @@ class AppController extends ChangeNotifier {
         (_) => _onRuntimeWake(),
         onError: (_) {},
       );
+      _lastStallCheckMs = DateTime.now().millisecondsSinceEpoch;
+      _stallWatchdog = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _checkUiStall(),
+      );
       _scheduleTick();
     }
   }
@@ -172,6 +177,8 @@ class AppController extends ChangeNotifier {
   bool _exitingFromNotification = false;
   String _lastBackgroundSyncKey = '';
   Timer? _tickTimer;
+  Timer? _stallWatchdog;
+  int _lastStallCheckMs = 0;
 
   /// Editor settings dialog open requests pushed from the main app.
   final ValueNotifier<int> settingsRequestPulse = ValueNotifier<int>(0);
@@ -360,7 +367,16 @@ class AppController extends ChangeNotifier {
       final ids = sessions.map((s) => s.id).toList(growable: false);
       for (final id in ids) {
         try {
-          await bridge.closeSession(id);
+          await bridge.closeSession(id).timeout(
+            const Duration(seconds: 3),
+            onTimeout: () {
+              AppLog.warn(
+                'closing session $id timed out during notification exit',
+                target: 'rsterm::window',
+              );
+              return const OpResult(ok: false, message: 'close timed out');
+            },
+          );
         } catch (_) {}
       }
       sessions = const [];
@@ -407,6 +423,23 @@ class AppController extends ChangeNotifier {
     if (_disposed || shuttingDown) return;
     _tickTimer?.cancel();
     _tickTimer = Timer(delay ?? _nextTickDelay(), _tick);
+  }
+
+  /// Best-effort diagnostic for UI isolate stalls. Periodic timers cannot run
+  /// while the isolate is blocked, so a large wall-clock gap between callbacks
+  /// reveals a blocking call that previously left no trace in logs.
+  void _checkUiStall() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final previous = _lastStallCheckMs;
+    _lastStallCheckMs = now;
+    if (previous == 0 || _appBackground) return;
+    final gap = now - previous;
+    if (gap >= 2000) {
+      AppLog.warn(
+        'UI isolate event loop stalled for ${gap}ms',
+        target: 'rsterm::ui',
+      );
+    }
   }
 
   void _kickTick() {
@@ -623,6 +656,8 @@ class AppController extends ChangeNotifier {
   Future<void> shutdown() async {
     shuttingDown = true;
     _tickTimer?.cancel();
+    _stallWatchdog?.cancel();
+    _stallWatchdog = null;
     _editorSyncTimer?.cancel();
     bridge.remoteClient?.dispose();
   }
@@ -631,6 +666,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _tickTimer?.cancel();
+    _stallWatchdog?.cancel();
+    _stallWatchdog = null;
     _wakeSubscription?.cancel();
     _wakeSubscription = null;
     _editorSyncTimer?.cancel();

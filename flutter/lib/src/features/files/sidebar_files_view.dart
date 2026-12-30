@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
+import '../../app/app_log.dart';
 import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -37,23 +38,27 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   bool _editingPath = false;
   String? _dropHoverKey;
   PointerDeviceKind? _lastDragPointerKind;
+  bool _polling = false;
+  int _pollGeneration = 0;
+  String? _lastPollError;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _poll());
+    _timer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_poll()),
+    );
     _externalTimer = Timer.periodic(
       const Duration(milliseconds: 700),
-      (_) => _pollExternalOpens(),
+      (_) => unawaited(_pollExternalOpens()),
     );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load synchronously before the first build so switching tabs does not
-    // briefly show the loading spinner before the post-frame poll.
-    _poll();
+    unawaited(_poll());
   }
 
   @override
@@ -66,11 +71,14 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     super.dispose();
   }
 
-  void _poll() {
+  Future<void> _poll() async {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
     if (id == null) {
+      _pollGeneration++;
+      _polling = false;
+      _sessionId = null;
       _revision = -1;
       if (_data != null) setState(() => _data = null);
       return;
@@ -79,21 +87,47 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       _sessionId = id;
       _data = null;
       _revision = -1;
+      _pollGeneration++;
+      _polling = false;
       if (_editingPath) {
         _editingPath = false;
         _pathFocus.unfocus();
       }
     }
+    if (_polling) return;
+    final generation = _pollGeneration;
+    _polling = true;
     try {
-      final revision = controller.bridge.terminalFilesRevision(id);
-      if (_data != null && revision == _revision) return;
-      final data = controller.bridge.terminalFiles(id);
-      if (!mounted || data == null) return;
+      final revision = await controller.bridge.terminalFilesRevision(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id) {
+        return;
+      }
+      if (_data != null && revision == _revision) {
+        _lastPollError = null;
+        return;
+      }
+      final data = await controller.bridge.terminalFiles(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id ||
+          data == null) {
+        return;
+      }
+      _lastPollError = null;
       _revision = revision;
       final current = _data;
       if (current != null && _sameSessionFilesData(current, data)) return;
       setState(() => _data = data);
-    } catch (_) {}
+    } catch (e) {
+      if (_lastPollError != '$e') {
+        _lastPollError = '$e';
+        AppLog.warn('sidebar files poll failed: $e', target: 'rsterm::files');
+      }
+    } finally {
+      if (generation == _pollGeneration) _polling = false;
+    }
   }
 
   void _showError(String message) {
@@ -116,7 +150,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       }
     }
     await controller.openTerminalFile(sessionId, name, openMode: openMode);
-    if (mounted) _poll();
+    if (mounted) unawaited(_poll());
   }
 
   Future<void> _pollExternalOpens() async {
@@ -131,7 +165,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       for (final item in items) {
         if (!item.modified) continue;
         if (!item.remote) {
-          _poll();
+          unawaited(_poll());
           continue;
         }
         final key = '$id:${item.id}:${item.signature}';
@@ -207,7 +241,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         _showError(res.message ?? l10n.t('save_failed'));
         return;
       }
-      _poll();
+      unawaited(_poll());
       if (mounted) {
         showAppToast(
           context,
@@ -252,7 +286,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     }
     _pathFocus.unfocus();
     setState(() => _editingPath = false);
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _copyPath(String path) async {
@@ -320,7 +354,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       _showError(res.message ?? l10n.t('save_failed'));
       return;
     }
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _deleteEntry(String sessionId, String name) async {
@@ -340,7 +374,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       _showError(res.message ?? l10n.t('save_failed'));
       return;
     }
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _showFileMenu(
@@ -418,7 +452,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     if (action == 'open') {
       if (isDir) {
         await controller.bridge.terminalFilesEnter(sessionId, name);
-        _poll();
+        unawaited(_poll());
       } else {
         await _openFile(sessionId, name);
       }
@@ -646,7 +680,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
           );
         }
-        _poll();
+        unawaited(_poll());
       } catch (e) {
         if (mounted) {
           _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
@@ -668,7 +702,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
         );
       }
-      _poll();
+      unawaited(_poll());
     } catch (e) {
       if (mounted) {
         _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
@@ -711,7 +745,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                       sessionId,
                       e.name,
                     );
-                    _poll();
+                    unawaited(_poll());
                   }
                 : () => unawaited(_openFile(sessionId, e.name)),
             onLongPress: sessionId == null
@@ -776,7 +810,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           ? () => controller.bridge.terminalFilesDirSize(sessionId, name)
           : null,
     );
-    if (mounted && saved) _poll();
+    if (mounted && saved) unawaited(_poll());
   }
 
   Widget _buildPathBar(
@@ -847,7 +881,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
               onPressed: () async {
                 if (sessionId != null) {
                   await controller.bridge.terminalFilesUp(sessionId);
-                  _poll();
+                  unawaited(_poll());
                 }
               },
               icon: const Icon(Icons.arrow_upward, size: 16),

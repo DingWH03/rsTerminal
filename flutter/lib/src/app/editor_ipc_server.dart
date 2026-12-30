@@ -176,15 +176,23 @@ class EditorIpcServer {
     }
     _pendingClientCloses.clear();
     _clients.clear();
-    await _server?.close();
+    try {
+      await _server?.close().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      AppLog.warn('editor IPC server close failed: $e', target: 'rsterm::editor');
+    }
     _server = null;
     final path = _endpointPath;
     _endpointPath = null;
     if (path != null) {
       try {
         final file = File(path);
-        if (await file.exists()) await file.delete();
-      } catch (_) {}
+        if (await file.exists().timeout(const Duration(seconds: 1))) {
+          await file.delete().timeout(const Duration(seconds: 1));
+        }
+      } catch (e) {
+        AppLog.warn('editor IPC endpoint cleanup failed: $e', target: 'rsterm::editor');
+      }
     }
   }
 
@@ -210,7 +218,14 @@ class EditorIpcServer {
     try {
       return await pending.completer.future.timeout(
         timeout,
-        onTimeout: () => false,
+        onTimeout: () {
+          AppLog.warn(
+            'editor close handshake timed out after ${timeout.inMilliseconds}ms '
+            '(session=${sessionId ?? 'all'})',
+            target: 'rsterm::editor',
+          );
+          return false;
+        },
       );
     } finally {
       _pendingClientCloses.remove(requestId);

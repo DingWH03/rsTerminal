@@ -126,6 +126,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   final Map<String, TerminalFrame> _terminalFrames = {};
   final Map<String, int> _terminalRevisions = {};
   final Map<String, FileManagerFrame> _fileFrames = {};
+  final Set<String> _loadingTerminalFrames = {};
+  final Set<String> _loadingFileFrames = {};
   Timer? _refreshTimer;
   bool _active = false;
   bool _reduceMotion = false;
@@ -373,39 +375,58 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       _previewKeys.putIfAbsent(session.id, GlobalKey.new);
       if (session.kind == 'terminal') {
         if (!_terminalFrames.containsKey(session.id)) {
-          final frame = controller.bridge.terminalFrame(session.id);
-          if (frame != null) {
-            _terminalFrames[session.id] = frame;
-            _terminalRevisions[session.id] =
-                controller.terminalRevisions[session.id] ?? 0;
-          }
+          unawaited(
+            _loadTerminalPreview(
+              session.id,
+              controller.terminalRevisions[session.id] ?? 0,
+            ),
+          );
         }
       } else if (!_fileFrames.containsKey(session.id)) {
-        final frame = controller.bridge.filesFrame(session.id);
-        if (frame != null) _fileFrames[session.id] = frame;
+        unawaited(_loadFilePreview(session.id));
       }
+    }
+  }
+
+  Future<void> _loadTerminalPreview(String id, int revision) async {
+    if (!_loadingTerminalFrames.add(id)) return;
+    try {
+      final frame = await widget.controller.bridge.terminalFrameAsync(id);
+      if (!mounted || frame == null) return;
+      if (!widget.controller.sessions.any((s) => s.id == id)) return;
+      _terminalFrames[id] = frame;
+      _terminalRevisions[id] = revision;
+      if (_active && _phase == _SwitcherPhase.open) setState(() {});
+    } catch (_) {
+    } finally {
+      _loadingTerminalFrames.remove(id);
+    }
+  }
+
+  Future<void> _loadFilePreview(String id) async {
+    if (!_loadingFileFrames.add(id)) return;
+    try {
+      final frame = await widget.controller.bridge.filesFrame(id);
+      if (!mounted || frame == null) return;
+      if (!widget.controller.sessions.any((s) => s.id == id)) return;
+      _fileFrames[id] = frame;
+      if (_active && _phase == _SwitcherPhase.open) setState(() {});
+    } catch (_) {
+    } finally {
+      _loadingFileFrames.remove(id);
     }
   }
 
   void _refreshPreviews() {
     if (!mounted || !_active || _phase != _SwitcherPhase.open) return;
     final controller = widget.controller;
-    var changed = false;
     for (final session in controller.sessions) {
       if (session.kind != 'terminal') continue;
       final revision = controller.terminalRevisions[session.id] ?? 0;
       if (!_terminalFrames.containsKey(session.id) ||
           revision != _terminalRevisions[session.id]) {
-        final frame = controller.bridge.terminalFrame(session.id);
-        if (frame != null) {
-          _terminalFrames[session.id] = frame;
-          _terminalRevisions[session.id] = revision;
-          changed = true;
-        }
+        unawaited(_loadTerminalPreview(session.id, revision));
       }
-    }
-    if (changed && mounted && _phase == _SwitcherPhase.open) {
-      setState(() {});
     }
   }
 

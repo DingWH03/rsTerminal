@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
+import '../../app/app_log.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/app_tokens.dart';
 import '../../app/standalone_editor_page.dart';
@@ -58,18 +59,25 @@ class _FilesPageState extends State<FilesPage> {
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
   bool _editorWasVisible = false;
+  bool _polling = false;
+  String? _lastPollError;
 
   AppController get _controller => AppScope.of(context);
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 300), (_) => _poll());
+    _timer = Timer.periodic(
+      const Duration(milliseconds: 300),
+      (_) => unawaited(_poll()),
+    );
     _externalTimer = Timer.periodic(
       const Duration(milliseconds: 700),
-      (_) => _pollExternalOpens(),
+      (_) => unawaited(_pollExternalOpens()),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_poll());
+    });
   }
 
   @override
@@ -95,26 +103,32 @@ class _FilesPageState extends State<FilesPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_frame != null) return;
-    try {
-      final revision = _controller.bridge.filesRevision(widget.sessionId);
-      final frame = _controller.bridge.filesFrame(widget.sessionId);
-      if (frame != null) {
-        _remoteRevision = revision;
-        _applyFrame(frame);
-      }
-    } catch (_) {}
+    unawaited(_poll());
   }
 
-  void _poll() {
-    if (!mounted) return;
+  Future<void> _poll() async {
+    if (!mounted || _polling) return;
+    _polling = true;
     try {
-      final revision = _controller.bridge.filesRevision(widget.sessionId);
-      if (_frame != null && revision == _remoteRevision) return;
-      final frame = _controller.bridge.filesFrame(widget.sessionId);
-      if (frame == null) return;
+      final revision = await _controller.bridge.filesRevision(widget.sessionId);
+      if (!mounted) return;
+      if (_frame != null && revision == _remoteRevision) {
+        _lastPollError = null;
+        return;
+      }
+      final frame = await _controller.bridge.filesFrame(widget.sessionId);
+      if (!mounted || frame == null) return;
+      _lastPollError = null;
       _remoteRevision = revision;
       _applyFrame(frame);
-    } catch (_) {}
+    } catch (e) {
+      if (_lastPollError != '$e') {
+        _lastPollError = '$e';
+        AppLog.warn('files page poll failed: $e', target: 'rsterm::files');
+      }
+    } finally {
+      _polling = false;
+    }
   }
 
   void _applyFrame(FileManagerFrame frame) {

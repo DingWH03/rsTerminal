@@ -9,7 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `ensure_platform`, `input_route_for`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `remove_input_route`, `subscribe_runtime_wake_callback`, `take_drag_temp_dirs`, `track_drag_temp_dir`
+// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `ensure_platform`, `input_route_for`, `offload`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `remove_input_route`, `subscribe_runtime_wake_callback`, `take_drag_temp_dirs`, `track_drag_temp_dir`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `set_direct_file_drag_enabled`
 
 /// Platform config directory used for local IPC discovery files.
@@ -52,9 +53,9 @@ abstract class Engine implements RustOpaqueInterface {
     required String openMode,
   });
 
-  BootstrapData bootstrap();
+  Future<BootstrapData> bootstrap();
 
-  OpResult cancelFileOpen({required String jobId});
+  Future<OpResult> cancelFileOpenOffload({required String jobId});
 
   Future<OpResult> changeDatabasePassword({
     required String currentPassword,
@@ -64,12 +65,11 @@ abstract class Engine implements RustOpaqueInterface {
   /// Clear both the saved and in-memory passphrase for a key.
   Future<OpResult> clearSshKeyPassphrase({required String id});
 
-  Future<OpResult> closeSession({required String id});
+  Future<OpResult> closeSessionOffload({required String id});
 
-  Future<OpResult> connect({required String connectionId});
+  Future<OpResult> connectOffload({required String connectionId});
 
-  /// Connect using ad-hoc parameters without saving a connection.
-  Future<OpResult> connectTemporary({required ConnectionData data});
+  Future<OpResult> connectTemporaryOffload({required ConnectionData data});
 
   Future<OpResult> deleteCommand({required String id});
 
@@ -95,12 +95,12 @@ abstract class Engine implements RustOpaqueInterface {
   Future<OpResult> disableDatabaseEncryption({required String password});
 
   /// Drain queued remote-agent debug events (currently logged, kept for parity).
-  List<String> drainMetricsEvents({required String id});
+  Future<List<String>> drainMetricsEvents({required String id});
 
-  Future<OpResult> duplicateSession({required String id});
+  Future<OpResult> duplicateSessionOffload({required String id});
 
   /// Shared editor window snapshot: open text documents + open jobs.
-  EditorSnapshotData editorSnapshot();
+  Future<EditorSnapshotData> editorSnapshot();
 
   Future<OpResult> enableDatabaseEncryption({required String password});
 
@@ -118,63 +118,57 @@ abstract class Engine implements RustOpaqueInterface {
     required bool overwrite,
   });
 
-  /// Suggestions for the active path bar. Returns full paths (directories
-  /// get a trailing separator) capped at 20 entries.
-  Future<List<String>> filesAutocomplete({
+  Future<List<String>> filesAutocompleteOffload({
     required String id,
     required String pane,
     required String input,
   });
 
-  /// Conflict names for the current internal clipboard paste.
-  Future<List<String>> filesCheckClipboardConflicts({
+  Future<List<String>> filesCheckClipboardConflictsOffload({
     required String id,
     required String targetPane,
     required String destDir,
   });
 
-  /// Return names from `names` that already exist under `dest_dir`.
-  Future<List<String>> filesCheckConflicts({
+  Future<List<String>> filesCheckConflictsOffload({
     required String id,
     required String targetPane,
     required String destDir,
     required List<String> names,
   });
 
-  /// Write a locally modified temporary copy back to the remote file.
-  Future<FileSaveResultData> filesCommitExternal({
+  Future<FileSaveResultData> filesCommitExternalOffload({
     required String id,
     required String openId,
     required bool force,
   });
 
-  Future<OpResult> filesCreateDir({
+  Future<OpResult> filesCreateDirOffload({
     required String id,
     required String pane,
     required String name,
   });
 
-  Future<OpResult> filesDelete({
+  Future<OpResult> filesDeleteOffload({
     required String id,
     required String pane,
     required List<String> names,
   });
 
-  /// Compute a directory's recursive size off the main thread.
-  Future<BigInt> filesDirSize({
+  Future<BigInt> filesDirSizeOffload({
     required String id,
     required String pane,
     required String name,
   });
 
-  void filesDragStreamClose({required String streamId});
+  Future<void> filesDragStreamClose({required String streamId});
 
-  Future<FileDragChunkData> filesDragStreamRead({
+  Future<FileDragChunkData> filesDragStreamReadOffload({
     required String streamId,
     required int maxBytes,
   });
 
-  FileManagerFrame? filesFrame({required String id});
+  Future<FileManagerFrame?> filesFrame({required String id});
 
   /// Import local filesystem paths dropped from another application into a
   /// local or remote pane. Runs through the normal transfer queue.
@@ -187,36 +181,32 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
-  Future<EntryInfoData?> filesInfo({
+  Future<EntryInfoData?> filesInfoOffload({
     required String id,
     required String pane,
     required String name,
   });
 
-  /// List direct children of a folder inside the pane. Used by the inline
-  /// folder tree in the Flutter file manager.
-  Future<List<FileEntryData>> filesListChildren({
+  Future<List<FileEntryData>> filesListChildrenOffload({
     required String id,
     required String pane,
     required String path,
   });
 
-  OpResult filesNavigate({
+  Future<OpResult> filesNavigateOffload({
     required String id,
     required String pane,
     required String path,
   });
 
-  /// Open a file: text files return their content for the built-in editor;
-  /// other files (and "Open With") launch the local OS handler.
-  Future<FileOpenData> filesOpen({
+  Future<FileOpenData> filesOpenOffload({
     required String id,
     required String pane,
     required String name,
     required bool withChooser,
   });
 
-  OpResult filesPaste({
+  Future<OpResult> filesPaste({
     required String id,
     required String pane,
     required String conflict,
@@ -224,7 +214,7 @@ abstract class Engine implements RustOpaqueInterface {
 
   /// Copy/move entries from one pane into an explicit destination directory.
   /// Used by drag-and-drop onto a folder row.
-  OpResult filesPasteInto({
+  Future<OpResult> filesPasteInto({
     required String id,
     required String sourcePane,
     required List<String> names,
@@ -234,44 +224,33 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
-  /// Poll locally modified temporary copies of remote external files.
-  Future<List<ExternalOpenData>> filesPollExternal({required String id});
+  Future<List<ExternalOpenData>> filesPollExternalOffload({required String id});
 
-  /// Materialize pane entries as local paths for dragging out of the app.
-  /// Local entries are returned directly; remote entries are downloaded to a
-  /// temporary directory whose path is returned for cleanup after the drag.
-  Future<FileDragData> filesPrepareDrag({
+  Future<FileDragData> filesPrepareDragOffload({
     required String id,
     required String pane,
     required List<String> names,
   });
 
-  /// Bounded batch directory preview for the file-manager grid.
-  ///
-  /// A single RPC/FFI call fetches previews for up to 12 requested folders;
-  /// each preview returns at most `limit` child names (clamped to 1..=8) plus
-  /// the total count. Remote SFTP listings run with a concurrency cap of 2
-  /// instead of issuing one unbounded readdir per folder from the UI.
-  Future<List<DirectoryPreviewData>> filesPreviewChildren({
+  Future<List<DirectoryPreviewData>> filesPreviewChildrenOffload({
     required String id,
     required String pane,
     required List<String> paths,
     required int limit,
   });
 
-  OpResult filesRefresh({required String id});
+  Future<OpResult> filesRefresh({required String id});
 
-  Future<OpResult> filesRename({
+  Future<OpResult> filesRenameOffload({
     required String id,
     required String pane,
     required String oldName,
     required String newName,
   });
 
-  BigInt filesRevision({required String id});
+  Future<BigInt> filesRevision({required String id});
 
-  /// Save UTF-8 text content with optional conflict detection.
-  Future<FileSaveResultData> filesSaveText({
+  Future<FileSaveResultData> filesSaveTextOffload({
     required String id,
     required String pane,
     required String name,
@@ -281,9 +260,9 @@ abstract class Engine implements RustOpaqueInterface {
     required bool force,
   });
 
-  /// Recursive name search under the pane cwd. Local walks the filesystem;
-  /// remote walks SFTP with a bounded depth/result cap.
-  Future<List<FileSearchResultData>> filesSearch({
+  Future<OpResult> filesSearchCancel({required String id});
+
+  Future<List<FileSearchResultData>> filesSearchOffload({
     required String id,
     required String pane,
     required String query,
@@ -293,16 +272,14 @@ abstract class Engine implements RustOpaqueInterface {
     required bool recursive,
   });
 
-  OpResult filesSearchCancel({required String id});
-
-  OpResult filesSetClipboard({
+  Future<OpResult> filesSetClipboard({
     required String id,
     required String pane,
     required List<String> names,
     required bool cut,
   });
 
-  OpResult filesSetOptions({
+  Future<OpResult> filesSetOptions({
     required String id,
     required String pane,
     required String sortKey,
@@ -311,7 +288,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String filter,
   });
 
-  Future<OpResult> filesSetOwner({
+  Future<OpResult> filesSetOwnerOffload({
     required String id,
     required String pane,
     required String name,
@@ -319,7 +296,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String group,
   });
 
-  Future<OpResult> filesSetPermissions({
+  Future<OpResult> filesSetPermissionsOffload({
     required String id,
     required String pane,
     required String name,
@@ -351,7 +328,7 @@ abstract class Engine implements RustOpaqueInterface {
   });
 
   /// Release a Rust text edit session (working copies are discarded).
-  OpResult filesTextClose({required String id, required String editId});
+  Future<OpResult> filesTextClose({required String id, required String editId});
 
   /// Query cached syntax tokens for a visible slice of one page.
   ///
@@ -379,14 +356,12 @@ abstract class Engine implements RustOpaqueInterface {
     required int pageIndex,
   });
 
-  /// Reload an open text edit from its source file (after an external change).
-  Future<FileOpenData> filesTextReload({
+  Future<FileOpenData> filesTextReloadOffload({
     required String id,
     required String editId,
   });
 
-  /// Save all pages of an open text edit session, with conflict detection.
-  Future<FileSaveResultData> filesTextSave({
+  Future<FileSaveResultData> filesTextSaveOffload({
     required String id,
     required String editId,
     required BigInt expectedSize,
@@ -423,15 +398,15 @@ abstract class Engine implements RustOpaqueInterface {
     required int limit,
   });
 
-  OpResult filesTransferCancel({required String id});
+  Future<OpResult> filesTransferCancel({required String id});
 
-  OpResult filesTransferClear({required String id});
+  Future<OpResult> filesTransferClear({required String id});
 
-  OpResult filesTransferRetry({required String id});
+  Future<OpResult> filesTransferRetry({required String id});
 
-  void focusSession({required String id});
+  Future<void> focusSession({required String id});
 
-  String? focusedSessionId();
+  Future<String?> focusedSessionId();
 
   /// Generate and store a new OpenSSH key pair (Ed25519 or RSA 4096).
   Future<OpResult> generateSshKey({
@@ -442,7 +417,7 @@ abstract class Engine implements RustOpaqueInterface {
   });
 
   /// Currently pending first-use SSH host key confirmations.
-  List<HostKeyPromptData> hostKeyPrompts();
+  Future<List<HostKeyPromptData>> hostKeyPrompts();
 
   /// Import concrete `Host` entries from `~/.ssh/config` as saved
   /// connections. Existing connection names are left untouched; unencrypted
@@ -471,12 +446,12 @@ abstract class Engine implements RustOpaqueInterface {
     required String message,
   });
 
-  MonitorData monitor({required String id});
+  Future<MonitorData> monitor({required String id});
 
-  BigInt monitorRevision({required String id});
+  Future<BigInt> monitorRevision({required String id});
 
   /// Stop monitoring one open edit for external changes until it is closed.
-  OpResult muteTextEditMonitor({
+  Future<OpResult> muteTextEditMonitor({
     required String sessionId,
     required String editId,
   });
@@ -484,22 +459,31 @@ abstract class Engine implements RustOpaqueInterface {
   /// Open a validated http(s)/mailto URL with the OS default handler.
   Future<OpResult> openExternalUrl({required String url});
 
-  Future<OpResult> openFileManager({String? connectionId, String? initialPath});
+  Future<OpResult> openFileManagerOffload({
+    String? connectionId,
+    String? initialPath,
+  });
 
   /// Cheap poll payload for active file-open jobs.
-  List<FileOpenJobData> openJobs();
+  Future<List<FileOpenJobData>> openJobs();
 
-  /// Open a local terminal with optional ad-hoc shell / working directory.
-  Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
+  Future<OpResult> openLocalTerminalOffload({
+    String? shell,
+    String? workingDir,
+  });
 
-  void paste({required String id, required String text});
+  Future<void> paste({required String id, required String text});
 
   /// Parse an iTerm2 `.itermcolors` or Windows Terminal JSON theme file.
   Future<ImportedThemeData> readTerminalTheme({required String path});
 
   Future<OpResult> renameSshKey({required String id, required String name});
 
-  void resize({required String id, required int rows, required int cols});
+  Future<void> resize({
+    required String id,
+    required int rows,
+    required int cols,
+  });
 
   /// Accept or reject a pending first-use SSH host key prompt.
   Future<OpResult> resolveHostKeyPrompt({
@@ -522,11 +506,11 @@ abstract class Engine implements RustOpaqueInterface {
 
   Future<OpResult> saveUser({required UserData data});
 
-  Future<List<String>> scanBle();
+  Future<List<String>> scanBleOffload();
 
   int scroll({required String id, required int offset});
 
-  String selectionText({
+  Future<String> selectionText({
     required String id,
     required int startLine,
     required int startCol,
@@ -549,9 +533,9 @@ abstract class Engine implements RustOpaqueInterface {
 
   void sendWheel({required String id, required int delta});
 
-  List<SerialPortData> serialPorts();
+  Future<List<SerialPortData>> serialPortsOffload();
 
-  List<SessionInfo> sessions();
+  Future<List<SessionInfo>> sessions();
 
   /// Set or clear the stored SSH password for an existing connection.
   /// Passing an empty string clears the stored password.
@@ -569,7 +553,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String password,
   });
 
-  void switchPort({required String id, required int port});
+  Future<void> switchPort({required String id, required int port});
 
   /// Fetch the completed open result. Registers the text edit session or
   /// external-open tracking and removes the job.
@@ -578,25 +562,24 @@ abstract class Engine implements RustOpaqueInterface {
     required bool includeContent,
   });
 
-  SessionFilesData? terminalFiles({required String id});
+  Future<SessionFilesData?> terminalFiles({required String id});
 
-  /// Delete one or more entries in the terminal sidebar's current directory.
-  Future<OpResult> terminalFilesDelete({
+  Future<OpResult> terminalFilesDeleteOffload({
     required String id,
     required List<String> names,
   });
 
-  /// Compute a directory's recursive size on a worker thread so large
-  /// folders do not block the properties dialog or engine lock.
-  Future<BigInt> terminalFilesDirSize({
+  Future<BigInt> terminalFilesDirSizeOffload({
     required String id,
     required String name,
   });
 
-  OpResult terminalFilesEnter({required String id, required String name});
+  Future<OpResult> terminalFilesEnter({
+    required String id,
+    required String name,
+  });
 
-  /// Copy or move external/OS-dropped paths into a terminal sidebar folder.
-  Future<OpResult> terminalFilesImportExternal({
+  Future<OpResult> terminalFilesImportExternalOffload({
     required String id,
     required String destDir,
     required List<String> paths,
@@ -604,10 +587,12 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
-  EntryInfoData? terminalFilesInfo({required String id, required String name});
+  Future<EntryInfoData?> terminalFilesInfoOffload({
+    required String id,
+    required String name,
+  });
 
-  /// Copy or move entries inside the same terminal sidebar (drag to folder).
-  Future<OpResult> terminalFilesMoveCopy({
+  Future<OpResult> terminalFilesMoveCopyOffload({
     required String id,
     required List<String> names,
     required String destDir,
@@ -615,64 +600,61 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
-  /// Navigate a terminal sidebar explicitly to a typed path.
-  Future<OpResult> terminalFilesNavigate({
+  Future<OpResult> terminalFilesNavigateOffload({
     required String id,
     required String path,
   });
 
-  /// Open a file from a terminal session's sidebar file list.
-  Future<FileOpenData> terminalFilesOpen({
+  Future<FileOpenData> terminalFilesOpenOffload({
     required String id,
     required String name,
     required bool withChooser,
   });
 
-  /// Materialize terminal sidebar entries as local paths for dragging out.
-  Future<FileDragData> terminalFilesPrepareDrag({
+  Future<FileDragData> terminalFilesPrepareDragOffload({
     required String id,
     required List<String> names,
   });
 
-  /// Rename one entry in the terminal sidebar's current directory.
-  Future<OpResult> terminalFilesRename({
+  Future<OpResult> terminalFilesRenameOffload({
     required String id,
     required String oldName,
     required String newName,
   });
 
-  BigInt terminalFilesRevision({required String id});
+  Future<BigInt> terminalFilesRevision({required String id});
 
-  OpResult terminalFilesSetOwner({
+  Future<OpResult> terminalFilesSetOwnerOffload({
     required String id,
     required String name,
     required String owner,
     required String group,
   });
 
-  OpResult terminalFilesSetPermissions({
+  Future<OpResult> terminalFilesSetPermissionsOffload({
     required String id,
     required String name,
     required int mode,
   });
 
-  OpResult terminalFilesUp({required String id});
+  Future<OpResult> terminalFilesUp({required String id});
 
-  TerminalFrame? terminalFrame({required String id});
-
-  /// Async variant of [`Self::terminal_frame`] so Flutter can keep frame
-  /// projection, copying and FFI serialization off its UI isolate.
+  /// Offloaded variant of [`Self::terminal_frame`] so Flutter keeps frame
+  /// projection, copying, FFI serialization and session lock waits off both
+  /// the UI isolate and the shared FRB worker pool.
   Future<TerminalFrame?> terminalFrameAsync({required String id});
 
-  /// Search the terminal scrollback and visible rows for a query string.
-  Future<List<TextSearchMatchData>> terminalSearch({
+  /// Offloaded FRB entry for [`Self::terminal_search`].
+  Future<List<TextSearchMatchData>> terminalSearchOffload({
     required String id,
     required String query,
     required bool caseSensitive,
   });
 
-  /// Advance every session and report changes. Flutter calls this on a timer.
-  Future<RuntimeDelta> tick();
+  /// Offloaded FRB entry for the runtime tick loop. Running ticks on the
+  /// blocking pool keeps terminal output/frame progress independent from
+  /// other FFI calls that may be waiting on filesystem or SFTP I/O.
+  Future<RuntimeDelta> tickOffload();
 
   Future<OpResult> toggleConnectionFavorite({required String id});
 

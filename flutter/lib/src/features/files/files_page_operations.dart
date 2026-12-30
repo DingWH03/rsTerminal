@@ -79,7 +79,7 @@ extension _FilesPageOperations on _FilesPageState {
 
   Future<void> _refresh() async {
     await _controller.bridge.filesRefresh(widget.sessionId);
-    _poll();
+    unawaited(_poll());
   }
 
   List<String>? _localClipboardPaths(String pane, Iterable<String> names) {
@@ -108,7 +108,7 @@ extension _FilesPageOperations on _FilesPageState {
     if (localPaths != null) {
       await SystemFileClipboard.writeFiles(localPaths, cut: cut);
     }
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _paste() async {
@@ -147,7 +147,7 @@ extension _FilesPageOperations on _FilesPageState {
         conflict: policy,
       );
       if (!res.ok) _error(res.message);
-      _poll();
+      unawaited(_poll());
       if (res.ok) _refreshExpanded(pane);
       return;
     }
@@ -169,7 +169,7 @@ extension _FilesPageOperations on _FilesPageState {
       conflict: policy,
     );
     if (!res.ok) _error(res.message);
-    _poll();
+    unawaited(_poll());
     if (res.ok) _refreshExpanded(pane);
   }
 
@@ -198,7 +198,7 @@ extension _FilesPageOperations on _FilesPageState {
         (rel) => names.any((n) => rel == n || rel.startsWith('$n/')),
       );
     });
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 
@@ -220,7 +220,7 @@ extension _FilesPageOperations on _FilesPageState {
       name.trim(),
     );
     if (!res.ok) _error(res.message);
-    _poll();
+    unawaited(_poll());
     if (res.ok) _refreshExpanded(pane);
   }
 
@@ -252,7 +252,7 @@ extension _FilesPageOperations on _FilesPageState {
       if (sel.remove(oldRel)) sel.add(nextRel);
       if (_anchor[pane] == oldRel) _anchor[pane] = nextRel;
     });
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 
@@ -284,7 +284,7 @@ extension _FilesPageOperations on _FilesPageState {
           : null,
     );
     if (!mounted || !saved) return;
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 

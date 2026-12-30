@@ -131,6 +131,41 @@ fn local_pane_listing_completes_asynchronously() {
     assert!(loaded, "local pane listing never completed");
 }
 
+/// `ENGINE-FILES-08`: local navigation enumerates the directory before
+/// locking the session slot, so a session lock held by a long tick/operation
+/// cannot make a failed/blocked navigation freeze other work.
+#[test]
+fn files_navigate_local_error_does_not_wait_for_session_lock() {
+    let dir = TempDir::new("navigate-lock");
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(dir.path().to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let slot = engine
+        .sessions
+        .get(&session_id)
+        .expect("file manager session");
+    let _guard = slot.lock();
+    let missing = dir.path().join("does-not-exist");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker_engine = engine.clone();
+    let worker_id = session_id.clone();
+    std::thread::spawn(move || {
+        let result = worker_engine.files_navigate(
+            worker_id,
+            "right".into(),
+            missing.to_string_lossy().into_owned(),
+        );
+        let _ = tx.send(result);
+    });
+    let result = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("local filesystem error must be reported without waiting for the session lock");
+    assert!(!result.ok);
+    drop(_guard);
+    assert!(engine.sessions().iter().any(|s| s.id == session_id));
+}
+
 /// `ENGINE-FILES-02`: grid directory previews are bounded per directory and
 /// per batch while still reporting accurate total counts and per-path errors.
 #[test]

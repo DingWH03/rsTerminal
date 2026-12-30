@@ -28,11 +28,7 @@ class _TerminalBridge extends Bridge {
   int selectionCalls = 0;
 
   @override
-  TerminalFrame? terminalFrame(String id) => frame;
-
-  @override
-  Future<TerminalFrame?> terminalFrameAsync(String id) async =>
-      terminalFrame(id);
+  Future<TerminalFrame?> terminalFrameAsync(String id) async => frame;
 
   @override
   void sendBytes(String id, Uint8List bytes) {
@@ -46,12 +42,12 @@ class _TerminalBridge extends Bridge {
   }
 
   @override
-  void paste(String id, String text) {
+  Future<void> paste(String id, String text) async {
     pasted.add((id, text));
   }
 
   @override
-  void resize(String id, int rows, int cols) {}
+  Future<void> resize(String id, int rows, int cols) async {}
 
   @override
   int scroll(String id, int offset) {

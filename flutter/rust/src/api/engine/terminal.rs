@@ -8,15 +8,17 @@ const MAX_TERMINAL_COLS: u32 = 1000;
 impl Engine {
     // ───────────────────────── terminal frames ─────────────────────────
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
         self.terminal_frame_arc(&id).map(|frame| (*frame).clone())
     }
 
-    /// Async variant of [`Self::terminal_frame`] so Flutter can keep frame
-    /// projection, copying and FFI serialization off its UI isolate.
-    pub fn terminal_frame_async(&self, id: String) -> Option<TerminalFrame> {
-        self.terminal_frame(id)
+    /// Offloaded variant of [`Self::terminal_frame`] so Flutter keeps frame
+    /// projection, copying, FFI serialization and session lock waits off both
+    /// the UI isolate and the shared FRB worker pool.
+    pub async fn terminal_frame_async(&self, id: String) -> Option<TerminalFrame> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_frame(id)).await
     }
 
     /// Project (or reuse) the cached terminal frame and return a shared handle.
@@ -94,7 +96,6 @@ impl Engine {
         Some(cached)
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_revision(&self, id: String) -> u64 {
         let Some(slot) = self.sessions.get(&id) else {
             return 0;
@@ -134,7 +135,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn paste(&self, id: String, text: String) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -145,7 +145,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -198,7 +197,6 @@ impl Engine {
         next as u32
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn switch_port(&self, id: String, port: u32) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -224,7 +222,6 @@ impl Engine {
         self.input_routes.lock_recover().insert(id, route);
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn selection_text(
         &self,
         id: String,
@@ -264,6 +261,7 @@ impl Engine {
     }
 
     /// Search the terminal scrollback and visible rows for a query string.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_search(
         &self,
         id: String,
@@ -286,6 +284,17 @@ impl Engine {
                 preview: m.preview,
             })
             .collect()
+    }
+
+    /// Offloaded FRB entry for [`Self::terminal_search`].
+    pub async fn terminal_search_offload(
+        &self,
+        id: String,
+        query: String,
+        case_sensitive: bool,
+    ) -> Vec<TextSearchMatchData> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_search(id, query, case_sensitive)).await
     }
 
     #[flutter_rust_bridge::frb(sync)]
