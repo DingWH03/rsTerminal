@@ -1338,6 +1338,13 @@ class PrefsData {
   /// the built-in editor syntax/log highlighting palette.
   final bool terminalAutoHighlight;
 
+  /// Show a confirmation dialog before terminal applications write to the
+  /// system clipboard via OSC 52.
+  final bool terminalConfirmCopy;
+
+  /// Show a confirmation dialog before pasting multiple lines.
+  final bool terminalConfirmPaste;
+
   /// `copy` | `move`
   final String fileDragMode;
   final Uint32List paneAccentColors;
@@ -1362,6 +1369,8 @@ class PrefsData {
     required this.fileShowHidden,
     required this.terminalStatusBar,
     required this.terminalAutoHighlight,
+    required this.terminalConfirmCopy,
+    required this.terminalConfirmPaste,
     required this.fileDragMode,
     required this.paneAccentColors,
     this.functionPaneWidth,
@@ -1390,6 +1399,8 @@ class PrefsData {
       fileShowHidden.hashCode ^
       terminalStatusBar.hashCode ^
       terminalAutoHighlight.hashCode ^
+      terminalConfirmCopy.hashCode ^
+      terminalConfirmPaste.hashCode ^
       fileDragMode.hashCode ^
       paneAccentColors.hashCode ^
       functionPaneWidth.hashCode ^
@@ -1417,6 +1428,8 @@ class PrefsData {
           fileShowHidden == other.fileShowHidden &&
           terminalStatusBar == other.terminalStatusBar &&
           terminalAutoHighlight == other.terminalAutoHighlight &&
+          terminalConfirmCopy == other.terminalConfirmCopy &&
+          terminalConfirmPaste == other.terminalConfirmPaste &&
           fileDragMode == other.fileDragMode &&
           paneAccentColors == other.paneAccentColors &&
           functionPaneWidth == other.functionPaneWidth &&

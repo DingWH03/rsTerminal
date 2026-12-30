@@ -155,7 +155,8 @@ class _TerminalPageState extends State<TerminalPage> {
     if (!mounted) return;
     final text = data?.text;
     if (text == null || text.isEmpty) return;
-    if (text.contains('\n') || text.contains('\r')) {
+    if (_controller.prefs.terminalConfirmPaste &&
+        (text.contains('\n') || text.contains('\r'))) {
       final l10n = _controller.l10n;
       final lines = text.split(RegExp(r'\r\n|\r|\n')).length;
       final accepted = await showDialog<bool>(

@@ -98,6 +98,8 @@ pub(crate) fn load_prefs() -> Prefs {
                 editor_word_wrap: false,
                 editor_search_width: 246.0,
                 terminal_auto_highlight: true,
+                terminal_confirm_copy: true,
+                terminal_confirm_paste: true,
             },
             appearance: AppearancePrefs {
                 ui_theme: legacy.ui_theme,

@@ -10080,6 +10080,8 @@ impl SseDecode for crate::api::types::PrefsData {
         let mut var_fileShowHidden = <bool>::sse_decode(deserializer);
         let mut var_terminalStatusBar = <bool>::sse_decode(deserializer);
         let mut var_terminalAutoHighlight = <bool>::sse_decode(deserializer);
+        let mut var_terminalConfirmCopy = <bool>::sse_decode(deserializer);
+        let mut var_terminalConfirmPaste = <bool>::sse_decode(deserializer);
         let mut var_fileDragMode = <String>::sse_decode(deserializer);
         let mut var_paneAccentColors = <Vec<u32>>::sse_decode(deserializer);
         let mut var_functionPaneWidth = <Option<f64>>::sse_decode(deserializer);
@@ -10102,6 +10104,8 @@ impl SseDecode for crate::api::types::PrefsData {
             file_show_hidden: var_fileShowHidden,
             terminal_status_bar: var_terminalStatusBar,
             terminal_auto_highlight: var_terminalAutoHighlight,
+            terminal_confirm_copy: var_terminalConfirmCopy,
+            terminal_confirm_paste: var_terminalConfirmPaste,
             file_drag_mode: var_fileDragMode,
             pane_accent_colors: var_paneAccentColors,
             function_pane_width: var_functionPaneWidth,
@@ -12250,6 +12254,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PrefsData {
             self.file_show_hidden.into_into_dart().into_dart(),
             self.terminal_status_bar.into_into_dart().into_dart(),
             self.terminal_auto_highlight.into_into_dart().into_dart(),
+            self.terminal_confirm_copy.into_into_dart().into_dart(),
+            self.terminal_confirm_paste.into_into_dart().into_dart(),
             self.file_drag_mode.into_into_dart().into_dart(),
             self.pane_accent_colors.into_into_dart().into_dart(),
             self.function_pane_width.into_into_dart().into_dart(),
@@ -13893,6 +13899,8 @@ impl SseEncode for crate::api::types::PrefsData {
         <bool>::sse_encode(self.file_show_hidden, serializer);
         <bool>::sse_encode(self.terminal_status_bar, serializer);
         <bool>::sse_encode(self.terminal_auto_highlight, serializer);
+        <bool>::sse_encode(self.terminal_confirm_copy, serializer);
+        <bool>::sse_encode(self.terminal_confirm_paste, serializer);
         <String>::sse_encode(self.file_drag_mode, serializer);
         <Vec<u32>>::sse_encode(self.pane_accent_colors, serializer);
         <Option<f64>>::sse_encode(self.function_pane_width, serializer);

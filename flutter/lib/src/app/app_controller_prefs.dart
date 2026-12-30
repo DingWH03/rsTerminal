@@ -61,6 +61,10 @@ extension AppControllerPrefsExtension on AppController {
       savePrefs(_copyPrefs(terminalStatusBar: value));
   Future<void> setTerminalAutoHighlight(bool value) =>
       savePrefs(_copyPrefs(terminalAutoHighlight: value));
+  Future<void> setTerminalConfirmCopy(bool value) =>
+      savePrefs(_copyPrefs(terminalConfirmCopy: value));
+  Future<void> setTerminalConfirmPaste(bool value) =>
+      savePrefs(_copyPrefs(terminalConfirmPaste: value));
   Future<void> setFileDragMode(String mode) =>
       savePrefs(_copyPrefs(fileDragMode: mode));
   Future<void> setMonitorRemoteFiles(bool value) =>
@@ -112,6 +116,8 @@ extension AppControllerPrefsExtension on AppController {
     bool? fileShowHidden,
     bool? terminalStatusBar,
     bool? terminalAutoHighlight,
+    bool? terminalConfirmCopy,
+    bool? terminalConfirmPaste,
     String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
@@ -135,6 +141,8 @@ extension AppControllerPrefsExtension on AppController {
       terminalStatusBar: terminalStatusBar ?? prefs.terminalStatusBar,
       terminalAutoHighlight:
           terminalAutoHighlight ?? prefs.terminalAutoHighlight,
+      terminalConfirmCopy: terminalConfirmCopy ?? prefs.terminalConfirmCopy,
+      terminalConfirmPaste: terminalConfirmPaste ?? prefs.terminalConfirmPaste,
       fileDragMode: fileDragMode ?? prefs.fileDragMode,
       paneAccentColors: paneAccentColors ?? prefs.paneAccentColors,
 

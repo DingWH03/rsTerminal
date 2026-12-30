@@ -8646,8 +8646,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PrefsData dco_decode_prefs_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 21)
-      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return PrefsData(
       language: dco_decode_String(arr[0]),
       uiTheme: dco_decode_String(arr[1]),
@@ -8665,11 +8665,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileShowHidden: dco_decode_bool(arr[13]),
       terminalStatusBar: dco_decode_bool(arr[14]),
       terminalAutoHighlight: dco_decode_bool(arr[15]),
-      fileDragMode: dco_decode_String(arr[16]),
-      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[17]),
-      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[18]),
-      configDir: dco_decode_String(arr[19]),
-      shortcuts: dco_decode_list_shortcut_data(arr[20]),
+      terminalConfirmCopy: dco_decode_bool(arr[16]),
+      terminalConfirmPaste: dco_decode_bool(arr[17]),
+      fileDragMode: dco_decode_String(arr[18]),
+      paneAccentColors: dco_decode_list_prim_u_32_strict(arr[19]),
+      functionPaneWidth: dco_decode_opt_box_autoadd_f_64(arr[20]),
+      configDir: dco_decode_String(arr[21]),
+      shortcuts: dco_decode_list_shortcut_data(arr[22]),
     );
   }
 
@@ -10588,6 +10590,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fileShowHidden = sse_decode_bool(deserializer);
     var var_terminalStatusBar = sse_decode_bool(deserializer);
     var var_terminalAutoHighlight = sse_decode_bool(deserializer);
+    var var_terminalConfirmCopy = sse_decode_bool(deserializer);
+    var var_terminalConfirmPaste = sse_decode_bool(deserializer);
     var var_fileDragMode = sse_decode_String(deserializer);
     var var_paneAccentColors = sse_decode_list_prim_u_32_strict(deserializer);
     var var_functionPaneWidth = sse_decode_opt_box_autoadd_f_64(deserializer);
@@ -10610,6 +10614,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileShowHidden: var_fileShowHidden,
       terminalStatusBar: var_terminalStatusBar,
       terminalAutoHighlight: var_terminalAutoHighlight,
+      terminalConfirmCopy: var_terminalConfirmCopy,
+      terminalConfirmPaste: var_terminalConfirmPaste,
       fileDragMode: var_fileDragMode,
       paneAccentColors: var_paneAccentColors,
       functionPaneWidth: var_functionPaneWidth,
@@ -12480,6 +12486,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.fileShowHidden, serializer);
     sse_encode_bool(self.terminalStatusBar, serializer);
     sse_encode_bool(self.terminalAutoHighlight, serializer);
+    sse_encode_bool(self.terminalConfirmCopy, serializer);
+    sse_encode_bool(self.terminalConfirmPaste, serializer);
     sse_encode_String(self.fileDragMode, serializer);
     sse_encode_list_prim_u_32_strict(self.paneAccentColors, serializer);
     sse_encode_opt_box_autoadd_f_64(self.functionPaneWidth, serializer);

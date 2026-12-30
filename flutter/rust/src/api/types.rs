@@ -99,6 +99,11 @@ pub struct PrefsData {
     /// Auto-color terminal cells without explicit ANSI foreground colors using
     /// the built-in editor syntax/log highlighting palette.
     pub terminal_auto_highlight: bool,
+    /// Show a confirmation dialog before terminal applications write to the
+    /// system clipboard via OSC 52.
+    pub terminal_confirm_copy: bool,
+    /// Show a confirmation dialog before pasting multiple lines.
+    pub terminal_confirm_paste: bool,
     /// `copy` | `move`
     pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
@@ -891,10 +896,14 @@ mod tests {
             check_updates: true,
             editor_search_width: 246.0,
             terminal_status_bar: true,
+            terminal_confirm_copy: false,
+            terminal_confirm_paste: false,
             ..PrefsData::default()
         };
         let value = serde_json::to_value(&prefs).unwrap();
         assert_eq!(value["editorWordWrap"], serde_json::json!(true));
+        assert_eq!(value["terminalConfirmCopy"], serde_json::json!(false));
+        assert_eq!(value["terminalConfirmPaste"], serde_json::json!(false));
         assert_eq!(value["editorSearchWidth"], serde_json::json!(246.0));
         assert!(value.get("editor_word_wrap").is_none());
         let decoded: PrefsData = serde_json::from_value(value).unwrap();

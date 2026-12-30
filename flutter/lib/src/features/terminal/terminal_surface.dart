@@ -300,7 +300,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   Future<void> _requestClipboardWrite(String text) async {
     if (!mounted) return;
-    final l10n = AppScope.of(context).l10n;
+    final controller = AppScope.of(context);
+    if (!controller.prefs.terminalConfirmCopy) {
+      await Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+      return;
+    }
+    final l10n = controller.l10n;
     final preview = text.length > 220 ? '${text.substring(0, 220)}…' : text;
     final accepted = await showDialog<bool>(
       context: context,

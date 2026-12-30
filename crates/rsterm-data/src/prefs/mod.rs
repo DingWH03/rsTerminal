@@ -104,6 +104,8 @@ impl<'de> Deserialize<'de> for Prefs {
             editor_word_wrap: false,
             editor_search_width: 246.0,
             terminal_auto_highlight: true,
+            terminal_confirm_copy: true,
+            terminal_confirm_paste: true,
         });
         let chrome = raw.chrome.unwrap_or(ChromePrefs {
             function_pane_width: raw.function_pane_width,
@@ -226,6 +228,25 @@ mod tests {
         assert!(json.contains("\"terminal_auto_highlight\":false"));
         let parsed: Prefs = serde_json::from_str(&json).unwrap();
         assert!(!parsed.general.terminal_auto_highlight);
+    }
+
+    #[test]
+    fn terminal_confirm_copy_and_paste_default_to_enabled_and_roundtrip() {
+        let legacy: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(legacy.general.terminal_confirm_copy);
+        assert!(legacy.general.terminal_confirm_paste);
+
+        let mut prefs = Prefs::default();
+        assert!(prefs.general.terminal_confirm_copy);
+        assert!(prefs.general.terminal_confirm_paste);
+        prefs.general.terminal_confirm_copy = false;
+        prefs.general.terminal_confirm_paste = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains("\"terminal_confirm_copy\":false"));
+        assert!(json.contains("\"terminal_confirm_paste\":false"));
+        let parsed: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.general.terminal_confirm_copy);
+        assert!(!parsed.general.terminal_confirm_paste);
     }
 
     #[test]

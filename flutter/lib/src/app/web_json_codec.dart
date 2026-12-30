@@ -150,6 +150,8 @@ PrefsData decodePrefsData(Object? raw) {
     fileShowHidden: (m['fileShowHidden'] as bool? ?? false),
     terminalStatusBar: (m['terminalStatusBar'] as bool? ?? false),
     terminalAutoHighlight: (m['terminalAutoHighlight'] as bool? ?? false),
+    terminalConfirmCopy: (m['terminalConfirmCopy'] as bool? ?? false),
+    terminalConfirmPaste: (m['terminalConfirmPaste'] as bool? ?? false),
     fileDragMode: (m['fileDragMode'] as String? ?? ''),
     paneAccentColors: Uint32List.fromList(
       (m['paneAccentColors'] as List? ?? const [])
@@ -183,6 +185,8 @@ Map<String, dynamic> encodePrefsData(PrefsData value) => {
   'fileShowHidden': value.fileShowHidden,
   'terminalStatusBar': value.terminalStatusBar,
   'terminalAutoHighlight': value.terminalAutoHighlight,
+  'terminalConfirmCopy': value.terminalConfirmCopy,
+  'terminalConfirmPaste': value.terminalConfirmPaste,
   'fileDragMode': value.fileDragMode,
   'paneAccentColors': value.paneAccentColors.toList(growable: false),
   'functionPaneWidth': value.functionPaneWidth == null

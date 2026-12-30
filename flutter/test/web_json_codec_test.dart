@@ -24,6 +24,8 @@ void main() {
       fileShowHidden: true,
       terminalStatusBar: false,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: false,
+      terminalConfirmPaste: true,
       fileDragMode: 'move',
       paneAccentColors: Uint32List.fromList([0xff112233, 0xff445566]),
       functionPaneWidth: 320,
@@ -47,6 +49,8 @@ void main() {
     expect(decoded.editorSearchWidth, 280);
     expect(decoded.terminalStatusBar, isFalse);
     expect(decoded.terminalAutoHighlight, isTrue);
+    expect(decoded.terminalConfirmCopy, isFalse);
+    expect(decoded.terminalConfirmPaste, isTrue);
     expect(decoded.fileDragMode, 'move');
     expect(decoded.paneAccentColors.toList(), [0xff112233, 0xff445566]);
     expect(decoded.functionPaneWidth, 320);

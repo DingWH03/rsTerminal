@@ -17,6 +17,13 @@ class _SettingsBridge extends Bridge {
   _SettingsBridge(this.data);
 
   final BootstrapData data;
+  final List<PrefsData> savedPrefs = [];
+
+  @override
+  Future<OpResult> savePrefs(PrefsData prefs) async {
+    savedPrefs.add(prefs);
+    return const OpResult(ok: true);
+  }
 
   @override
   Future<BootstrapData> bootstrap() async => data;
@@ -62,6 +69,8 @@ BootstrapData _bootstrap({bool checkUpdates = true}) {
       fileShowHidden: false,
       terminalStatusBar: true,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: true,
+      terminalConfirmPaste: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,
@@ -133,6 +142,14 @@ void main() {
       await tester.tap(find.text(l10n.t('settings_tab_terminal')).first);
       await tester.pumpAndSettle();
       expect(find.text(l10n.t('settings_section_profiles')), findsOneWidget);
+      expect(
+        find.text(l10n.t('settings_terminal_confirm_copy')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(l10n.t('settings_terminal_confirm_paste')),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text(l10n.t('settings_tab_users')).first);
       await tester.pumpAndSettle();
@@ -257,6 +274,54 @@ void main() {
     await tester.tap(find.text(l10n.t('menu_about')).first);
     await tester.pumpAndSettle();
     expect(find.text(l10n.t('about_links_title')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('terminal behavior dialog switches persist preferences', (
+    tester,
+  ) async {
+    final bridge = _SettingsBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(1000, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  onPressed: () =>
+                      openSettings(context, tab: SettingsTab.terminal),
+                  child: const Text('settings'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('settings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(l10n.t('settings_terminal_confirm_copy')));
+    await tester.pumpAndSettle();
+    expect(controller.prefs.terminalConfirmCopy, isFalse);
+    expect(bridge.savedPrefs.last.terminalConfirmCopy, isFalse);
+    expect(bridge.savedPrefs.last.terminalConfirmPaste, isTrue);
+
+    await tester.tap(find.text(l10n.t('settings_terminal_confirm_paste')));
+    await tester.pumpAndSettle();
+    expect(controller.prefs.terminalConfirmPaste, isFalse);
+    expect(bridge.savedPrefs.last.terminalConfirmPaste, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

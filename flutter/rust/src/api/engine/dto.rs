@@ -79,6 +79,8 @@ pub(super) fn prefs_to_data(p: &rsterm_data::prefs::Prefs) -> PrefsData {
         file_show_hidden: p.file_manager.show_hidden,
         terminal_status_bar: p.chrome.terminal_status_bar,
         terminal_auto_highlight: p.general.terminal_auto_highlight,
+        terminal_confirm_copy: p.general.terminal_confirm_copy,
+        terminal_confirm_paste: p.general.terminal_confirm_paste,
         file_drag_mode: match p.file_manager.drag_mode {
             PrefsFileDragMode::Copy => "copy",
             PrefsFileDragMode::Move => "move",
@@ -166,6 +168,8 @@ pub(super) fn apply_prefs_data(p: &mut rsterm_data::prefs::Prefs, d: &PrefsData)
     p.chrome.function_pane_width = d.function_pane_width.map(|v| v as f32);
     p.chrome.terminal_status_bar = d.terminal_status_bar;
     p.general.terminal_auto_highlight = d.terminal_auto_highlight;
+    p.general.terminal_confirm_copy = d.terminal_confirm_copy;
+    p.general.terminal_confirm_paste = d.terminal_confirm_paste;
     p.shortcuts.overrides = d
         .shortcuts
         .iter()
