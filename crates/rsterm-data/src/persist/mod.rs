@@ -62,6 +62,25 @@ fn acquire_process_lock(dir: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
+fn purge_migration_backups(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("app.db.bak-") {
+            let path = entry.path();
+            if let Err(error) = std::fs::remove_file(&path) {
+                log::warn!(
+                    "failed to remove old database migration backup {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 impl Persist {
     pub fn open() -> Self {
         Self::open_at(config_dir())
@@ -76,14 +95,20 @@ impl Persist {
     }
 
     fn open_at(dir: Option<PathBuf>) -> Self {
-        if let Some(dir) = &dir {
-            let _ = std::fs::create_dir_all(dir);
-        }
         let path = dir.as_ref().map(|d| d.join("app.db"));
         let mut startup_error: Option<String> = None;
         let mut write_blocked = false;
         let mut lock_file = None;
-        if let Some(dir) = &dir {
+        let mut dir_ready = true;
+        let mut migration_backup: Option<PathBuf> = None;
+        if let Some(dir) = &dir
+            && let Err(error) = crate::paths::ensure_private_dir(dir)
+        {
+            startup_error = Some(error);
+            write_blocked = true;
+            dir_ready = false;
+        }
+        if dir_ready && let Some(dir) = &dir {
             match acquire_process_lock(dir) {
                 Ok(file) => lock_file = Some(file),
                 Err(error) => {
@@ -177,10 +202,13 @@ impl Persist {
                             let backup =
                                 dir.join(format!("app.db.bak-{}", uuid::Uuid::new_v4().simple()));
                             match std::fs::copy(&db_path, &backup) {
-                                Ok(_) => log::info!(
-                                    "backed up database before migration to {}",
-                                    backup.display()
-                                ),
+                                Ok(_) => {
+                                    log::info!(
+                                        "backed up database before migration to {}",
+                                        backup.display()
+                                    );
+                                    migration_backup = Some(backup);
+                                }
                                 Err(error) => {
                                     startup_error = Some(format!(
                                         "Failed to back up database before migration: {error}"
@@ -227,6 +255,11 @@ impl Persist {
         }
         if let Some(error) = persist.startup_error() {
             log::error!("persist startup error: {error}");
+            if let Some(backup) = migration_backup {
+                log::info!("preserving pre-migration backup at {}", backup.display());
+            }
+        } else if let Some(dir) = &dir {
+            purge_migration_backups(dir);
         }
         info!(
             "Opened persist db at {} (encrypted={enabled})",
@@ -360,11 +393,17 @@ impl Persist {
         let meta = db_security::new_meta(&key, password)?;
         let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
         let encrypted = db_security::encrypt_database(&plaintext, &key)?;
-        db_security::write_database_file(&dir, &encrypted)?;
+        // Write metadata and auto-unlock key before replacing the database.
+        // If the process stops between these writes, the still-plaintext DB
+        // opens with encryption enabled and is encrypted on the next flush.
+        // If metadata/key writing fails, the original plaintext DB is untouched.
         if let Err(e) = db_security::save_meta(&dir, &meta)
             .and_then(|()| db_security::save_auto_key(&dir, &key))
         {
-            let _ = db_security::write_database_file(&dir, &plaintext);
+            let _ = db_security::remove_security_files(&dir);
+            return Err(e);
+        }
+        if let Err(e) = db_security::write_database_file(&dir, &encrypted) {
             let _ = db_security::remove_security_files(&dir);
             return Err(e);
         }
@@ -421,7 +460,12 @@ impl Persist {
         let _key = db_security::unwrap(&meta, current_password)?;
         let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
         db_security::write_database_file(&dir, &plaintext)?;
-        db_security::remove_security_files(&dir)?;
+        // Removing metadata first makes the on-disk database authoritative as
+        // plaintext even if deleting the now-unused auto key fails.
+        db_security::remove_meta_file(&dir)?;
+        if let Err(error) = db_security::remove_auto_key_file(&dir) {
+            log::warn!("failed to remove database auto-unlock key: {error}");
+        }
         crypto.enabled = false;
         crypto.key = None;
         Ok(())
@@ -1206,5 +1250,102 @@ mod tests {
             conn.serialize(MAIN_DB).unwrap().to_vec()
         };
         assert!(!after.windows(marker.len()).any(|window| window == marker));
+    }
+    #[test]
+    fn uncreatable_config_dir_fails_closed_without_writing() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocked_path = dir.join("not-a-directory");
+        std::fs::write(&blocked_path, b"file").unwrap();
+        let persist = Persist::open_in_dir(&blocked_path);
+        assert!(persist.startup_error().is_some());
+        let result = persist.upsert_connection(&SavedConnection::new_local("x", None));
+        assert!(
+            result.is_err(),
+            "write must be blocked after dir setup failure"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn successful_startup_removes_stale_migration_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-backup-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let backup = dir.join("app.db.bak-stale");
+        std::fs::write(&backup, b"old secrets").unwrap();
+        let persist = Persist::open_in_dir(&dir);
+        assert!(persist.startup_error().is_none());
+        assert!(
+            !backup.exists(),
+            "stale backup should be purged after clean startup"
+        );
+        drop(persist);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn failed_enable_encryption_leaves_plaintext_database_usable() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-enable-fail-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let persist = Persist::open_in_dir(&dir);
+        assert!(persist.startup_error().is_none());
+        let conn = SavedConnection::new_local("kept", None);
+        let id = conn.id.clone();
+        persist.upsert_connection(&conn).unwrap();
+        // Make the metadata path un-writable by occupying it with a directory.
+        let meta_path = dir.join("db.meta.json");
+        std::fs::create_dir_all(&meta_path).unwrap();
+        let error = persist.enable_encryption("password").unwrap_err();
+        assert!(!error.is_empty());
+        assert!(!persist.encryption_enabled());
+        drop(persist);
+        std::fs::remove_dir_all(&meta_path).unwrap();
+        let reopened = Persist::open_in_dir(&dir);
+        assert!(reopened.startup_error().is_none());
+        assert!(
+            reopened
+                .list_connections()
+                .iter()
+                .any(|connection| connection.id == id)
+        );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disable_encryption_succeeds_even_if_unused_auto_key_removal_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-disable-key-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let persist = Persist::open_in_dir(&dir);
+        assert!(persist.startup_error().is_none());
+        persist.enable_encryption("password").unwrap();
+        assert!(persist.encryption_enabled());
+        // Replace db.key with a directory so removing the file fails.
+        let key_path = dir.join("db.key");
+        std::fs::remove_file(&key_path).unwrap();
+        std::fs::create_dir_all(&key_path).unwrap();
+        persist.disable_encryption("password").unwrap();
+        assert!(!persist.encryption_enabled());
+        drop(persist);
+        std::fs::remove_dir_all(&key_path).unwrap();
+        let reopened = Persist::open_in_dir(&dir);
+        assert!(reopened.startup_error().is_none());
+        assert!(!reopened.encryption_enabled());
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

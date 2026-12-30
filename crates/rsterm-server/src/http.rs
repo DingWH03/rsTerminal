@@ -301,8 +301,15 @@ pub fn read_request_buffered(
     stream: &mut TcpStream,
     pending: &mut Vec<u8>,
 ) -> Result<Option<Request>, RequestError> {
-    let started = Instant::now();
-    let deadline = Duration::from_secs(30);
+    read_request_buffered_with_idle_timeout(stream, pending, Duration::from_secs(30))
+}
+
+fn read_request_buffered_with_idle_timeout(
+    stream: &mut TcpStream,
+    pending: &mut Vec<u8>,
+    idle_timeout: Duration,
+) -> Result<Option<Request>, RequestError> {
+    let mut last_progress = Instant::now();
     let mut data = std::mem::take(pending);
     let mut buf = [0u8; 4096];
     let header_end = loop {
@@ -319,9 +326,10 @@ pub fn read_request_buffered(
             }
             return Err(RequestError::BadRequest("incomplete request headers"));
         }
-        if started.elapsed() >= deadline {
+        if last_progress.elapsed() >= idle_timeout {
             return Err(RequestError::BadRequest("request headers timed out"));
         }
+        last_progress = Instant::now();
         data.extend_from_slice(&buf[..n]);
     };
     if header_end + 4 > MAX_HEADER_BYTES {
@@ -374,9 +382,10 @@ pub fn read_request_buffered(
         if n == 0 {
             return Err(RequestError::BadRequest("incomplete request body"));
         }
-        if started.elapsed() >= deadline {
+        if last_progress.elapsed() >= idle_timeout {
             return Err(RequestError::BadRequest("request body timed out"));
         }
+        last_progress = Instant::now();
         data.extend_from_slice(&buf[..n]);
         if data.len() > body_end && data.len() - body_end > MAX_HEADER_BYTES + MAX_OTHER_BODY_BYTES
         {
@@ -570,6 +579,7 @@ fn response_head(
         304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
+        429 => "Too Many Requests",
         404 => "Not Found",
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
@@ -966,5 +976,62 @@ mod tests {
         assert!(text.contains("Referrer-Policy: no-referrer\r\n"));
         assert!(text.contains("X-Frame-Options: DENY\r\n"));
         assert!(text.contains("Content-Security-Policy:"));
+    }
+
+    #[test]
+    fn request_body_uses_idle_timeout_instead_of_total_age() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            read_request_buffered_with_idle_timeout(
+                &mut stream,
+                &mut pending,
+                Duration::from_millis(300),
+            )
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\n")
+            .unwrap();
+        // Total transfer time (3 * 120 ms) exceeds the 300 ms idle timeout,
+        // but no individual gap between chunks does, so the request succeeds.
+        for chunk in [b"ab".as_slice(), b"cd".as_slice(), b"ef".as_slice()] {
+            thread::sleep(Duration::from_millis(120));
+            client.write_all(chunk).unwrap();
+            client.flush().unwrap();
+        }
+        let request = server.join().unwrap().unwrap().unwrap();
+        assert_eq!(request.body, b"abcdef");
+    }
+
+    #[test]
+    fn stalled_request_body_hits_idle_timeout() {
+        use std::io::Write;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut pending = Vec::new();
+            read_request_buffered_with_idle_timeout(
+                &mut stream,
+                &mut pending,
+                Duration::from_millis(120),
+            )
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"POST /api/rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nab")
+            .unwrap();
+        client.flush().unwrap();
+        thread::sleep(Duration::from_millis(220));
+        let _ = client.write_all(b"cdef");
+        let result = server.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(RequestError::BadRequest("request body timed out"))
+        ));
     }
 }

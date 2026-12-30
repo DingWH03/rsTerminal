@@ -37,8 +37,8 @@ use http::{
 };
 use rpc::{RpcReply, dispatch_rpc};
 use state::{
-    LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache, refresh_slow_caches,
-    sessions_metadata_changed, update_cached_terminal_frame,
+    AuthLimiter, LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache,
+    refresh_slow_caches, sessions_metadata_changed, update_cached_terminal_frame,
 };
 use static_files::{discover_web_dir, resolve_static_range};
 
@@ -446,6 +446,7 @@ fn main() {
         long_polls: LongPollLimiter::new(max_long_polls),
         max_poll_wait_ms,
         update_lock,
+        auth_limiter: AuthLimiter::new(),
     });
 
     let listener = match TcpListener::bind(&bind) {
@@ -634,10 +635,21 @@ fn request_keep_alive(request: &Request) -> bool {
     request.http11
 }
 
+const MAX_CONNECTION_REQUESTS: u32 = 4096;
+const MAX_CONNECTION_LIFETIME: Duration = Duration::from_secs(30 * 60);
+
+fn keep_alive_within_limits(request: &Request, requests: u32, elapsed: Duration) -> bool {
+    request_keep_alive(request)
+        && requests < MAX_CONNECTION_REQUESTS
+        && elapsed < MAX_CONNECTION_LIFETIME
+}
+
 fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut pending = Vec::new();
+    let started = Instant::now();
+    let mut requests = 0u32;
     loop {
         let request = match read_request_buffered(&mut stream, &mut pending) {
             Ok(Some(request)) => request,
@@ -660,7 +672,8 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             }
             Err(RequestError::Io(error)) => return Err(error),
         };
-        let keep_alive = request_keep_alive(&request);
+        requests = requests.saturating_add(1);
+        let keep_alive = keep_alive_within_limits(&request, requests, started.elapsed());
         let options = ResponseOptions {
             include_body: true,
             keep_alive,
@@ -691,14 +704,28 @@ fn handle_request(
                 options,
             );
         }
-        if path != "/api/login" && !http::authorized(request, query, ctx.token.as_deref()) {
-            return write_response_opts(
-                stream,
-                403,
-                "application/json",
-                br#"{"ok":false,"error":"unauthorized"}"#,
-                options,
-            );
+        if path != "/api/login" {
+            if !http::authorized(request, query, ctx.token.as_deref()) {
+                let now = Instant::now();
+                if ctx.auth_limiter.is_limited(now) {
+                    return write_response_opts(
+                        stream,
+                        429,
+                        "application/json",
+                        br#"{"ok":false,"error":"too many failed authentication attempts"}"#,
+                        options,
+                    );
+                }
+                ctx.auth_limiter.record_failure(now);
+                return write_response_opts(
+                    stream,
+                    403,
+                    "application/json",
+                    br#"{"ok":false,"error":"unauthorized"}"#,
+                    options,
+                );
+            }
+            ctx.auth_limiter.record_success();
         }
     }
     if request.method == "POST" && matches!(path.as_str(), "/api/rpc" | "/api/login") {
@@ -736,6 +763,17 @@ fn handle_request(
         }
         ("POST", "/api/login") => {
             if !http::login_authorized(request, query, ctx.token.as_deref()) {
+                let now = Instant::now();
+                if ctx.auth_limiter.is_limited(now) {
+                    return write_response_opts(
+                        stream,
+                        429,
+                        "application/json",
+                        br#"{"ok":false,"error":"too many failed authentication attempts"}"#,
+                        options,
+                    );
+                }
+                ctx.auth_limiter.record_failure(now);
                 return write_response_opts(
                     stream,
                     403,
@@ -744,6 +782,7 @@ fn handle_request(
                     options,
                 );
             }
+            ctx.auth_limiter.record_success();
             if let Some(token) = ctx.token.as_deref() {
                 let cookie = http::auth_cookie_header_with_secure(token, ctx.secure_cookie);
                 return write_response_with_headers_opts(
@@ -1067,6 +1106,32 @@ mod tests {
         assert!(text.contains("ETag: \"v1\"\r\n"));
         assert!(text.ends_with("\r\n\r\n"));
         assert!(!text.contains("<html>"));
+    }
+
+    #[test]
+    fn keep_alive_respects_request_count_and_lifetime_caps() {
+        let request = Request {
+            method: "GET".into(),
+            path: "/healthz".into(),
+            http11: true,
+            headers: HashMap::new(),
+            body: Vec::new(),
+        };
+        assert!(keep_alive_within_limits(
+            &request,
+            1,
+            Duration::from_secs(1)
+        ));
+        assert!(!keep_alive_within_limits(
+            &request,
+            MAX_CONNECTION_REQUESTS,
+            Duration::from_secs(1)
+        ));
+        assert!(!keep_alive_within_limits(
+            &request,
+            1,
+            MAX_CONNECTION_LIFETIME
+        ));
     }
 
     #[test]

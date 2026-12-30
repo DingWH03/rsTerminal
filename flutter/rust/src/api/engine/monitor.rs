@@ -5,7 +5,6 @@ use super::*;
 impl Engine {
     // ───────────────────────── monitor ─────────────────────────
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn monitor(&self, id: String) -> MonitorData {
         let Some(slot) = self.sessions.get(&id) else {
             return MonitorData::default();
@@ -36,7 +35,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn monitor_revision(&self, id: String) -> u64 {
         let Some(slot) = self.sessions.get(&id) else {
             return 0;
@@ -49,7 +47,6 @@ impl Engine {
     }
 
     /// Drain queued remote-agent debug events (currently logged, kept for parity).
-    #[flutter_rust_bridge::frb(sync)]
     pub fn drain_metrics_events(&self, id: String) -> Vec<String> {
         let Some(slot) = self.sessions.get(&id) else {
             return Vec::new();
@@ -77,7 +74,7 @@ impl Engine {
 
     // ───────────────────────── devices ─────────────────────────
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn serial_ports(&self) -> Vec<SerialPortData> {
         enumeration::enumerate_serial_ports()
             .into_iter()
@@ -88,7 +85,18 @@ impl Engine {
             .collect()
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn scan_ble(&self) -> Vec<String> {
         enumeration::scan_ble_devices_blocking().unwrap_or_default()
+    }
+
+    pub async fn serial_ports_offload(&self) -> Vec<SerialPortData> {
+        let engine = self.clone();
+        super::offload(move || engine.serial_ports()).await
+    }
+
+    pub async fn scan_ble_offload(&self) -> Vec<String> {
+        let engine = self.clone();
+        super::offload(move || engine.scan_ble()).await
     }
 }

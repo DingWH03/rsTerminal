@@ -14,6 +14,7 @@ pub(super) struct DragStreamEntry {
     pub(super) remote_path: String,
     pub(super) offset: u64,
     pub(super) size: u64,
+    opened: bool,
 }
 
 pub(super) struct DragStreamHandle {
@@ -53,6 +54,7 @@ impl Engine {
                 remote_path,
                 offset: 0,
                 size,
+                opened: false,
             }),
             read_guard: Mutex::new(()),
         });
@@ -68,6 +70,7 @@ impl Engine {
         })
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_drag_stream_read(&self, stream_id: String, max_bytes: u32) -> FileDragChunkData {
         let Some(handle) = self.drag_streams.lock_recover().get(&stream_id).cloned() else {
             return FileDragChunkData {
@@ -79,7 +82,7 @@ impl Engine {
         // Serialize reads on one virtual-file stream. A second concurrent read
         // must not fetch from the same offset and duplicate bytes.
         let _read_guard = handle.read_guard.lock_recover();
-        let (client, remote_path, offset, size) = {
+        let (client, remote_path, offset, size, opened) = {
             let state = handle.entry.lock_recover();
             if state.offset >= state.size {
                 return FileDragChunkData {
@@ -92,11 +95,30 @@ impl Engine {
                 state.remote_path.clone(),
                 state.offset,
                 state.size,
+                state.opened,
             )
         };
+        if !opened {
+            if let Err(error) = client.open_read_stream(&stream_id, &remote_path) {
+                return FileDragChunkData {
+                    data: Vec::new(),
+                    done: true,
+                    error: Some(error),
+                };
+            }
+            if !self.drag_streams.lock_recover().contains_key(&stream_id) {
+                client.close_read_stream(&stream_id);
+                return FileDragChunkData {
+                    data: Vec::new(),
+                    done: true,
+                    error: Some("drag stream closed".into()),
+                };
+            }
+            handle.entry.lock_recover().opened = true;
+        }
         let limit = max_bytes.clamp(1, MAX_DRAG_STREAM_CHUNK);
         let remaining = size.saturating_sub(offset).min(u64::from(limit));
-        match client.read_range(&remote_path, offset, remaining) {
+        match client.read_stream(&stream_id, remaining) {
             Ok(data) => {
                 let mut state = handle.entry.lock_recover();
                 let read = data.len() as u64;
@@ -116,14 +138,41 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_drag_stream_close(&self, stream_id: String) {
-        self.drag_streams.lock_recover().remove(&stream_id);
+        let removed = self.drag_streams.lock_recover().remove(&stream_id);
+        if let Some(handle) = removed {
+            let client = Arc::clone(&handle.entry.lock_recover().client);
+            client.close_read_stream(&stream_id);
+        }
+    }
+
+    pub async fn files_drag_stream_read_offload(
+        &self,
+        stream_id: String,
+        max_bytes: u32,
+    ) -> FileDragChunkData {
+        let engine = self.clone();
+        super::offload(move || engine.files_drag_stream_read(stream_id, max_bytes)).await
     }
 
     pub(super) fn remove_drag_streams_for_session(&self, session_id: &str) {
-        self.drag_streams
-            .lock_recover()
-            .retain(|_, handle| handle.entry.lock_recover().session_id != session_id);
+        let removed = {
+            let mut streams = self.drag_streams.lock_recover();
+            let ids: Vec<String> = streams
+                .iter()
+                .filter(|(_, handle)| handle.entry.lock_recover().session_id == session_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| {
+                    let handle = streams.remove(&id)?;
+                    let client = Arc::clone(&handle.entry.lock_recover().client);
+                    Some((id, client))
+                })
+                .collect::<Vec<_>>()
+        };
+        for (stream_id, client) in removed {
+            client.close_read_stream(&stream_id);
+        }
     }
 }

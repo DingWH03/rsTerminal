@@ -17,6 +17,7 @@
 | [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Superseded in part by 0010 | 方案拍板、提交/打包门禁、文档结构 |
 | [0010](0010-documentation-information-architecture.md) | 文档信息架构：功能清单、路线图与历史归档 | Accepted | features/roadmap/archive、公开与内部文档分层、缺失文档补齐 |
 | [0011](0011-windows-file-drag-direct-stream.md) | Windows 文件拖出直写（虚拟文件流） | Accepted | Windows 虚拟文件流直写、临时目录回退、会话清理 |
+| [0012](0012-async-ui-ffi-bounded-shutdown.md) | UI 线程无阻塞 FFI 与有界关闭/清理 | Accepted | 异步轮询、阻塞池隔离、SFTP/IPC/窗口超时、UI 停顿诊断 |
 
 ## ADR 状态约定
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rsterm_connection::SftpProgress;
 use rsterm_data::persist::types::ConnectionType;
@@ -149,6 +149,19 @@ pub const JOB_STAGE_DONE: u8 = 3;
 pub const JOB_STAGE_ERROR: u8 = 4;
 pub const JOB_STAGE_CANCELLED: u8 = 5;
 
+/// Global cap on concurrently running file-open jobs across all sessions.
+pub const MAX_CONCURRENT_OPEN_JOBS: usize = 8;
+
+/// Maximum time an unfinished file-open job may make no progress before it is
+/// failed and its worker is asked to cancel. Active transfers keep resetting
+/// this timer as bytes arrive, so large slow opens are not cut off by age.
+pub const OPEN_JOB_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// How long a finished open job result stays available for the UI after it
+/// completes. Cleanup uses completion time, never the job's original start
+/// time, so long-running opens that finish slowly still deliver their result.
+pub const OPEN_JOB_RESULT_RETENTION: Duration = Duration::from_secs(300);
+
 pub enum OpenJobPayload {
     Text {
         pages: Vec<String>,
@@ -184,6 +197,8 @@ pub struct FileOpenJob {
     pub error: Mutex<Option<String>>,
     pub payload: Mutex<Option<OpenJobPayload>>,
     pub created_at: Instant,
+    pub completed_at: Mutex<Option<Instant>>,
+    pub last_activity: Mutex<Instant>,
 }
 
 impl FileOpenJob {
@@ -211,6 +226,8 @@ impl FileOpenJob {
             error: Mutex::new(None),
             payload: Mutex::new(None),
             created_at: Instant::now(),
+            completed_at: Mutex::new(None),
+            last_activity: Mutex::new(Instant::now()),
         })
     }
 
@@ -218,30 +235,78 @@ impl FileOpenJob {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    /// Refresh the activity timestamp whenever a job makes observable progress.
+    pub fn touch(&self) {
+        *self.last_activity.lock_recover() = Instant::now();
+    }
+
+    /// True when the job has been unfinished with no progress for `timeout`.
+    pub fn is_stalled(&self, timeout: Duration) -> bool {
+        self.last_activity.lock_recover().elapsed() >= timeout
+    }
+
+    /// True once a finished job's result has waited longer than `retention`.
+    pub fn is_result_expired(&self, retention: Duration) -> bool {
+        if !self.done.load(Ordering::Acquire) {
+            return false;
+        }
+        self.completed_at
+            .lock_recover()
+            .is_some_and(|completed| completed.elapsed() >= retention)
+    }
+
+    fn mark_done(&self) {
+        *self.completed_at.lock_recover() = Some(Instant::now());
+        self.done.store(true, Ordering::Release);
+    }
+
     pub fn fail(&self, message: impl Into<String>) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
         if self.is_cancelled() {
             self.mark_cancelled();
             return;
         }
         *self.error.lock_recover() = Some(message.into());
         self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn mark_cancelled(&self) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
         self.stage.store(JOB_STAGE_CANCELLED, Ordering::Relaxed);
         *self.error.lock_recover() = Some("cancelled".to_string());
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
+    }
+
+    pub fn mark_timed_out(&self) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+        *self.error.lock_recover() = Some("File open timed out".to_string());
+        self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn complete(&self, payload: OpenJobPayload) {
-        if self.is_cancelled() {
-            self.mark_cancelled();
+        if self.done.load(Ordering::Relaxed) || self.is_cancelled() {
+            if let OpenJobPayload::External { temp_dir, .. } = &payload
+                && !temp_dir.as_os_str().is_empty()
+            {
+                let _ = std::fs::remove_dir_all(temp_dir);
+            }
+            if self.is_cancelled() {
+                self.mark_cancelled();
+            }
             return;
         }
         *self.payload.lock_recover() = Some(payload);
         self.stage.store(JOB_STAGE_DONE, Ordering::Relaxed);
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn discard(&self) -> Option<PathBuf> {
@@ -269,6 +334,7 @@ impl SftpProgress for JobSftpProgress {
 
     fn add_bytes(&self, n: u64, _label: &str) {
         self.job.bytes_done.fetch_add(n, Ordering::Relaxed);
+        self.job.touch();
     }
 
     fn set_label(&self, _label: &str) {}
@@ -285,6 +351,7 @@ pub fn run_open_job(job: Arc<FileOpenJob>, source: FileSource, prefer_internal: 
 
 pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal: bool) {
     use std::io::Read;
+    job.touch();
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let meta = match std::fs::metadata(&path) {
         Ok(meta) => meta,
@@ -302,6 +369,7 @@ pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal:
     let modified = local_file_meta(&path)
         .map(|(_, modified)| modified)
         .unwrap_or_default();
+    job.touch();
     if job.is_cancelled() {
         job.mark_cancelled();
         return;
@@ -342,8 +410,10 @@ pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal:
             }
             bytes.extend_from_slice(&buf[..n]);
             job.bytes_done.store(bytes.len() as u64, Ordering::Relaxed);
+            job.touch();
         }
         if !binary {
+            job.touch();
             job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
             if let Some(content) = decode_text_file(bytes) {
                 let pages = split_text_pages(content);
@@ -375,6 +445,7 @@ pub fn run_remote_open_job(
     remote_path: String,
     prefer_internal: bool,
 ) {
+    job.touch();
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let (size, modified) = match remote_file_meta(&client, &remote_path) {
         Ok(meta) => meta,
@@ -384,6 +455,7 @@ pub fn run_remote_open_job(
         }
     };
     job.total_bytes.store(size, Ordering::Relaxed);
+    job.touch();
     if job.is_cancelled() {
         job.mark_cancelled();
         return;
@@ -401,6 +473,7 @@ pub fn run_remote_open_job(
                 }
             }
         };
+        job.touch();
         if job.is_cancelled() {
             job.mark_cancelled();
             return;
@@ -425,6 +498,7 @@ pub fn run_remote_open_job(
                     }
                 }
             };
+            job.touch();
             if job.is_cancelled() {
                 job.mark_cancelled();
                 return;
@@ -448,6 +522,7 @@ pub fn run_remote_open_job(
         job.fail(error);
         return;
     }
+    job.touch();
     let temp_dir = match create_private_temp_dir("rsterm-open-") {
         Ok(dir) => dir,
         Err(error) => {
@@ -506,5 +581,42 @@ mod tests {
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn timed_out_or_cancelled_job_cleans_late_payload_temp_dir() {
+        let job = FileOpenJob::new(
+            "s1".into(),
+            "right".into(),
+            "a.txt".into(),
+            true,
+            false,
+            "remote:/a.txt".into(),
+        );
+        let temp = std::env::temp_dir().join(format!(
+            "rsterm-job-cleanup-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::fs::write(temp.join("a.txt"), b"x").unwrap();
+        job.mark_timed_out();
+        assert!(job.done.load(Ordering::Relaxed));
+        assert_eq!(
+            job.error.lock_recover().as_deref(),
+            Some("File open timed out")
+        );
+        job.complete(OpenJobPayload::External {
+            local_path: temp.join("a.txt"),
+            remote_path: "/a.txt".into(),
+            temp_dir: temp.clone(),
+            remote: true,
+            size: 1,
+            modified: String::new(),
+        });
+        assert!(!temp.exists(), "late completion must clean its temp dir");
+        assert_eq!(
+            job.error.lock_recover().as_deref(),
+            Some("File open timed out")
+        );
     }
 }

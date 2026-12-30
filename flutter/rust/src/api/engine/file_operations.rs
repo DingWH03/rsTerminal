@@ -15,6 +15,7 @@ fn validate_entry(name: &str) -> Result<&str, String> {
 
 impl Engine {
     /// Return names from `names` that already exist under `dest_dir`.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_check_conflicts(
         &self,
         id: String,
@@ -74,6 +75,7 @@ impl Engine {
     }
 
     /// Conflict names for the current internal clipboard paste.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_check_clipboard_conflicts(
         &self,
         id: String,
@@ -213,6 +215,7 @@ impl Engine {
     /// Materialize pane entries as local paths for dragging out of the app.
     /// Local entries are returned directly; remote entries are downloaded to a
     /// temporary directory whose path is returned for cleanup after the drag.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_prepare_drag(&self, id: String, pane: String, names: Vec<String>) -> FileDragData {
         if let Err(e) = names
             .iter()
@@ -366,7 +369,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_set_options(
         &self,
         id: String,
@@ -420,6 +422,7 @@ impl Engine {
         ok_result()
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_create_dir(&self, id: String, pane: String, name: String) -> OpResult {
         let name = match validate_entry(name.trim()) {
             Ok(name) => name.to_string(),
@@ -480,6 +483,7 @@ impl Engine {
         }
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_rename(
         &self,
         id: String,
@@ -539,8 +543,15 @@ impl Engine {
             }
         };
         let result = match target {
-            Target::Remote(client, src, dst) => client.rename(&src, &dst),
+            Target::Remote(client, src, dst) => client.rename(&src, &dst).map_err(|e| {
+                let is_dir = client
+                    .entry_info(&src)
+                    .ok()
+                    .map(|info| info.kind.eq_ignore_ascii_case("folder"));
+                log_file_error("rename", &format!("{src} -> {dst}"), &e, is_dir)
+            }),
             Target::Local(src, dst) => (|| -> Result<(), String> {
+                let is_dir = src.is_dir();
                 if !src.exists() {
                     return Err("Source not found".into());
                 }
@@ -548,9 +559,23 @@ impl Engine {
                     return Err("A file with that name already exists".into());
                 }
                 if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        log_file_error(
+                            "rename",
+                            &format!("{} -> {}", src.display(), dst.display()),
+                            &e.to_string(),
+                            Some(is_dir),
+                        )
+                    })?;
                 }
-                local_fs::move_path(&src, &dst)
+                local_fs::move_path(&src, &dst).map_err(|e| {
+                    log_file_error(
+                        "rename",
+                        &format!("{} -> {}", src.display(), dst.display()),
+                        &e,
+                        Some(is_dir),
+                    )
+                })
             })(),
             Target::UnknownPane => Err("unknown pane".to_string()),
             Target::MissingPane(message) => Err(message.to_string()),
@@ -572,6 +597,7 @@ impl Engine {
         }
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_delete(&self, id: String, pane: String, names: Vec<String>) -> OpResult {
         if let Err(e) = validate_names(&names) {
             return err_result(e);
@@ -649,15 +675,23 @@ impl Engine {
                                 .map(|info| info.kind.to_lowercase().contains("dir"))
                         })
                         .unwrap_or(false);
-                    client.remove(&path, is_dir)?;
+                    if let Err(e) = client.remove(&path, is_dir) {
+                        return Err(log_file_error("delete", &path, &e, Some(is_dir)));
+                    }
                 }
                 Ok(())
             })(),
             Target::Local(paths) => {
                 let mut outcome = Ok(());
                 for path in paths {
+                    let is_dir = path.is_dir();
                     if let Err(e) = local_fs::remove_path(&path) {
-                        outcome = Err(e);
+                        outcome = Err(log_file_error(
+                            "delete",
+                            &path.display().to_string(),
+                            &e,
+                            Some(is_dir),
+                        ));
                         break;
                     }
                 }
@@ -683,7 +717,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_set_clipboard(
         &self,
         id: String,
@@ -758,7 +791,6 @@ impl Engine {
 
     /// Copy/move entries from one pane into an explicit destination directory.
     /// Used by drag-and-drop onto a folder row.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_paste_into(
         &self,
         id: String,
@@ -869,7 +901,6 @@ impl Engine {
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_paste(&self, id: String, pane: String, conflict: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {
             return err_result("file session not found");
@@ -924,5 +955,70 @@ impl Engine {
             None => return err_result("unknown pane"),
         }
         ok_result()
+    }
+}
+
+impl Engine {
+    pub async fn files_check_conflicts_offload(
+        &self,
+        id: String,
+        target_pane: String,
+        dest_dir: String,
+        names: Vec<String>,
+    ) -> Vec<String> {
+        let engine = self.clone();
+        super::offload(move || engine.files_check_conflicts(id, target_pane, dest_dir, names)).await
+    }
+
+    pub async fn files_check_clipboard_conflicts_offload(
+        &self,
+        id: String,
+        target_pane: String,
+        dest_dir: String,
+    ) -> Vec<String> {
+        let engine = self.clone();
+        super::offload(move || engine.files_check_clipboard_conflicts(id, target_pane, dest_dir))
+            .await
+    }
+
+    pub async fn files_prepare_drag_offload(
+        &self,
+        id: String,
+        pane: String,
+        names: Vec<String>,
+    ) -> FileDragData {
+        let engine = self.clone();
+        super::offload(move || engine.files_prepare_drag(id, pane, names)).await
+    }
+
+    pub async fn files_create_dir_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.files_create_dir(id, pane, name)).await
+    }
+
+    pub async fn files_rename_offload(
+        &self,
+        id: String,
+        pane: String,
+        old_name: String,
+        new_name: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.files_rename(id, pane, old_name, new_name)).await
+    }
+
+    pub async fn files_delete_offload(
+        &self,
+        id: String,
+        pane: String,
+        names: Vec<String>,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.files_delete(id, pane, names)).await
     }
 }

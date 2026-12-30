@@ -2,9 +2,23 @@
 
 use super::*;
 
+type ExternalBaseline = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn apply_external_baseline_updates(
+    opens: &mut [ExternalOpenState],
+    updates: &[(String, ExternalBaseline)],
+) {
+    for (id, baseline) in updates {
+        if let Some(open) = opens.iter_mut().find(|open| &open.id == id) {
+            open.local_baseline = *baseline;
+        }
+    }
+}
+
 impl Engine {
     /// Open a file: text files return their content for the built-in editor;
     /// other files (and "Open With") launch the local OS handler.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_open(
         &self,
         id: String,
@@ -35,9 +49,13 @@ impl Engine {
                     if meta.is_dir() {
                         return file_open_error(&pane, &name, "Not a file");
                     }
-                    if meta.len() <= MAX_TEXT_FILE_BYTES
-                        && let Ok(Some(content)) = read_local_text(path, meta.len())
-                    {
+                    let local_text = (|| {
+                        if meta.len() > MAX_TEXT_FILE_BYTES {
+                            return None;
+                        }
+                        read_local_text(path, meta.len()).ok().flatten()
+                    })();
+                    if let Some(content) = local_text {
                         let (size, modified) =
                             local_file_meta(path).unwrap_or((meta.len(), String::new()));
                         match register_text_edit(
@@ -74,10 +92,15 @@ impl Engine {
                     }
                 }
                 FileSource::Remote(client, remote_path) => {
-                    if let Ok((size, modified)) = remote_file_meta(client, remote_path)
-                        && size <= MAX_TEXT_FILE_BYTES
-                        && let Ok(Some(content)) = read_remote_text(client, remote_path, size)
-                    {
+                    let remote_text = (|| {
+                        let (size, modified) = remote_file_meta(client, remote_path).ok()?;
+                        if size > MAX_TEXT_FILE_BYTES {
+                            return None;
+                        }
+                        let content = read_remote_text(client, remote_path, size).ok().flatten()?;
+                        Some((size, modified, content))
+                    })();
+                    if let Some((size, modified, content)) = remote_text {
                         match register_text_edit(
                             &self.sessions,
                             &id,
@@ -274,6 +297,7 @@ impl Engine {
     }
 
     /// Save UTF-8 text content with optional conflict detection.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_save_text(
         &self,
         id: String,
@@ -351,16 +375,62 @@ impl Engine {
     }
 
     /// Poll locally modified temporary copies of remote external files.
+    ///
+    /// Local metadata probes run before taking the session lock so slow or
+    /// network-backed temp directories cannot hold up terminal ticks.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
-        let mut out = Vec::new();
         let Some(slot) = self.sessions.get(&id) else {
-            return out;
+            return Vec::new();
         };
+        let snapshot = {
+            let entry = slot.lock();
+            match &*entry {
+                SessionEntry::Files(fm) => fm.external_opens.clone(),
+                SessionEntry::Terminal(term) => term.core.external_opens.clone(),
+            }
+        };
+        if snapshot.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(snapshot.len());
+        let mut baseline_updates = Vec::new();
+        let mut changed_panes = Vec::new();
+        for open in &snapshot {
+            let sig = local_file_sig(&open.local_path);
+            let (modified, signature) = match &sig {
+                Ok(sig) => {
+                    let changed = open
+                        .local_baseline
+                        .as_ref()
+                        .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
+                    (changed, sig_string(sig))
+                }
+                Err(_) => (false, String::new()),
+            };
+            if modified && !open.remote {
+                if let Ok(sig) = sig {
+                    baseline_updates.push((open.id.clone(), Some(sig)));
+                }
+                changed_panes.push(open.pane.clone());
+            }
+            out.push(ExternalOpenData {
+                id: open.id.clone(),
+                pane: open.pane.clone(),
+                name: open.name.clone(),
+                local_path: open.local_path.display().to_string(),
+                remote: open.remote,
+                modified,
+                signature,
+            });
+        }
+        if baseline_updates.is_empty() && changed_panes.is_empty() {
+            return out;
+        }
         let mut entry = slot.lock();
         match &mut *entry {
             SessionEntry::Files(fm) => {
-                let mut changed_panes = Vec::new();
-                poll_external_opens(&mut fm.external_opens, &mut out, &mut changed_panes);
+                apply_external_baseline_updates(&mut fm.external_opens, &baseline_updates);
                 if !changed_panes.is_empty() {
                     for pane in &changed_panes {
                         mark_pane_loading(fm, pane);
@@ -370,13 +440,8 @@ impl Engine {
                 }
             }
             SessionEntry::Terminal(term) => {
-                let mut terminal_changed = Vec::new();
-                poll_external_opens(
-                    &mut term.core.external_opens,
-                    &mut out,
-                    &mut terminal_changed,
-                );
-                if !terminal_changed.is_empty() {
+                apply_external_baseline_updates(&mut term.core.external_opens, &baseline_updates);
+                if !changed_panes.is_empty() {
                     term.core.files.reload();
                 }
             }
@@ -385,6 +450,7 @@ impl Engine {
     }
 
     /// Write a locally modified temporary copy back to the remote file.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_commit_external(
         &self,
         id: String,
@@ -499,6 +565,7 @@ impl Engine {
         }
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_info(&self, id: String, pane: String, name: String) -> Option<EntryInfoData> {
         enum InfoSource {
             Remote(Arc<SftpClient>, String),
@@ -531,6 +598,7 @@ impl Engine {
     }
 
     /// Compute a directory's recursive size off the main thread.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_dir_size(&self, id: String, pane: String, name: String) -> u64 {
         let source = {
             let Some(slot) = self.sessions.get(&id) else {
@@ -551,6 +619,7 @@ impl Engine {
         }
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_set_permissions(
         &self,
         id: String,
@@ -586,6 +655,7 @@ impl Engine {
         }
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_set_owner(
         &self,
         id: String,
@@ -626,7 +696,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_cancel(&self, id: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {
             return err_result("file session not found");
@@ -640,7 +709,6 @@ impl Engine {
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_clear(&self, id: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {
             return err_result("file session not found");
@@ -654,7 +722,6 @@ impl Engine {
         ok_result()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_transfer_retry(&self, id: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {
             return err_result("file session not found");
@@ -666,5 +733,96 @@ impl Engine {
         fm.revision = fm.revision.wrapping_add(1);
         fm.transfer.retry_last_failed();
         ok_result()
+    }
+}
+
+impl Engine {
+    pub async fn files_open_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        with_chooser: bool,
+    ) -> FileOpenData {
+        let engine = self.clone();
+        super::offload(move || engine.files_open(id, pane, name, with_chooser)).await
+    }
+
+    pub async fn files_save_text_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        content: String,
+        expected_size: u64,
+        expected_modified: String,
+        force: bool,
+    ) -> FileSaveResultData {
+        let engine = self.clone();
+        super::offload(move || {
+            engine.files_save_text(
+                id,
+                pane,
+                name,
+                content,
+                expected_size,
+                expected_modified,
+                force,
+            )
+        })
+        .await
+    }
+
+    pub async fn files_poll_external_offload(&self, id: String) -> Vec<ExternalOpenData> {
+        let engine = self.clone();
+        super::offload(move || engine.files_poll_external(id)).await
+    }
+
+    pub async fn files_commit_external_offload(
+        &self,
+        id: String,
+        open_id: String,
+        force: bool,
+    ) -> FileSaveResultData {
+        let engine = self.clone();
+        super::offload(move || engine.files_commit_external(id, open_id, force)).await
+    }
+
+    pub async fn files_info_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+    ) -> Option<EntryInfoData> {
+        let engine = self.clone();
+        super::offload(move || engine.files_info(id, pane, name)).await
+    }
+
+    pub async fn files_dir_size_offload(&self, id: String, pane: String, name: String) -> u64 {
+        let engine = self.clone();
+        super::offload(move || engine.files_dir_size(id, pane, name)).await
+    }
+
+    pub async fn files_set_permissions_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        mode: u32,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.files_set_permissions(id, pane, name, mode)).await
+    }
+
+    pub async fn files_set_owner_offload(
+        &self,
+        id: String,
+        pane: String,
+        name: String,
+        owner: String,
+        group: String,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.files_set_owner(id, pane, name, owner, group)).await
     }
 }

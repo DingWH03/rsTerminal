@@ -243,6 +243,9 @@ pub(crate) fn dispatch_rpc(
             engine.focus_session(p_str(params, "id")?);
             Ok(json!(null))
         }
+        "reorderSession" => {
+            to_value(engine.reorder_session(p_str(params, "id")?, p_u32(params, "index")?))
+        }
         "focusedSessionId" => to_value(engine.focused_session_id()),
         "closeSession" => to_value(engine.close_session(p_str(params, "id")?)),
         "duplicateSession" => to_value(engine.duplicate_session(p_str(params, "id")?)),
@@ -332,6 +335,17 @@ pub(crate) fn dispatch_rpc(
             to_value(engine.terminal_files_enter(p_str(params, "id")?, p_str(params, "name")?))
         }
         "terminalFilesUp" => to_value(engine.terminal_files_up(p_str(params, "id")?)),
+        "terminalFilesNavigate" => {
+            to_value(engine.terminal_files_navigate(p_str(params, "id")?, p_str(params, "path")?))
+        }
+        "terminalFilesRename" => to_value(engine.terminal_files_rename(
+            p_str(params, "id")?,
+            p_str(params, "oldName")?,
+            p_str(params, "newName")?,
+        )),
+        "terminalFilesDelete" => {
+            to_value(engine.terminal_files_delete(p_str(params, "id")?, p_vec_str(params, "names")))
+        }
         "terminalFilesInfo" => {
             to_value(engine.terminal_files_info(p_str(params, "id")?, p_str(params, "name")?))
         }
@@ -619,6 +633,7 @@ pub(crate) fn dispatch_rpc(
     if matches!(
         method,
         "focusSession"
+            | "reorderSession"
             | "openLocalTerminal"
             | "connect"
             | "connectTemporary"

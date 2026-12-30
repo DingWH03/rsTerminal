@@ -433,7 +433,19 @@ pub fn encode_mouse(
     row: usize,
     release: bool,
 ) -> Vec<u8> {
-    if screen.mouse_sgr_encoding() {
+    encode_mouse_mode(screen.mouse_sgr_encoding(), button, col, row, release)
+}
+
+/// Encode a mouse event from cached protocol flags. Used by the lock-free
+/// input path so mouse/wheel events never wait on a terminal session lock.
+pub fn encode_mouse_mode(
+    sgr_encoding: bool,
+    button: u32,
+    col: usize,
+    row: usize,
+    release: bool,
+) -> Vec<u8> {
+    if sgr_encoding {
         let suffix = if release { 'm' } else { 'M' };
         format!("\x1b[<{};{};{}{}", button, col + 1, row + 1, suffix).into_bytes()
     } else {

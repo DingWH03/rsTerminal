@@ -100,12 +100,21 @@ pub enum SftpRequest {
         path: String,
         reply: mpsc::SyncSender<Result<(bool, u64), String>>,
     },
-    /// Read a bounded byte range for on-demand drag streaming.
-    ReadRange {
+    /// Open a persistent sequential read stream for drag-out.
+    OpenReadStream {
+        stream_id: String,
         path: String,
-        offset: u64,
+        reply: mpsc::SyncSender<Result<(), String>>,
+    },
+    /// Read the next bounded chunk from a persistent drag-out stream.
+    ReadStream {
+        stream_id: String,
         max_bytes: u64,
         reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
+    /// Release a persistent drag-out stream.
+    CloseReadStream {
+        stream_id: String,
     },
     Stat {
         path: String,
@@ -215,9 +224,13 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         SftpRequest::FileProbe { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
-        SftpRequest::ReadRange { reply, .. } => {
+        SftpRequest::OpenReadStream { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
+        SftpRequest::ReadStream { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
+        SftpRequest::CloseReadStream { .. } => {}
         SftpRequest::Stat { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
@@ -279,12 +292,23 @@ mod tests {
         assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
 
         let (tx, rx) = mpsc::sync_channel(1);
-        reply_sftp_gone(SftpRequest::ReadRange {
+        reply_sftp_gone(SftpRequest::OpenReadStream {
+            stream_id: "s1".into(),
             path: "/a".into(),
-            offset: 0,
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::ReadStream {
+            stream_id: "s1".into(),
             max_bytes: 1024,
             reply: tx,
         });
         assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        reply_sftp_gone(SftpRequest::CloseReadStream {
+            stream_id: "s1".into(),
+        });
     }
 }

@@ -2,7 +2,6 @@ part of '../shell.dart';
 
 class _TaskCard extends StatefulWidget {
   const _TaskCard({
-    super.key,
     this.previewKey,
     required this.controller,
     required this.session,

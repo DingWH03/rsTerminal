@@ -174,7 +174,28 @@ pub fn copy_file_with_progress(
     }
     if src.is_dir() {
         let mut guard = CopyGuard::default();
-        copy_dir_recursive_progress(src, dst, progress, &mut guard)?;
+        if dst.exists() {
+            copy_dir_recursive_progress(src, dst, progress, &mut guard)?;
+        } else {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let staging = unique_sibling(dst, "tmpdir");
+            let result = copy_dir_recursive_progress(src, &staging, progress, &mut guard);
+            if let Err(error) = result {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+            if let Err(error) = fs::rename(&staging, dst) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error.to_string());
+            }
+            if let Some(parent) = dst.parent()
+                && let Ok(dir) = File::open(parent)
+            {
+                let _ = dir.sync_all();
+            }
+        }
     } else {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -429,6 +450,40 @@ mod tests {
             leaf = leaf.join(format!("d{index}"));
         }
         assert_eq!(std::fs::read(leaf.join("leaf.txt")).unwrap(), b"deep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn failed_directory_copy_cleans_staging_and_destination() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-local-copy-fail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("good.txt"), b"good").unwrap();
+        symlink(root.join("missing-target"), src.join("broken")).unwrap();
+        let error = copy_file_with_progress(&src, &dst, None, "").unwrap_err();
+        assert!(!error.is_empty());
+        assert!(
+            !dst.exists(),
+            "failed copy must not leave destination directory"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "src")
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staging directories leaked: {leftovers:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

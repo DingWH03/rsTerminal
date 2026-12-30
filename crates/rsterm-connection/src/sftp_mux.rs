@@ -1,16 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use russh::client::{self, Handle};
 use russh_sftp::client::SftpSession;
+use russh_sftp::client::fs::File as RemoteFile;
 use russh_sftp::protocol::OpenFlags;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 use super::sftp_endpoint::{SftpDirEntry, SftpProgress, SftpRequest, SftpStatInfo};
 
@@ -91,38 +92,85 @@ async fn read_sftp_bytes(
     Ok(data)
 }
 
-async fn read_sftp_range(
+#[derive(Default)]
+pub struct SftpReadStreamState {
+    handles: HashMap<String, Arc<AsyncMutex<RemoteFile>>>,
+    closing: HashSet<String>,
+}
+
+/// Persistent SFTP file handles backing Windows virtual-file drag streams.
+pub type SftpReadStreams = Arc<AsyncMutex<SftpReadStreamState>>;
+
+pub fn new_read_streams() -> SftpReadStreams {
+    Arc::new(AsyncMutex::new(SftpReadStreamState::default()))
+}
+
+pub async fn close_all_read_streams(streams: &SftpReadStreams) {
+    let mut state = streams.lock().await;
+    state.handles.clear();
+    state.closing.clear();
+}
+
+async fn open_sftp_read_stream(
     sftp: &SftpSession,
+    streams: &SftpReadStreams,
+    stream_id: &str,
     path: &str,
-    offset: u64,
+) -> Result<(), String> {
+    let file = sftp.open(path).await.map_err(|e| e.to_string())?;
+    let mut state = streams.lock().await;
+    if state.closing.remove(stream_id) {
+        return Err("read stream was closed".to_string());
+    }
+    state
+        .handles
+        .insert(stream_id.to_string(), Arc::new(AsyncMutex::new(file)));
+    Ok(())
+}
+
+async fn read_sftp_stream(
+    streams: &SftpReadStreams,
+    stream_id: &str,
     max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
-    const MAX_RANGE_BYTES: u64 = 1024 * 1024;
-    let limit = max_bytes.min(MAX_RANGE_BYTES) as usize;
+    const MAX_STREAM_CHUNK: u64 = 1024 * 1024;
+    let limit = max_bytes.min(MAX_STREAM_CHUNK) as usize;
     if limit == 0 {
         return Ok(Vec::new());
     }
-    let mut file = sftp.open(path).await.map_err(|e| e.to_string())?;
-    if offset > 0 {
-        file.seek(SeekFrom::Start(offset))
-            .await
-            .map_err(|e| e.to_string())?;
+    let handle = {
+        let state = streams.lock().await;
+        state.handles.get(stream_id).cloned()
     }
-    let mut data = Vec::with_capacity(limit.min(256 * 1024));
-    let mut buf = [0u8; 64 * 1024];
-    while data.len() < limit {
-        let want = (limit - data.len()).min(buf.len());
+    .ok_or_else(|| "read stream not found".to_string())?;
+    // Keep the handle across reads; russh-sftp maintains an internal
+    // read-ahead pipeline on the File, so consecutive chunks avoid reopening,
+    // probing and discarding prefetched data at every chunk boundary.
+    let mut file = handle.lock().await;
+    let mut data = vec![0u8; limit];
+    let mut filled = 0usize;
+    while filled < limit {
         let n = file
-            .read(&mut buf[..want])
+            .read(&mut data[filled..])
             .await
             .map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
-        data.extend_from_slice(&buf[..n]);
+        filled += n;
     }
-    let _ = file.shutdown().await;
+    data.truncate(filled);
     Ok(data)
+}
+
+async fn close_sftp_read_stream(streams: &SftpReadStreams, stream_id: &str) {
+    let mut state = streams.lock().await;
+    if state.handles.remove(stream_id).is_none() {
+        if state.closing.len() >= 1024 {
+            state.closing.clear();
+        }
+        state.closing.insert(stream_id.to_string());
+    }
 }
 
 async fn load_remote_ids(sftp: &SftpSession) -> RemoteIds {
@@ -302,7 +350,7 @@ pub async fn write_remote_bytes(
 }
 
 /// Dispatch one bridged SFTP request on a live session (shared SSH runtime).
-pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
+pub async fn apply_sftp_request(sftp: &SftpSession, streams: &SftpReadStreams, req: SftpRequest) {
     match req {
         SftpRequest::List { path, reply } => {
             let _ = reply.send(list_remote(sftp, &path).await);
@@ -352,14 +400,24 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
                 .map_err(|e| e.to_string());
             let _ = reply.send(result);
         }
-        SftpRequest::ReadRange {
+        SftpRequest::OpenReadStream {
+            stream_id,
             path,
-            offset,
+            reply,
+        } => {
+            let result = open_sftp_read_stream(sftp, streams, &stream_id, &path).await;
+            let _ = reply.send(result);
+        }
+        SftpRequest::ReadStream {
+            stream_id,
             max_bytes,
             reply,
         } => {
-            let result = read_sftp_range(sftp, &path, offset, max_bytes).await;
+            let result = read_sftp_stream(streams, &stream_id, max_bytes).await;
             let _ = reply.send(result);
+        }
+        SftpRequest::CloseReadStream { stream_id } => {
+            close_sftp_read_stream(streams, &stream_id).await;
         }
         SftpRequest::Stat { path, reply } => {
             let _ = reply.send(remote_entry_info(sftp, &path).await);
@@ -372,12 +430,7 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
             is_dir,
             reply,
         } => {
-            let r = if is_dir {
-                sftp.remove_dir(&path).await
-            } else {
-                sftp.remove_file(&path).await
-            }
-            .map_err(|e| e.to_string());
+            let r = remove_sftp_path(sftp, &path, is_dir).await;
             let _ = reply.send(r);
         }
         SftpRequest::Mkdir { path, reply } => {
@@ -417,6 +470,55 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
         }
         SftpRequest::Shutdown => {}
     }
+}
+
+async fn remove_sftp_path(sftp: &SftpSession, path: &str, is_dir: bool) -> Result<(), String> {
+    if !is_dir {
+        return sftp.remove_file(path).await.map_err(|e| e.to_string());
+    }
+    // Remove directories recursively (local delete already behaves this way).
+    // Symlinks are removed as links and never followed.
+    let mut stack = vec![(path.to_string(), false)];
+    while let Some((current, visited)) = stack.pop() {
+        if visited {
+            sftp.remove_dir(&current)
+                .await
+                .map_err(|e| format!("remove directory {current}: {e}"))?;
+            continue;
+        }
+        let read_dir = sftp
+            .read_dir(&current)
+            .await
+            .map_err(|e| format!("list directory {current}: {e}"))?;
+        let mut children = Vec::new();
+        for entry in read_dir {
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            validate_remote_entry_name(&name)?;
+            let meta = entry.metadata();
+            let child = if current == "/" {
+                format!("/{name}")
+            } else {
+                format!("{}/{}", current.trim_end_matches('/'), name)
+            };
+            let child_is_dir = meta.is_dir() && !meta.is_symlink();
+            children.push((child, child_is_dir));
+        }
+        // Post-order: remove this directory after its children.
+        stack.push((current, true));
+        for (child, child_is_dir) in children {
+            if child_is_dir {
+                stack.push((child, false));
+            } else {
+                sftp.remove_file(&child)
+                    .await
+                    .map_err(|e| format!("remove file {child}: {e}"))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>, String> {

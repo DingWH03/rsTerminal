@@ -273,3 +273,34 @@ fn rpc_requires_json_content_type_and_matching_origin_authority() {
     );
     assert_eq!(same_origin.status, 200, "{:?}", same_origin.json());
 }
+/// `WEB-AUTH-04`: failed authentication attempts are rate limited, while a
+/// valid token can still log in after the limiter trips.
+#[test]
+fn repeated_failed_auth_is_rate_limited_without_locking_out_valid_token() {
+    let env = TestEnv::new("auth-rate-limit");
+    let server = env.start_server(&["--token", "integration-secret"]);
+    let mut saw_429 = false;
+    for _ in 0..30 {
+        let response = http_request(
+            &server.base,
+            "POST",
+            "/api/login",
+            &[("Content-Type", "application/json")],
+            Some(br#"{"token":"wrong-token"}"#),
+        );
+        assert!(response.status == 403 || response.status == 429);
+        if response.status == 429 {
+            saw_429 = true;
+            break;
+        }
+    }
+    assert!(saw_429, "failed login attempts were never throttled");
+    let ok = http_request(
+        &server.base,
+        "POST",
+        "/api/login",
+        &[("Content-Type", "application/json")],
+        Some(br#"{"token":"integration-secret"}"#),
+    );
+    assert_eq!(ok.status, 200);
+}

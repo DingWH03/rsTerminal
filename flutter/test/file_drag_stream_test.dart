@@ -24,11 +24,15 @@ class _FakeProgress implements WriteProgress {
 
 class _FakeSink implements EventSink<Uint8List> {
   final bytes = BytesBuilder();
+  final addSizes = <int>[];
   final errors = <Object>[];
   int closeCalls = 0;
 
   @override
-  void add(Uint8List event) => bytes.add(event);
+  void add(Uint8List event) {
+    addSizes.add(event.length);
+    bytes.add(event);
+  }
   @override
   void addError(Object error, [StackTrace? stackTrace]) => errors.add(error);
   @override
@@ -75,6 +79,29 @@ void main() {
       expect(sink.closeCalls, 1);
       expect(closed, ['stream-1']);
       expect(calls, [1024, 1024]);
+    },
+  );
+
+  test(
+    'virtual file stream slices large chunks into bounded sink writes',
+    () async {
+      final sink = _FakeSink();
+      final progress = _FakeProgress();
+      final payload = Uint8List.fromList(
+        List<int>.generate(40 * 1024, (index) => index & 0xff),
+      );
+      await streamVirtualFile(
+        file: _file(payload.length),
+        readChunk: (_, _) async =>
+            FileDragChunkData(data: payload, done: true),
+        closeStream: (_) {},
+        sinkProvider: ({required int fileSize}) => sink,
+        progress: progress,
+        chunkBytes: 1024 * 1024,
+      );
+      expect(sink.addSizes, [16 * 1024, 16 * 1024, 8 * 1024]);
+      expect(sink.bytes.takeBytes(), payload);
+      expect(sink.closeCalls, 1);
     },
   );
 

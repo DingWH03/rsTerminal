@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 rsterm-connection = { workspace = true }
+log = "0.4"
 regex = "1"
 rsterm-data = { workspace = true }
 rsterm-fs = { workspace = true }

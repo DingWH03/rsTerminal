@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
+import '../../app/app_log.dart';
 import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
@@ -14,6 +14,7 @@ import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_drag.dart';
 import 'file_entry_tile.dart';
+import 'file_interaction.dart';
 import 'file_properties_dialog.dart';
 import 'open_with_dialog.dart';
 
@@ -32,26 +33,32 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   int _revision = -1;
   SessionFilesData? _data;
   final ScrollController _listV = ScrollController();
-  final ScrollController _listH = ScrollController();
+  final TextEditingController _pathController = TextEditingController();
+  final FocusNode _pathFocus = FocusNode();
+  bool _editingPath = false;
   String? _dropHoverKey;
   PointerDeviceKind? _lastDragPointerKind;
+  bool _polling = false;
+  int _pollGeneration = 0;
+  String? _lastPollError;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _poll());
+    _timer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => unawaited(_poll()),
+    );
     _externalTimer = Timer.periodic(
       const Duration(milliseconds: 700),
-      (_) => _pollExternalOpens(),
+      (_) => unawaited(_pollExternalOpens()),
     );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load synchronously before the first build so switching tabs does not
-    // briefly show the loading spinner before the post-frame poll.
-    _poll();
+    unawaited(_poll());
   }
 
   @override
@@ -59,15 +66,19 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     _timer?.cancel();
     _externalTimer?.cancel();
     _listV.dispose();
-    _listH.dispose();
+    _pathController.dispose();
+    _pathFocus.dispose();
     super.dispose();
   }
 
-  void _poll() {
+  Future<void> _poll() async {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
     if (id == null) {
+      _pollGeneration++;
+      _polling = false;
+      _sessionId = null;
       _revision = -1;
       if (_data != null) setState(() => _data = null);
       return;
@@ -76,17 +87,47 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       _sessionId = id;
       _data = null;
       _revision = -1;
+      _pollGeneration++;
+      _polling = false;
+      if (_editingPath) {
+        _editingPath = false;
+        _pathFocus.unfocus();
+      }
     }
+    if (_polling) return;
+    final generation = _pollGeneration;
+    _polling = true;
     try {
-      final revision = controller.bridge.terminalFilesRevision(id);
-      if (_data != null && revision == _revision) return;
-      final data = controller.bridge.terminalFiles(id);
-      if (!mounted || data == null) return;
+      final revision = await controller.bridge.terminalFilesRevision(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id) {
+        return;
+      }
+      if (_data != null && revision == _revision) {
+        _lastPollError = null;
+        return;
+      }
+      final data = await controller.bridge.terminalFiles(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id ||
+          data == null) {
+        return;
+      }
+      _lastPollError = null;
       _revision = revision;
       final current = _data;
       if (current != null && _sameSessionFilesData(current, data)) return;
       setState(() => _data = data);
-    } catch (_) {}
+    } catch (e) {
+      if (_lastPollError != '$e') {
+        _lastPollError = '$e';
+        AppLog.warn('sidebar files poll failed: $e', target: 'rsterm::files');
+      }
+    } finally {
+      if (generation == _pollGeneration) _polling = false;
+    }
   }
 
   void _showError(String message) {
@@ -109,7 +150,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       }
     }
     await controller.openTerminalFile(sessionId, name, openMode: openMode);
-    if (mounted) _poll();
+    if (mounted) unawaited(_poll());
   }
 
   Future<void> _pollExternalOpens() async {
@@ -124,7 +165,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       for (final item in items) {
         if (!item.modified) continue;
         if (!item.remote) {
-          _poll();
+          unawaited(_poll());
           continue;
         }
         final key = '$id:${item.id}:${item.signature}';
@@ -200,7 +241,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         _showError(res.message ?? l10n.t('save_failed'));
         return;
       }
-      _poll();
+      unawaited(_poll());
       if (mounted) {
         showAppToast(
           context,
@@ -213,6 +254,129 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     }
   }
 
+  void _startPathEdit() {
+    final cwd = _data?.cwd ?? '';
+    _pathController.text = cwd;
+    _pathController.selection = TextSelection.collapsed(offset: cwd.length);
+    setState(() => _editingPath = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pathFocus.requestFocus();
+    });
+  }
+
+  void _cancelPathEdit() {
+    if (!_editingPath) return;
+    _pathFocus.unfocus();
+    setState(() => _editingPath = false);
+  }
+
+  Future<void> _submitPath(String sessionId) async {
+    final value = _pathController.text.trim();
+    if (value.isEmpty) {
+      _cancelPathEdit();
+      return;
+    }
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final res = await controller.bridge.terminalFilesNavigate(sessionId, value);
+    if (!mounted) return;
+    if (!res.ok) {
+      _showError(res.message ?? l10n.t('fm_children_load_failed'));
+      return;
+    }
+    _pathFocus.unfocus();
+    setState(() => _editingPath = false);
+    unawaited(_poll());
+  }
+
+  Future<void> _copyPath(String path) async {
+    await Clipboard.setData(ClipboardData(text: path));
+    if (mounted) {
+      showAppToast(
+        context,
+        AppScope.of(context).l10n.t('copied'),
+        kind: AppToastKind.success,
+      );
+    }
+  }
+
+  Future<String?> _textPrompt({
+    required String title,
+    required String label,
+    String initial = '',
+  }) async {
+    final l10n = AppScope.of(context).l10n;
+    final controller = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(labelText: label),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: Text(l10n.t('ok')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  Future<void> _renameEntry(String sessionId, String oldName) async {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final newName = await _textPrompt(
+      title: l10n.t('rename'),
+      label: l10n.t('new_name'),
+      initial: oldName.split(RegExp(r'[/\\]')).last,
+    );
+    if (!mounted) return;
+    final trimmed = newName?.trim();
+    if (trimmed == null || trimmed.isEmpty || trimmed == oldName) return;
+    final res = await controller.bridge.terminalFilesRename(
+      sessionId,
+      oldName,
+      trimmed,
+    );
+    if (!mounted) return;
+    if (!res.ok) {
+      _showError(res.message ?? l10n.t('save_failed'));
+      return;
+    }
+    unawaited(_poll());
+  }
+
+  Future<void> _deleteEntry(String sessionId, String name) async {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final ok = await confirm(
+      context,
+      title: l10n.t('delete'),
+      message: name,
+      danger: true,
+      confirmLabel: l10n.t('delete'),
+    );
+    if (!ok || !mounted) return;
+    final res = await controller.bridge.terminalFilesDelete(sessionId, [name]);
+    if (!mounted) return;
+    if (!res.ok) {
+      _showError(res.message ?? l10n.t('save_failed'));
+      return;
+    }
+    unawaited(_poll());
+  }
+
   Future<void> _showFileMenu(
     BuildContext context,
     String sessionId,
@@ -222,7 +386,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   ) async {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final touch = controller.prefs.inputMode == 'touch';
+    final policy = FileInteractionPolicy.of(context);
     final entries = <(String, String, IconData)>[
       (
         'open',
@@ -230,41 +394,48 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
         isDir ? Icons.folder_open_outlined : Icons.open_in_new_outlined,
       ),
       if (!isDir) ('open_with', l10n.t('open_with'), Icons.apps_outlined),
+      ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
+      ('delete', l10n.t('delete'), Icons.delete_outline),
+      ('copy_path', l10n.t('fm_copy_path'), Icons.copy_all_outlined),
       ('properties', l10n.t('file_properties'), Icons.info_outline),
     ];
     String? action;
-    if (touch || globalPosition == null) {
+    if (policy.useTouchMenu) {
       action = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
         builder: (ctx) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              for (final entry in entries)
-                ListTile(
-                  dense: true,
-                  leading: Icon(entry.$3, size: 19),
-                  title: Text(entry.$2),
-                  onTap: () => Navigator.pop(ctx, entry.$1),
-                ),
-            ],
+                for (final entry in entries)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(entry.$3, size: 19),
+                    title: Text(entry.$2),
+                    onTap: () => Navigator.pop(ctx, entry.$1),
+                  ),
+              ],
+            ),
           ),
         ),
       );
     } else {
+      final position = globalPosition;
+      if (position == null) return;
       final index = await showAnchoredMenuAt(
         context,
-        globalPosition: globalPosition,
+        globalPosition: position,
         menuWidth: 180,
         entries: [
           for (final entry in entries)
@@ -281,7 +452,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     if (action == 'open') {
       if (isDir) {
         await controller.bridge.terminalFilesEnter(sessionId, name);
-        _poll();
+        unawaited(_poll());
       } else {
         await _openFile(sessionId, name);
       }
@@ -291,6 +462,12 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       if (!mounted || mode == null) return;
       await controller.setTextOpenMode(mode);
       await _openFile(sessionId, name, openMode: mode);
+    } else if (action == 'rename') {
+      await _renameEntry(sessionId, name);
+    } else if (action == 'delete') {
+      await _deleteEntry(sessionId, name);
+    } else if (action == 'copy_path') {
+      await _copyPath(_joinSidebarPath(_data?.cwd ?? '', name));
     } else if (action == 'properties') {
       await _showProperties(sessionId, name);
     }
@@ -335,7 +512,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     String name,
   ) {
     final controller = AppScope.of(context);
-    if (controller.prefs.inputMode == 'touch') return child;
+    final policy = FileInteractionPolicy.of(context);
+    if (!policy.allowExternalDrag) return child;
     final payload = <String, dynamic>{
       'sessionId': sessionId,
       'cwd': cwd,
@@ -502,7 +680,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
           );
         }
-        _poll();
+        unawaited(_poll());
       } catch (e) {
         if (mounted) {
           _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
@@ -524,12 +702,88 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           res.message ?? controller.l10n.t('fm_drop_failed', {'error': ''}),
         );
       }
-      _poll();
+      unawaited(_poll());
     } catch (e) {
       if (mounted) {
         _showError(controller.l10n.t('fm_drop_failed', {'error': '$e'}));
       }
     }
+  }
+
+  Widget _buildFileList(
+    BuildContext context,
+    String? sessionId,
+    SessionFilesData data,
+  ) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    final policy = FileInteractionPolicy.of(context);
+    final list = Scrollbar(
+      controller: _listV,
+      thumbVisibility: true,
+      child: ListView.builder(
+        controller: _listV,
+        padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+        itemCount: data.entries.length,
+        itemBuilder: (context, index) {
+          final e = data.entries[index];
+          Widget tile = FileEntryTile(
+            name: e.name,
+            isDir: e.isDir,
+            isSymlink: e.isSymlink,
+            modifiedLabel: formatFileTime(e.modified, l10n.isZh),
+            modifiedTooltip: formatFileFullTime(e.modified),
+            sizeLabel: e.isDir ? '—' : formatBytes(e.size),
+            permissions: e.permissions,
+            ownerGroup: formatOwnerGroup(e.owner, e.group),
+            reserveChevronGutter: false,
+            onTap: sessionId == null
+                ? null
+                : e.isDir
+                ? () async {
+                    await controller.bridge.terminalFilesEnter(
+                      sessionId,
+                      e.name,
+                    );
+                    unawaited(_poll());
+                  }
+                : () => unawaited(_openFile(sessionId, e.name)),
+            onLongPress: sessionId == null
+                ? null
+                : policy.allowLongPressMenu
+                ? () => unawaited(
+                    _showFileMenu(context, sessionId, e.name, e.isDir, null),
+                  )
+                : () {},
+            onSecondaryTapDown: sessionId == null || !policy.allowSecondaryMenu
+                ? null
+                : (details) => unawaited(
+                    _showFileMenu(
+                      context,
+                      sessionId,
+                      e.name,
+                      e.isDir,
+                      details.globalPosition,
+                    ),
+                  ),
+          );
+          if (sessionId == null) return tile;
+          var wrapped = tile;
+          if (e.isDir) {
+            wrapped = _wrapDropRegion(
+              sessionId,
+              data.cwd ?? '',
+              wrapped,
+              folderRel: e.name,
+            );
+          }
+          return _wrapDraggable(wrapped, sessionId, data.cwd ?? '', e.name);
+        },
+      ),
+    );
+    return sessionId == null
+        ? list
+        : _wrapDropRegion(sessionId, data.cwd ?? '', list);
   }
 
   Future<void> _showProperties(String sessionId, String name) async {
@@ -556,7 +810,137 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
           ? () => controller.bridge.terminalFilesDirSize(sessionId, name)
           : null,
     );
-    if (mounted && saved) _poll();
+    if (mounted && saved) unawaited(_poll());
+  }
+
+  Widget _buildPathBar(
+    BuildContext context,
+    SessionInfo session,
+    String? sessionId,
+    SessionFilesData data,
+  ) {
+    final controller = AppScope.of(context);
+    final l10n = controller.l10n;
+    if (_editingPath) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _pathController,
+                focusNode: _pathFocus,
+                autofocus: true,
+                style: const TextStyle(
+                  fontFamily: 'RsTerminalMono',
+                  fontSize: 11.5,
+                ),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 7,
+                  ),
+                  prefixIcon: Icon(Icons.folder_outlined, size: 15),
+                ),
+                onSubmitted: sessionId == null
+                    ? null
+                    : (_) => unawaited(_submitPath(sessionId)),
+                onTapOutside: (_) => _cancelPathEdit(),
+              ),
+            ),
+            SizedBox(
+              width: 30,
+              height: 30,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 30,
+                  height: 30,
+                ),
+                tooltip: l10n.t('cancel'),
+                onPressed: _cancelPathEdit,
+                icon: const Icon(Icons.close, size: 16),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 30,
+            height: 30,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              tooltip: l10n.t('parent_folder'),
+              onPressed: () async {
+                if (sessionId != null) {
+                  await controller.bridge.terminalFilesUp(sessionId);
+                  unawaited(_poll());
+                }
+              },
+              icon: const Icon(Icons.arrow_upward, size: 16),
+            ),
+          ),
+          Expanded(
+            child: Tooltip(
+              message: l10n.t('shortcut_files_edit_path'),
+              waitDuration: const Duration(milliseconds: 500),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: sessionId == null ? null : _startPathEdit,
+                child: Text(
+                  data.cwd ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'RsTerminalMono',
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 30,
+            height: 30,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              tooltip: l10n.t('fm_copy_path'),
+              onPressed: (data.cwd ?? '').isEmpty
+                  ? null
+                  : () => unawaited(_copyPath(data.cwd ?? '')),
+              icon: const Icon(Icons.copy_all_outlined, size: 15),
+            ),
+          ),
+          SizedBox(
+            width: 30,
+            height: 30,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              tooltip: l10n.t('home_file_manager'),
+              onPressed: () async {
+                final newSessionId = await controller.openFileManager(
+                  session.savedConnectionId,
+                  initialPath: data.cwd,
+                );
+                if (newSessionId != null && context.mounted) {
+                  Scaffold.maybeOf(context)?.closeDrawer();
+                }
+              },
+              icon: const Icon(Icons.open_in_new, size: 16),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -599,65 +983,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       onDropEnded: (_) => _clearDropHover(),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 30,
-                      height: 30,
-                    ),
-                    tooltip: l10n.t('parent_folder'),
-                    onPressed: () async {
-                      if (sessionId != null) {
-                        await controller.bridge.terminalFilesUp(sessionId);
-                        _poll();
-                      }
-                    },
-                    icon: const Icon(Icons.arrow_upward, size: 16),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    data.cwd ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'RsTerminalMono',
-                      fontSize: 11.5,
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 30,
-                      height: 30,
-                    ),
-                    tooltip: l10n.t('home_file_manager'),
-                    onPressed: () async {
-                      final newSessionId = await controller.openFileManager(
-                        session.savedConnectionId,
-                        initialPath: data.cwd,
-                      );
-                      if (newSessionId != null && context.mounted) {
-                        Scaffold.maybeOf(context)?.closeDrawer();
-                      }
-                    },
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _buildPathBar(context, session, sessionId, data),
           const Divider(height: 1),
           Expanded(
             child: data.loading && data.entries.isEmpty
@@ -668,118 +994,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                     icon: Icons.folder_open,
                     title: data.error ?? l10n.t('empty_folder'),
                   )
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      final contentWidth = math.max(
-                        constraints.maxWidth,
-                        380.0,
-                      );
-                      final list = Scrollbar(
-                        controller: _listV,
-                        thumbVisibility: true,
-                        child: ListView.builder(
-                          controller: _listV,
-                          padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
-                          itemCount: data.entries.length,
-                          itemBuilder: (context, index) {
-                            final e = data.entries[index];
-                            Widget tile = FileEntryTile(
-                              name: e.name,
-                              isDir: e.isDir,
-                              isSymlink: e.isSymlink,
-                              modifiedLabel: formatFileTime(
-                                e.modified,
-                                l10n.isZh,
-                              ),
-                              modifiedTooltip: formatFileFullTime(e.modified),
-                              sizeLabel: e.isDir ? '—' : formatBytes(e.size),
-                              permissions: e.permissions,
-                              ownerGroup: formatOwnerGroup(e.owner, e.group),
-                              reserveChevronGutter: false,
-                              onTap: sessionId == null
-                                  ? null
-                                  : e.isDir
-                                  ? () async {
-                                      await controller.bridge
-                                          .terminalFilesEnter(
-                                            sessionId,
-                                            e.name,
-                                          );
-                                      _poll();
-                                    }
-                                  : () =>
-                                        unawaited(_openFile(sessionId, e.name)),
-                              onLongPress: sessionId == null
-                                  ? null
-                                  : () => unawaited(
-                                      _showFileMenu(
-                                        context,
-                                        sessionId,
-                                        e.name,
-                                        e.isDir,
-                                        null,
-                                      ),
-                                    ),
-                              onSecondaryTapDown: sessionId == null
-                                  ? null
-                                  : (details) => unawaited(
-                                      _showFileMenu(
-                                        context,
-                                        sessionId,
-                                        e.name,
-                                        e.isDir,
-                                        details.globalPosition,
-                                      ),
-                                    ),
-                            );
-                            if (sessionId == null) return tile;
-                            var wrapped = tile;
-                            if (e.isDir) {
-                              wrapped = _wrapDropRegion(
-                                sessionId,
-                                data.cwd ?? '',
-                                wrapped,
-                                folderRel: e.name,
-                              );
-                            }
-                            return _wrapDraggable(
-                              wrapped,
-                              sessionId,
-                              data.cwd ?? '',
-                              e.name,
-                            );
-                          },
-                        ),
-                      );
-                      if (contentWidth <= constraints.maxWidth + 0.5) {
-                        return sessionId == null
-                            ? list
-                            : _wrapDropRegion(sessionId, data.cwd ?? '', list);
-                      }
-                      final horizontal = Scrollbar(
-                        controller: _listH,
-                        thumbVisibility: true,
-                        notificationPredicate: (notification) =>
-                            notification.metrics.axis == Axis.horizontal,
-                        child: SingleChildScrollView(
-                          controller: _listH,
-                          scrollDirection: Axis.horizontal,
-                          child: SizedBox(
-                            width: contentWidth,
-                            height: constraints.maxHeight,
-                            child: list,
-                          ),
-                        ),
-                      );
-                      return sessionId == null
-                          ? horizontal
-                          : _wrapDropRegion(
-                              sessionId,
-                              data.cwd ?? '',
-                              horizontal,
-                            );
-                    },
-                  ),
+                : _buildFileList(context, sessionId, data),
           ),
           FileActivityFooter(
             l10n: l10n,

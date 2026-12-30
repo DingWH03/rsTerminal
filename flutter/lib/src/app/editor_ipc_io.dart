@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../rust/api/types.dart';
 import 'app_controller.dart';
+import 'app_log.dart';
 import 'editor_ipc_codec.dart';
 
 export 'editor_ipc_codec.dart';

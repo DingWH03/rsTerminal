@@ -163,6 +163,12 @@ fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> S
                     &ctx.catalog.users,
                     &ctx.catalog.ssh_keys,
                 );
+                if let Some(offset) = slot.take_pending_scroll()
+                    && apply_scroll_offset(&mut term.session, slot, offset)
+                {
+                    changed = true;
+                }
+                sync_input_cache(slot, &term.session);
                 let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
                 let previous = ctx.previous_finish.get(&id).copied().unwrap_or(0);
                 let finish = if finish_seq > previous {
@@ -327,6 +333,7 @@ fn process_tick_sessions(
 impl Engine {
     // ───────────────────────── sessions ─────────────────────────
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn connect(&self, connection_id: String) -> OpResult {
         let catalog = self.catalog_snapshot();
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
@@ -396,6 +403,7 @@ impl Engine {
     }
 
     /// Connect using ad-hoc parameters without saving a connection.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn connect_temporary(&self, data: ConnectionData) -> OpResult {
         let catalog = self.catalog_snapshot();
         let (config, profile, auth_user, ssh_key, connections, users, ssh_keys) = {
@@ -494,6 +502,7 @@ impl Engine {
     }
 
     /// Open a local terminal with optional ad-hoc shell / working directory.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn open_local_terminal(
         &self,
         shell: Option<String>,
@@ -555,7 +564,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn sessions(&self) -> Vec<SessionInfo> {
         self.sessions
             .snapshot()
@@ -567,14 +575,29 @@ impl Engine {
             .collect()
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn focus_session(&self, id: String) {
         if self.sessions.get(&id).is_some() {
             self.runtime.lock_recover().focused = Some(id);
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
+    /// Move a session in the ordered session list shared by the active-session
+    /// sidebar and the task switcher. The numeric session label stays stable.
+    pub fn reorder_session(&self, id: String, index: u32) -> OpResult {
+        match self.sessions.move_to(&id, index as usize) {
+            Ok(()) => {
+                let wake = {
+                    let mut st = self.runtime.lock_recover();
+                    st.sessions_dirty = true;
+                    Arc::clone(&st.runtime_wake)
+                };
+                wake.notify_session(&id);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
     pub fn focused_session_id(&self) -> Option<String> {
         self.runtime.lock_recover().focused.clone()
     }
@@ -655,6 +678,7 @@ impl Engine {
         temp_dirs
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn close_session(&self, id: String) -> OpResult {
         let temp_dirs = {
             let mut st = self.runtime.lock_recover();
@@ -669,6 +693,7 @@ impl Engine {
         ok_result()
     }
 
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn duplicate_session(&self, id: String) -> OpResult {
         let plan = self.sessions.get(&id).map(|slot| {
             let entry = slot.lock();
@@ -690,6 +715,7 @@ impl Engine {
     }
 
     /// Advance every session and report changes. Flutter calls this on a timer.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn tick(&self) -> RuntimeDelta {
         let _tick_guard = self.tick_gate.lock_recover();
         let catalog = self.catalog_snapshot();
@@ -723,10 +749,7 @@ impl Engine {
             let stale_job_ids: Vec<String> = jobs
                 .jobs
                 .iter()
-                .filter(|(_, job)| {
-                    job.done.load(Ordering::Relaxed)
-                        && job.created_at.elapsed() > Duration::from_secs(300)
-                })
+                .filter(|(_, job)| job.is_result_expired(OPEN_JOB_RESULT_RETENTION))
                 .map(|(job_id, _)| job_id.clone())
                 .collect();
             for job_id in stale_job_ids {
@@ -738,6 +761,14 @@ impl Engine {
                     if let Some(dir) = job.discard() {
                         stale_temp_dirs.push(dir);
                     }
+                }
+            }
+            // Fail unfinished jobs that have been stalled without progress;
+            // keep them in the store for this tick's delta so the UI can show
+            // the timeout result, then stale cleanup removes them on a later tick.
+            for job in jobs.jobs.values() {
+                if !job.done.load(Ordering::Relaxed) && job.is_stalled(OPEN_JOB_IDLE_TIMEOUT) {
+                    job.mark_timed_out();
                 }
             }
         }
@@ -901,7 +932,6 @@ impl Engine {
     }
 
     /// Currently pending first-use SSH host key confirmations.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn host_key_prompts(&self) -> Vec<HostKeyPromptData> {
         let prompts = self.prompts.lock_recover();
         prompts.iter().map(|prompt| prompt.data.clone()).collect()
@@ -916,6 +946,45 @@ impl Engine {
         let prompt = prompts.remove(pos);
         let _ = prompt.reply.send(accept);
         ok_result()
+    }
+}
+
+impl Engine {
+    /// Offloaded FRB entry for the runtime tick loop. Running ticks on the
+    /// blocking pool keeps terminal output/frame progress independent from
+    /// other FFI calls that may be waiting on filesystem or SFTP I/O.
+    pub async fn tick_offload(&self) -> RuntimeDelta {
+        let engine = self.clone();
+        super::offload(move || engine.tick()).await
+    }
+
+    pub async fn connect_offload(&self, connection_id: String) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.connect(connection_id)).await
+    }
+
+    pub async fn connect_temporary_offload(&self, data: ConnectionData) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.connect_temporary(data)).await
+    }
+
+    pub async fn open_local_terminal_offload(
+        &self,
+        shell: Option<String>,
+        working_dir: Option<String>,
+    ) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.open_local_terminal(shell, working_dir)).await
+    }
+
+    pub async fn close_session_offload(&self, id: String) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.close_session(id)).await
+    }
+
+    pub async fn duplicate_session_offload(&self, id: String) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.duplicate_session(id)).await
     }
 }
 

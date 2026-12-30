@@ -95,20 +95,23 @@ class _TerminalPageState extends State<TerminalPage> {
       _searchMatches = matches;
       _searchIndex = 0;
     });
-    if (matches.isNotEmpty) _jumpToMatch(matches[0]);
+    if (matches.isNotEmpty) unawaited(_jumpToMatch(matches[0]));
   }
 
-  void _jumpToMatch(TextSearchMatchData match) {
-    final frame = _controller.bridge.terminalFrame(widget.sessionId);
-    if (frame == null) return;
-    final targetStart = (match.pageIndex - frame.rows ~/ 3).clamp(
+  Future<void> _jumpToMatch(TextSearchMatchData match) async {
+    TerminalFrame? frame;
+    try {
+      frame = await _controller.bridge.terminalFrameAsync(widget.sessionId);
+    } catch (_) {
+      frame = null;
+    }
+    if (!mounted || frame == null) return;
+    final maxScroll = frame.maxScrollOffset.toInt();
+    final targetStart = (match.pageIndex.toInt() - frame.rows ~/ 3).clamp(
       0,
-      frame.maxScrollOffset,
+      maxScroll,
     );
-    final offset = (frame.maxScrollOffset - targetStart).clamp(
-      0,
-      frame.maxScrollOffset,
-    );
+    final offset = (maxScroll - targetStart).clamp(0, maxScroll);
     _controller.bridge.scroll(widget.sessionId, offset);
     _surface.refresh();
   }
@@ -118,7 +121,7 @@ class _TerminalPageState extends State<TerminalPage> {
     final total = _searchMatches.length;
     final next = (index % total + total) % total;
     setState(() => _searchIndex = next);
-    _jumpToMatch(_searchMatches[next]);
+    unawaited(_jumpToMatch(_searchMatches[next]));
   }
 
   void _findNextMatch() {
@@ -180,7 +183,8 @@ class _TerminalPageState extends State<TerminalPage> {
       );
       if (accepted != true || !mounted) return;
     }
-    _controller.bridge.paste(widget.sessionId, text);
+    await _controller.bridge.paste(widget.sessionId, text);
+    if (!mounted) return;
     _surface.requestFocus();
   }
 

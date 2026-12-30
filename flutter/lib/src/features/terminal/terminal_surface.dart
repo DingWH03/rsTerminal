@@ -265,22 +265,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _appController = controller;
       controller.terminalPulse.addListener(_handleTerminalPulse);
     }
-    if (_frame == null) _loadInitialFrame(controller);
-  }
-
-  void _loadInitialFrame(AppController controller) {
-    try {
-      final frame = controller.bridge.terminalFrame(widget.sessionId);
-      if (frame == null) return;
-      _frame = frame;
-      _lastRevision = frame.revision;
-      _lastRows = frame.rows;
-      _lastCols = frame.cols;
-      _lastBellSeq = frame.bellSeq;
-      _applyClipboard(frame);
-      _lastControllerRevision =
-          controller.terminalRevisions[widget.sessionId] ?? 0;
-    } catch (_) {}
+    if (_frame == null) _poll();
   }
 
   void _applyClipboard(TerminalFrame frame) {

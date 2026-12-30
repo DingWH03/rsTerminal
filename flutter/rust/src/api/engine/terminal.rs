@@ -8,15 +8,17 @@ const MAX_TERMINAL_COLS: u32 = 1000;
 impl Engine {
     // ───────────────────────── terminal frames ─────────────────────────
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_frame(&self, id: String) -> Option<TerminalFrame> {
         self.terminal_frame_arc(&id).map(|frame| (*frame).clone())
     }
 
-    /// Async variant of [`Self::terminal_frame`] so Flutter can keep frame
-    /// projection, copying and FFI serialization off its UI isolate.
-    pub fn terminal_frame_async(&self, id: String) -> Option<TerminalFrame> {
-        self.terminal_frame(id)
+    /// Offloaded variant of [`Self::terminal_frame`] so Flutter keeps frame
+    /// projection, copying, FFI serialization and session lock waits off both
+    /// the UI isolate and the shared FRB worker pool.
+    pub async fn terminal_frame_async(&self, id: String) -> Option<TerminalFrame> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_frame(id)).await
     }
 
     /// Project (or reuse) the cached terminal frame and return a shared handle.
@@ -46,7 +48,8 @@ impl Engine {
     ) -> Option<Arc<TerminalFrame>> {
         let slot = self.sessions.get(id)?;
         slot.note_frame_request();
-        if let Some(frame) = slot.published_frame()
+        if !slot.has_pending_scroll()
+            && let Some(frame) = slot.published_frame()
             && frame.revision == slot.frame_revision()
         {
             if since_revision == Some(frame.revision) {
@@ -57,6 +60,10 @@ impl Engine {
         let catalog = self.catalog_snapshot();
         let mut entry = slot.lock();
         let term = entry.as_terminal_mut()?;
+        if let Some(offset) = slot.take_pending_scroll() {
+            apply_scroll_offset(&mut term.session, &slot, offset);
+        }
+        sync_input_cache(&slot, &term.session);
         let view_revision = term.view.frame_revision;
         if since_revision == Some(view_revision)
             && term
@@ -94,7 +101,6 @@ impl Engine {
         Some(cached)
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_revision(&self, id: String) -> u64 {
         let Some(slot) = self.sessions.get(&id) else {
             return 0;
@@ -134,7 +140,6 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn paste(&self, id: String, text: String) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -142,10 +147,10 @@ impl Engine {
         let mut entry = slot.lock();
         if let Some(term) = entry.as_terminal_session_mut() {
             let _ = term.paste_text(&text);
+            sync_input_cache(&slot, term);
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -180,25 +185,20 @@ impl Engine {
         let Some(slot) = self.sessions.get(&id) else {
             return 0;
         };
-        let mut entry = slot.lock();
+        let Some(mut entry) = slot.try_lock() else {
+            // Session lock is held by a tick/frame worker: remember the latest
+            // requested offset and apply it on the next lock acquisition so UI
+            // input never blocks the Flutter isolate.
+            slot.queue_scroll(offset);
+            return offset;
+        };
         let Some(term) = entry.as_terminal_session_mut() else {
             return 0;
         };
-        let max = term
-            .core
-            .terminal
-            .screen
-            .max_scroll_offset(term.view.grid_rows);
-        let next = (offset as usize).min(max);
-        if next != term.view.scroll_offset {
-            term.view.scroll_offset = next;
-            term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
-            slot.set_frame_revision(term.view.frame_revision);
-        }
-        next as u32
+        apply_scroll_offset(term, &slot, offset);
+        term.view.scroll_offset.min(u32::MAX as usize) as u32
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn switch_port(&self, id: String, port: u32) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -214,6 +214,7 @@ impl Engine {
             term.switch_to_port(port as u8);
             term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
             slot.set_frame_revision(term.view.frame_revision);
+            sync_input_cache(&slot, term);
             input_route_for(term)
         };
         {
@@ -224,7 +225,6 @@ impl Engine {
         self.input_routes.lock_recover().insert(id, route);
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn selection_text(
         &self,
         id: String,
@@ -264,6 +264,7 @@ impl Engine {
     }
 
     /// Search the terminal scrollback and visible rows for a query string.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn terminal_search(
         &self,
         id: String,
@@ -288,6 +289,17 @@ impl Engine {
             .collect()
     }
 
+    /// Offloaded FRB entry for [`Self::terminal_search`].
+    pub async fn terminal_search_offload(
+        &self,
+        id: String,
+        query: String,
+        case_sensitive: bool,
+    ) -> Vec<TextSearchMatchData> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_search(id, query, case_sensitive)).await
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn send_mouse(
         &self,
@@ -301,17 +313,34 @@ impl Engine {
         let Some(slot) = self.sessions.get(&id) else {
             return;
         };
-        let entry = slot.lock();
-        let Some(term) = entry.as_terminal() else {
-            return;
-        };
-        let screen = &term.core.terminal.screen;
         let mut b = button;
         if motion {
             b = b.saturating_add(32);
         }
-        let bytes = encode_mouse(screen, b, col as usize, row as usize, release);
-        term.send_active(bytes);
+        if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
+            let (_, sgr) = slot.mouse_state();
+            route.send(encode_mouse_mode(
+                sgr,
+                b,
+                col as usize,
+                row as usize,
+                release,
+            ));
+            return;
+        }
+        if let Some(entry) = slot.try_lock() {
+            if let Some(term) = entry.as_terminal() {
+                let screen = &term.core.terminal.screen;
+                let bytes = encode_mouse_mode(
+                    screen.mouse_sgr_encoding(),
+                    b,
+                    col as usize,
+                    row as usize,
+                    release,
+                );
+                term.send_active(bytes);
+            }
+        };
     }
 
     #[flutter_rust_bridge::frb(sync)]
@@ -319,18 +348,31 @@ impl Engine {
         let Some(slot) = self.sessions.get(&id) else {
             return;
         };
-        let entry = slot.lock();
-        let Some(term) = entry.as_terminal() else {
-            return;
-        };
-        let screen = &term.core.terminal.screen;
-        if screen.mouse_tracking_active() {
+        let (active, sgr) = slot.mouse_state();
+        if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
+            if !active {
+                return;
+            }
             let button = if delta > 0 { 64 } else { 65 };
             let count = delta.unsigned_abs().min(8);
             for _ in 0..count {
-                let bytes = encode_mouse(screen, button, 0, 0, false);
-                term.send_active(bytes);
+                route.send(encode_mouse_mode(sgr, button, 0, 0, false));
             }
+            return;
         }
+        if let Some(entry) = slot.try_lock() {
+            if let Some(term) = entry.as_terminal() {
+                let screen = &term.core.terminal.screen;
+                if screen.mouse_tracking_active() {
+                    let button = if delta > 0 { 64 } else { 65 };
+                    let count = delta.unsigned_abs().min(8);
+                    for _ in 0..count {
+                        let bytes =
+                            encode_mouse_mode(screen.mouse_sgr_encoding(), button, 0, 0, false);
+                        term.send_active(bytes);
+                    }
+                }
+            }
+        };
     }
 }

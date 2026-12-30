@@ -12,7 +12,7 @@
 | Web 服务端 | keep-alive 复用连接，长轮询按数据域唤醒，tick 线程由 Engine 事件立即唤醒、超时兜底，空闲不忙轮询；Web 桥接复用单个 HTTP client；静态资源流式 Range 发送不整文件读入内存 |
 | 启动与交互 | 启动异常尽早显示错误而非无窗口驻留；会话切换/侧栏/任务切换器动画在减少动画设置下跳过 |
 | 锁域隔离 | Catalog（配置/凭据/持久化）、`RuntimeState` 元数据、`JobStore`/`MonitorStore`/`PromptStore` 与每会话 `SessionSlot`/会话级帧快照使用独立锁；配置写盘不等待 tick/会话，取帧同 revision 直接读快照；多脏终端通过持久 worker 池并行推进并按会话顺序合并；唤醒携带脏会话，空闲终端跳过输出解析/主题对齐；SSH 连接运行时隔离共享 SFTP/转发任务 |
-| 资源上限 | 终端解析缓冲区、打开/传输任务、长轮询、连接数与后台线程有明确上限或可配置限制，取消/失败路径清理临时资源 |
+| 资源上限 | 终端解析缓冲区、打开/传输任务（全局并发打开上限 8）、编辑修改监视检查（并发 8）、长轮询、连接数与后台线程有明确上限或可配置限制，取消/失败路径清理临时资源；本地目录复制暂存失败清理 |
 
 ## 2. 已有基线记录
 
@@ -23,8 +23,9 @@
 - **终端帧缓存/失效**（1.3.2–1.3.3）：`ENGINE-TERMINAL-01`–`05` 验证帧复用、metrics 不失效、无关偏好不失效、Profile 只影响相关会话。
 - **Android 构建/启动**（1.3.4–1.3.6）：CI 每次构建 debug APK 并校验内容；Release 产物由 Linux/Windows/Web 运行时冒烟脚本覆盖（详见 [testing.md](testing.md)）。
 - **Engine 深化优化**（1.3.6 开发线）：`ENGINE-PERF-01` 记录 4 个脏终端并行 tick 耗时快照（本地 debug 构建约 66 ms）；1.3.7 增加 `ENGINE-PERF-02` 有界自动着色大输出耗时快照（本地 debug 构建 200 行日志约 42 ms）；`ENGINE-TERMINAL-11` 验证已发布帧快照读取不等待会话锁；`ENGINE-TERMINAL-12` 验证单行变化时其他行复用；`dirty_auto_rows_tokenize_from_snapshot_and_apply` / `dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush` 验证自动着色快照、滚动缓冲锁外任务与过期/重试语义；`row_cache_invalidates_when_osc_palette_override_changes` 验证 OSC 4 调色板变化使行缓存失效；`ENGINE-LOCK-03` 验证元数据存储独立于 Runtime 锁；SSH runtime 与首块零复制通过全量回归与编译检查。
-- **页面与拖拽兼容**（1.3.7 开发线）：文本分页恢复 2 MiB（超长行 256 KiB 安全切分），避免长行文件页面过小；Windows 向外拖出补充 `Shell IDList Array`/`Preferred DropEffect`，远端普通文件优先以 256 KiB 分块虚拟文件流直写目标路径（不先完整落临时副本），不能直写的场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理（页面切换不清理；目标复制尚未完成时关闭来源会话会中断复制）。
+- **页面与拖拽兼容**（1.3.7 开发线）：文本分页恢复 2 MiB（超长行 256 KiB 安全切分），避免长行文件页面过小；Windows 向外拖出补充 `Shell IDList Array`/`Preferred DropEffect`，远端普通文件优先以虚拟文件流直写目标路径（不先完整落临时副本）；1.3.8 起默认 1 MiB 分块并按流持久复用 SFTP 文件句柄，避免每 256 KiB 重新 open/seek/探测及丢弃底层预读造成带宽浪费；不能直写的场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理（页面切换不清理；目标复制尚未完成时关闭来源会话会中断复制）。
 - **资源预算**（1.3.7 开发线）：自动着色通常按每会话每 tick 最多 128 个视觉行分批（单个超长折行逻辑行可整体处理以避免饥饿），超出通过 backlog 立即续帧；`FrameRowCache` 对超过 128 × 1024 投影单元格的超大视图禁用缓存；`dirty_auto_jobs_respect_per_tick_row_budget` 与 `row_cache_is_bounded_for_very_large_grids` 覆盖边界语义。
+- **输入快路径与资源上限**（1.3.8）：`send_bytes`/`send_text`/鼠标/滚轮通过独立 `InputRoute` 与原子协议快照投递，不等待会话锁；`scroll` 在会话锁被 tick 占用时排队到原子槽并在下一次取帧/tick 应用（`ENGINE-TERMINAL-16/17`）。编辑外部修改检查改为后台线程并将并发限制为 8，文件打开任务全局并发上限为 8 且无进展 3 分钟超时回收（有进度不会超时），完成结果按完成时间保留 5 分钟供 UI 取用，外部打开文件探测移出会话锁；SFTP 上传/下载/读写仅保留单请求超时，Web 请求体读取改为空闲超时，慢速持续有进度的传输不会被固定总时长截断；本地目录复制失败不留下目标半成品（`failed_directory_copy_cleans_staging_and_destination`）。
 - **交互延迟与锁边界**（1.3.6 开发线）：`FLUTTER-WAKE-01` 验证唤醒即时 tick 与在途 tick 合并；`ENGINE-TERMINAL-INPUT-01` 验证 Runtime 锁被持有时 `send_bytes` 仍可直接投递连接；`ENGINE-LOCK-02` 验证 Catalog 保存不等待 Runtime 锁；`ENGINE-TERMINAL-07` 验证大输出按预算分批并触发续帧；`ENGINE-TERMINAL-08`/`09`/`10` 验证会话锁独立、多脏终端并行 tick 与忙会话不阻塞其他终端；`tick_pool_runs_jobs_concurrently` 验证持久 worker 池任务重叠执行；`ENGINE-FILES-05` 验证本地目录枚举异步提交；`FLUTTER-FRAME-01` 验证异步取帧合并在途刷新；`engine_wake_interrupts_tick_wait` 验证 Web tick 可被 Engine 事件打断等待；暂未形成固定 release 延迟基准。
 
 ## 3. 测量与回归方法

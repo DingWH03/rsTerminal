@@ -67,6 +67,11 @@ class AppController extends ChangeNotifier {
         (_) => _onRuntimeWake(),
         onError: (_) {},
       );
+      _lastStallCheckMs = DateTime.now().millisecondsSinceEpoch;
+      _stallWatchdog = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _checkUiStall(),
+      );
       _scheduleTick();
     }
   }
@@ -103,6 +108,7 @@ class AppController extends ChangeNotifier {
   late String appVersion;
 
   List<SessionInfo> sessions = const [];
+  List<String>? _pendingSessionOrder;
 
   /// Whether the touch/on-screen keyboard panel is visible for terminals.
   bool virtualKeyboardVisible = false;
@@ -172,6 +178,8 @@ class AppController extends ChangeNotifier {
   bool _exitingFromNotification = false;
   String _lastBackgroundSyncKey = '';
   Timer? _tickTimer;
+  Timer? _stallWatchdog;
+  int _lastStallCheckMs = 0;
 
   /// Editor settings dialog open requests pushed from the main app.
   final ValueNotifier<int> settingsRequestPulse = ValueNotifier<int>(0);
@@ -360,7 +368,16 @@ class AppController extends ChangeNotifier {
       final ids = sessions.map((s) => s.id).toList(growable: false);
       for (final id in ids) {
         try {
-          await bridge.closeSession(id);
+          await bridge.closeSession(id).timeout(
+            const Duration(seconds: 3),
+            onTimeout: () {
+              AppLog.warn(
+                'closing session $id timed out during notification exit',
+                target: 'rsterm::window',
+              );
+              return const OpResult(ok: false, message: 'close timed out');
+            },
+          );
         } catch (_) {}
       }
       sessions = const [];
@@ -407,6 +424,23 @@ class AppController extends ChangeNotifier {
     if (_disposed || shuttingDown) return;
     _tickTimer?.cancel();
     _tickTimer = Timer(delay ?? _nextTickDelay(), _tick);
+  }
+
+  /// Best-effort diagnostic for UI isolate stalls. Periodic timers cannot run
+  /// while the isolate is blocked, so a large wall-clock gap between callbacks
+  /// reveals a blocking call that previously left no trace in logs.
+  void _checkUiStall() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final previous = _lastStallCheckMs;
+    _lastStallCheckMs = now;
+    if (previous == 0 || _appBackground) return;
+    final gap = now - previous;
+    if (gap >= 2000) {
+      AppLog.warn(
+        'UI isolate event loop stalled for ${gap}ms',
+        target: 'rsterm::ui',
+      );
+    }
   }
 
   void _kickTick() {
@@ -539,16 +573,53 @@ class AppController extends ChangeNotifier {
   }
 
   void _applySessions(List<SessionInfo> next) {
-    sessions = next;
-    final ids = next.map((s) => s.id).toSet();
+    var ordered = next;
+    final pending = _pendingSessionOrder;
+    if (pending != null) {
+      final byId = {for (final s in next) s.id: s};
+      final pendingPresent = [
+        for (final id in pending)
+          if (byId.containsKey(id)) id,
+      ];
+      final pendingIds = pending.toSet();
+      final rawPresent = [
+        for (final s in next)
+          if (pendingIds.contains(s.id)) s.id,
+      ];
+      var matches = pendingPresent.length == rawPresent.length;
+      if (matches) {
+        for (var i = 0; i < pendingPresent.length; i++) {
+          if (pendingPresent[i] != rawPresent[i]) {
+            matches = false;
+            break;
+          }
+        }
+      }
+      if (matches) {
+        _pendingSessionOrder = null;
+      } else {
+        final merged = <SessionInfo>[];
+        final seen = <String>{};
+        for (final id in pendingPresent) {
+          final session = byId[id];
+          if (session != null && seen.add(id)) merged.add(session);
+        }
+        for (final session in next) {
+          if (seen.add(session.id)) merged.add(session);
+        }
+        ordered = List<SessionInfo>.unmodifiable(merged);
+      }
+    }
+    sessions = ordered;
+    final ids = ordered.map((s) => s.id).toSet();
     if (terminalSearchVisible && focusedSession?.kind != 'terminal') {
       terminalSearchVisible = false;
     }
     terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     if (_focusedId == null || !ids.contains(_focusedId)) {
-      _focusedId = next.isNotEmpty ? next.first.id : null;
+      _focusedId = ordered.isNotEmpty ? ordered.first.id : null;
     }
-    if (next.isEmpty || next.every((s) => s.kind != 'terminal')) {
+    if (ordered.isEmpty || ordered.every((s) => s.kind != 'terminal')) {
       virtualKeyboardVisible = false;
     }
     _syncBackgroundService();
@@ -623,6 +694,8 @@ class AppController extends ChangeNotifier {
   Future<void> shutdown() async {
     shuttingDown = true;
     _tickTimer?.cancel();
+    _stallWatchdog?.cancel();
+    _stallWatchdog = null;
     _editorSyncTimer?.cancel();
     bridge.remoteClient?.dispose();
   }
@@ -631,6 +704,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _tickTimer?.cancel();
+    _stallWatchdog?.cancel();
+    _stallWatchdog = null;
     _wakeSubscription?.cancel();
     _wakeSubscription = null;
     _editorSyncTimer?.cancel();

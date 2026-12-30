@@ -360,8 +360,10 @@ class _EditorWindowShellState extends State<EditorWindowShell>
     if (_exiting) return;
     _exiting = true;
     try {
-      await windowManager.destroy();
-    } catch (_) {}
+      await windowManager.destroy().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      AppLog.warn('editor window destroy failed: $e', target: 'rsterm::window');
+    }
     Future<void>.delayed(const Duration(milliseconds: 120), () => exit(0));
   }
 
