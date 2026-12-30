@@ -34,7 +34,8 @@ reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
 one page. Plain terminal text can be colored automatically to make command
 output and logs easier to read; only new output is colored after enabling.
 You can turn this off under Settings → Terminal → Terminal behavior if you
-prefer plain text. Resize the window or sidebar to reflow the terminal.
+prefer plain text. The same section also has separate switches to confirm
+before copying (OSC 52 clipboard requests) and before pasting multiple lines. Resize the window or sidebar to reflow the terminal.
 
 ## Connections
 
