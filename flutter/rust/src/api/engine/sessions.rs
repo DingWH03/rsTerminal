@@ -732,10 +732,7 @@ impl Engine {
             let stale_job_ids: Vec<String> = jobs
                 .jobs
                 .iter()
-                .filter(|(_, job)| {
-                    job.done.load(Ordering::Relaxed)
-                        && job.created_at.elapsed() > Duration::from_secs(300)
-                })
+                .filter(|(_, job)| job.is_result_expired(OPEN_JOB_RESULT_RETENTION))
                 .map(|(job_id, _)| job_id.clone())
                 .collect();
             for job_id in stale_job_ids {

@@ -205,9 +205,10 @@ fn files_poll_external_updates_local_baseline_once() {
 }
 
 /// `ENGINE-FILES-11`: unfinished open jobs stalled without progress are
-/// failed once and surfaced to the UI, then removed on a later tick.
+/// failed once and surfaced to the UI, retained for result pickup, then
+/// removed only after the completion retention window.
 #[test]
-fn stalled_open_job_times_out_and_cleans_up_on_next_tick() {
+fn stalled_open_job_times_out_and_is_retained_for_result_pickup() {
     let dir = TempDir::new("open-job-timeout");
     let engine = test_engine(&dir.path().join("config"));
     let mut job = FileOpenJob::new(
@@ -223,6 +224,7 @@ fn stalled_open_job_times_out_and_cleans_up_on_next_tick() {
     *job.last_activity.lock().unwrap() =
         Instant::now() - OPEN_JOB_IDLE_TIMEOUT - Duration::from_secs(1);
     let job_id = job.id.clone();
+    let job_handle = job.clone();
     {
         let mut jobs = engine.jobs.lock_recover();
         jobs.jobs.insert(job_id.clone(), job);
@@ -239,9 +241,60 @@ fn stalled_open_job_times_out_and_cleans_up_on_next_tick() {
     assert!(reported.done);
     let next = engine.tick();
     assert!(
-        next.file_open_jobs.iter().all(|job| job.job_id != job_id),
-        "timed-out job should be removed on the next tick"
+        next.file_open_jobs.iter().any(|job| job.job_id == job_id),
+        "timed-out result should remain available for pickup"
     );
+    *job_handle.completed_at.lock().unwrap() =
+        Some(Instant::now() - OPEN_JOB_RESULT_RETENTION - Duration::from_secs(1));
+    let expired = engine.tick();
+    assert!(
+        expired
+            .file_open_jobs
+            .iter()
+            .all(|job| job.job_id != job_id),
+        "expired completed job should be removed"
+    );
+}
+
+/// `ENGINE-FILES-13`: an open job that ran longer than the result retention
+/// window still surfaces its completion when it finishes; cleanup must use
+/// completion time rather than the original creation time.
+#[test]
+fn long_running_job_completion_is_reported_before_cleanup() {
+    let dir = TempDir::new("open-job-long-complete");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "slow.txt".into(),
+        true,
+        false,
+        "remote:/slow.txt".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - Duration::from_secs(3600);
+    let job_id = job.id.clone();
+    job.complete(OpenJobPayload::Text {
+        pages: vec!["done".into()],
+        size: 4,
+        modified: String::new(),
+        remote: true,
+        path: "/slow.txt".into(),
+        client: None,
+    });
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job);
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|job| job.job_id == job_id)
+        .expect("slow completed job must be reported before cleanup");
+    assert!(reported.done);
+    assert_eq!(reported.stage, "done");
 }
 
 /// `ENGINE-FILES-12`: a long-running open job that keeps reporting progress is

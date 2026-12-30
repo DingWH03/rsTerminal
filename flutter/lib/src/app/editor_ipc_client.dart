@@ -249,13 +249,10 @@ class RemoteEditorClient {
     final completer = Completer<dynamic>();
     _pending[id] = completer;
     _send({'id': id, 'method': method, 'params': params ?? const {}});
-    return completer.future.timeout(
-      const Duration(seconds: 120),
-      onTimeout: () {
-        _pending.remove(id);
-        throw TimeoutException('Editor IPC request timed out: $method');
-      },
-    );
+    // Long remote saves/reloads may legitimately run for minutes; waiting
+    // until the main window answers or the IPC connection closes avoids
+    // treating active I/O as a timeout.
+    return completer.future;
   }
 
   Future<String?> diagnosticsLogPath() async {

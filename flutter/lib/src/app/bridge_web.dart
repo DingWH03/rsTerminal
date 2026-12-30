@@ -94,13 +94,14 @@ class Bridge extends BridgeContract {
     final headers = <String, String>{'Content-Type': 'application/json'};
     final token = _token;
     if (token != null) headers['X-Rsterm-Token'] = token;
-    final response = await _httpClient
-        .post(
-          _endpoint,
-          headers: headers,
-          body: jsonEncode({'method': method, 'params': params}),
-        )
-        .timeout(const Duration(seconds: 120));
+    // Do not impose a total timeout on the RPC: slow but progressing remote
+    // file saves/reloads can run longer than a fixed client deadline, and an
+    // actual connection/server failure still surfaces as an HTTP error.
+    final response = await _httpClient.post(
+      _endpoint,
+      headers: headers,
+      body: jsonEncode({'method': method, 'params': params}),
+    );
     if (response.statusCode != 200) {
       throw StateError('RPC $method failed: HTTP ${response.statusCode}');
     }

@@ -157,6 +157,11 @@ pub const MAX_CONCURRENT_OPEN_JOBS: usize = 8;
 /// this timer as bytes arrive, so large slow opens are not cut off by age.
 pub const OPEN_JOB_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// How long a finished open job result stays available for the UI after it
+/// completes. Cleanup uses completion time, never the job's original start
+/// time, so long-running opens that finish slowly still deliver their result.
+pub const OPEN_JOB_RESULT_RETENTION: Duration = Duration::from_secs(300);
+
 pub enum OpenJobPayload {
     Text {
         pages: Vec<String>,
@@ -192,6 +197,7 @@ pub struct FileOpenJob {
     pub error: Mutex<Option<String>>,
     pub payload: Mutex<Option<OpenJobPayload>>,
     pub created_at: Instant,
+    pub completed_at: Mutex<Option<Instant>>,
     pub last_activity: Mutex<Instant>,
 }
 
@@ -220,6 +226,7 @@ impl FileOpenJob {
             error: Mutex::new(None),
             payload: Mutex::new(None),
             created_at: Instant::now(),
+            completed_at: Mutex::new(None),
             last_activity: Mutex::new(Instant::now()),
         })
     }
@@ -238,6 +245,21 @@ impl FileOpenJob {
         self.last_activity.lock_recover().elapsed() >= timeout
     }
 
+    /// True once a finished job's result has waited longer than `retention`.
+    pub fn is_result_expired(&self, retention: Duration) -> bool {
+        if !self.done.load(Ordering::Acquire) {
+            return false;
+        }
+        self.completed_at
+            .lock_recover()
+            .is_some_and(|completed| completed.elapsed() >= retention)
+    }
+
+    fn mark_done(&self) {
+        *self.completed_at.lock_recover() = Some(Instant::now());
+        self.done.store(true, Ordering::Release);
+    }
+
     pub fn fail(&self, message: impl Into<String>) {
         if self.done.load(Ordering::Relaxed) {
             return;
@@ -248,7 +270,7 @@ impl FileOpenJob {
         }
         *self.error.lock_recover() = Some(message.into());
         self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn mark_cancelled(&self) {
@@ -257,7 +279,7 @@ impl FileOpenJob {
         }
         self.stage.store(JOB_STAGE_CANCELLED, Ordering::Relaxed);
         *self.error.lock_recover() = Some("cancelled".to_string());
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn mark_timed_out(&self) {
@@ -267,7 +289,7 @@ impl FileOpenJob {
         self.cancel.store(true, Ordering::Relaxed);
         *self.error.lock_recover() = Some("File open timed out".to_string());
         self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn complete(&self, payload: OpenJobPayload) {
@@ -284,7 +306,7 @@ impl FileOpenJob {
         }
         *self.payload.lock_recover() = Some(payload);
         self.stage.store(JOB_STAGE_DONE, Ordering::Relaxed);
-        self.done.store(true, Ordering::Relaxed);
+        self.mark_done();
     }
 
     pub fn discard(&self) -> Option<PathBuf> {
