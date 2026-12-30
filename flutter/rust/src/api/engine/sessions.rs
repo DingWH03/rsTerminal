@@ -749,12 +749,11 @@ impl Engine {
                     }
                 }
             }
-            // Fail unfinished jobs that have exceeded the maximum age; keep
-            // them in the store for this tick's delta so the UI can show the
-            // timeout result, then normal stale-job cleanup removes them later.
+            // Fail unfinished jobs that have been stalled without progress;
+            // keep them in the store for this tick's delta so the UI can show
+            // the timeout result, then stale cleanup removes them on a later tick.
             for job in jobs.jobs.values() {
-                if !job.done.load(Ordering::Relaxed) && job.created_at.elapsed() >= OPEN_JOB_TIMEOUT
-                {
+                if !job.done.load(Ordering::Relaxed) && job.is_stalled(OPEN_JOB_IDLE_TIMEOUT) {
                     job.mark_timed_out();
                 }
             }

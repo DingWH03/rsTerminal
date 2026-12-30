@@ -204,10 +204,10 @@ fn files_poll_external_updates_local_baseline_once() {
     assert!(!second[0].modified);
 }
 
-/// `ENGINE-FILES-11`: unfinished open jobs older than the timeout are failed
-/// once and surfaced to the UI, then removed on a later tick.
+/// `ENGINE-FILES-11`: unfinished open jobs stalled without progress are
+/// failed once and surfaced to the UI, then removed on a later tick.
 #[test]
-fn stale_open_job_times_out_and_cleans_up_on_next_tick() {
+fn stalled_open_job_times_out_and_cleans_up_on_next_tick() {
     let dir = TempDir::new("open-job-timeout");
     let engine = test_engine(&dir.path().join("config"));
     let mut job = FileOpenJob::new(
@@ -219,7 +219,9 @@ fn stale_open_job_times_out_and_cleans_up_on_next_tick() {
         "remote:/slow.bin".into(),
     );
     Arc::get_mut(&mut job).expect("unique job").created_at =
-        Instant::now() - OPEN_JOB_TIMEOUT - Duration::from_secs(1);
+        Instant::now() - Duration::from_secs(3600);
+    *job.last_activity.lock().unwrap() =
+        Instant::now() - OPEN_JOB_IDLE_TIMEOUT - Duration::from_secs(1);
     let job_id = job.id.clone();
     {
         let mut jobs = engine.jobs.lock_recover();
@@ -240,6 +242,40 @@ fn stale_open_job_times_out_and_cleans_up_on_next_tick() {
         next.file_open_jobs.iter().all(|job| job.job_id != job_id),
         "timed-out job should be removed on the next tick"
     );
+}
+
+/// `ENGINE-FILES-12`: a long-running open job that keeps reporting progress is
+/// not timed out just because its total age exceeds the idle threshold.
+#[test]
+fn actively_progressing_open_job_is_not_timed_out() {
+    let dir = TempDir::new("open-job-active");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "large.bin".into(),
+        true,
+        false,
+        "remote:/large.bin".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - Duration::from_secs(3600);
+    let job_id = job.id.clone();
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job.clone());
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    job.touch();
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|reported| reported.job_id == job_id)
+        .expect("active job remains listed");
+    assert!(!reported.done);
+    assert!(reported.error.is_none());
+    assert!(!job.done.load(Ordering::Relaxed));
 }
 
 /// `ENGINE-FILES-02`: grid directory previews are bounded per directory and

@@ -152,9 +152,10 @@ pub const JOB_STAGE_CANCELLED: u8 = 5;
 /// Global cap on concurrently running file-open jobs across all sessions.
 pub const MAX_CONCURRENT_OPEN_JOBS: usize = 8;
 
-/// Maximum age for an unfinished file-open job before it is failed and its
-/// worker is asked to cancel, freeing the per-session/global slot.
-pub const OPEN_JOB_TIMEOUT: Duration = Duration::from_secs(600);
+/// Maximum time an unfinished file-open job may make no progress before it is
+/// failed and its worker is asked to cancel. Active transfers keep resetting
+/// this timer as bytes arrive, so large slow opens are not cut off by age.
+pub const OPEN_JOB_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub enum OpenJobPayload {
     Text {
@@ -191,6 +192,7 @@ pub struct FileOpenJob {
     pub error: Mutex<Option<String>>,
     pub payload: Mutex<Option<OpenJobPayload>>,
     pub created_at: Instant,
+    pub last_activity: Mutex<Instant>,
 }
 
 impl FileOpenJob {
@@ -218,11 +220,22 @@ impl FileOpenJob {
             error: Mutex::new(None),
             payload: Mutex::new(None),
             created_at: Instant::now(),
+            last_activity: Mutex::new(Instant::now()),
         })
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Refresh the activity timestamp whenever a job makes observable progress.
+    pub fn touch(&self) {
+        *self.last_activity.lock_recover() = Instant::now();
+    }
+
+    /// True when the job has been unfinished with no progress for `timeout`.
+    pub fn is_stalled(&self, timeout: Duration) -> bool {
+        self.last_activity.lock_recover().elapsed() >= timeout
     }
 
     pub fn fail(&self, message: impl Into<String>) {
@@ -299,6 +312,7 @@ impl SftpProgress for JobSftpProgress {
 
     fn add_bytes(&self, n: u64, _label: &str) {
         self.job.bytes_done.fetch_add(n, Ordering::Relaxed);
+        self.job.touch();
     }
 
     fn set_label(&self, _label: &str) {}
@@ -315,6 +329,7 @@ pub fn run_open_job(job: Arc<FileOpenJob>, source: FileSource, prefer_internal: 
 
 pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal: bool) {
     use std::io::Read;
+    job.touch();
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let meta = match std::fs::metadata(&path) {
         Ok(meta) => meta,
@@ -332,6 +347,7 @@ pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal:
     let modified = local_file_meta(&path)
         .map(|(_, modified)| modified)
         .unwrap_or_default();
+    job.touch();
     if job.is_cancelled() {
         job.mark_cancelled();
         return;
@@ -372,8 +388,10 @@ pub fn run_local_open_job(job: Arc<FileOpenJob>, path: PathBuf, prefer_internal:
             }
             bytes.extend_from_slice(&buf[..n]);
             job.bytes_done.store(bytes.len() as u64, Ordering::Relaxed);
+            job.touch();
         }
         if !binary {
+            job.touch();
             job.stage.store(JOB_STAGE_DECODING, Ordering::Relaxed);
             if let Some(content) = decode_text_file(bytes) {
                 let pages = split_text_pages(content);
@@ -405,6 +423,7 @@ pub fn run_remote_open_job(
     remote_path: String,
     prefer_internal: bool,
 ) {
+    job.touch();
     job.stage.store(JOB_STAGE_READING, Ordering::Relaxed);
     let (size, modified) = match remote_file_meta(&client, &remote_path) {
         Ok(meta) => meta,
@@ -414,6 +433,7 @@ pub fn run_remote_open_job(
         }
     };
     job.total_bytes.store(size, Ordering::Relaxed);
+    job.touch();
     if job.is_cancelled() {
         job.mark_cancelled();
         return;
@@ -431,6 +451,7 @@ pub fn run_remote_open_job(
                 }
             }
         };
+        job.touch();
         if job.is_cancelled() {
             job.mark_cancelled();
             return;
@@ -455,6 +476,7 @@ pub fn run_remote_open_job(
                     }
                 }
             };
+            job.touch();
             if job.is_cancelled() {
                 job.mark_cancelled();
                 return;
@@ -478,6 +500,7 @@ pub fn run_remote_open_job(
         job.fail(error);
         return;
     }
+    job.touch();
     let temp_dir = match create_private_temp_dir("rsterm-open-") {
         Ok(dir) => dir,
         Err(error) => {
