@@ -112,6 +112,7 @@
 | `ISSUE-028` | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 |
 | `ISSUE-029` | 待办 | 打包/供应链 | Android versionCode 递增、发行版依赖/入口验证、cargo-audit 固定与静态检查（部分已修） |
 | `ISSUE-037` | 待验收 | 文件/拖拽 | Windows 远端普通文件拖出已实现虚拟文件流式直写（1 MiB 分块 + 持久 SFTP 顺序读流，不先完整落临时副本）；Linux/远端目录/无法直写场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理；待 Windows 真机拖出验收，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
+| `ISSUE-038` | 待验收 | 终端/响应性 | Windows 终端运行时整界面冻结：UI isolate 同步 FFI 改为异步并去重轮询，本地/SFTP 重操作与终端刷新改用独立后台阻塞池，文件导航/关闭清理/SSH-SFTP Shutdown 去除长等待，拖拽虚拟文件写入分片让出事件循环，关闭与 UI 卡顿写诊断日志；待 Windows 真机长时间终端、拖拽大文件、关闭窗口/会话验收，详见 [ADR-0012](adr/0012-async-ui-ffi-bounded-shutdown.md) |
 
 ### 3.4 Engine 深化优化计划（1.3.6 开发线）
 
