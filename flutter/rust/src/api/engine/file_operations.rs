@@ -367,40 +367,6 @@ impl Engine {
     }
 
     #[flutter_rust_bridge::frb(sync)]
-    pub fn files_cleanup_temp_dir(&self, dir: String) -> OpResult {
-        let path = PathBuf::from(&dir);
-        let temp_root = std::env::temp_dir();
-        let canonical_root = temp_root.canonicalize().unwrap_or(temp_root);
-        let canonical = match path.canonicalize() {
-            Ok(p) => p,
-            Err(_) => return ok_result(),
-        };
-        let name = canonical
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        if canonical.parent() != Some(canonical_root.as_path()) || !name.starts_with("rsterm-drag-")
-        {
-            return err_result("refusing to remove non-drag temporary directory");
-        }
-        match std::fs::remove_dir_all(&canonical) {
-            Ok(()) => {
-                self.forget_drag_temp_dir(&path);
-                self.forget_drag_temp_dir(&canonical);
-                ok_result()
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.forget_drag_temp_dir(&path);
-                self.forget_drag_temp_dir(&canonical);
-                ok_result()
-            }
-            // Keep the directory tracked when removal fails so the owning
-            // session can retry cleanup when it closes.
-            Err(e) => err_result(e.to_string()),
-        }
-    }
-
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_set_options(
         &self,
         id: String,

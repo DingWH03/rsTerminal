@@ -33,10 +33,8 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   SessionFilesData? _data;
   final ScrollController _listV = ScrollController();
   final ScrollController _listH = ScrollController();
-  final Set<String> _tempDirs = {};
   String? _dropHoverKey;
   PointerDeviceKind? _lastDragPointerKind;
-  AppController? _hostController;
 
   @override
   void initState() {
@@ -51,7 +49,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _hostController = AppScope.of(context);
     // Load synchronously before the first build so switching tabs does not
     // briefly show the loading spinner before the post-frame poll.
     _poll();
@@ -63,9 +60,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     _externalTimer?.cancel();
     _listV.dispose();
     _listH.dispose();
-    for (final dir in _tempDirs) {
-      _hostController?.bridge.filesCleanupTempDir(dir);
-    }
     super.dispose();
   }
 
@@ -367,7 +361,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             readStream: (streamId, maxBytes) =>
                 controller.bridge.filesDragStreamRead(streamId, maxBytes),
             closeStream: controller.bridge.filesDragStreamClose,
-            onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {
                 _showError(

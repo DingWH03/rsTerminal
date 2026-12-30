@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `ensure_platform`, `forget_drag_temp_dir`, `input_route_for`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `remove_input_route`, `subscribe_runtime_wake_callback`, `take_drag_temp_dirs`, `track_drag_temp_dir`
+// These functions are ignored because they are not marked as `pub`: `bump_all_terminal_frame_revisions`, `bump_terminal_frame_revisions_for_profile_change`, `catalog_snapshot`, `catalog`, `ensure_platform`, `input_route_for`, `persist_handle`, `persistence_gate`, `profile_frame_settings_eq`, `remove_input_route`, `subscribe_runtime_wake_callback`, `take_drag_temp_dirs`, `track_drag_temp_dir`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `set_direct_file_drag_enabled`
 
 /// Platform config directory used for local IPC discovery files.
@@ -140,8 +140,6 @@ abstract class Engine implements RustOpaqueInterface {
     required String destDir,
     required List<String> names,
   });
-
-  OpResult filesCleanupTempDir({required String dir});
 
   /// Write a locally modified temporary copy back to the remote file.
   Future<FileSaveResultData> filesCommitExternal({

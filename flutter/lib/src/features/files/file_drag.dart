@@ -210,7 +210,6 @@ Future<DragConfiguration?> configureFileDrag({
   readStream,
   required void Function(String streamId) closeStream,
   required void Function(String message) onError,
-  void Function(String tempDir)? onTempDir,
 }) async {
   if (names.isEmpty) return null;
   FileDragData data;
@@ -238,13 +237,9 @@ Future<DragConfiguration?> configureFileDrag({
     closeVirtualStreams();
     return null;
   }
-  final tempDir = data.tempDir;
-  if (tempDir != null) {
-    // The desktop target (Explorer especially) may still be copying after the
-    // drag session ends. Keep the materialized files until the owning session
-    // or page is disposed; the Engine also tracks them per session.
-    onTempDir?.call(tempDir);
-  }
+  // Materialized temporary directories are tracked by the Engine per source
+  // session and removed only when that session closes, not when the drag ends
+  // or the file page is disposed.
   final items = <DragConfigurationItem>[];
   if (data.virtualFiles.isNotEmpty) {
     if (!appIsWindows) {

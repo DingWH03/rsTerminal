@@ -221,7 +221,6 @@ abstract class BridgeContract {
     String pane,
     List<String> names,
   );
-  void filesCleanupTempDir(String dir);
   Future<OpResult> filesImportExternal(
     String id,
     String pane,

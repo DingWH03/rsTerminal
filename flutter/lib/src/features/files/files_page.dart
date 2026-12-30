@@ -51,14 +51,12 @@ class _FilesPageState extends State<FilesPage> {
   DateTime? _lastTapAt;
   PointerDeviceKind? _lastDragPointerKind;
   final Map<String, Timer> _autoExpandTimers = {};
-  final Set<String> _tempDirs = {};
   final Map<String, String> _dropHover = {};
   final FocusNode _pageFocus = FocusNode(debugLabel: 'files-page');
   int _tileLevel = 1;
   bool _prefInitDone = false;
   bool _activePaneInitialized = false;
   bool _editorWasVisible = false;
-  AppController? _cachedController;
 
   AppController get _controller => AppScope.of(context);
 
@@ -84,9 +82,6 @@ class _FilesPageState extends State<FilesPage> {
     for (final ui in _ui.values) {
       ui.dispose();
     }
-    for (final dir in _tempDirs) {
-      _cachedController?.bridge.filesCleanupTempDir(dir);
-    }
     super.dispose();
   }
 
@@ -98,7 +93,6 @@ class _FilesPageState extends State<FilesPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _cachedController = _controller;
     if (_frame != null) return;
     try {
       final revision = _controller.bridge.filesRevision(widget.sessionId);

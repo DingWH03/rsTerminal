@@ -432,32 +432,39 @@ fn drag_stream_missing_id_reports_error_and_close_is_idempotent() {
     engine.files_drag_stream_close("missing".into());
 }
 
-/// `ENGINE-FILES-07`: a failed temporary-directory cleanup stays tracked so
-/// session close can retry instead of leaking the directory.
+/// `ENGINE-FILES-07`: materialized drag-out temp directories live with their
+/// source session; closing one session removes only that session's directories.
 #[test]
-fn failed_drag_temp_cleanup_keeps_directory_tracked() {
-    let dir = TempDir::new("drag-cleanup");
+fn drag_temp_dirs_are_cleaned_only_when_their_session_closes() {
+    let dir = TempDir::new("drag-session-lifetime");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
     let engine = test_engine(&dir.path().join("config"));
-    // A regular file under temp with the drag prefix passes the path checks
-    // but remove_dir_all fails with NotADirectory.
-    let fake_dir = std::env::temp_dir().join(format!(
-        "rsterm-drag-not-a-dir-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::write(&fake_dir, b"x").unwrap();
-    engine.track_drag_temp_dir("session-a", &fake_dir);
+    let first = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    let second = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(first.ok, "{:?}", first.message);
+    assert!(second.ok, "{:?}", second.message);
+    let first_id = first.id.expect("first file manager id");
+    let second_id = second.id.expect("second file manager id");
 
-    let result = engine.files_cleanup_temp_dir(fake_dir.to_string_lossy().into_owned());
-    assert!(!result.ok);
-    assert!(fake_dir.exists());
-    assert!(
-        engine
-            .drag_temp_dirs
-            .lock()
-            .unwrap()
-            .get("session-a")
-            .is_some_and(|dirs| dirs.contains(&fake_dir)),
-        "failed cleanup must remain registered for session-close retry"
-    );
-    std::fs::remove_file(&fake_dir).unwrap();
+    let first_drag = dir.path().join("drag-first");
+    let second_drag = dir.path().join("drag-second");
+    std::fs::create_dir_all(&first_drag).unwrap();
+    std::fs::write(first_drag.join("a.txt"), "a").unwrap();
+    std::fs::create_dir_all(&second_drag).unwrap();
+    std::fs::write(second_drag.join("b.txt"), "b").unwrap();
+    engine.track_drag_temp_dir(&first_id, &first_drag);
+    engine.track_drag_temp_dir(&second_id, &second_drag);
+
+    // Closing an unrelated session must leave the first session's materialized
+    // files available to an in-progress target copy.
+    let closed_second = engine.close_session(second_id.clone());
+    assert!(closed_second.ok, "{:?}", closed_second.message);
+    assert!(!second_drag.exists());
+    assert!(first_drag.exists());
+    assert!(first_drag.join("a.txt").exists());
+
+    let closed_first = engine.close_session(first_id);
+    assert!(closed_first.ok, "{:?}", closed_first.message);
+    assert!(!first_drag.exists());
 }

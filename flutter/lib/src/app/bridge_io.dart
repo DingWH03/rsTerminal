@@ -531,7 +531,6 @@ class Bridge extends BridgeContract {
     List<String> names,
   ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
   @override
-  void filesCleanupTempDir(String dir) => engine.filesCleanupTempDir(dir: dir);
   @override
   Future<OpResult> filesImportExternal(
     String id,

@@ -65,7 +65,6 @@ extension _FilesPageDrag on _FilesPageState {
             readStream: (streamId, maxBytes) =>
                 controller.bridge.filesDragStreamRead(streamId, maxBytes),
             closeStream: controller.bridge.filesDragStreamClose,
-            onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {
                 _error(controller.l10n.t('fm_drag_failed', {'error': message}));

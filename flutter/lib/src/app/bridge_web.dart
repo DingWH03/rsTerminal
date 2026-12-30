@@ -814,8 +814,6 @@ class Bridge extends BridgeContract {
     await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
   );
   @override
-  void filesCleanupTempDir(String dir) =>
-      _fire('filesCleanupTempDir', {'dir': dir});
   @override
   Future<OpResult> filesImportExternal(
     String id,

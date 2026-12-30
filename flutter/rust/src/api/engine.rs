@@ -307,14 +307,6 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn forget_drag_temp_dir(&self, dir: &Path) {
-        let mut map = self.drag_temp_dirs.lock_recover();
-        for dirs in map.values_mut() {
-            dirs.retain(|candidate| candidate != dir);
-        }
-        map.retain(|_, dirs| !dirs.is_empty());
-    }
-
     fn catalog(&self) -> CatalogGuard<'_> {
         CatalogGuard(self.catalog.lock_recover())
     }

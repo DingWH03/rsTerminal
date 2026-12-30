@@ -573,7 +573,7 @@ class FileDragData {
   final List<String> paths;
 
   /// Temporary directory materialized for drag-out; it is kept until the
-  /// owning session closes or the file page releases it.
+  /// owning source session closes.
   final String? tempDir;
 
   /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
