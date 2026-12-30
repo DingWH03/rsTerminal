@@ -60,13 +60,14 @@
 - 目标程序自己决定最终落点并直接接收字节流。
 - 回退路径临时文件不会在拖拽会话结束瞬间被删掉，降低 Explorer 异步复制失败概率。
 - 会话关闭/页面销毁仍能回收回退临时目录和直写流句柄。
+- 不依赖临时副本的 Windows 直写路径在切换/销毁文件页面后仍可由来源会话继续提供流，直到读完、取消或来源会话关闭。
 
 ### 代价与风险
 
 - Windows 虚拟文件依赖目标程序对 `CFSTR_FILEDESCRIPTOR`/`CFSTR_FILECONTENTS` 的支持；少数第三方程序兼容性较差，失败时不会自动重试临时目录（后续可评估回退提示）。
 - 流式读取按块重新打开远端文件，单块开销高于整文件顺序下载；块大小需平衡吞吐与 FFI/内存占用（先采用 256 KiB）。
 - 远端目录暂不支持虚拟文件树，仍走临时目录。
-- 会话关闭会终止该会话的 SFTP 连接，正在读取的直写流可能失败；本轮不延迟关闭会话，只在关闭时清理登记流与临时目录。
+- **复制进行中清理源文件会中断复制**：回退路径把文件物化到 `rsterm-drag-*` 临时目录后，目标程序（如 Explorer）会从该临时目录异步复制；此时手动关闭/自动关闭来源会话，或销毁来源文件页面（Flutter 工作区在切换当前会话或离开文件管理器页面时也会销毁该页面）会删除临时目录，尚未完成的目标复制会失败。直写路径不依赖临时目录，但读取仍通过来源会话的 SFTP 连接；关闭来源会话会终止连接并清理登记流，正在读取的目标复制同样会失败。本轮不延迟关闭会话，也不把临时目录改为后台保留，用户应在目标复制完成后再关闭来源会话或页面。
 
 ## 验收标准
 
@@ -74,5 +75,6 @@
 - 多文件选择、空文件、大文件、取消/错误路径可结束流且不泄漏句柄。
 - 非 Windows 或远端目录仍走临时目录回退，拖拽结束时不删除，手动/自动关闭会话或页面销毁后目录被清理。
 - `files_drag_stream_read` 有单次块大小上限，会话关闭清理流句柄；Rust/Flutter 门禁与测试矩阵同步更新。
+- 文档明确记录：目标程序仍在从临时目录或直写流复制时，关闭来源会话会中断复制；临时目录路径在页面销毁时也会被清理并可能中断复制。
 
-> 实现记录（1.3.7）：已接入 `FileDragStreamData`/`FileDragChunkData` DTO、Engine `files_drag_stream_read`/`files_drag_stream_close`、SFTP `FileProbe`/`ReadRange` 与 Flutter `addVirtualFile` provider；普通远端文件在 Windows 走 256 KiB 分块直写，其他场景保留临时目录回退，Web 服务端显式关闭直写。
+> 实现记录（1.3.7）：已接入 `FileDragStreamData`/`FileDragChunkData` DTO、Engine `files_drag_stream_read`/`files_drag_stream_close`、SFTP `FileProbe`/`ReadRange` 与 Flutter `addVirtualFile` provider；普通远端文件在 Windows 走 256 KiB 分块直写，其他场景保留临时目录回退，Web 服务端显式关闭直写。复制进行中的清理中断语义已同步记录到 [已知限制](../user-guide/zh-CN/known-limitations.md)。
