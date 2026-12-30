@@ -402,6 +402,7 @@ class _TerminalPageState extends State<TerminalPage> {
       return const Center(child: CircularProgressIndicator());
     }
     final profile = controller.profileById(session.profileId);
+    final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
     final keyboardVisible = controller.virtualKeyboardVisible;
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
@@ -477,22 +478,18 @@ class _TerminalPageState extends State<TerminalPage> {
             TerminalStatusBar(sessionId: widget.sessionId),
           if (keyboardVisible)
             ExcludeFocus(
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLow,
-                  border: Border(top: BorderSide(color: scheme.outlineVariant)),
-                ),
-                child: VirtualKeyboardPanel(
-                  keyboardMode: profile?.keyboardMode ?? 'full',
-                  modifiers: _modifiers,
-                  onSpecialKey: _surface.sendVirtualKey,
-                  onText: _surface.sendVirtualText,
-                  onHide: () {
-                    controller.hideVirtualKeyboard();
-                    _surface.requestFocus();
-                  },
-                ),
+              child: VirtualKeyboardPanel(
+                keyboardMode: profile?.keyboardMode ?? 'full',
+                modifiers: _modifiers,
+                fullLabel: l10n.t('settings_keyboard_full'),
+                specialLabel: l10n.t('settings_keyboard_special'),
+                hideLabel: l10n.t('terminal_keyboard_hide'),
+                onSpecialKey: _surface.sendVirtualKey,
+                onText: _surface.sendVirtualText,
+                onHide: () {
+                  controller.hideVirtualKeyboard();
+                  _surface.requestFocus();
+                },
               ),
             ),
         ],
