@@ -77,11 +77,12 @@ retry/resume, conflict choices (skip/rename/overwrite), and up to 4 concurrent
 transfers. On Windows, dragging regular remote files to Explorer or another app
 streams them directly to the target instead of materializing a full temporary
 copy; other platforms and remote directories fall back to a local temporary
-copy cleaned up when the source session closes or the file page is destroyed.
-Closing the source session while the target is still copying (direct stream or
-temporary copy) or destroying the file page (temporary copy) interrupts the
-copy, so wait for it to finish first. Paths and names are validated against
-traversal; remote file operations require an SSH/SFTP connection.
+copy whose lifetime is bound to the source session and is cleaned up only when
+that session closes (not when the drag ends or the file page is switched or
+destroyed). Closing the source session while the target is still copying
+(direct stream or temporary copy) interrupts the copy, so wait for it to
+finish first. Paths and names are validated against traversal; remote file
+operations require an SSH/SFTP connection.
 
 ## Built-in text editor
 

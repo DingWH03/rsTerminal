@@ -74,7 +74,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-FILES-04` | `batched_edits_and_reload_keep_revisions_monotonic` | `files.rs` | 批量 UTF-16 编辑原子应用且只推进一次 revision；过期/缺失 revision 拒绝且页面不变；重载后页 revision 单调递增，旧客户端冲突、新 revision 可继续编辑，快照携带正确 `pageRevision` |
 | `ENGINE-FILES-05` | `local_pane_listing_completes_asynchronously` | `files.rs` | 本地文件面板目录枚举在后台线程执行，后续 tick 提交条目并结束 loading 状态，不阻塞 Engine 状态锁 |
 | `ENGINE-FILES-06` | `drag_stream_missing_id_reports_error_and_close_is_idempotent` | `files.rs` | 不存在的拖拽流句柄返回明确错误且 `files_drag_stream_close` 幂等；Windows 直写流句柄按会话关闭清理 |
-| `ENGINE-FILES-07` | `failed_drag_temp_cleanup_keeps_directory_tracked` | `files.rs` | 页面释放清理拖拽临时目录失败时保留登记，供来源会话关闭时重试清理 |
+| `ENGINE-FILES-07` | `drag_temp_dirs_are_cleaned_only_when_their_session_closes` | `files.rs` | 拖拽临时目录生命周期绑定来源会话：关闭其他会话不删除，关闭所属会话时清理 |
 | `ENGINE-DIAG-01` | `diagnostics_log_path_and_tail_follow_override_and_redact` | `diagnostics.rs` | `RSTERM_LOG_DIR` 覆盖下 Engine 返回解析日志路径；尾部按 maxLines/maxBytes 截断并脱敏密码/PEM；缺失日志返回 None |
 | `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使 Catalog 与 Runtime 两把锁都中毒后，保存连接、bootstrap、会话读取与文件管理器打开仍可恢复执行，落盘数据在重开数据库后存在 |
 | `ENGINE-LOCK-02` | `catalog_mutation_does_not_wait_for_runtime_lock` | `lock.rs` | 持住 Runtime 锁模拟长 tick 时，Catalog 连接保存仍在不等待 Runtime 锁的情况下完成并落盘，验证两锁域独立 |
