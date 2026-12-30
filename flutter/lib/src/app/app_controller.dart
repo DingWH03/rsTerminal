@@ -108,6 +108,7 @@ class AppController extends ChangeNotifier {
   late String appVersion;
 
   List<SessionInfo> sessions = const [];
+  List<String>? _pendingSessionOrder;
 
   /// Whether the touch/on-screen keyboard panel is visible for terminals.
   bool virtualKeyboardVisible = false;
@@ -572,16 +573,53 @@ class AppController extends ChangeNotifier {
   }
 
   void _applySessions(List<SessionInfo> next) {
-    sessions = next;
-    final ids = next.map((s) => s.id).toSet();
+    var ordered = next;
+    final pending = _pendingSessionOrder;
+    if (pending != null) {
+      final byId = {for (final s in next) s.id: s};
+      final pendingPresent = [
+        for (final id in pending)
+          if (byId.containsKey(id)) id,
+      ];
+      final pendingIds = pending.toSet();
+      final rawPresent = [
+        for (final s in next)
+          if (pendingIds.contains(s.id)) s.id,
+      ];
+      var matches = pendingPresent.length == rawPresent.length;
+      if (matches) {
+        for (var i = 0; i < pendingPresent.length; i++) {
+          if (pendingPresent[i] != rawPresent[i]) {
+            matches = false;
+            break;
+          }
+        }
+      }
+      if (matches) {
+        _pendingSessionOrder = null;
+      } else {
+        final merged = <SessionInfo>[];
+        final seen = <String>{};
+        for (final id in pendingPresent) {
+          final session = byId[id];
+          if (session != null && seen.add(id)) merged.add(session);
+        }
+        for (final session in next) {
+          if (seen.add(session.id)) merged.add(session);
+        }
+        ordered = List<SessionInfo>.unmodifiable(merged);
+      }
+    }
+    sessions = ordered;
+    final ids = ordered.map((s) => s.id).toSet();
     if (terminalSearchVisible && focusedSession?.kind != 'terminal') {
       terminalSearchVisible = false;
     }
     terminalRevisions.removeWhere((id, _) => !ids.contains(id));
     if (_focusedId == null || !ids.contains(_focusedId)) {
-      _focusedId = next.isNotEmpty ? next.first.id : null;
+      _focusedId = ordered.isNotEmpty ? ordered.first.id : null;
     }
-    if (next.isEmpty || next.every((s) => s.kind != 'terminal')) {
+    if (ordered.isEmpty || ordered.every((s) => s.kind != 'terminal')) {
       virtualKeyboardVisible = false;
     }
     _syncBackgroundService();

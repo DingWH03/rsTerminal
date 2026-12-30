@@ -328,6 +328,71 @@ fn session_numbers_are_stable_and_reuse_smallest_free_number() {
     );
 }
 
+/// `ENGINE-TERMINAL-18`: reordering sessions updates the projection order
+/// used by the sidebar and task switcher while preserving stable numbers.
+#[test]
+fn session_reorder_updates_order_and_preserves_numbers() {
+    let dir = TempDir::new("terminal-reorder");
+    let engine = test_engine(dir.path());
+    let _a = install_terminal(&engine, "order-a");
+    let _b = install_terminal(&engine, "order-b");
+    let _c = install_terminal(&engine, "order-c");
+    let order = |engine: &Engine| -> Vec<String> {
+        engine.sessions().into_iter().map(|info| info.id).collect()
+    };
+    let numbers = |engine: &Engine| -> Vec<(String, u32)> {
+        engine
+            .sessions()
+            .into_iter()
+            .map(|info| (info.id, info.number))
+            .collect()
+    };
+    assert_eq!(
+        order(&engine),
+        vec!["order-a", "order-b", "order-c"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    );
+    assert!(engine.reorder_session("order-c".into(), 0).ok);
+    assert_eq!(
+        order(&engine),
+        vec!["order-c", "order-a", "order-b"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        numbers(&engine),
+        vec![
+            ("order-c".to_string(), 3),
+            ("order-a".to_string(), 1),
+            ("order-b".to_string(), 2),
+        ]
+    );
+    // Out-of-range indices clamp to the last slot; unknown ids fail cleanly.
+    assert!(engine.reorder_session("order-c".into(), 99).ok);
+    assert_eq!(
+        order(&engine),
+        vec!["order-a", "order-b", "order-c"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    );
+    assert!(!engine.reorder_session("missing".into(), 0).ok);
+    assert_eq!(
+        order(&engine),
+        vec!["order-a", "order-b", "order-c"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    );
+    let delta = engine.tick();
+    assert!(delta.sessions_changed);
+    let projected: Vec<String> = delta.sessions.into_iter().map(|info| info.id).collect();
+    assert_eq!(projected, vec!["order-a", "order-b", "order-c"]);
+}
+
 /// `ENGINE-TERMINAL-15`: closing the focused session focuses the nearest
 /// session above it; closing the first falls back to the next one.
 #[test]

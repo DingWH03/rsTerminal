@@ -312,6 +312,25 @@ impl<F: Send> SessionRegistry<F> {
         let pos = inner.iter().position(|slot| slot.id == id)?;
         Some(inner.remove(pos))
     }
+
+    /// Move an existing session to `target_index` in the ordered registry.
+    /// The index is the final zero-based position after removal and is clamped
+    /// to the last valid slot. Session numbers and identities never change.
+    pub fn move_to(&self, id: &str, target_index: usize) -> Result<(), String> {
+        let mut inner = lock_recover(&self.inner);
+        let from = inner
+            .iter()
+            .position(|slot| slot.id == id)
+            .ok_or_else(|| "session not found".to_string())?;
+        let last = inner.len().saturating_sub(1);
+        let to = target_index.min(last);
+        if from == to {
+            return Ok(());
+        }
+        let slot = inner.remove(from);
+        inner.insert(to, slot);
+        Ok(())
+    }
 }
 
 /// Persisted/read-heavy configuration shared across the app.

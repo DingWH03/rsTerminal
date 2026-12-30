@@ -479,6 +479,10 @@ abstract class Engine implements RustOpaqueInterface {
 
   Future<OpResult> renameSshKey({required String id, required String name});
 
+  /// Move a session in the ordered session list shared by the active-session
+  /// sidebar and the task switcher. The numeric session label stays stable.
+  Future<OpResult> reorderSession({required String id, required int index});
+
   Future<void> resize({
     required String id,
     required int rows,

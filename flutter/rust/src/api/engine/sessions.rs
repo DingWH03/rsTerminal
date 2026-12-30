@@ -581,6 +581,23 @@ impl Engine {
         }
     }
 
+    /// Move a session in the ordered session list shared by the active-session
+    /// sidebar and the task switcher. The numeric session label stays stable.
+    pub fn reorder_session(&self, id: String, index: u32) -> OpResult {
+        match self.sessions.move_to(&id, index as usize) {
+            Ok(()) => {
+                let wake = {
+                    let mut st = self.runtime.lock_recover();
+                    st.sessions_dirty = true;
+                    Arc::clone(&st.runtime_wake)
+                };
+                wake.notify_session(&id);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
     pub fn focused_session_id(&self) -> Option<String> {
         self.runtime.lock_recover().focused.clone()
     }

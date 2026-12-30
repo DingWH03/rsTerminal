@@ -70,6 +70,12 @@ class _SwitcherGridLayout {
     );
   }
 
+  double get contentHeight {
+    final rows = count <= 0 ? 0 : (count / columns).ceil();
+    final gridHeight = rows <= 0 ? 0.0 : rows * cardHeight + (rows - 1) * gap;
+    return math.max(height, gridHeight + padding * 2);
+  }
+
   Rect cardRect(int index) {
     if (count <= 0) return Offset.zero & Size(width, height);
     final rows = (count / columns).ceil();
@@ -119,6 +125,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   late final CurvedAnimation _curve;
   final GlobalKey _rootKey = GlobalKey();
   final GlobalKey _workspaceBoundaryKey = GlobalKey();
+  final GlobalKey _gridStackKey = GlobalKey();
   final ScrollController _gridScroll = ScrollController();
   final Map<String, GlobalKey> _cardKeys = {};
   final Map<String, GlobalKey> _previewKeys = {};
@@ -135,6 +142,12 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   Rect? _animCardRect;
   String? _targetSessionId;
   bool _selecting = false;
+  _SwitcherGridLayout? _activeGridLayout;
+  String? _dragSessionId;
+  List<String>? _dragOrderIds;
+  int? _dragStartIndex;
+  Offset? _dragPointerGlobal;
+  Timer? _dragAutoScrollTimer;
 
   @override
   void initState() {
@@ -185,6 +198,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     HardwareKeyboard.instance.removeHandler(_handleKey);
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
+    _dragAutoScrollTimer?.cancel();
     for (final image in _previewSnapshots.values) {
       image.dispose();
     }
@@ -241,6 +255,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _animCardRect = null;
     _targetSessionId = null;
     _selecting = false;
+    _clearDragState();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
     if (mounted) setState(() {});
     widget.onClosed();
@@ -305,6 +320,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _animCardRect = null;
     _targetSessionId = null;
     _selecting = false;
+    _clearDragState();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
   }
 
@@ -318,6 +334,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
             _phase == _SwitcherPhase.expanding)) {
       _stopRefreshTimer();
       widget.controller.setTaskSwitcherOpen(false);
+      _clearDragState();
       setState(() {
         _active = false;
         _phase = _SwitcherPhase.idle;
@@ -330,6 +347,24 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
 
   void _handleControllerChanged() {
     if (!mounted) return;
+    final order = _dragOrderIds;
+    if (order != null) {
+      final currentIds = widget.controller.sessions
+          .map((s) => s.id)
+          .toList(growable: false);
+      final kept = <String>[
+        for (final id in order)
+          if (currentIds.contains(id)) id,
+      ];
+      for (final id in currentIds) {
+        if (!kept.contains(id)) kept.add(id);
+      }
+      _dragOrderIds = kept;
+      final dragId = _dragSessionId;
+      if (dragId != null && !kept.contains(dragId)) {
+        _clearDragState();
+      }
+    }
     _syncPreviews();
     if (_active &&
         widget.controller.sessions.isEmpty &&
@@ -449,6 +484,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         _phase == _SwitcherPhase.expanding) {
       return;
     }
+    _clearDragState();
     if (_reduceMotion) {
       _closeImmediately();
       return;
@@ -508,6 +544,150 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     if (widget.controller.sessions.isEmpty) dismiss();
   }
 
+  void _clearDragState() {
+    _dragAutoScrollTimer?.cancel();
+    _dragAutoScrollTimer = null;
+    _dragSessionId = null;
+    _dragOrderIds = null;
+    _dragStartIndex = null;
+    _dragPointerGlobal = null;
+  }
+
+  List<SessionInfo> _orderedSessions(List<SessionInfo> sessions) {
+    final order = _dragOrderIds;
+    if (order == null) return sessions;
+    final byId = {for (final session in sessions) session.id: session};
+    final result = <SessionInfo>[];
+    final seen = <String>{};
+    for (final id in order) {
+      final session = byId[id];
+      if (session != null && seen.add(id)) result.add(session);
+    }
+    for (final session in sessions) {
+      if (seen.add(session.id)) result.add(session);
+    }
+    return result;
+  }
+
+  void _startReorderDrag(String id) {
+    if (!mounted || _phase != _SwitcherPhase.open) return;
+    final order = widget.controller.sessions
+        .map((session) => session.id)
+        .toList(growable: false);
+    final start = order.indexOf(id);
+    if (start < 0) return;
+    final reduceMotion = _reduceMotion;
+    setState(() {
+      _dragSessionId = id;
+      _dragOrderIds = order;
+      _dragStartIndex = start;
+      _dragPointerGlobal = null;
+    });
+    if (!reduceMotion) {
+      HapticFeedback.mediumImpact();
+    }
+    _dragAutoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _autoScrollDuringDrag(),
+    );
+  }
+
+  void _updateReorderDrag(Offset globalPosition) {
+    _dragPointerGlobal = globalPosition;
+    final order = _dragOrderIds;
+    final dragId = _dragSessionId;
+    final layout = _activeGridLayout;
+    if (order == null || dragId == null || layout == null) return;
+    final box = _gridStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final local = box.globalToLocal(globalPosition);
+    var target = -1;
+    var best = double.infinity;
+    for (var i = 0; i < order.length; i++) {
+      final rect = layout.cardRect(i);
+      if (rect.contains(local)) {
+        target = i;
+        break;
+      }
+      final distance = (rect.center - local).distanceSquared;
+      if (distance < best) {
+        best = distance;
+        target = i;
+      }
+    }
+    if (target < 0) return;
+    final from = order.indexOf(dragId);
+    if (from < 0 || from == target) return;
+    final next = List<String>.of(order);
+    next.removeAt(from);
+    next.insert(target, dragId);
+    setState(() => _dragOrderIds = next);
+    if (!_reduceMotion) {
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  void _autoScrollDuringDrag() {
+    if (!mounted || _dragSessionId == null || !_gridScroll.hasClients) return;
+    final pointer = _dragPointerGlobal;
+    if (pointer == null) return;
+    final rootBox = _rootKey.currentContext?.findRenderObject() as RenderBox?;
+    if (rootBox == null || !rootBox.hasSize) return;
+    final local = rootBox.globalToLocal(pointer);
+    const edge = 52.0;
+    double delta = 0;
+    if (local.dy < edge) {
+      delta = -10;
+    } else if (local.dy > rootBox.size.height - edge) {
+      delta = 10;
+    }
+    if (delta == 0) return;
+    final position = _gridScroll.position;
+    final next = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (next == position.pixels) return;
+    _gridScroll.jumpTo(next);
+  }
+
+  void _finishReorderDrag(String id) {
+    final order = _dragOrderIds;
+    final finalIndex = order?.indexOf(id) ?? -1;
+    final startIndex = _dragStartIndex;
+    final changed =
+        finalIndex >= 0 && startIndex != null && finalIndex != startIndex;
+    _clearDragState();
+    if (mounted) setState(() {});
+    if (changed) {
+      unawaited(widget.controller.reorderSession(id, finalIndex));
+    }
+  }
+
+  Widget _dragFeedback(
+    BuildContext context,
+    Size size,
+    SessionInfo session,
+    AppController controller,
+    Widget preview,
+  ) {
+    return SizedBox(
+      width: size.width,
+      height: size.height,
+      child: Transform.scale(
+        scale: 1.03,
+        child: _TaskCard(
+          controller: controller,
+          session: session,
+          number: session.number,
+          active: session.id == controller.activeSessionId,
+          showClose: false,
+          preview: preview,
+        ),
+      ),
+    );
+  }
+
   Widget _previewFor(SessionInfo session, AppController controller) {
     final snapshot = _previewSnapshots[session.id];
     if (snapshot != null) {
@@ -546,63 +726,89 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   ) {
     final activeId = controller.activeSessionId;
     final showClose = controller.canCloseSession;
-    return Padding(
-      padding: EdgeInsets.all(layout.padding),
-      child: SingleChildScrollView(
-        controller: _gridScroll,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: (layout.height - layout.padding * 2).clamp(
-              0.0,
-              double.infinity,
-            ),
-          ),
-          child: Center(
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              runAlignment: WrapAlignment.center,
-              spacing: layout.gap,
-              runSpacing: layout.gap,
-              children: [
-                for (var i = 0; i < sessions.length; i++)
-                  SizedBox(
-                    width: layout.cardWidth,
-                    height: layout.cardHeight,
-                    child: Opacity(
-                      opacity: sessions[i].id == hiddenCardId ? 0 : 1,
-                      child: IgnorePointer(
-                        ignoring: sessions[i].id == hiddenCardId,
-                        child: _TaskCard(
-                          key: _cardKeys[sessions[i].id],
-                          previewKey: _previewKeys[sessions[i].id]!,
-                          controller: controller,
-                          session: sessions[i],
-                          number: sessions[i].number,
-                          active: sessions[i].id == activeId,
-                          showClose: showClose,
-                          preview: _previewFor(sessions[i], controller),
-                          onTap: () => _selectSession(sessions[i].id),
-                          onClose: () => _requestClose(sessions[i].id),
-                          onSecondaryTapDown: (details) => unawaited(
-                            showAnchoredMenuActionsAt(
-                              context,
-                              globalPosition: details.globalPosition,
-                              menuWidth: 170,
-                              entries: _activeSessionMenuEntries(
-                                controller,
-                                sessions[i],
-                                controller.sessions,
-                                includeCloseActions: false,
-                              ),
-                            ),
-                          ),
-                        ),
+    final duration = _reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    Widget buildCard(int index) {
+      final session = sessions[index];
+      final rect = layout.cardRect(index);
+      final hidden = session.id == hiddenCardId;
+      final dragging = session.id == _dragSessionId;
+      final preview = _previewFor(session, controller);
+      return AnimatedPositioned(
+        key: _cardKeys[session.id],
+        duration: duration,
+        curve: kMotionCurve,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        child: Opacity(
+          opacity: hidden ? 0 : 1,
+          child: IgnorePointer(
+            ignoring: hidden,
+            child: AnimatedOpacity(
+              opacity: dragging ? .25 : 1,
+              duration: duration,
+              child: LongPressDraggable<String>(
+                data: session.id,
+                delay: const Duration(milliseconds: 320),
+                hapticFeedbackOnStart: false,
+                maxSimultaneousDrags: 1,
+                onDragStarted: () => _startReorderDrag(session.id),
+                onDragUpdate: (details) =>
+                    _updateReorderDrag(details.globalPosition),
+                onDragEnd: (_) => _finishReorderDrag(session.id),
+                feedback: _dragFeedback(
+                  context,
+                  rect.size,
+                  session,
+                  controller,
+                  preview,
+                ),
+                child: _TaskCard(
+                  previewKey: _previewKeys[session.id]!,
+                  controller: controller,
+                  session: session,
+                  number: session.number,
+                  active: session.id == activeId,
+                  showClose: showClose,
+                  preview: preview,
+                  onTap: () => _selectSession(session.id),
+                  onClose: () => _requestClose(session.id),
+                  onSecondaryTapDown: (details) => unawaited(
+                    showAnchoredMenuActionsAt(
+                      context,
+                      globalPosition: details.globalPosition,
+                      menuWidth: 170,
+                      entries: _activeSessionMenuEntries(
+                        controller,
+                        session,
+                        controller.sessions,
+                        includeCloseActions: false,
                       ),
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
           ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      controller: _gridScroll,
+      physics: _dragSessionId != null
+          ? const NeverScrollableScrollPhysics()
+          : null,
+      child: SizedBox(
+        width: layout.width,
+        height: layout.contentHeight,
+        child: Stack(
+          key: _gridStackKey,
+          clipBehavior: Clip.none,
+          children: [for (var i = 0; i < sessions.length; i++) buildCard(i)],
         ),
       ),
     );
@@ -611,7 +817,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
-    final sessions = controller.sessions;
+    final sessions = _orderedSessions(controller.sessions);
     return LayoutBuilder(
       builder: (context, constraints) {
         final fullRect = Offset.zero & constraints.biggest;
@@ -620,6 +826,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
           constraints.maxHeight,
           sessions.length,
         );
+        _activeGridLayout = layout;
         final hiddenCardId = !_active
             ? null
             : _phase == _SwitcherPhase.entering ||

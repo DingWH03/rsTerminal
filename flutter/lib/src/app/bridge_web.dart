@@ -380,6 +380,10 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<OpResult> reorderSession(String id, int index) async =>
+      decodeOpResult(await _rpc('reorderSession', {'id': id, 'index': index}));
+
+  @override
   Future<OpResult> closeSession(String id) async =>
       decodeOpResult(await _rpc('closeSession', {'id': id}));
   @override

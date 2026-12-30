@@ -243,6 +243,9 @@ pub(crate) fn dispatch_rpc(
             engine.focus_session(p_str(params, "id")?);
             Ok(json!(null))
         }
+        "reorderSession" => {
+            to_value(engine.reorder_session(p_str(params, "id")?, p_u32(params, "index")?))
+        }
         "focusedSessionId" => to_value(engine.focused_session_id()),
         "closeSession" => to_value(engine.close_session(p_str(params, "id")?)),
         "duplicateSession" => to_value(engine.duplicate_session(p_str(params, "id")?)),
@@ -630,6 +633,7 @@ pub(crate) fn dispatch_rpc(
     if matches!(
         method,
         "focusSession"
+            | "reorderSession"
             | "openLocalTerminal"
             | "connect"
             | "connectTemporary"

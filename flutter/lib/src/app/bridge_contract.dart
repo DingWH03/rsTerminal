@@ -84,6 +84,7 @@ abstract class BridgeContract {
   Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
   Future<List<SessionInfo>> sessions();
   Future<void> focusSession(String id);
+  Future<OpResult> reorderSession(String id, int index);
   Future<OpResult> closeSession(String id);
   Future<OpResult> duplicateSession(String id);
   Future<RuntimeDelta> tick({bool editorOnly = false});

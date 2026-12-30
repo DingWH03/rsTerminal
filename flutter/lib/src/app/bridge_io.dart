@@ -231,6 +231,9 @@ class Bridge extends BridgeContract {
   @override
   Future<void> focusSession(String id) async => engine.focusSession(id: id);
   @override
+  Future<OpResult> reorderSession(String id, int index) async =>
+      engine.reorderSession(id: id, index: index);
+  @override
   Future<OpResult> closeSession(String id) async =>
       engine.closeSessionOffload(id: id);
   @override
