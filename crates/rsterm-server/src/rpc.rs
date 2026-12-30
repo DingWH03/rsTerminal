@@ -429,6 +429,13 @@ pub(crate) fn dispatch_rpc(
             p_vec_str(params, "names"),
         )),
         "filesCleanupTempDir" => to_value(engine.files_cleanup_temp_dir(p_str(params, "dir")?)),
+        "filesDragStreamRead" => to_value(
+            engine.files_drag_stream_read(p_str(params, "streamId")?, p_u32(params, "maxBytes")?),
+        ),
+        "filesDragStreamClose" => {
+            engine.files_drag_stream_close(p_str(params, "streamId")?);
+            Ok(json!(null))
+        }
         "filesSetOptions" => to_value(engine.files_set_options(
             p_str(params, "id")?,
             p_str(params, "pane")?,

@@ -607,6 +607,7 @@ impl Engine {
             }
         }
         temp_dirs.extend(self.take_drag_temp_dirs(id));
+        self.remove_drag_streams_for_session(id);
         if !edit_ids.is_empty() {
             let mut monitors = self.monitors.lock_recover();
             for edit_id in edit_ids {

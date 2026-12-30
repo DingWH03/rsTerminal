@@ -62,6 +62,9 @@ extension _FilesPageDrag on _FilesPageState {
               pane.pane,
               names,
             ),
+            readStream: (streamId, maxBytes) =>
+                controller.bridge.filesDragStreamRead(streamId, maxBytes),
+            closeStream: controller.bridge.filesDragStreamClose,
             onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {

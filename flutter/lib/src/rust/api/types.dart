@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -545,6 +545,29 @@ class ExternalOpenData {
           signature == other.signature;
 }
 
+class FileDragChunkData {
+  final Uint8List data;
+  final bool done;
+  final String? error;
+
+  const FileDragChunkData({required this.data, required this.done, this.error});
+
+  static Future<FileDragChunkData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragChunkDataDefault();
+
+  @override
+  int get hashCode => data.hashCode ^ done.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragChunkData &&
+          runtimeType == other.runtimeType &&
+          data == other.data &&
+          done == other.done &&
+          error == other.error;
+}
+
 class FileDragData {
   /// Local filesystem paths that can be handed to the OS drag source.
   final List<String> paths;
@@ -554,12 +577,16 @@ class FileDragData {
 
   /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
   final Uint8List? shellIdList;
+
+  /// Remote files exposed as virtual files for direct Windows drag-out.
+  final List<FileDragStreamData> virtualFiles;
   final String? error;
 
   const FileDragData({
     required this.paths,
     this.tempDir,
     this.shellIdList,
+    required this.virtualFiles,
     this.error,
   });
 
@@ -568,7 +595,11 @@ class FileDragData {
 
   @override
   int get hashCode =>
-      paths.hashCode ^ tempDir.hashCode ^ shellIdList.hashCode ^ error.hashCode;
+      paths.hashCode ^
+      tempDir.hashCode ^
+      shellIdList.hashCode ^
+      virtualFiles.hashCode ^
+      error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -578,7 +609,35 @@ class FileDragData {
           paths == other.paths &&
           tempDir == other.tempDir &&
           shellIdList == other.shellIdList &&
+          virtualFiles == other.virtualFiles &&
           error == other.error;
+}
+
+class FileDragStreamData {
+  final String streamId;
+  final String name;
+  final BigInt size;
+
+  const FileDragStreamData({
+    required this.streamId,
+    required this.name,
+    required this.size,
+  });
+
+  static Future<FileDragStreamData> default_() =>
+      RustLib.instance.api.crateApiTypesFileDragStreamDataDefault();
+
+  @override
+  int get hashCode => streamId.hashCode ^ name.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileDragStreamData &&
+          runtimeType == other.runtimeType &&
+          streamId == other.streamId &&
+          name == other.name &&
+          size == other.size;
 }
 
 class FileEntryData {

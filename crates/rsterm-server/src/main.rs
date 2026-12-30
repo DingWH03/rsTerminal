@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rust_lib_rsterm::api::engine::create_engine;
+use rust_lib_rsterm::api::engine::{create_engine, set_direct_file_drag_enabled};
 use rust_lib_rsterm::server_support::{subscribe_runtime_wake, terminal_frame_if_changed};
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -79,6 +79,9 @@ impl TickWake {
 }
 
 fn main() {
+    // Browser clients cannot consume native virtual-file streams; keep the
+    // headless server on the materialized temporary-path fallback.
+    set_direct_file_drag_enabled(false);
     let mut bind = std::env::var("RSTERM_WEB_BIND").unwrap_or_else(|_| "127.0.0.1:7337".into());
     let mut token = std::env::var("RSTERM_WEB_TOKEN")
         .ok()

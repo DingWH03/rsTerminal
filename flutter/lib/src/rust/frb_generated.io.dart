@@ -144,7 +144,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FileDragChunkData dco_decode_file_drag_chunk_data(dynamic raw);
+
+  @protected
   FileDragData dco_decode_file_drag_data(dynamic raw);
+
+  @protected
+  FileDragStreamData dco_decode_file_drag_stream_data(dynamic raw);
 
   @protected
   FileEntryData dco_decode_file_entry_data(dynamic raw);
@@ -207,6 +213,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExternalOpenData> dco_decode_list_external_open_data(dynamic raw);
+
+  @protected
+  List<FileDragStreamData> dco_decode_list_file_drag_stream_data(dynamic raw);
 
   @protected
   List<FileEntryData> dco_decode_list_file_entry_data(dynamic raw);
@@ -591,7 +600,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FileDragChunkData sse_decode_file_drag_chunk_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   FileDragData sse_decode_file_drag_data(SseDeserializer deserializer);
+
+  @protected
+  FileDragStreamData sse_decode_file_drag_stream_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   FileEntryData sse_decode_file_entry_data(SseDeserializer deserializer);
@@ -670,6 +689,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExternalOpenData> sse_decode_list_external_open_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FileDragStreamData> sse_decode_list_file_drag_stream_data(
     SseDeserializer deserializer,
   );
 
@@ -1165,7 +1189,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_drag_chunk_data(
+    FileDragChunkData self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_file_drag_data(FileDragData self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_drag_stream_data(
+    FileDragStreamData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_file_entry_data(FileEntryData self, SseSerializer serializer);
@@ -1266,6 +1302,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_external_open_data(
     List<ExternalOpenData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_file_drag_stream_data(
+    List<FileDragStreamData> self,
     SseSerializer serializer,
   );
 

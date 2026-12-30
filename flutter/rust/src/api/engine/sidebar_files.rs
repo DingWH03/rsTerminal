@@ -461,6 +461,7 @@ impl Engine {
                     paths,
                     temp_dir: None,
                     shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }
@@ -471,6 +472,24 @@ impl Engine {
                         ..Default::default()
                     };
                 };
+                if drag_stream::direct_drag_streams_supported()
+                    && let [name] = names.as_slice()
+                    && let remote_path = join_remote(&cwd, name)
+                    && let Ok((false, size)) = client.file_probe(&remote_path)
+                    && let Some(file) = self.register_drag_stream(
+                        &id,
+                        Arc::clone(&client),
+                        remote_path,
+                        name.clone(),
+                        size,
+                    )
+                {
+                    return FileDragData {
+                        virtual_files: vec![file],
+                        error: None,
+                        ..Default::default()
+                    };
+                }
                 let temp_dir = match create_private_temp_dir("rsterm-drag-") {
                     Ok(dir) => dir,
                     Err(error) => {
@@ -501,6 +520,7 @@ impl Engine {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
                     shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }

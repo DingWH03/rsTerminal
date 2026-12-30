@@ -378,6 +378,36 @@ impl SftpClient {
         }
     }
 
+    pub fn file_probe(&self, path: &str) -> Result<(bool, u64), String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::FileProbe {
+                path: path.to_string(),
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP operation timed out".to_string()),
+        }
+    }
+
+    pub fn read_range(&self, path: &str, offset: u64, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.req_tx
+            .send(SftpRequest::ReadRange {
+                path: path.to_string(),
+                offset,
+                max_bytes,
+                reply: tx,
+            })
+            .map_err(|_| "SFTP thread stopped".to_string())?;
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(r) => r,
+            Err(_) => Err("SFTP read timed out".to_string()),
+        }
+    }
+
     pub fn write_bytes(&self, path: &str, data: &[u8]) -> Result<(), String> {
         self.call_unit(|reply| SftpRequest::WriteBytes {
             remote: path.to_string(),
@@ -721,6 +751,12 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Home { reply } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::FileProbe { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::ReadRange { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
             SftpRequest::Shutdown => {}

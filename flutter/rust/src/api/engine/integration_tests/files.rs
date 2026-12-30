@@ -418,3 +418,16 @@ fn batched_edits_and_reload_keep_revisions_monotonic() {
         .expect("open document in snapshot");
     assert_eq!(doc.page_revision, 4);
 }
+
+/// `ENGINE-FILES-06`: unknown drag stream ids fail cleanly and close is idempotent.
+#[test]
+fn drag_stream_missing_id_reports_error_and_close_is_idempotent() {
+    let dir = TempDir::new("drag-stream");
+    let engine = test_engine(&dir.path().join("config"));
+    let chunk = engine.files_drag_stream_read("missing".into(), 1024);
+    assert!(chunk.done);
+    assert!(chunk.data.is_empty());
+    assert!(chunk.error.unwrap_or_default().contains("not found"));
+    engine.files_drag_stream_close("missing".into());
+    engine.files_drag_stream_close("missing".into());
+}

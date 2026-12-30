@@ -274,10 +274,54 @@ impl Engine {
                     paths,
                     temp_dir: None,
                     shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }
             DragSource::Remote(client, cwd) => {
+                if drag_stream::direct_drag_streams_supported() {
+                    let mut probes = Vec::with_capacity(names.len());
+                    let mut all_files = true;
+                    for name in &names {
+                        let remote_path = join_remote(&cwd, name);
+                        match client.file_probe(&remote_path) {
+                            Ok((false, size)) => probes.push((name.clone(), remote_path, size)),
+                            _ => {
+                                all_files = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_files && !probes.is_empty() {
+                        let mut virtual_files = Vec::with_capacity(probes.len());
+                        for (name, remote_path, size) in probes {
+                            let display_name =
+                                name.rsplit(['/', '\\']).next().unwrap_or(&name).to_string();
+                            let Some(file) = self.register_drag_stream(
+                                &id,
+                                Arc::clone(&client),
+                                remote_path,
+                                display_name,
+                                size,
+                            ) else {
+                                all_files = false;
+                                break;
+                            };
+                            virtual_files.push(file);
+                        }
+                        if all_files {
+                            return FileDragData {
+                                virtual_files,
+                                error: None,
+                                ..Default::default()
+                            };
+                        }
+                        // Roll back partially registered streams before fallback.
+                        for file in virtual_files {
+                            self.files_drag_stream_close(file.stream_id);
+                        }
+                    }
+                }
                 let temp_dir = match create_private_temp_dir("rsterm-drag-") {
                     Ok(dir) => dir,
                     Err(error) => {
@@ -311,6 +355,7 @@ impl Engine {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
                     shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }

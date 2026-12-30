@@ -1205,6 +1205,9 @@ FileDragData decodeFileDragData(Object? raw) {
                 .map((e) => (e as num).toInt())
                 .toList(growable: false),
           )),
+    virtualFiles: ((m['virtualFiles'] as List?) ?? const [])
+        .map((e) => decodeFileDragStreamData(e))
+        .toList(growable: false),
     error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
   );
 }
@@ -1215,6 +1218,43 @@ Map<String, dynamic> encodeFileDragData(FileDragData value) => {
   'shellIdList': value.shellIdList == null
       ? null
       : (value.shellIdList!.toList(growable: false)),
+  'virtualFiles': value.virtualFiles
+      .map((e) => encodeFileDragStreamData(e))
+      .toList(growable: false),
+  'error': value.error == null ? null : (value.error),
+};
+
+FileDragStreamData decodeFileDragStreamData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return FileDragStreamData(
+    streamId: (m['streamId'] as String? ?? ''),
+    name: (m['name'] as String? ?? ''),
+    size: BigInt.parse('${m['size'] ?? 0}'),
+  );
+}
+
+Map<String, dynamic> encodeFileDragStreamData(FileDragStreamData value) => {
+  'streamId': value.streamId,
+  'name': value.name,
+  'size': value.size.toString(),
+};
+
+FileDragChunkData decodeFileDragChunkData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return FileDragChunkData(
+    data: Uint8List.fromList(
+      (m['data'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+    done: (m['done'] as bool? ?? false),
+    error: m['error'] == null ? null : ((m['error'] as String? ?? '')),
+  );
+}
+
+Map<String, dynamic> encodeFileDragChunkData(FileDragChunkData value) => {
+  'data': value.data.toList(growable: false),
+  'done': value.done,
   'error': value.error == null ? null : (value.error),
 };
 

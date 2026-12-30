@@ -45,14 +45,15 @@ use rsterm_session_core::{
 use super::types::{
     AppCapabilities, BootstrapData, CommandCompletion, CommandData, ConnectionData,
     DirectoryPreviewData, DiskStatusData, EditorSnapshotData, EntryInfoData, EnvVarData,
-    ExternalOpenData, FileDragData, FileEntryData, FileManagerFrame, FileOpenData, FileOpenJobData,
-    FileOpenStartData, FilePaneData, FileSaveResultData, FileSearchResultData, HostKeyPromptData,
-    ImportedThemeData, MetricsPoint, MonitorData, OpResult, PortInfo, PrefsData, ProfileData,
-    RemoteStatusData, RuntimeDelta, SerialPortData, SessionFilesData, SessionInfo, ShortcutData,
-    SshKeyData, SyntaxPaletteData, SystemSshKeyData, TerminalCellData, TerminalFrame,
-    TerminalLinkData, TextEditApplyResultData, TextEditEventData, TextEditOperationData,
-    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    ExternalOpenData, FileDragChunkData, FileDragData, FileDragStreamData, FileEntryData,
+    FileManagerFrame, FileOpenData, FileOpenJobData, FileOpenStartData, FilePaneData,
+    FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
+    MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
+    SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
+    SystemSshKeyData, TerminalCellData, TerminalFrame, TerminalLinkData, TextEditApplyResultData,
+    TextEditEventData, TextEditOperationData, TextHighlightData, TextHighlightSpanData,
+    TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors, TransferData,
+    TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;
@@ -88,6 +89,7 @@ type PendingHostKeyPrompt = rsterm_engine::state::PendingPrompt<HostKeyPromptDat
 type MonitorStore = HashMap<String, Arc<Mutex<EditMonitor>>>;
 type PromptStore = Vec<PendingHostKeyPrompt>;
 type DragTempDirStore = Arc<Mutex<HashMap<String, Vec<PathBuf>>>>;
+type DragStreamStore = drag_stream::DragStreamStore;
 
 use rsterm_engine::state::Catalog;
 use rsterm_engine::state::CatalogGuard;
@@ -115,6 +117,8 @@ pub struct Engine {
     /// Temporary directories materialized for remote drag-out, keyed by source
     /// session so they live until the session ends (or the UI releases them).
     drag_temp_dirs: DragTempDirStore,
+    /// On-demand SFTP streams backing Windows virtual-file drag-out.
+    drag_streams: DragStreamStore,
     /// Serializes complete `tick()` passes while per-session work still runs
     /// in parallel inside a tick.
     tick_gate: Arc<Mutex<()>>,
@@ -130,6 +134,7 @@ static SHARED_MONITORS: OnceLock<Arc<Mutex<MonitorStore>>> = OnceLock::new();
 static SHARED_PROMPTS: OnceLock<Arc<Mutex<PromptStore>>> = OnceLock::new();
 static SHARED_INPUT_ROUTES: OnceLock<Arc<Mutex<HashMap<String, InputRoute>>>> = OnceLock::new();
 static SHARED_DRAG_TEMP_DIRS: OnceLock<DragTempDirStore> = OnceLock::new();
+static SHARED_DRAG_STREAMS: OnceLock<DragStreamStore> = OnceLock::new();
 static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
@@ -137,6 +142,13 @@ static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Disable native Windows virtual-file drag streams (used by the headless Web
+/// server, whose browser clients cannot consume them).
+#[flutter_rust_bridge::frb(ignore)]
+pub fn set_direct_file_drag_enabled(enabled: bool) {
+    drag_stream::set_direct_file_drag_enabled(enabled);
 }
 
 /// Platform config directory used for local IPC discovery files.
@@ -271,6 +283,9 @@ pub fn create_engine() -> Engine {
         ),
         drag_temp_dirs: Arc::clone(
             SHARED_DRAG_TEMP_DIRS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
+        ),
+        drag_streams: Arc::clone(
+            SHARED_DRAG_STREAMS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
         ),
         tick_gate: Arc::clone(SHARED_TICK_GATE.get_or_init(|| Arc::new(Mutex::new(())))),
     }
@@ -441,6 +456,7 @@ impl Engine {
 }
 
 mod catalog;
+mod drag_stream;
 mod dto;
 mod edit_monitor;
 mod file_editor;

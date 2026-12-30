@@ -364,6 +364,9 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             allowedOperations: _dragOutOperations(),
             prepare: () =>
                 controller.bridge.terminalFilesPrepareDrag(sessionId, [name]),
+            readStream: (streamId, maxBytes) =>
+                controller.bridge.filesDragStreamRead(streamId, maxBytes),
+            closeStream: controller.bridge.filesDragStreamClose,
             onTempDir: (dir) => _tempDirs.add(dir),
             onError: (message) {
               if (mounted) {

@@ -675,6 +675,24 @@ pub struct FileDragData {
     pub temp_dir: Option<String>,
     /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
     pub shell_id_list: Option<Vec<u8>>,
+    /// Remote files exposed as virtual files for direct Windows drag-out.
+    pub virtual_files: Vec<FileDragStreamData>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDragStreamData {
+    pub stream_id: String,
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDragChunkData {
+    pub data: Vec<u8>,
+    pub done: bool,
     pub error: Option<String>,
 }
 
