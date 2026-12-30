@@ -19,10 +19,11 @@
 > 以下为开发机/CI 记录，仅用于回归趋势参考，不是固定硬件承诺。
 
 - **终端帧 Web 编码/解码**（1.3.3）：80x200 终端帧 debug 记录约 20.5ms 服务端预序列化，约 464 KiB；Dart VM 列式解码约 1.4–1.9ms（后续 Flutter 测试记录在 1.9–3.5ms 波动）。
-- **大文本编辑器增量指标**（1.3.3–1.3.4）：512 KiB 页面单键编辑扫描约 136 code units / 约 173µs（本地 Dart VM 记录）；正式 200 MiB/跨端基准待纳入流水线（`R4-11`）。
+- **大文本编辑器增量指标**（1.3.3–1.3.7）：512 KiB 页面单键编辑扫描约 136 code units / 约 173µs（1.3.3 本地 Dart VM 记录）；1.3.7 恢复 2 MiB 分页并修复超长行被切成 16 KiB 极小页，单键编辑仍只扫描受影响行片段；正式 200 MiB/跨端基准待纳入流水线（`R4-11`）。
 - **终端帧缓存/失效**（1.3.2–1.3.3）：`ENGINE-TERMINAL-01`–`05` 验证帧复用、metrics 不失效、无关偏好不失效、Profile 只影响相关会话。
 - **Android 构建/启动**（1.3.4–1.3.6）：CI 每次构建 debug APK 并校验内容；Release 产物由 Linux/Windows/Web 运行时冒烟脚本覆盖（详见 [testing.md](testing.md)）。
 - **Engine 深化优化**（1.3.6 开发线）：`ENGINE-PERF-01` 记录 4 个脏终端并行 tick 耗时快照（本地 debug 构建约 66 ms）；1.3.7 增加 `ENGINE-PERF-02` 有界自动着色大输出耗时快照（本地 debug 构建 200 行日志约 42 ms）；`ENGINE-TERMINAL-11` 验证已发布帧快照读取不等待会话锁；`ENGINE-TERMINAL-12` 验证单行变化时其他行复用；`dirty_auto_rows_tokenize_from_snapshot_and_apply` / `dirty_auto_jobs_tokenize_scrollback_rows_without_sync_flush` 验证自动着色快照、滚动缓冲锁外任务与过期/重试语义；`row_cache_invalidates_when_osc_palette_override_changes` 验证 OSC 4 调色板变化使行缓存失效；`ENGINE-LOCK-03` 验证元数据存储独立于 Runtime 锁；SSH runtime 与首块零复制通过全量回归与编译检查。
+- **页面与拖拽兼容**（1.3.7 开发线）：文本分页恢复 2 MiB（超长行 256 KiB 安全切分），避免长行文件页面过小；Windows 向外拖出补充 `Shell IDList Array`/`Preferred DropEffect` 并延迟清理远端拖拽临时目录，目标端异步复制不再被提前删目录打断。
 - **资源预算**（1.3.7 开发线）：自动着色按每会话每 tick 最多 128 个视觉行分批，超出通过 backlog 立即续帧；`FrameRowCache` 对超过 128 × 1024 投影单元格的超大视图禁用缓存；`dirty_auto_jobs_respect_per_tick_row_budget` 与 `row_cache_is_bounded_for_very_large_grids` 覆盖边界语义。
 - **交互延迟与锁边界**（1.3.6 开发线）：`FLUTTER-WAKE-01` 验证唤醒即时 tick 与在途 tick 合并；`ENGINE-TERMINAL-INPUT-01` 验证 Runtime 锁被持有时 `send_bytes` 仍可直接投递连接；`ENGINE-LOCK-02` 验证 Catalog 保存不等待 Runtime 锁；`ENGINE-TERMINAL-07` 验证大输出按预算分批并触发续帧；`ENGINE-TERMINAL-08`/`09`/`10` 验证会话锁独立、多脏终端并行 tick 与忙会话不阻塞其他终端；`tick_pool_runs_jobs_concurrently` 验证持久 worker 池任务重叠执行；`ENGINE-FILES-05` 验证本地目录枚举异步提交；`FLUTTER-FRAME-01` 验证异步取帧合并在途刷新；`engine_wake_interrupts_tick_wait` 验证 Web tick 可被 Engine 事件打断等待；暂未形成固定 release 延迟基准。
 

@@ -9,7 +9,7 @@
 | [0001](0001-rust-core-flutter-ui.md) | Rust 核心与 Flutter/Web/独立编辑器边界 | Accepted | 分层、FRB、JSON-RPC、IPC |
 | [0002](0002-ssh-host-key-and-known-hosts.md) | SSH 主机密钥校验与 known_hosts 加固 | Accepted | TOFU、指纹确认、文件权限/锁 |
 | [0003](0003-web-auth-keepalive-long-poll.md) | Web 认证边界、HTTP keep-alive 与长轮询 | Accepted | token/Cookie、Host/Origin、webPoll |
-| [0004](0004-large-file-virtual-editor.md) | 大文件分页虚拟编辑器与 Rust 高亮引擎 | Accepted | 512 KiB 分页、虚拟窗口、异步 token |
+| [0004](0004-large-file-virtual-editor.md) | 大文件分页虚拟编辑器与 Rust 高亮引擎 | Accepted | 2 MiB 分页、虚拟窗口、异步 token |
 | [0005](0005-sftp-resume-parallel-transfer.md) | SFTP 断点续传与并行传输队列 | Accepted | `.rsterm-part`、重试映射、并发 |
 | [0006](0006-ssh-proxyjump-port-forwarding.md) | SSH ProxyJump 与端口转发 | Accepted | 多级跳板、-L/-R/-D、schema v7 |
 | [0007](0007-host-monitor-sampling-layout.md) | 主机监视采样与侧边栏布局 | Accepted | 60 秒历史、网络、磁盘 60 秒刷新 |

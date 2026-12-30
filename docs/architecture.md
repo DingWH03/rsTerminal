@@ -115,17 +115,17 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 - 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。本地栏与侧边栏文件缓存的目录枚举/磁盘容量查询在后台线程执行，结果由随后 tick 提交；独立文件管理器的 SFTP 客户端与终端复用连接一样挂接 `RepaintNotifier` 唤醒，并在每次刷新后清除合并标记以允许下一次到达事件立即唤醒。网格视图按 `GridView.builder` 实际构建的可见/邻近目录发起预览，经 `filesPreviewChildren` 一次批量返回（单批最多 12 个路径、每个最多 8 个名称与准确总数，远端 SFTP 最多 2 路并发）；前端预算本地最多 6 个目录、远端最多 2 个并延迟触发，导航/刷新递增 epoch 忽略过期结果及取消定时器。
 - 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。上传/下载通过同目录 `.rsterm-part` 临时文件记录已写字节，重试时按文件偏移续写并在完成后原子重命名为目标文件；重试沿用作业务保存的源→目标映射。多文件任务及目录子项支持最多 4 路并发，SFTP 工作线程并发调度请求，进度快照使用并发安全的文件进度 token。
-- 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
+- 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。Windows 向外拖出在 `CF_HDROP` 之外补充 `Shell IDList Array`（CIDA）与 `Preferred DropEffect`，路径统一规范为反斜杠绝对路径；远端文件拖出的临时目录在拖拽会话结束后延迟清理，避免 Explorer 异步复制尚未完成时目录已被删除。
 - 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理；递归复制本地目录时拒绝跟随符号链接目录环路。
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
-- 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、增量 UTF-16 编辑（`filesTextApplyEdit`）、保存与冲突检测由 Engine 提供，保存时拼接所有页；旧的 `filesTextUpdatePage` 仅保留兼容用途。
+- 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 2 MiB 分页保存于 `TextEditState`，超长行（>256 KiB）按安全边界切分避免不可断段落；页面读取、增量 UTF-16 编辑（`filesTextApplyEdit`）、保存与冲突检测由 Engine 提供，保存时拼接所有页；旧的 `filesTextUpdatePage` 仅保留兼容用途。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。当前页搜索高亮由 Rust `files_text_search_highlights` 使用与搜索相同的 `regex` 构造与选项计算并返回裁剪到可见区间的 UTF-16 span；Flutter 只绘制，不再用 Dart/JS `RegExp` 重算或回溯，内联标志/非法表达式语义与后端一致。
 - Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB）无论是否开启自动换行都采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，换行模式按折行行高定位窗口与行号，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；全选/复制/剪切等逻辑选区、IME 与保存仍覆盖完整页。页面级行指标由 `EditorPageMetrics` 增量维护：加载时扫描一次，之后每次编辑只扫描受影响行片段并局部更新 `lineStarts`/列宽计数；折行行数/行顶由 `EditorWrapMetrics` 按行缓存并用 Fenwick 树增量更新（仅在宽度/字号变更或换页时整页重算，长行才调用 `TextPainter`）。页面同步通过 `filesTextApplyEdits` 批量提交有界 UTF-16 编辑操作（start/end/replacement），Rust 页式工作副本在锁内原子顺序应用、一次性更新 newline/page revision 并返回紧凑指标；防抖/保存/翻页/重载前只 flush 待处理增量，不再回传整页字符串。`FileOpenData.pageRevision` 与 `TextPageData.revision` 在首次打开、编辑器快照/重连与重载路径中传递当前页 revision；`TextEditInner::replace_pages` 保持页 revision 跨重载单调递增（取旧最大值 +1），避免旧客户端在重载后通过过期 revision 校验。浏览器的 `filesTextApplyEdit(s)`、编辑器 IPC 与 Engine 均要求正整数 `expectedRevision`，旧 `filesTextUpdatePage` 入口已移除。语法高亮由 Rust `rsterm-highlight` crate 在共享后台线程池中异步完成，前端通过 `filesTextHighlight` 按可见字符范围增量获取 token span，并累计缓存已高亮范围：滚动/窗口切换不会清空既有缓存，页面修订变化或局部编辑只替换受影响范围，避免阻塞 GUI；请求槽在等待页同步前即占用，失败按有界退避重试，避免并发响应互相覆盖。Rust `filesTextLayout` 返回各页换行计数，页面内行号与总行数使用跨页全局编号，状态栏光标行号同步换算；文本保存与冲突检测仍在 Rust 拼接全部页面并写入。行号栏、滚动条、按行折行测量与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
 - 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
 ### 2.4 大文本编辑器架构与流畅性设计
 
-文本编辑器针对“数百 MiB 日志/源码仍要像小文件一样流畅滚动”设计，核心原则是：**Rust 持有完整业务状态并承担重活，Flutter 只持有当前页面视图和很小的可视窗口；任何单帧工作都与文件总大小脱钩。** 当前实现通过 512 KiB 分页与虚拟窗口隔离总文件大小，编辑路径使用增量行指标/折行缓存、Rust 搜索高亮与增量 UTF-16 页面同步；Flutter 仍负责当前页文本工作副本与受影响行的折行 `TextPainter` 测量（按行缓存、仅编辑/宽度变化时局部重算），完整页面文本不会作为每键同步载荷传输。
+文本编辑器针对“数百 MiB 日志/源码仍要像小文件一样流畅滚动”设计，核心原则是：**Rust 持有完整业务状态并承担重活，Flutter 只持有当前页面视图和很小的可视窗口；任何单帧工作都与文件总大小脱钩。** 当前实现通过 2 MiB 分页与虚拟窗口隔离总文件大小，编辑路径使用增量行指标/折行缓存、Rust 搜索高亮与增量 UTF-16 页面同步；Flutter 仍负责当前页文本工作副本与受影响行的折行 `TextPainter` 测量（按行缓存、仅编辑/宽度变化时局部重算），完整页面文本不会作为每键同步载荷传输。
 
 #### 分层与职责
 
@@ -138,7 +138,7 @@ Flutter TextEditorDocument
         │ flutter_rust_bridge / Web JSON-RPC / 独立编辑器 IPC
         ▼
 Rust Engine + rsterm-session-core
-  ├─ TextEditState：完整文件按 512 KiB 分页的工作副本（上限 200 MiB）
+  ├─ TextEditState：完整文件按 2 MiB 分页的工作副本（上限 200 MiB）
   ├─ filesTextPage / filesTextApplyEdit：按页读取与增量 UTF-16 编辑，保存时拼接
   ├─ filesTextLayout：每页换行计数，供前端换算跨页全局行号
   ├─ filesTextHighlight：按页查询增量语法 token，按页修订号失效
@@ -153,7 +153,7 @@ rsterm-highlight crate
 
 #### 数据流
 
-1. **打开文件**：Rust 异步读取并校验文本文件，按 `TEXT_PAGE_BYTES = 512 KiB` 切页（超长行 >16 KiB 先按安全边界切开避免不可断段落），页文本、页修订号、页换行计数留在 Rust `TextEditInner`；只把第一页内容和页数返回 Flutter。Flutter 不会收到整份 200 MiB 文本。
+1. **打开文件**：Rust 异步读取并校验文本文件，按 `TEXT_PAGE_BYTES = 2 MiB` 切页（超长行 >256 KiB 先按安全边界切开避免不可断段落），页文本、页修订号、页换行计数留在 Rust `TextEditInner`；只把第一页内容和页数返回 Flutter。Flutter 不会收到整份 200 MiB 文本。
 2. **滚动**：Flutter 的 `SingleChildScrollView` 只根据整页总高度移动一个绝对定位的 `TextField` 窗口；滚动监听把滚动偏移映射到逻辑行号，只有可视区接近当前窗口边缘时才切换窗口文本，并前后保留约 32 行缓冲。普通滚动帧只更新滚动位置和行号绘制，不重新布局整页文本。
 3. **高亮**：Rust 后台线程对当前页分词，边分词边把 span 放入该页只增缓存；Flutter 用 `filesTextHighlight` 查询当前窗口字符范围，后端只返回与该范围相交的 span 和 `complete` 标记。未完成时前端定时轮询补齐，颜色逐步出现，主线程不等待分词。
 4. **编辑**：`TextField` 里的改动与页面工作副本做前缀/后缀差分，只更新受影响行的行/列/折行缓存与局部语法高亮 span；后台防抖队列只向 Rust 发送 `start/end/replacement` UTF-16 增量编辑（`filesTextApplyEdits` 批量接口；单条 `filesTextApplyEdit` 保留兼容），保存/搜索/翻页/重载前按顺序 flush 待处理增量；保存时仍由 Rust 拼接全部页并做冲突检测与原子写盘。
@@ -161,14 +161,14 @@ rsterm-highlight crate
 
 #### 为什么流畅
 
-- **渲染量与文件大小无关**：无论文件是 512 KiB 还是 200 MiB，挂载到 Flutter 的始终只有约 240 行（几十 KiB）；行号栏也是 `CustomPainter`，每帧只绘制可见的少数行号。滚动条的可滚动高度使用整页总高度，拖动时不会因为窗口切换而改变滚动范围。
+- **渲染量与文件大小无关**：无论文件是 2 MiB 还是 200 MiB，挂载到 Flutter 的始终只有约 240 行（几十 KiB）；行号栏也是 `CustomPainter`，每帧只绘制可见的少数行号。滚动条的可滚动高度使用整页总高度，拖动时不会因为窗口切换而改变滚动范围。
 - **慢速拖动滚动条精准**：虚拟化 `TextField` 内部仍有一个嵌套的垂直 `Scrollable`，它会发出自己的 `ScrollMetricsNotification`。外层滚动条只接受外层编辑视口（`depth == 1`）的垂直通知，避免内部窗口的零/短滚动范围把滚动条滑块误算成整条或跳变长度。
 - **嵌套滚动不干扰主滚动**：内层 `TextField` 使用 `NeverScrollableScrollPhysics` 且窗口外内容不挂载；外层 `SingleChildScrollView` 是唯一交互滚动容器。滚动通知过滤后，慢速拖动或窗口切换时滑块长度保持稳定。
 - **换行模式也虚拟化**：以 `>64 KiB` 为阈值，无论 `editorWordWrap` 是否开启都进入虚拟窗口；换行模式按行折行高度建立 `lineTops` 并用 Fenwick 前缀和/二分查找把滚动偏移映射到逻辑行。折行行数按逻辑行增量缓存，编辑只重测受影响行；宽度/字号变更或换页时全页重算一次，只有长行、宽字符或 Tab 行需要 `TextPainter` 精确测量，普通 ASCII 行用保守列宽估算。窗口顶部、高度、行号位置和滚动内容高度使用同一套 `lineTops`，因此折行后行号不漂移。
 - **跨页全局行号且不重复**：Rust 维护每页 `\n` 计数，Flutter 计算 `pageStartLine` 与 `totalLines`；非末页以换行符结尾产生的末尾空行实际是下一页首行的起点，行号栏会跳过这个空行的编号，所以第一页末尾是 6740、第二页首行是 6741。
 - **语法高亮不阻塞 UI**：分词、正则扫描、UTF-16 偏移换算都在 Rust 线程完成；`HighlightHandle` 每 1024 个 span 或约 8 ms 批量发布一次并让出线程，任务带取消标记，编辑/翻页后的旧任务会被丢弃。Flutter 对已获取 span 的区间替换和可见 token 提取都使用二分查找，避免滚动时扫描整页数万个 span。
 - **内存受控，不盲目堆内存**：分页工作副本让 Rust 持有整份文件文本（200 MiB 文件约 200 MiB 常驻，加载切页峰值约 400 MiB）；高亮只启动并保留**当前页**缓存，`release_other_highlights` 在翻页时清掉其它页的 token 缓存，避免遍历 400 页后累积数百 MiB span。当前页高亮缓存上限 250000 span，和前端渲染上限一致，修复了 8000 span 截断导致长日志只着色前 426 行的问题。整体远低于单文件 1 GiB 的内存预算。
-- **交互不触发全量工作**：滚动不会重新分词整页，不会重建整页 `TextField`，不会清空已经显示的高亮，也不会因为等待 Rust 返回而卡顿。编辑路径只扫描受影响行片段并局部更新行/列/折行缓存（512 KiB 页码测试中单键仅扫描数百 code unit），防抖后只发送增量 `start/end/replacement` 编辑，搜索高亮由 Rust 同语义正则计算；保存/翻页/重载前 flush 待处理增量，不再整页回写。
+- **交互不触发全量工作**：滚动不会重新分词整页，不会重建整页 `TextField`，不会清空已经显示的高亮，也不会因为等待 Rust 返回而卡顿。编辑路径只扫描受影响行片段并局部更新行/列/折行缓存（2 MiB 页码测试中单键仅扫描数百 code unit），防抖后只发送增量 `start/end/replacement` 编辑，搜索高亮由 Rust 同语义正则计算；保存/翻页/重载前 flush 待处理增量，不再整页回写。
 - **细节兜底**：窗口切换时保留逻辑选区、IME、全选/复制/剪切语义；滚动时若当前光标行靠近窗口边缘会重新居中窗口；`lineTops` 长度与行数不一致时行号绘制安全回退，避免布局异常崩溃；200 MiB 级日志场景有超过 8000 token、自动换行、跨页全局行号与滚动条通知过滤的回归测试。
 
 #### 相关代码位置

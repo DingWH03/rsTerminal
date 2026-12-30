@@ -11,7 +11,7 @@
 ## 决策
 
 1. **Rust 页式工作副本**：
-   - 文本文件上限 200 MiB；Rust 按 512 KiB 分页（超长行 >16 KiB 在安全边界切开），保存时由 Rust 拼接全部页并做冲突检测。
+   - 文本文件上限 200 MiB；Rust 按 2 MiB 分页（超长行 >256 KiB 在安全边界切开），保存时由 Rust 拼接全部页并做冲突检测。
    - 每页缓存修订号、换行计数与高亮句柄；Flutter 只拉取当前页。
 2. **虚拟化视图与换行支持**：
    - 页面 >64 KiB 时无论 `editorWordWrap` 是否开启都只挂载滚动位置附近约 240 行（前后缓冲）到 `TextField` 外层 `SingleChildScrollView` 中；外层是唯一交互滚动容器。
@@ -34,7 +34,7 @@
 
 ### 代价/风险
 
-- 页面按 512 KiB 分页，跨页按页导航；窗口切换会清理局部撤销历史。
+- 页面按 2 MiB 分页，跨页按页导航；窗口切换会清理局部撤销历史。
 - 虚拟 `TextField` 与 `lineTops` 逻辑复杂，需要回归测试保护换行/行号/滚动条/编辑同步。
 - 高亮只保留当前页，翻页回来会重新分词（受后台渐进显示保护）。
 
@@ -59,3 +59,5 @@
 - Flutter 完整测试 69 项（当时基线）与 Rust workspace 测试。
 
 > 实现更新（1.3.3，`ISSUE-002`）：分页/虚拟窗口之外，页面编辑改为增量 UTF-16 操作（`filesTextApplyEdit`）并在 Rust 应用/返回紧凑指标，Flutter 用 `EditorPageMetrics`/`EditorWrapMetrics` 局部更新受影响行与 Fenwick 折行前缀；搜索高亮由 Rust `filesTextSearchHighlights` 返回（与搜索同一 `regex` 语义）；保存/冲突/最终拼接仍在 Rust。折行行数的 `TextPainter` 测量仍由 Flutter 仅对受影响长行执行并按行缓存（宽度/字号变更时整页重算），当前页文本工作副本仍在 Flutter 状态中；结构说明见 [architecture.md](../architecture.md) §2.4。
+
+> 页面尺寸更新（1.3.7）：恢复为 2 MiB 分页并将超长行切分阈值提高到 256 KiB，修复长行文件页面过小的问题。

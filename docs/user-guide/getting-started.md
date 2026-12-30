@@ -81,7 +81,7 @@ operations require an SSH/SFTP connection.
 
 Open text files in the built-in editor (Settings → General chooses internal vs
 external default app, remembered per session). It handles large logs/files
-using 512 KiB pages and virtualized views, supports wrapping, page navigation,
+using 2 MiB pages and virtualized views, supports wrapping, page navigation,
 search (current page/all pages), syntax highlighting, conflict prompting, and
 standalone editor windows/processes. See [architecture.md](../architecture.md)
 for limits (currently files up to 200 MiB).
