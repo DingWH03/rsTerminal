@@ -111,7 +111,7 @@
 | `ISSUE-027` | 待办 | 前端/体验 | noopener 误报、Web 字体导入/首帧阻塞、目录拖拽与多页 dirty 细节 |
 | `ISSUE-028` | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 |
 | `ISSUE-029` | 待办 | 打包/供应链 | Android versionCode 递增、发行版依赖/入口验证、cargo-audit 固定与静态检查（部分已修） |
-| `ISSUE-037` | 待验收 | 文件/拖拽 | Windows 远端普通文件拖出已实现虚拟文件流式直写（256 KiB 分块，不先完整落临时副本）；Linux/远端目录/无法直写场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理；待 Windows 真机拖出验收，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
+| `ISSUE-037` | 待验收 | 文件/拖拽 | Windows 远端普通文件拖出已实现虚拟文件流式直写（1 MiB 分块 + 持久 SFTP 顺序读流，不先完整落临时副本）；Linux/远端目录/无法直写场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理；待 Windows 真机拖出验收，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
 
 ### 3.4 Engine 深化优化计划（1.3.6 开发线）
 
