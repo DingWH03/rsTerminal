@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rsterm_connection::SftpProgress;
 use rsterm_data::persist::types::ConnectionType;
@@ -152,6 +152,10 @@ pub const JOB_STAGE_CANCELLED: u8 = 5;
 /// Global cap on concurrently running file-open jobs across all sessions.
 pub const MAX_CONCURRENT_OPEN_JOBS: usize = 8;
 
+/// Maximum age for an unfinished file-open job before it is failed and its
+/// worker is asked to cancel, freeing the per-session/global slot.
+pub const OPEN_JOB_TIMEOUT: Duration = Duration::from_secs(600);
+
 pub enum OpenJobPayload {
     Text {
         pages: Vec<String>,
@@ -222,6 +226,9 @@ impl FileOpenJob {
     }
 
     pub fn fail(&self, message: impl Into<String>) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
         if self.is_cancelled() {
             self.mark_cancelled();
             return;
@@ -232,14 +239,34 @@ impl FileOpenJob {
     }
 
     pub fn mark_cancelled(&self) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
         self.stage.store(JOB_STAGE_CANCELLED, Ordering::Relaxed);
         *self.error.lock_recover() = Some("cancelled".to_string());
         self.done.store(true, Ordering::Relaxed);
     }
 
+    pub fn mark_timed_out(&self) {
+        if self.done.load(Ordering::Relaxed) {
+            return;
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+        *self.error.lock_recover() = Some("File open timed out".to_string());
+        self.stage.store(JOB_STAGE_ERROR, Ordering::Relaxed);
+        self.done.store(true, Ordering::Relaxed);
+    }
+
     pub fn complete(&self, payload: OpenJobPayload) {
-        if self.is_cancelled() {
-            self.mark_cancelled();
+        if self.done.load(Ordering::Relaxed) || self.is_cancelled() {
+            if let OpenJobPayload::External { temp_dir, .. } = &payload
+                && !temp_dir.as_os_str().is_empty()
+            {
+                let _ = std::fs::remove_dir_all(temp_dir);
+            }
+            if self.is_cancelled() {
+                self.mark_cancelled();
+            }
             return;
         }
         *self.payload.lock_recover() = Some(payload);
@@ -509,5 +536,42 @@ mod tests {
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn timed_out_or_cancelled_job_cleans_late_payload_temp_dir() {
+        let job = FileOpenJob::new(
+            "s1".into(),
+            "right".into(),
+            "a.txt".into(),
+            true,
+            false,
+            "remote:/a.txt".into(),
+        );
+        let temp = std::env::temp_dir().join(format!(
+            "rsterm-job-cleanup-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::fs::write(temp.join("a.txt"), b"x").unwrap();
+        job.mark_timed_out();
+        assert!(job.done.load(Ordering::Relaxed));
+        assert_eq!(
+            job.error.lock_recover().as_deref(),
+            Some("File open timed out")
+        );
+        job.complete(OpenJobPayload::External {
+            local_path: temp.join("a.txt"),
+            remote_path: "/a.txt".into(),
+            temp_dir: temp.clone(),
+            remote: true,
+            size: 1,
+            modified: String::new(),
+        });
+        assert!(!temp.exists(), "late completion must clean its temp dir");
+        assert_eq!(
+            job.error.lock_recover().as_deref(),
+            Some("File open timed out")
+        );
     }
 }

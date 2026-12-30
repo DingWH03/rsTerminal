@@ -62,8 +62,8 @@ use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
 pub(super) use rsterm_engine::file_jobs::{
     FileOpenJob, FileSource, JOB_STAGE_CANCELLED, JOB_STAGE_DECODING, JOB_STAGE_DONE,
     JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress,
-    MAX_CONCURRENT_OPEN_JOBS, OpenJobPayload, create_private_temp_dir, file_source_key,
-    resolve_file_source, resolve_local_source_path, resolve_terminal_file_source,
+    MAX_CONCURRENT_OPEN_JOBS, OPEN_JOB_TIMEOUT, OpenJobPayload, create_private_temp_dir,
+    file_source_key, resolve_file_source, resolve_local_source_path, resolve_terminal_file_source,
     resolve_text_open_mode, run_local_open_job, run_open_job, run_remote_open_job,
 };
 

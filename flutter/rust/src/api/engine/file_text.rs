@@ -10,43 +10,6 @@ pub(super) use rsterm_engine::text::{
     remote_file_meta, scan_text_page_matches, sig_string, split_text_pages, text_line_metrics,
     text_line_preview,
 };
-pub(super) fn poll_external_opens(
-    opens: &mut [ExternalOpenState],
-    out: &mut Vec<ExternalOpenData>,
-    changed_panes: &mut Vec<String>,
-) {
-    for open in opens {
-        let (modified, signature) = match local_file_sig(&open.local_path) {
-            Ok(sig) => {
-                let changed = open
-                    .local_baseline
-                    .as_ref()
-                    .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
-                (changed, sig_string(&sig))
-            }
-            Err(_) => (false, String::new()),
-        };
-        if modified
-            && !open.remote
-            && let Ok(sig) = local_file_sig(&open.local_path)
-        {
-            // Local external files are edited in place; acknowledge the change
-            // once so the UI refreshes the pane without prompting.
-            open.local_baseline = Some(sig);
-            changed_panes.push(open.pane.clone());
-        }
-        out.push(ExternalOpenData {
-            id: open.id.clone(),
-            pane: open.pane.clone(),
-            name: open.name.clone(),
-            local_path: open.local_path.display().to_string(),
-            remote: open.remote,
-            modified,
-            signature,
-        });
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_text_edit(
     pane: &str,

@@ -166,6 +166,82 @@ fn files_navigate_local_error_does_not_wait_for_session_lock() {
     assert!(engine.sessions().iter().any(|s| s.id == session_id));
 }
 
+/// `ENGINE-FILES-10`: external-open polling probes local files before taking
+/// the session lock and acknowledges local changes once.
+#[test]
+fn files_poll_external_updates_local_baseline_once() {
+    let dir = TempDir::new("poll-external");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let file = work.join("ext.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let id = opened.id.expect("file manager session id");
+    {
+        let slot = engine.sessions.get(&id).expect("file session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file session");
+        fm.external_opens.push(ExternalOpenState {
+            id: "ext-1".into(),
+            pane: "right".into(),
+            name: "ext.txt".into(),
+            remote_path: String::new(),
+            local_path: file.clone(),
+            temp_dir: PathBuf::new(),
+            remote: false,
+            remote_size: 0,
+            remote_modified: String::new(),
+            local_baseline: Some((0, None)),
+        });
+    }
+    let first = engine.files_poll_external(id.clone());
+    assert_eq!(first.len(), 1);
+    assert!(first[0].modified);
+    let second = engine.files_poll_external(id);
+    assert_eq!(second.len(), 1);
+    assert!(!second[0].modified);
+}
+
+/// `ENGINE-FILES-11`: unfinished open jobs older than the timeout are failed
+/// once and surfaced to the UI, then removed on a later tick.
+#[test]
+fn stale_open_job_times_out_and_cleans_up_on_next_tick() {
+    let dir = TempDir::new("open-job-timeout");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "slow.bin".into(),
+        true,
+        false,
+        "remote:/slow.bin".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - OPEN_JOB_TIMEOUT - Duration::from_secs(1);
+    let job_id = job.id.clone();
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job);
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|job| job.job_id == job_id)
+        .expect("timed-out job should be reported on this tick");
+    assert_eq!(reported.stage, "error");
+    assert_eq!(reported.error.as_deref(), Some("File open timed out"));
+    assert!(reported.done);
+    let next = engine.tick();
+    assert!(
+        next.file_open_jobs.iter().all(|job| job.job_id != job_id),
+        "timed-out job should be removed on the next tick"
+    );
+}
+
 /// `ENGINE-FILES-02`: grid directory previews are bounded per directory and
 /// per batch while still reporting accurate total counts and per-path errors.
 #[test]

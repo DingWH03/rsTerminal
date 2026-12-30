@@ -749,6 +749,15 @@ impl Engine {
                     }
                 }
             }
+            // Fail unfinished jobs that have exceeded the maximum age; keep
+            // them in the store for this tick's delta so the UI can show the
+            // timeout result, then normal stale-job cleanup removes them later.
+            for job in jobs.jobs.values() {
+                if !job.done.load(Ordering::Relaxed) && job.created_at.elapsed() >= OPEN_JOB_TIMEOUT
+                {
+                    job.mark_timed_out();
+                }
+            }
         }
         if slots.is_empty()
             && self.jobs.lock_recover().jobs.is_empty()

@@ -242,13 +242,25 @@ fn save_auto_key_to(dir: &Path, key: &[u8; KEY_LEN]) -> Result<(), String> {
     write_atomic(&key_path(dir), key, true)
 }
 
-pub(crate) fn remove_security_files(dir: &Path) -> Result<(), String> {
-    for path in [meta_path(dir), key_path(dir)] {
-        if path.exists() {
-            fs::remove_file(&path).map_err(|e| e.to_string())?;
-        }
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(())
+}
+
+pub(crate) fn remove_meta_file(dir: &Path) -> Result<(), String> {
+    remove_file_if_exists(&meta_path(dir))
+}
+
+pub(crate) fn remove_auto_key_file(dir: &Path) -> Result<(), String> {
+    remove_file_if_exists(&key_path(dir))
+}
+
+pub(crate) fn remove_security_files(dir: &Path) -> Result<(), String> {
+    remove_meta_file(dir)?;
+    remove_auto_key_file(dir)
 }
 
 pub(crate) fn load_meta(dir: &Path) -> Result<Option<DbMeta>, String> {

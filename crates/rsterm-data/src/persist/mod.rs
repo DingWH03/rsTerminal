@@ -393,11 +393,17 @@ impl Persist {
         let meta = db_security::new_meta(&key, password)?;
         let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
         let encrypted = db_security::encrypt_database(&plaintext, &key)?;
-        db_security::write_database_file(&dir, &encrypted)?;
+        // Write metadata and auto-unlock key before replacing the database.
+        // If the process stops between these writes, the still-plaintext DB
+        // opens with encryption enabled and is encrypted on the next flush.
+        // If metadata/key writing fails, the original plaintext DB is untouched.
         if let Err(e) = db_security::save_meta(&dir, &meta)
             .and_then(|()| db_security::save_auto_key(&dir, &key))
         {
-            let _ = db_security::write_database_file(&dir, &plaintext);
+            let _ = db_security::remove_security_files(&dir);
+            return Err(e);
+        }
+        if let Err(e) = db_security::write_database_file(&dir, &encrypted) {
             let _ = db_security::remove_security_files(&dir);
             return Err(e);
         }
@@ -454,7 +460,12 @@ impl Persist {
         let _key = db_security::unwrap(&meta, current_password)?;
         let plaintext = db.serialize(MAIN_DB).map_err(|e| e.to_string())?.to_vec();
         db_security::write_database_file(&dir, &plaintext)?;
-        db_security::remove_security_files(&dir)?;
+        // Removing metadata first makes the on-disk database authoritative as
+        // plaintext even if deleting the now-unused auto key fails.
+        db_security::remove_meta_file(&dir)?;
+        if let Err(error) = db_security::remove_auto_key_file(&dir) {
+            log::warn!("failed to remove database auto-unlock key: {error}");
+        }
         crypto.enabled = false;
         crypto.key = None;
         Ok(())
@@ -1276,6 +1287,65 @@ mod tests {
             "stale backup should be purged after clean startup"
         );
         drop(persist);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn failed_enable_encryption_leaves_plaintext_database_usable() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-enable-fail-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let persist = Persist::open_in_dir(&dir);
+        assert!(persist.startup_error().is_none());
+        let conn = SavedConnection::new_local("kept", None);
+        let id = conn.id.clone();
+        persist.upsert_connection(&conn).unwrap();
+        // Make the metadata path un-writable by occupying it with a directory.
+        let meta_path = dir.join("db.meta.json");
+        std::fs::create_dir_all(&meta_path).unwrap();
+        let error = persist.enable_encryption("password").unwrap_err();
+        assert!(!error.is_empty());
+        assert!(!persist.encryption_enabled());
+        drop(persist);
+        std::fs::remove_dir_all(&meta_path).unwrap();
+        let reopened = Persist::open_in_dir(&dir);
+        assert!(reopened.startup_error().is_none());
+        assert!(
+            reopened
+                .list_connections()
+                .iter()
+                .any(|connection| connection.id == id)
+        );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disable_encryption_succeeds_even_if_unused_auto_key_removal_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-persist-disable-key-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let persist = Persist::open_in_dir(&dir);
+        assert!(persist.startup_error().is_none());
+        persist.enable_encryption("password").unwrap();
+        assert!(persist.encryption_enabled());
+        // Replace db.key with a directory so removing the file fails.
+        let key_path = dir.join("db.key");
+        std::fs::remove_file(&key_path).unwrap();
+        std::fs::create_dir_all(&key_path).unwrap();
+        persist.disable_encryption("password").unwrap();
+        assert!(!persist.encryption_enabled());
+        drop(persist);
+        std::fs::remove_dir_all(&key_path).unwrap();
+        let reopened = Persist::open_in_dir(&dir);
+        assert!(reopened.startup_error().is_none());
+        assert!(!reopened.encryption_enabled());
+        drop(reopened);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

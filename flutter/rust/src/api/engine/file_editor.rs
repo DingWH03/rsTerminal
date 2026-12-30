@@ -2,6 +2,19 @@
 
 use super::*;
 
+type ExternalBaseline = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn apply_external_baseline_updates(
+    opens: &mut [ExternalOpenState],
+    updates: &[(String, ExternalBaseline)],
+) {
+    for (id, baseline) in updates {
+        if let Some(open) = opens.iter_mut().find(|open| &open.id == id) {
+            open.local_baseline = *baseline;
+        }
+    }
+}
+
 impl Engine {
     /// Open a file: text files return their content for the built-in editor;
     /// other files (and "Open With") launch the local OS handler.
@@ -362,17 +375,62 @@ impl Engine {
     }
 
     /// Poll locally modified temporary copies of remote external files.
+    ///
+    /// Local metadata probes run before taking the session lock so slow or
+    /// network-backed temp directories cannot hold up terminal ticks.
     #[flutter_rust_bridge::frb(ignore)]
     pub fn files_poll_external(&self, id: String) -> Vec<ExternalOpenData> {
-        let mut out = Vec::new();
         let Some(slot) = self.sessions.get(&id) else {
-            return out;
+            return Vec::new();
         };
+        let snapshot = {
+            let entry = slot.lock();
+            match &*entry {
+                SessionEntry::Files(fm) => fm.external_opens.clone(),
+                SessionEntry::Terminal(term) => term.core.external_opens.clone(),
+            }
+        };
+        if snapshot.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(snapshot.len());
+        let mut baseline_updates = Vec::new();
+        let mut changed_panes = Vec::new();
+        for open in &snapshot {
+            let sig = local_file_sig(&open.local_path);
+            let (modified, signature) = match &sig {
+                Ok(sig) => {
+                    let changed = open
+                        .local_baseline
+                        .as_ref()
+                        .is_none_or(|base| base.0 != sig.0 || base.1 != sig.1);
+                    (changed, sig_string(sig))
+                }
+                Err(_) => (false, String::new()),
+            };
+            if modified && !open.remote {
+                if let Ok(sig) = sig {
+                    baseline_updates.push((open.id.clone(), Some(sig)));
+                }
+                changed_panes.push(open.pane.clone());
+            }
+            out.push(ExternalOpenData {
+                id: open.id.clone(),
+                pane: open.pane.clone(),
+                name: open.name.clone(),
+                local_path: open.local_path.display().to_string(),
+                remote: open.remote,
+                modified,
+                signature,
+            });
+        }
+        if baseline_updates.is_empty() && changed_panes.is_empty() {
+            return out;
+        }
         let mut entry = slot.lock();
         match &mut *entry {
             SessionEntry::Files(fm) => {
-                let mut changed_panes = Vec::new();
-                poll_external_opens(&mut fm.external_opens, &mut out, &mut changed_panes);
+                apply_external_baseline_updates(&mut fm.external_opens, &baseline_updates);
                 if !changed_panes.is_empty() {
                     for pane in &changed_panes {
                         mark_pane_loading(fm, pane);
@@ -382,13 +440,8 @@ impl Engine {
                 }
             }
             SessionEntry::Terminal(term) => {
-                let mut terminal_changed = Vec::new();
-                poll_external_opens(
-                    &mut term.core.external_opens,
-                    &mut out,
-                    &mut terminal_changed,
-                );
-                if !terminal_changed.is_empty() {
+                apply_external_baseline_updates(&mut term.core.external_opens, &baseline_updates);
+                if !changed_panes.is_empty() {
                     term.core.files.reload();
                 }
             }
