@@ -91,6 +91,40 @@ async fn read_sftp_bytes(
     Ok(data)
 }
 
+async fn read_sftp_range(
+    sftp: &SftpSession,
+    path: &str,
+    offset: u64,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    const MAX_RANGE_BYTES: u64 = 1024 * 1024;
+    let limit = max_bytes.min(MAX_RANGE_BYTES) as usize;
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut file = sftp.open(path).await.map_err(|e| e.to_string())?;
+    if offset > 0 {
+        file.seek(SeekFrom::Start(offset))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let mut data = Vec::with_capacity(limit.min(256 * 1024));
+    let mut buf = [0u8; 64 * 1024];
+    while data.len() < limit {
+        let want = (limit - data.len()).min(buf.len());
+        let n = file
+            .read(&mut buf[..want])
+            .await
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    let _ = file.shutdown().await;
+    Ok(data)
+}
+
 async fn load_remote_ids(sftp: &SftpSession) -> RemoteIds {
     let mut ids = RemoteIds::default();
     if let Some(text) = read_remote_small_file(sftp, "/etc/passwd", 2 * 1024 * 1024).await {
@@ -308,6 +342,23 @@ pub async fn apply_sftp_request(sftp: &SftpSession, req: SftpRequest) {
             reply,
         } => {
             let result = read_sftp_bytes(sftp, &path, max_bytes, progress.as_deref()).await;
+            let _ = reply.send(result);
+        }
+        SftpRequest::FileProbe { path, reply } => {
+            let result = sftp
+                .metadata(&path)
+                .await
+                .map(|meta| (meta.is_dir(), meta.len()))
+                .map_err(|e| e.to_string());
+            let _ = reply.send(result);
+        }
+        SftpRequest::ReadRange {
+            path,
+            offset,
+            max_bytes,
+            reply,
+        } => {
+            let result = read_sftp_range(sftp, &path, offset, max_bytes).await;
             let _ = reply.send(result);
         }
         SftpRequest::Stat { path, reply } => {

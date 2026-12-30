@@ -3,7 +3,7 @@ import 'dart:collection';
 /// Incremental UTF-16 line-start and display-column index for one editor page.
 ///
 /// Page load scans once; subsequent local edits update only affected lines so
-/// per-keystroke Dart work no longer scans the full 512 KiB page text.
+/// per-keystroke Dart work no longer scans the full 2 MiB page text.
 class EditorPageMetrics {
   final List<int> _starts = [0];
   final List<int> _columns = [0];

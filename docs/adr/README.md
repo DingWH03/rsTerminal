@@ -9,13 +9,14 @@
 | [0001](0001-rust-core-flutter-ui.md) | Rust 核心与 Flutter/Web/独立编辑器边界 | Accepted | 分层、FRB、JSON-RPC、IPC |
 | [0002](0002-ssh-host-key-and-known-hosts.md) | SSH 主机密钥校验与 known_hosts 加固 | Accepted | TOFU、指纹确认、文件权限/锁 |
 | [0003](0003-web-auth-keepalive-long-poll.md) | Web 认证边界、HTTP keep-alive 与长轮询 | Accepted | token/Cookie、Host/Origin、webPoll |
-| [0004](0004-large-file-virtual-editor.md) | 大文件分页虚拟编辑器与 Rust 高亮引擎 | Accepted | 512 KiB 分页、虚拟窗口、异步 token |
+| [0004](0004-large-file-virtual-editor.md) | 大文件分页虚拟编辑器与 Rust 高亮引擎 | Accepted | 2 MiB 分页、虚拟窗口、异步 token |
 | [0005](0005-sftp-resume-parallel-transfer.md) | SFTP 断点续传与并行传输队列 | Accepted | `.rsterm-part`、重试映射、并发 |
 | [0006](0006-ssh-proxyjump-port-forwarding.md) | SSH ProxyJump 与端口转发 | Accepted | 多级跳板、-L/-R/-D、schema v7 |
 | [0007](0007-host-monitor-sampling-layout.md) | 主机监视采样与侧边栏布局 | Accepted | 60 秒历史、网络、磁盘 60 秒刷新 |
 | [0008](0008-persistence-schema-and-secrets.md) | 数据库迁移、配置兼容与凭据边界 | Accepted | schema 迁移、DTO 脱敏、偏好默认值 |
 | [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Superseded in part by 0010 | 方案拍板、提交/打包门禁、文档结构 |
 | [0010](0010-documentation-information-architecture.md) | 文档信息架构：功能清单、路线图与历史归档 | Accepted | features/roadmap/archive、公开与内部文档分层、缺失文档补齐 |
+| [0011](0011-windows-file-drag-direct-stream.md) | Windows 文件拖出直写（虚拟文件流） | Accepted | Windows 虚拟文件流直写、临时目录回退、会话清理 |
 
 ## ADR 状态约定
 

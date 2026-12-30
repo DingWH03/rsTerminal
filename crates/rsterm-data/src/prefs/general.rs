@@ -49,6 +49,13 @@ pub struct GeneralPrefs {
     /// not have an explicit ANSI foreground color.
     #[serde(default = "default_true")]
     pub terminal_auto_highlight: bool,
+    /// Ask for confirmation before an application writes to the system
+    /// clipboard (OSC 52).
+    #[serde(default = "default_true")]
+    pub terminal_confirm_copy: bool,
+    /// Ask for confirmation before pasting multiple lines into a terminal.
+    #[serde(default = "default_true")]
+    pub terminal_confirm_paste: bool,
 }
 
 fn default_editor_font_size() -> f32 {
@@ -77,6 +84,8 @@ impl Default for GeneralPrefs {
             editor_word_wrap: false,
             editor_search_width: default_editor_search_width(),
             terminal_auto_highlight: true,
+            terminal_confirm_copy: true,
+            terminal_confirm_paste: true,
         }
     }
 }

@@ -71,7 +71,7 @@ flowchart LR
 
 ### 2.1 Engine 与会话
 
-`flutter/rust/src/api/engine.rs` 定义面向 FRB 的 `Engine` 薄适配器，核心状态与纯逻辑已分阶段下沉到无头 crate `rsterm-engine`：`state` 提供写时复制 `Catalog`、`SessionRegistry`/`SessionSlot`/`TerminalEntry`/`SessionEntry`、通用 `RuntimeState`、`JobStore` 与 `PendingPrompt`，FRB DTO 或帧类型由扁平的泛型参数注入；`file_panes`、`text`、`session_helpers` 分别承载文件面板导航/刷新/路径与传输目标、文本分页/搜索扫描/编解码/指标、会话连接打开/重连/构建逻辑；`input_route`、`tick_pool`、`runtime_wake` 提供输入快路径、持久 worker 池与事件唤醒。`flutter/rust` 只保留 FRB 导出、DTO 映射、会话工作流编排与尚未迁移的适配逻辑，并由 `scripts/check-engine-boundary.sh` 防止把已抽离实现重新写回桥接层。共享状态拆成多个独立锁域，消除配置持久化、全局元数据与单会话热路径之间的串行：
+`flutter/rust/src/api/engine.rs` 定义面向 FRB 的 `Engine` 薄适配器，核心状态与纯逻辑已分阶段下沉到无头 crate `rsterm-engine`：`state` 提供写时复制 `Catalog`、`SessionRegistry`/`SessionSlot`/`TerminalEntry`/`SessionEntry`、通用 `RuntimeState`、`JobStore` 与 `PendingPrompt`，FRB DTO 或帧类型由扁平的泛型参数注入；`file_panes`、`text`、`session_helpers`、`file_jobs`、`edit_monitor` 分别承载文件面板导航/刷新/路径与传输目标、文本分页/搜索扫描/编解码/指标、会话连接打开/重连/构建逻辑、文件源解析/私有临时目录/异步打开任务与外部修改监视核心；`input_route`、`tick_pool`、`runtime_wake` 提供输入快路径、持久 worker 池与事件唤醒。`flutter/rust` 只保留 FRB 导出、DTO 映射、会话工作流编排与尚未迁移的适配逻辑，并由 `scripts/check-engine-boundary.sh` 防止把已抽离实现重新写回桥接层。共享状态拆成多个独立锁域，消除配置持久化、全局元数据与单会话热路径之间的串行：
 
 - **Catalog 域**（`Arc<Mutex<Arc<Catalog>>>`，写时复制快照）：`persist`、`persistence_gate`、`prefs`、`profiles`、`connections`、`commands`、`users`、`ssh_keys`。热点路径只短暂取 `Arc<Catalog>` 快照，不持有 catalog 锁执行解析/取帧；配置写入通过写时复制替换快照，不与 runtime tick/frame 共用互斥锁。凭据 DTO 只向 UI 下发 `has_password`/`has_ssh_password` 等状态标记，不回传明文密码；编辑已有凭据通过独立设置接口更新。
 - **Session 域**（`SessionRegistry` + 每会话 `SessionSlot`）：Registry 锁只在查找/快照/增删时短暂持有；每个 `SessionSlot` 拥有独立 `Mutex<SessionEntry>`。终端 `TerminalEntry` 内含 `ActiveSession` 与会话级帧缓存 `frame_cache`，文件管理器为 `FileManagerSession`。`SessionRegistry` 还缓存 `local_terminal` 元数据供调度判断，避免为扫描本地终端而锁所有会话。
@@ -88,19 +88,21 @@ flowchart LR
 - 标题栏、活跃会话列表与任务切换器必须显示 `SessionInfo.number`，不得再按列表下标重新计算编号。
 - 关闭当前聚焦会话后，焦点切换到列表中相邻的上方会话；若关闭的是第一个会话，则切换到下一个仍存在的会话。
 
-Flutter 通过 `tick()` 驱动会话：连接线程产生的 `ConnIn` 事件在 `drain_connection()` 中进入终端屏幕，窗口帧由 `terminal_frame()` 按 revision 提供给 UI；会话状态变化通过 `RuntimeDelta` 返回，避免每次轮询全量重建。原生端每个连接/共享 SFTP 的 `RepaintNotifier` 接到引擎的 `RuntimeWake`，输出或状态到达时记录对应脏会话并经 FRB `StreamSink` 推送唤醒信号，Flutter 立即触发 tick（若 tick 在途则记录一次待执行唤醒），不再等空闲退避定时器；输入后短暂保持 16ms 快速轮询，空闲时保留低频兜底轮询。每个会话每次 tick 的 `ConnIn` 读取有字节/事件预算（64 KiB / 256 事件），超出的数据保留顺序并在 tick 结束后立即推送下一次唤醒，避免大输出单次长时间占用会话锁。tick 只对存在唤醒/脏标记的终端执行主题对齐、输出解析与自动着色，空闲终端跳过这些热路径而仅做轻量文件/监视维护；异步文件面板与传输仍按需轮询。多会话时 tick 通过持久 worker 池（2–4 个 `rsterm-tick-*` 线程）并行推进各会话，每个任务只锁自己的 `SessionSlot`，结果按原会话顺序合并到 `RuntimeDelta`；单个会话重输出解析或忙碌不会阻塞其他终端推进。每个 `SessionSlot` 持有不可变帧快照与 revision 元数据：可见终端在脏 tick 的会话 worker 中顺手发布新快照，`terminal_frame_async` 对同 revision 直接读取快照，不再获取会话锁；隐藏终端按请求延迟投影，tick 会清理超过取帧活跃窗口的发布快照以收回大终端内存。帧投影位于 `rsterm-terminal::frame`，通过 `FrameRowCache` 按行哈希复用未变化行的投影，只重新计算脏行；行缓存上下文包含主题、覆盖色与 OSC 4 调色板 epoch，调色板变化会使旧行投影失效。自动着色在 `rsterm-terminal` 中维护可见行与滚动缓冲逻辑行的脏标记/快照，tick 在会话锁外完成分词，再以行哈希与宽度/布局校验回填可见行或整条滚动缓冲行并发布帧；未成功回填、worker panic 或布局变化时保留脏标记供后续重试，关闭开关或进入备用屏幕时只清理待处理标记而不再同步分词。滚动、resize、插入/删除行与备用屏幕切换不再调用同步 `flush_auto_colors()`；显式 `flush_auto_colors()` 仅作为直接终端/测试的同步辅助保留。普通终端主视图通过异步 FRB 方法 `terminal_frame_async` 取帧，让帧投影、复制与 FFI 序列化离开 UI isolate；任务切换器等少量同步路径保留同步取帧。
+Flutter 通过 `tick()` 驱动会话：连接线程产生的 `ConnIn` 事件在 `drain_connection()` 中进入终端屏幕，窗口帧由 `terminal_frame()` 按 revision 提供给 UI；会话状态变化通过 `RuntimeDelta` 返回，避免每次轮询全量重建。原生端每个连接/共享 SFTP 的 `RepaintNotifier` 接到引擎的 `RuntimeWake`，输出或状态到达时记录对应脏会话并经 FRB `StreamSink` 推送唤醒信号，Flutter 立即触发 tick（若 tick 在途则记录一次待执行唤醒），不再等空闲退避定时器；输入后短暂保持 16ms 快速轮询，空闲时保留低频兜底轮询。每个会话每次 tick 的 `ConnIn` 读取有字节/事件预算（64 KiB / 256 事件），超出的数据保留顺序并在 tick 结束后立即推送下一次唤醒，避免大输出单次长时间占用会话锁。tick 只对存在唤醒/脏标记的终端执行主题对齐、输出解析与自动着色，空闲终端跳过这些热路径而仅做轻量文件/监视维护；异步文件面板与传输仍按需轮询。多会话时 tick 通过持久 worker 池（2–4 个 `rsterm-tick-*` 线程）并行推进各会话，每个任务只锁自己的 `SessionSlot`，结果按原会话顺序合并到 `RuntimeDelta`；单个会话重输出解析或忙碌不会阻塞其他终端推进。每个 `SessionSlot` 持有不可变帧快照与 revision 元数据：可见终端在脏 tick 的会话 worker 中顺手发布新快照，`terminal_frame_async` 对同 revision 直接读取快照，不再获取会话锁；隐藏终端按请求延迟投影，tick 会清理超过取帧活跃窗口的发布快照以收回大终端内存。帧投影位于 `rsterm-terminal::frame`，通过 `FrameRowCache` 按行哈希复用未变化行的投影，只重新计算脏行；行缓存上下文包含主题、覆盖色与 OSC 4 调色板 epoch，调色板变化会使旧行投影失效。单个视图超过 `128 × 1024` 个投影单元格时跳过行缓存以限制每终端缓存内存，直接投影当前帧。自动着色在 `rsterm-terminal` 中维护可见行与滚动缓冲逻辑行的脏标记/快照，tick 在会话锁外按每会话每 tick 最多 128 个视觉行的预算分词（单个超长折行逻辑行可整体处理以避免饥饿；超出部分保留脏标记并通过 backlog 立即续帧），再以行哈希与宽度/布局校验回填可见行或整条滚动缓冲行并发布帧；未成功回填、worker panic 或布局变化时保留脏标记供后续重试，关闭开关或进入备用屏幕时只清理待处理标记而不再同步分词。滚动、resize、插入/删除行与备用屏幕切换不再调用同步 `flush_auto_colors()`；显式 `flush_auto_colors()` 仅作为直接终端/测试的同步辅助保留。普通终端主视图通过异步 FRB 方法 `terminal_frame_async` 取帧，让帧投影、复制与 FFI 序列化离开 UI isolate；任务切换器等少量同步路径保留同步取帧。
 
-Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/连接）、`terminal`（输入/帧）、`open_files` / `open_jobs`（异步打开）、`file_editor` / `file_text_editor` / `file_text`（文件打开、页式编辑/搜索）、`file_operations` / `file_panes`（文件管理）、`sidebar_files`、`monitor`（远端指标）、`dto`（DTO 映射）等；其中文件面板辅助、文本纯函数、会话连接辅助与核心状态类型已迁移到 `rsterm-engine`，后续按 `docs/roadmap.md` 的 `ISSUE-036` 继续收敛剩余工作流编排。
+Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/连接）、`terminal`（输入/帧）、`open_files` / `open_jobs`（异步打开）、`file_editor` / `file_text_editor` / `file_text`（文件打开、页式编辑/搜索）、`file_operations` / `file_panes`（文件管理）、`drag_stream`（Windows 虚拟文件拖出流登记/分块读取）、`sidebar_files`、`monitor`（远端指标）、`dto`（DTO 映射）等；其中文件面板辅助、文本纯函数、会话连接辅助与核心状态类型已迁移到 `rsterm-engine`，后续按 `docs/roadmap.md` 的 `ISSUE-036` 继续收敛剩余工作流编排。
 
 锁与异步边界：Catalog、Runtime 元数据与各会话锁统一使用可恢复的 `lock_recover`（含 Catalog/Runtime 双锁中毒恢复测试）；数据库/SFTP 变更、会话关闭临时目录清理和本地指标采样在状态锁外执行，目录/密钥等持久化读改写通过专用 `persistence_gate` 串行化；本地目录枚举与 `statvfs` 在后台线程完成后由后续 tick 轮询提交；数据库与文件操作类 FFI 方法使用异步生成绑定，避免阻塞 Flutter UI isolate。需要同时访问全局元数据与会话的方法遵守稳定的加锁顺序（Catalog 快照 → Runtime 元数据 → Registry 查找 → 会话锁），慢 I/O 不持有会话锁；终端输入（`send_bytes`/`send_text`）通过独立的 `InputRoute` 发送者与活动端口表直接投递连接通道，不等待任何 tick/会话锁（会话创建/重连/切换端口时同步更新该表）。`RuntimeWake` 同时支持 Rust 回调监听，供 Web 服务端等 headless 消费方订阅同一事件源。Engine 集成测试使用独立临时 SQLite 实例并行运行。
 
 ### 2.2 终端与连接传输
 
 - `rsterm-highlight` 是独立的可扩展语法高亮 crate：`SyntaxProvider` / `SyntaxRegistry` 支持按文件名注册语言提供者（锁中毒可恢复），共享工作线程池限制为 2–4 个线程并按时间/数量批发布 UTF-16 token 到只增缓存，任务可取消；每个页面复用同一个最新任务槽位，连续编辑/翻页会直接替换旧任务文本而不会在队列累积空槽位；provider panic 会被捕获并标记 complete，避免前端无限轮询；达到 span 上限时返回 `truncated` 标记。界面只查询可见范围缓存并负责着色，不执行分词。文本编辑器只启动并保留当前页的高亮缓存，切换页面时释放其它页面缓存，避免大文件累积 token 内存。编辑器与终端共用 `rsterm-highlight::SyntaxPalette` 的深浅配色，经 `BootstrapData` / 编辑器 IPC 握手下发，Flutter 不再保存硬编码颜色表。
-- `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等；DEC 同步更新（`CSI ?2026h`..`CSI ?2026l`）在终端层按完整帧缓冲后再提交，避免 TUI 半帧重绘暴露中间光标位置。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入在 Flutter 侧先向用户确认。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
+- `rsterm-terminal` 负责字节流解析、屏幕缓冲、滚动区、选择、主题颜色覆盖与 OSC 序列统一分发（`screen/osc.rs`），支持标题、颜色查询/设置/重置、OSC 7/8/52/133/633 等；DEC 同步更新（`CSI ?2026h`..`CSI ?2026l`）在终端层按完整帧缓冲后再提交，避免 TUI 半帧重绘暴露中间光标位置。OSC 8 链接按单元格记录 URI，终端帧投影可见链接范围；OSC 52 剪贴板写入与多行粘贴在 Flutter 侧按偏好设置决定是否先向用户确认（设置 → 终端 → 终端行为，默认开启；关闭时直接复制或粘贴）。终端搜索由 `rsterm-session-core::search_screen` 扫描滚动缓冲与可见行，支持大小写敏感、匹配高亮与上一个/下一个跳转；搜索栏由右上角菜单（仅终端窗口显示）或 `Ctrl+Shift+F` 勾选悬浮显示，关闭按钮或取消勾选后隐藏。
 - 终端自动着色同样在 Rust 终端核心完成（`screen/auto_color.rs`）：可见行内容变化后先标记脏行，由 tick worker 在会话锁外按行快照分词，可识别 `//`、`/* */` 注释、`"..."`/`'...'`/`` `...` `` 字符串、数字、日志级别关键词（`ERROR/FAIL/FATAL/PANIC...`、`WARN/TIMEOUT/RETRY`、`SUCCESS/OK/PASS`、`INFO/NOTICE/LOG`、`DEBUG/TRACE`，不区分大小写）、括号与常见操作符。分词结果以 `AutoColor` 类别存入符合条件（默认前景色、非反显、非宽字符续位、非空白）的单元格，行为类似 ANSI 前景色属性；显式 ANSI 颜色不覆盖。仅当设置开启时写入主屏幕的新输出参与着色：开启前的已有行不回算，改写/擦除会清理旧类别；备用屏幕（vim/top/htop 等 TUI）完全跳过自动着色，退出后恢复主屏幕已存类别。可见行与滚动缓冲逻辑行都携带待处理标记，滚入滚动缓冲、重排拆分/合并时标记随行迁移，由后续 worker 分词并更新视觉缓存；关闭开关只清除待处理标记而不触发正则分词。帧投影根据当前终端背景亮度（遵循 OSC 11 背景覆盖）从共享 `SyntaxPalette` 解析最终 `fg`；设置 → 终端中的开关不再触发分词，Flutter 只按帧的 `fg` 绘制，不再进行分词或持有自动着色缓存。规则按物理行独立匹配，跨行注释/字符串不会跨行延续。
 - 终端帧投影与内存细节：`Engine` 在每个会话的 `TerminalEntry` 中缓存共享 `Arc<TerminalFrame>`，仅以影响帧的会话 `frame_revision`（终端输出、滚动、resize、切换端口、profile palette/bold-is-bright 变化、全局自动着色开关）失效；`TerminalFrame.revision` 使用该会话自己的 `frame_revision`。metrics `Status` 等监控事件只推进 `SessionMetrics::revision`（监控数据域），不触发 `changed_ids`/`sessions_dirty`/帧缓存刷新；`save_prefs` 仅在 `terminal_auto_highlight` 实际变化时推进所有终端，profile 保存/删除/默认切换只失效解析后 frame 相关设置变化的会话。Web 服务端通过 `server_support::terminal_frame_if_changed` 按 revision 跳过未变化会话，不克隆/编码整帧；Web 紧凑帧以 `Arc<RawValue>` 缓存预序列化 JSON，`webPoll` 按客户端只克隆共享引用。Flutter Web 列式解码使用 `Uint32List` 持有 `codes/fgs/bgs/flags`，绘制通过列访问器读取，只有兼容性 `cells[index]` 访问才按需构造 `TerminalCellData`。`terminal_frame` 不再在取帧路径同步刷新待处理脏行，脏行由 tick worker 处理。滚动缓冲的视觉展开行使用 `Box<[Cell]>` 并裁掉尾部默认空白格（短行不再按终端宽度分配），单元格样式/自动着色类别/宽字符续位打包进 32 位 meta 字段，`Cell` 固定为 20 字节；主屏幕行仍保持完整 `cols` 布局以保证终端光标和擦除语义。
+- 虚拟键盘（`VirtualKeyboardPanel`）保持为无业务编码的纯 UI 层，仅通过原有 `onSpecialKey`/`onText` 与 `TerminalInputController` 交互；内部使用独立的工具栏、全键盘/功能键布局与符号层，避免改变终端输入语义。
 - 终端底部监视条（`TerminalStatusBar`）与终端页面未覆盖区域在浅色和深色应用主题下都直接跟随当前终端 Profile 的 `theme.bg`/`theme.fg`（不依赖 Material surface 容器色），监视条横向铺满终端面板，并按终端配色亮度选择对应的指标强调色。
+- Android 渲染稳定性：`AndroidManifest.xml` 显式设置 `io.flutter.embedding.android.EnableImpeller=false`（使用 Skia 渲染路径），同时全局主题统一使用 `InkRipple.splashFactory`，规避部分 Android GPU/Impeller 组合在设置通用页出现的图层/着色器花屏；在设备上重新验证 Impeller 前不得移除该回退。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
   - `local`：本地 PTY；Unix 下 PTY master 在子进程退出后返回 `EIO` 时按正常 `Closed` 处理，并同样触发运行时唤醒。
   - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；每个 SSH 连接使用 2-worker Tokio runtime，将连接读循环与共享 SFTP/端口转发异步任务在运行时层面隔离；终端字节收集对首个数据块直接移动所有权，后续块追加，减少每 tick 的无谓复制。远端 shell 通道收到 `ExitStatus`/`ExitSignal`/`Eof`/`Close` 结束时先在会话状态中发布 `Closed`（异常断链为 `Lost`）并唤醒 tick，再执行网络/SFTP 清理，避免退出后的清理等待导致会话长时间不结束；自动关闭会话与手动关闭共用同一套资源清理（编辑监视器、打开任务、临时目录与输入路由）。认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误；写入时创建 `.ssh`（0700）与 `known_hosts`（0600），持有文件锁并同步追加。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥。SSH 连接现在会实际建立 ProxyJump 跳板链（支持逗号分隔多级跳板，跳板可为已保存连接名或 `[user@]host[:port]`），并通过同一连接执行本地转发（`-L`）、远程转发（`-R`）与本地 SOCKS5 动态转发（`-D`）；转发配置随连接持久化并在连接编辑器中管理。
@@ -113,17 +115,18 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 
 - 文件面板状态由 `rsterm-session-core` 的 `FileManagerSession` / `FilePaneState` / `FileTransferState` 管理。本地双栏使用本地文件系统，SSH 模式为远端 + 本地双栏；目录枚举、排序、筛选、递归搜索与分栏缓存均在 Rust 侧完成。本地栏与侧边栏文件缓存的目录枚举/磁盘容量查询在后台线程执行，结果由随后 tick 提交；独立文件管理器的 SFTP 客户端与终端复用连接一样挂接 `RepaintNotifier` 唤醒，并在每次刷新后清除合并标记以允许下一次到达事件立即唤醒。网格视图按 `GridView.builder` 实际构建的可见/邻近目录发起预览，经 `filesPreviewChildren` 一次批量返回（单批最多 12 个路径、每个最多 8 个名称与准确总数，远端 SFTP 最多 2 路并发）；前端预算本地最多 6 个目录、远端最多 2 个并延迟触发，导航/刷新递增 epoch 忽略过期结果及取消定时器。
 - 传输队列在后台线程执行本地复制/移动、SFTP 上传/下载与远端重命名，通过 `TransferSnapshot` 投影到 UI；冲突策略（`skip` / `rename` / `overwrite`）由调用方指定。上传/下载通过同目录 `.rsterm-part` 临时文件记录已写字节，重试时按文件偏移续写并在完成后原子重命名为目标文件；重试沿用作业务保存的源→目标映射。多文件任务及目录子项支持最多 4 路并发，SFTP 工作线程并发调度请求，进度快照使用并发安全的文件进度 token。
-- 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。
-- 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理。
+- 外部拖放：Flutter 的 `DropRegion`/`DropItem` 在 `onPerformDrop` 返回前完成原生数据读取（Windows OLE drop 生命周期要求），再调用 `files_import_external` / `terminal_files_import_external` 进入传输队列。Windows 向外拖出在 `CF_HDROP` 之外补充 `Shell IDList Array`（CIDA）与 `Preferred DropEffect`，路径统一规范为反斜杠绝对路径；远端文件拖出的临时目录不在拖拽会话结束时立即删除，而是随所属来源会话关闭清理，切换当前会话或销毁文件页面不会删除它；若目标程序仍在该目录内异步复制，关闭来源会话会删除该会话的临时目录并中断复制。
+- Windows 远端文件拖出直写：Windows 上拖出普通远端文件时优先通过 OLE 虚拟文件（`CFSTR_FILEDESCRIPTOR`/`CFSTR_FILECONTENTS`）按需从 SFTP 拉取 256 KiB 块写入目标程序，由目标直接落盘，不在应用临时目录先生成完整副本；Engine 以 `files_drag_stream_read` / `files_drag_stream_close` 管理按会话登记的有界流句柄，底层 SFTP 使用 `ReadRange`（单块上限 1 MiB），目标取消、读取错误与关闭会话会释放句柄；Web 服务端禁用该直写路径。直写路径不依赖临时目录，但关闭来源会话仍会终止其 SFTP 连接并中断仍在读取的目标复制；Linux、远端目录或无法直写的场景回退到临时目录物化，回退临时目录随所属来源会话关闭清理，页面切换/销毁不清理；复制尚未完成时关闭来源会话同样会中断目标复制（见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md)）。
+- 文件操作边界：`rsterm_fs::validate_relative_path` / `validate_entry_name` 统一拒绝空路径、NUL、绝对路径和 `.`/`..` 穿越；文件管理创建/重命名/删除/剪贴板/粘贴、侧栏文件操作与文件打开源解析均校验 UI/Web 传入名称，符号链接打开按解析后的真实目标处理；递归复制本地目录时拒绝跟随符号链接目录环路。
 - 系统文件剪贴板通过 `super_clipboard` 桥接，Windows 使用 `Preferred DropEffect` 标记复制/剪切；内部剪贴板仍由 Rust 保存。
-- 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 512 KiB 分页保存于 `TextEditState`，超长行（>16 KiB）按安全边界切分避免不可断段落；页面读取、增量 UTF-16 编辑（`filesTextApplyEdit`）、保存与冲突检测由 Engine 提供，保存时拼接所有页；旧的 `filesTextUpdatePage` 仅保留兼容用途。
+- 文本编辑器采用 Rust 页式工作副本：打开文本文件（上限 200 MiB）后按 2 MiB 分页保存于 `TextEditState`，超长行（>256 KiB）按安全边界切分避免不可断段落；页面读取、增量 UTF-16 编辑（`filesTextApplyEdit`）、保存与冲突检测由 Engine 提供，保存时拼接所有页；旧的 `filesTextUpdatePage` 仅保留兼容用途。
 - 搜索在 Rust 侧执行正则/字面量、大小写与全词匹配；结果位置按紧凑结构缓存（最多缓存 20 万条匹配前缀，编辑页或重载时失效），翻页复用缓存，行预览按返回窗口按需生成。当前页搜索高亮由 Rust `files_text_search_highlights` 使用与搜索相同的 `regex` 构造与选项计算并返回裁剪到可见区间的 UTF-16 span；Flutter 只绘制，不再用 Dart/JS `RegExp` 重算或回溯，内联标志/非法表达式语义与后端一致。
 - Flutter `TextEditorDocument` 负责页面导航、搜索侧栏与状态栏；大页面（>64 KiB）无论是否开启自动换行都采用虚拟化视图：完整页文本保存在文档状态中，仅将当前滚动位置附近的行窗口挂载到 `TextField`，换行模式按折行行高定位窗口与行号，滚动、光标移动与搜索定位会切换窗口并在窗口变更时清理局部撤销历史；全选/复制/剪切等逻辑选区、IME 与保存仍覆盖完整页。页面级行指标由 `EditorPageMetrics` 增量维护：加载时扫描一次，之后每次编辑只扫描受影响行片段并局部更新 `lineStarts`/列宽计数；折行行数/行顶由 `EditorWrapMetrics` 按行缓存并用 Fenwick 树增量更新（仅在宽度/字号变更或换页时整页重算，长行才调用 `TextPainter`）。页面同步通过 `filesTextApplyEdits` 批量提交有界 UTF-16 编辑操作（start/end/replacement），Rust 页式工作副本在锁内原子顺序应用、一次性更新 newline/page revision 并返回紧凑指标；防抖/保存/翻页/重载前只 flush 待处理增量，不再回传整页字符串。`FileOpenData.pageRevision` 与 `TextPageData.revision` 在首次打开、编辑器快照/重连与重载路径中传递当前页 revision；`TextEditInner::replace_pages` 保持页 revision 跨重载单调递增（取旧最大值 +1），避免旧客户端在重载后通过过期 revision 校验。浏览器的 `filesTextApplyEdit(s)`、编辑器 IPC 与 Engine 均要求正整数 `expectedRevision`，旧 `filesTextUpdatePage` 入口已移除。语法高亮由 Rust `rsterm-highlight` crate 在共享后台线程池中异步完成，前端通过 `filesTextHighlight` 按可见字符范围增量获取 token span，并累计缓存已高亮范围：滚动/窗口切换不会清空既有缓存，页面修订变化或局部编辑只替换受影响范围，避免阻塞 GUI；请求槽在等待页同步前即占用，失败按有界退避重试，避免并发响应互相覆盖。Rust `filesTextLayout` 返回各页换行计数，页面内行号与总行数使用跨页全局编号，状态栏光标行号同步换算；文本保存与冲突检测仍在 Rust 拼接全部页面并写入。行号栏、滚动条、按行折行测量与页面布局由 Flutter 维护。集成编辑器面板与独立编辑器共用 `EditorShortcutLayer` 的编辑器快捷键作用域，标签切换、搜索侧栏关闭和编辑器收起后会恢复编辑区焦点。
 - 独立编辑器进程通过 `EditorIpcServer`/`RemoteEditorClient` 以 JSON Lines 协议连接主进程，文档快照、分页、保存、搜索事件均走同一 Engine API 投影。Linux/macOS 通过仅监听回环的 TCP socket 和权限 600 的 endpoint 文件连接，服务端拒绝非回环来源并常量时间校验 token；Windows 使用继承的 stdin/stdout 管道，不开放 TCP 监听。
 
 ### 2.4 大文本编辑器架构与流畅性设计
 
-文本编辑器针对“数百 MiB 日志/源码仍要像小文件一样流畅滚动”设计，核心原则是：**Rust 持有完整业务状态并承担重活，Flutter 只持有当前页面视图和很小的可视窗口；任何单帧工作都与文件总大小脱钩。** 当前实现通过 512 KiB 分页与虚拟窗口隔离总文件大小，编辑路径使用增量行指标/折行缓存、Rust 搜索高亮与增量 UTF-16 页面同步；Flutter 仍负责当前页文本工作副本与受影响行的折行 `TextPainter` 测量（按行缓存、仅编辑/宽度变化时局部重算），完整页面文本不会作为每键同步载荷传输。
+文本编辑器针对“数百 MiB 日志/源码仍要像小文件一样流畅滚动”设计，核心原则是：**Rust 持有完整业务状态并承担重活，Flutter 只持有当前页面视图和很小的可视窗口；任何单帧工作都与文件总大小脱钩。** 当前实现通过 2 MiB 分页与虚拟窗口隔离总文件大小，编辑路径使用增量行指标/折行缓存、Rust 搜索高亮与增量 UTF-16 页面同步；Flutter 仍负责当前页文本工作副本与受影响行的折行 `TextPainter` 测量（按行缓存、仅编辑/宽度变化时局部重算），完整页面文本不会作为每键同步载荷传输。
 
 #### 分层与职责
 
@@ -136,7 +139,7 @@ Flutter TextEditorDocument
         │ flutter_rust_bridge / Web JSON-RPC / 独立编辑器 IPC
         ▼
 Rust Engine + rsterm-session-core
-  ├─ TextEditState：完整文件按 512 KiB 分页的工作副本（上限 200 MiB）
+  ├─ TextEditState：完整文件按 2 MiB 分页的工作副本（上限 200 MiB）
   ├─ filesTextPage / filesTextApplyEdit：按页读取与增量 UTF-16 编辑，保存时拼接
   ├─ filesTextLayout：每页换行计数，供前端换算跨页全局行号
   ├─ filesTextHighlight：按页查询增量语法 token，按页修订号失效
@@ -151,7 +154,7 @@ rsterm-highlight crate
 
 #### 数据流
 
-1. **打开文件**：Rust 异步读取并校验文本文件，按 `TEXT_PAGE_BYTES = 512 KiB` 切页（超长行 >16 KiB 先按安全边界切开避免不可断段落），页文本、页修订号、页换行计数留在 Rust `TextEditInner`；只把第一页内容和页数返回 Flutter。Flutter 不会收到整份 200 MiB 文本。
+1. **打开文件**：Rust 异步读取并校验文本文件，按 `TEXT_PAGE_BYTES = 2 MiB` 切页（超长行 >256 KiB 先按安全边界切开避免不可断段落），页文本、页修订号、页换行计数留在 Rust `TextEditInner`；只把第一页内容和页数返回 Flutter。Flutter 不会收到整份 200 MiB 文本。
 2. **滚动**：Flutter 的 `SingleChildScrollView` 只根据整页总高度移动一个绝对定位的 `TextField` 窗口；滚动监听把滚动偏移映射到逻辑行号，只有可视区接近当前窗口边缘时才切换窗口文本，并前后保留约 32 行缓冲。普通滚动帧只更新滚动位置和行号绘制，不重新布局整页文本。
 3. **高亮**：Rust 后台线程对当前页分词，边分词边把 span 放入该页只增缓存；Flutter 用 `filesTextHighlight` 查询当前窗口字符范围，后端只返回与该范围相交的 span 和 `complete` 标记。未完成时前端定时轮询补齐，颜色逐步出现，主线程不等待分词。
 4. **编辑**：`TextField` 里的改动与页面工作副本做前缀/后缀差分，只更新受影响行的行/列/折行缓存与局部语法高亮 span；后台防抖队列只向 Rust 发送 `start/end/replacement` UTF-16 增量编辑（`filesTextApplyEdits` 批量接口；单条 `filesTextApplyEdit` 保留兼容），保存/搜索/翻页/重载前按顺序 flush 待处理增量；保存时仍由 Rust 拼接全部页并做冲突检测与原子写盘。
@@ -159,14 +162,14 @@ rsterm-highlight crate
 
 #### 为什么流畅
 
-- **渲染量与文件大小无关**：无论文件是 512 KiB 还是 200 MiB，挂载到 Flutter 的始终只有约 240 行（几十 KiB）；行号栏也是 `CustomPainter`，每帧只绘制可见的少数行号。滚动条的可滚动高度使用整页总高度，拖动时不会因为窗口切换而改变滚动范围。
+- **渲染量与文件大小无关**：无论文件是 2 MiB 还是 200 MiB，挂载到 Flutter 的始终只有约 240 行（几十 KiB）；行号栏也是 `CustomPainter`，每帧只绘制可见的少数行号。滚动条的可滚动高度使用整页总高度，拖动时不会因为窗口切换而改变滚动范围。
 - **慢速拖动滚动条精准**：虚拟化 `TextField` 内部仍有一个嵌套的垂直 `Scrollable`，它会发出自己的 `ScrollMetricsNotification`。外层滚动条只接受外层编辑视口（`depth == 1`）的垂直通知，避免内部窗口的零/短滚动范围把滚动条滑块误算成整条或跳变长度。
 - **嵌套滚动不干扰主滚动**：内层 `TextField` 使用 `NeverScrollableScrollPhysics` 且窗口外内容不挂载；外层 `SingleChildScrollView` 是唯一交互滚动容器。滚动通知过滤后，慢速拖动或窗口切换时滑块长度保持稳定。
 - **换行模式也虚拟化**：以 `>64 KiB` 为阈值，无论 `editorWordWrap` 是否开启都进入虚拟窗口；换行模式按行折行高度建立 `lineTops` 并用 Fenwick 前缀和/二分查找把滚动偏移映射到逻辑行。折行行数按逻辑行增量缓存，编辑只重测受影响行；宽度/字号变更或换页时全页重算一次，只有长行、宽字符或 Tab 行需要 `TextPainter` 精确测量，普通 ASCII 行用保守列宽估算。窗口顶部、高度、行号位置和滚动内容高度使用同一套 `lineTops`，因此折行后行号不漂移。
 - **跨页全局行号且不重复**：Rust 维护每页 `\n` 计数，Flutter 计算 `pageStartLine` 与 `totalLines`；非末页以换行符结尾产生的末尾空行实际是下一页首行的起点，行号栏会跳过这个空行的编号，所以第一页末尾是 6740、第二页首行是 6741。
 - **语法高亮不阻塞 UI**：分词、正则扫描、UTF-16 偏移换算都在 Rust 线程完成；`HighlightHandle` 每 1024 个 span 或约 8 ms 批量发布一次并让出线程，任务带取消标记，编辑/翻页后的旧任务会被丢弃。Flutter 对已获取 span 的区间替换和可见 token 提取都使用二分查找，避免滚动时扫描整页数万个 span。
 - **内存受控，不盲目堆内存**：分页工作副本让 Rust 持有整份文件文本（200 MiB 文件约 200 MiB 常驻，加载切页峰值约 400 MiB）；高亮只启动并保留**当前页**缓存，`release_other_highlights` 在翻页时清掉其它页的 token 缓存，避免遍历 400 页后累积数百 MiB span。当前页高亮缓存上限 250000 span，和前端渲染上限一致，修复了 8000 span 截断导致长日志只着色前 426 行的问题。整体远低于单文件 1 GiB 的内存预算。
-- **交互不触发全量工作**：滚动不会重新分词整页，不会重建整页 `TextField`，不会清空已经显示的高亮，也不会因为等待 Rust 返回而卡顿。编辑路径只扫描受影响行片段并局部更新行/列/折行缓存（512 KiB 页码测试中单键仅扫描数百 code unit），防抖后只发送增量 `start/end/replacement` 编辑，搜索高亮由 Rust 同语义正则计算；保存/翻页/重载前 flush 待处理增量，不再整页回写。
+- **交互不触发全量工作**：滚动不会重新分词整页，不会重建整页 `TextField`，不会清空已经显示的高亮，也不会因为等待 Rust 返回而卡顿。编辑路径只扫描受影响行片段并局部更新行/列/折行缓存（2 MiB 页码测试中单键仅扫描数百 code unit），防抖后只发送增量 `start/end/replacement` 编辑，搜索高亮由 Rust 同语义正则计算；保存/翻页/重载前 flush 待处理增量，不再整页回写。
 - **细节兜底**：窗口切换时保留逻辑选区、IME、全选/复制/剪切语义；滚动时若当前光标行靠近窗口边缘会重新居中窗口；`lineTops` 长度与行数不一致时行号绘制安全回退，避免布局异常崩溃；200 MiB 级日志场景有超过 8000 token、自动换行、跨页全局行号与滚动条通知过滤的回归测试。
 
 #### 相关代码位置
@@ -191,7 +194,7 @@ rsterm-highlight crate
   - `theme.dart` / `platform_info_*.dart`：跨平台主题与平台能力；Web 使用内置 `RsCjkFallback` 字体回退。
   - `editor_app.dart` / `editor_ipc*.dart` / `editor_chrome.dart` / `editor_title_bar.dart`：独立编辑器进程与 Web `/editor` 页面。
 - `lib/src/features/`：
-  - `terminal/`：终端表面绘制、输入法、手势、虚拟键盘、状态栏、字体加载、搜索栏、OSC 8 链接确认与多行粘贴确认。
+  - `terminal/`：终端表面绘制、输入法、手势、虚拟键盘、状态栏、字体加载、搜索栏、OSC 8 链接确认，以及受全局偏好控制的 OSC 52 剪贴板写入确认与多行粘贴确认。
   - `files/`：双栏文件管理、拖放、系统剪贴板、传输面板、页式文本编辑器（仅渲染 Rust 返回的语法 token）与搜索。
   - `connections/`、`commands/`、`home/`、`monitor/`、`settings/`：连接编辑与 `~/.ssh/config` 导入、命令、主页、监控与设置（含主题/字体文件导入）。
 - `lib/src/rust/`：FRB 生成绑定（由 `flutter_rust_bridge_codegen generate` 生成，不手改）。

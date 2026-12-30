@@ -99,6 +99,11 @@ pub struct PrefsData {
     /// Auto-color terminal cells without explicit ANSI foreground colors using
     /// the built-in editor syntax/log highlighting palette.
     pub terminal_auto_highlight: bool,
+    /// Show a confirmation dialog before terminal applications write to the
+    /// system clipboard via OSC 52.
+    pub terminal_confirm_copy: bool,
+    /// Show a confirmation dialog before pasting multiple lines.
+    pub terminal_confirm_paste: bool,
     /// `copy` | `move`
     pub file_drag_mode: String,
     pub pane_accent_colors: Vec<u32>,
@@ -666,8 +671,29 @@ pub struct ExternalOpenData {
 pub struct FileDragData {
     /// Local filesystem paths that can be handed to the OS drag source.
     pub paths: Vec<String>,
-    /// Temporary directory that should be removed after the drag finishes.
+    /// Temporary directory materialized for drag-out; it is kept until the
+    /// owning source session closes.
     pub temp_dir: Option<String>,
+    /// Windows `Shell IDList Array` (CIDA) payload for outbound drags.
+    pub shell_id_list: Option<Vec<u8>>,
+    /// Remote files exposed as virtual files for direct Windows drag-out.
+    pub virtual_files: Vec<FileDragStreamData>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDragStreamData {
+    pub stream_id: String,
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDragChunkData {
+    pub data: Vec<u8>,
+    pub done: bool,
     pub error: Option<String>,
 }
 
@@ -891,10 +917,14 @@ mod tests {
             check_updates: true,
             editor_search_width: 246.0,
             terminal_status_bar: true,
+            terminal_confirm_copy: false,
+            terminal_confirm_paste: false,
             ..PrefsData::default()
         };
         let value = serde_json::to_value(&prefs).unwrap();
         assert_eq!(value["editorWordWrap"], serde_json::json!(true));
+        assert_eq!(value["terminalConfirmCopy"], serde_json::json!(false));
+        assert_eq!(value["terminalConfirmPaste"], serde_json::json!(false));
         assert_eq!(value["editorSearchWidth"], serde_json::json!(246.0));
         assert!(value.get("editor_word_wrap").is_none());
         let decoded: PrefsData = serde_json::from_value(value).unwrap();

@@ -97,6 +97,8 @@ BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
       fileShowHidden: false,
       terminalStatusBar: true,
       terminalAutoHighlight: true,
+      terminalConfirmCopy: true,
+      terminalConfirmPaste: true,
       fileDragMode: 'copy',
       paneAccentColors: Uint32List(0),
       functionPaneWidth: null,

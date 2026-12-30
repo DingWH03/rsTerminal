@@ -554,6 +554,19 @@ class Bridge extends BridgeContract {
     await _rpc('terminalFilesPrepareDrag', {'id': id, 'names': names}),
   );
   @override
+  Future<FileDragChunkData> filesDragStreamRead(
+    String streamId,
+    int maxBytes,
+  ) async => decodeFileDragChunkData(
+    await _rpc('filesDragStreamRead', {
+      'streamId': streamId,
+      'maxBytes': maxBytes,
+    }),
+  );
+  @override
+  void filesDragStreamClose(String streamId) =>
+      _fire('filesDragStreamClose', {'streamId': streamId});
+  @override
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -801,8 +814,6 @@ class Bridge extends BridgeContract {
     await _rpc('filesPrepareDrag', {'id': id, 'pane': pane, 'names': names}),
   );
   @override
-  void filesCleanupTempDir(String dir) =>
-      _fire('filesCleanupTempDir', {'dir': dir});
   @override
   Future<OpResult> filesImportExternal(
     String id,

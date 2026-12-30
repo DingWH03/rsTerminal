@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app_tokens.dart';
@@ -18,6 +20,15 @@ void main() {
     expect(light.extension<AppColors>(), AppColors.light);
     expect(dark.extension<AppColors>(), AppColors.dark);
     expect(AppColors.light.success, isNot(AppColors.dark.success));
+    expect(light.splashFactory, InkRipple.splashFactory);
+    expect(dark.splashFactory, InkRipple.splashFactory);
+  });
+
+  test('android keeps Skia fallback for settings rendering stability', () {
+    final manifest = File('android/app/src/main/AndroidManifest.xml')
+        .readAsStringSync();
+    expect(manifest, contains('io.flutter.embedding.android.EnableImpeller'));
+    expect(manifest, contains('android:value="false"'));
   });
 
   test('motion tokens keep feedback fast and ordered', () {

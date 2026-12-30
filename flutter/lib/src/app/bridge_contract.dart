@@ -128,6 +128,8 @@ abstract class BridgeContract {
   Future<EntryInfoData?> terminalFilesInfo(String id, String name);
   Future<BigInt> terminalFilesDirSize(String id, String name);
   Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names);
+  Future<FileDragChunkData> filesDragStreamRead(String streamId, int maxBytes);
+  void filesDragStreamClose(String streamId);
   Future<OpResult> terminalFilesImportExternal(
     String id,
     String destDir,
@@ -219,7 +221,6 @@ abstract class BridgeContract {
     String pane,
     List<String> names,
   );
-  void filesCleanupTempDir(String dir);
   Future<OpResult> filesImportExternal(
     String id,
     String pane,

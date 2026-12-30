@@ -28,6 +28,18 @@ class _TerminalSettings extends StatelessWidget {
                 value: controller.prefs.terminalAutoHighlight,
                 onChanged: (v) => controller.setTerminalAutoHighlight(v),
               ),
+              AppSwitchRow(
+                title: l10n.t('settings_terminal_confirm_copy'),
+                subtitle: l10n.t('settings_terminal_confirm_copy_desc'),
+                value: controller.prefs.terminalConfirmCopy,
+                onChanged: (v) => controller.setTerminalConfirmCopy(v),
+              ),
+              AppSwitchRow(
+                title: l10n.t('settings_terminal_confirm_paste'),
+                subtitle: l10n.t('settings_terminal_confirm_paste_desc'),
+                value: controller.prefs.terminalConfirmPaste,
+                onChanged: (v) => controller.setTerminalConfirmPaste(v),
+              ),
             ],
           ),
         ),

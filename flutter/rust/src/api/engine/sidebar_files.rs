@@ -445,18 +445,26 @@ impl Engine {
             };
         };
         match conn_type {
-            ConnectionType::Local => FileDragData {
-                paths: names
+            ConnectionType::Local => {
+                let paths: Vec<String> = names
                     .iter()
                     .map(|name| {
-                        local_fs::join_path(Path::new(&cwd), name)
-                            .to_string_lossy()
-                            .into_owned()
+                        rsterm_platform::dnd::normalize_drag_path(
+                            local_fs::join_path(Path::new(&cwd), name)
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
                     })
-                    .collect(),
-                temp_dir: None,
-                error: None,
-            },
+                    .collect();
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
+                FileDragData {
+                    paths,
+                    temp_dir: None,
+                    shell_id_list,
+                    virtual_files: Vec::new(),
+                    error: None,
+                }
+            }
             ConnectionType::Ssh => {
                 let Some(client) = sftp else {
                     return FileDragData {
@@ -464,6 +472,24 @@ impl Engine {
                         ..Default::default()
                     };
                 };
+                if drag_stream::direct_drag_streams_supported()
+                    && let [name] = names.as_slice()
+                    && let remote_path = join_remote(&cwd, name)
+                    && let Ok((false, size)) = client.file_probe(&remote_path)
+                    && let Some(file) = self.register_drag_stream(
+                        &id,
+                        Arc::clone(&client),
+                        remote_path,
+                        name.clone(),
+                        size,
+                    )
+                {
+                    return FileDragData {
+                        virtual_files: vec![file],
+                        error: None,
+                        ..Default::default()
+                    };
+                }
                 let temp_dir = match create_private_temp_dir("rsterm-drag-") {
                     Ok(dir) => dir,
                     Err(error) => {
@@ -484,11 +510,17 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    paths.push(local_path.to_string_lossy().into_owned());
+                    paths.push(rsterm_platform::dnd::normalize_drag_path(
+                        local_path.to_string_lossy().into_owned(),
+                    ));
                 }
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
+                self.track_drag_temp_dir(&id, &temp_dir);
                 FileDragData {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }

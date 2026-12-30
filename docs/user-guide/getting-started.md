@@ -34,7 +34,8 @@ reporting are supported. `Shift+PageUp`/`Shift+PageDown` scroll the scrollback
 one page. Plain terminal text can be colored automatically to make command
 output and logs easier to read; only new output is colored after enabling.
 You can turn this off under Settings → Terminal → Terminal behavior if you
-prefer plain text. Resize the window or sidebar to reflow the terminal.
+prefer plain text. The same section also has separate switches to confirm
+before copying (OSC 52 clipboard requests) and before pasting multiple lines. Resize the window or sidebar to reflow the terminal.
 
 ## Connections
 
@@ -73,14 +74,21 @@ a session's files/SFTP side panel. Features: dual panes, list/details/grid
 views, sorting/filter, recursive search, hidden files, drag and drop, system
 clipboard, file properties/permissions/owner editing, and a transfer queue with
 retry/resume, conflict choices (skip/rename/overwrite), and up to 4 concurrent
-transfers. Paths and names are validated against traversal; remote file
+transfers. On Windows, dragging regular remote files to Explorer or another app
+streams them directly to the target instead of materializing a full temporary
+copy; other platforms and remote directories fall back to a local temporary
+copy whose lifetime is bound to the source session and is cleaned up only when
+that session closes (not when the drag ends or the file page is switched or
+destroyed). Closing the source session while the target is still copying
+(direct stream or temporary copy) interrupts the copy, so wait for it to
+finish first. Paths and names are validated against traversal; remote file
 operations require an SSH/SFTP connection.
 
 ## Built-in text editor
 
 Open text files in the built-in editor (Settings → General chooses internal vs
 external default app, remembered per session). It handles large logs/files
-using 512 KiB pages and virtualized views, supports wrapping, page navigation,
+using 2 MiB pages and virtualized views, supports wrapping, page navigation,
 search (current page/all pages), syntax highlighting, conflict prompting, and
 standalone editor windows/processes. See [architecture.md](../architecture.md)
 for limits (currently files up to 200 MiB).

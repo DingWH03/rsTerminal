@@ -308,6 +308,8 @@ extension PrefsDataX on PrefsData {
     bool? fileShowHidden,
     bool? terminalStatusBar,
     bool? terminalAutoHighlight,
+    bool? terminalConfirmCopy,
+    bool? terminalConfirmPaste,
     String? fileDragMode,
     Uint32List? paneAccentColors,
     double? functionPaneWidth,
@@ -332,6 +334,8 @@ extension PrefsDataX on PrefsData {
       terminalStatusBar: terminalStatusBar ?? this.terminalStatusBar,
       terminalAutoHighlight:
           terminalAutoHighlight ?? this.terminalAutoHighlight,
+      terminalConfirmCopy: terminalConfirmCopy ?? this.terminalConfirmCopy,
+      terminalConfirmPaste: terminalConfirmPaste ?? this.terminalConfirmPaste,
       fileDragMode: fileDragMode ?? this.fileDragMode,
       paneAccentColors: paneAccentColors ?? this.paneAccentColors,
       functionPaneWidth: functionPaneWidth ?? this.functionPaneWidth,

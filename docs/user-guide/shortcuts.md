@@ -37,7 +37,8 @@ can use `Meta`/`Cmd` in the shortcut editor.
 On-screen keyboard toggle and terminal search controls are also available in
 the terminal UI. OSC 8 link activation and clipboard requests may show a
 confirmation dialog. Paste with multiple lines or large text may prompt for
-confirmation.
+confirmation. Copy and paste confirmations can be turned off separately under
+Settings → Terminal → Terminal behavior.
 
 ## Built-in text editor
 

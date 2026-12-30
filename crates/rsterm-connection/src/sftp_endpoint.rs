@@ -95,6 +95,18 @@ pub enum SftpRequest {
         progress: Option<Arc<dyn SftpProgress>>,
         reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
     },
+    /// Probe whether a remote path is a directory and its file size.
+    FileProbe {
+        path: String,
+        reply: mpsc::SyncSender<Result<(bool, u64), String>>,
+    },
+    /// Read a bounded byte range for on-demand drag streaming.
+    ReadRange {
+        path: String,
+        offset: u64,
+        max_bytes: u64,
+        reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    },
     Stat {
         path: String,
         reply: mpsc::SyncSender<Result<SftpStatInfo, String>>,
@@ -200,6 +212,12 @@ pub fn reply_sftp_gone(req: SftpRequest) {
         SftpRequest::ReadBytes { reply, .. } | SftpRequest::ReadBytesProgress { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
+        SftpRequest::FileProbe { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
+        SftpRequest::ReadRange { reply, .. } => {
+            let _ = reply.send(Err(err.into()));
+        }
         SftpRequest::Stat { reply, .. } => {
             let _ = reply.send(Err(err.into()));
         }
@@ -249,6 +267,22 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         reply_sftp_gone(SftpRequest::DiskUsage {
             path: "/".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::FileProbe {
+            path: "/a".into(),
+            reply: tx,
+        });
+        assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        reply_sftp_gone(SftpRequest::ReadRange {
+            path: "/a".into(),
+            offset: 0,
+            max_bytes: 1024,
             reply: tx,
         });
         assert_eq!(rx.recv().unwrap().unwrap_err(), "shared SFTP unavailable");

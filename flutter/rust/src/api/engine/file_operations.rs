@@ -259,21 +259,69 @@ impl Engine {
         };
         match source {
             DragSource::Local(cwd) => {
-                let paths = names
+                let paths: Vec<String> = names
                     .iter()
                     .map(|name| {
-                        local_fs::join_path(&cwd, name)
-                            .to_string_lossy()
-                            .into_owned()
+                        rsterm_platform::dnd::normalize_drag_path(
+                            local_fs::join_path(&cwd, name)
+                                .to_string_lossy()
+                                .into_owned(),
+                        )
                     })
                     .collect();
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
                 FileDragData {
                     paths,
                     temp_dir: None,
+                    shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }
             DragSource::Remote(client, cwd) => {
+                if drag_stream::direct_drag_streams_supported() {
+                    let mut probes = Vec::with_capacity(names.len());
+                    let mut all_files = true;
+                    for name in &names {
+                        let remote_path = join_remote(&cwd, name);
+                        match client.file_probe(&remote_path) {
+                            Ok((false, size)) => probes.push((name.clone(), remote_path, size)),
+                            _ => {
+                                all_files = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_files && !probes.is_empty() {
+                        let mut virtual_files = Vec::with_capacity(probes.len());
+                        for (name, remote_path, size) in probes {
+                            let display_name =
+                                name.rsplit(['/', '\\']).next().unwrap_or(&name).to_string();
+                            let Some(file) = self.register_drag_stream(
+                                &id,
+                                Arc::clone(&client),
+                                remote_path,
+                                display_name,
+                                size,
+                            ) else {
+                                all_files = false;
+                                break;
+                            };
+                            virtual_files.push(file);
+                        }
+                        if all_files {
+                            return FileDragData {
+                                virtual_files,
+                                error: None,
+                                ..Default::default()
+                            };
+                        }
+                        // Roll back partially registered streams before fallback.
+                        for file in virtual_files {
+                            self.files_drag_stream_close(file.stream_id);
+                        }
+                    }
+                }
                 let temp_dir = match create_private_temp_dir("rsterm-drag-") {
                     Ok(dir) => dir,
                     Err(error) => {
@@ -297,11 +345,17 @@ impl Engine {
                             ..Default::default()
                         };
                     }
-                    paths.push(local_path.to_string_lossy().into_owned());
+                    paths.push(rsterm_platform::dnd::normalize_drag_path(
+                        local_path.to_string_lossy().into_owned(),
+                    ));
                 }
+                let shell_id_list = rsterm_platform::dnd::shell_id_list_array(&paths);
+                self.track_drag_temp_dir(&id, &temp_dir);
                 FileDragData {
                     paths,
                     temp_dir: Some(temp_dir.to_string_lossy().into_owned()),
+                    shell_id_list,
+                    virtual_files: Vec::new(),
                     error: None,
                 }
             }
@@ -309,29 +363,6 @@ impl Engine {
                 error: Some("pane not found".into()),
                 ..Default::default()
             },
-        }
-    }
-
-    #[flutter_rust_bridge::frb(sync)]
-    pub fn files_cleanup_temp_dir(&self, dir: String) -> OpResult {
-        let path = PathBuf::from(&dir);
-        let temp_root = std::env::temp_dir();
-        let canonical_root = temp_root.canonicalize().unwrap_or(temp_root);
-        let canonical = match path.canonicalize() {
-            Ok(p) => p,
-            Err(_) => return ok_result(),
-        };
-        let name = canonical
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        if canonical.parent() != Some(canonical_root.as_path()) || !name.starts_with("rsterm-drag-")
-        {
-            return err_result("refusing to remove non-drag temporary directory");
-        }
-        match std::fs::remove_dir_all(&canonical) {
-            Ok(()) => ok_result(),
-            Err(e) => err_result(e.to_string()),
         }
     }
 

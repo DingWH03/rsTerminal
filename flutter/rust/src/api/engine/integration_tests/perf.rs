@@ -6,6 +6,8 @@ use super::TempDir;
 use super::terminal::{inject_input, install_terminal};
 use super::test_engine;
 use rsterm_connection::ConnIn;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// `ENGINE-PERF-01`: 4 dirty terminals process in parallel within a bounded
 /// number of ticks; prints timing for local trend comparison (no strict timing
@@ -38,4 +40,31 @@ fn parallel_tick_smoke_measures_four_terminals() {
     );
     eprintln!("perf: 4 dirty terminals tick took {elapsed:?}");
     drop(inputs);
+}
+
+/// `ENGINE-PERF-02`: large log output is drained and tokenized in bounded
+/// batches; prints timing for local trend comparison without timing assertions.
+#[test]
+fn auto_color_budget_smoke_measures_large_log_output() {
+    let dir = TempDir::new("perf-auto-color-budget");
+    let engine = test_engine(dir.path());
+    let id = "perf-auto-color";
+    let input = install_terminal(&engine, id);
+    let payload = b"ERROR 42 failed\r\n".repeat(200);
+    inject_input(&engine, id, &input, ConnIn::Data(payload));
+    let woken = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&woken);
+    engine.subscribe_runtime_wake_callback(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let delta = engine.tick();
+    let elapsed = started.elapsed();
+    assert!(!delta.changed_ids.is_empty());
+    // Budgeted rows keep a backlog wake scheduled for the next tick.
+    assert!(
+        woken.load(Ordering::SeqCst) > 0,
+        "auto-color backlog must schedule an immediate wake"
+    );
+    eprintln!("perf: bounded auto-color output tick took {elapsed:?}");
 }

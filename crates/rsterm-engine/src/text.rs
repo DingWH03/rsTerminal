@@ -9,8 +9,8 @@ use rsterm_session_core::{TextSearchCache, TextSearchMatchSpan};
 pub const MAX_TEXT_FILE_BYTES: u64 = 200 * 1024 * 1024;
 pub const MAX_EXTERNAL_OPEN_BYTES: u64 = 512 * 1024 * 1024;
 pub const TEXT_PROBE_BYTES: u64 = 64 * 1024;
-pub const TEXT_PAGE_BYTES: usize = 512 * 1024;
-pub const MAX_PAGE_LINE_BYTES: usize = 16 * 1024;
+pub const TEXT_PAGE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_PAGE_LINE_BYTES: usize = 256 * 1024;
 pub const MAX_SEARCH_MATCHES: usize = 1000;
 const MAX_CACHED_SEARCH_MATCHES: usize = 200_000;
 

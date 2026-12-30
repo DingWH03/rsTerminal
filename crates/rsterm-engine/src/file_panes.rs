@@ -65,19 +65,41 @@ pub fn local_drop_destination(
 }
 
 pub fn copy_local_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        let meta = std::fs::metadata(&from).map_err(|e| e.to_string())?;
-        if meta.is_dir() {
-            copy_local_dir_recursive(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+    fn copy_dir(
+        src: &Path,
+        dest: &Path,
+        visited: &mut std::collections::HashSet<PathBuf>,
+    ) -> Result<(), String> {
+        let canonical = std::fs::canonicalize(src).map_err(|e| e.to_string())?;
+        if !visited.insert(canonical) {
+            return Err("refusing to copy a symbolic link loop".into());
         }
+        std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let from = entry.path();
+            let to = dest.join(entry.file_name());
+            let link_meta = std::fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
+            if link_meta.file_type().is_symlink() {
+                let target_meta = std::fs::metadata(&from).map_err(|e| e.to_string())?;
+                if target_meta.is_dir() {
+                    return Err(format!(
+                        "refusing to follow symbolic link directory: {}",
+                        from.display()
+                    ));
+                }
+                std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+            } else if link_meta.is_dir() {
+                copy_dir(&from, &to, visited)?;
+            } else {
+                std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    let mut visited = std::collections::HashSet::new();
+    copy_dir(src, dest, &mut visited)
 }
 
 pub fn remote_drop_destination(
@@ -436,4 +458,23 @@ pub fn expand_local_home(raw: &str) -> String {
         return rsterm_fs::home_dir().join(rest).display().to_string();
     }
     raw.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_local_dir_rejects_symlink_directory_loops() {
+        let root = std::env::temp_dir().join(format!("rsterm-copy-loop-{}", uuid::Uuid::new_v4()));
+        let src = root.join("src");
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("file.txt"), b"hello").unwrap();
+        std::os::unix::fs::symlink(&src, src.join("loop")).unwrap();
+        let result = copy_local_dir_recursive(&src, &dest);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(result.is_err(), "symlink directory loop must be rejected");
+    }
 }
