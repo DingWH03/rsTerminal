@@ -74,3 +74,5 @@
 - 多文件选择、空文件、大文件、取消/错误路径可结束流且不泄漏句柄。
 - 非 Windows 或远端目录仍走临时目录回退，拖拽结束时不删除，手动/自动关闭会话或页面销毁后目录被清理。
 - `files_drag_stream_read` 有单次块大小上限，会话关闭清理流句柄；Rust/Flutter 门禁与测试矩阵同步更新。
+
+> 实现记录（1.3.7）：已接入 `FileDragStreamData`/`FileDragChunkData` DTO、Engine `files_drag_stream_read`/`files_drag_stream_close`、SFTP `FileProbe`/`ReadRange` 与 Flutter `addVirtualFile` provider；普通远端文件在 Windows 走 256 KiB 分块直写，其他场景保留临时目录回退，Web 服务端显式关闭直写。

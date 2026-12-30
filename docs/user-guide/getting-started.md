@@ -74,7 +74,10 @@ a session's files/SFTP side panel. Features: dual panes, list/details/grid
 views, sorting/filter, recursive search, hidden files, drag and drop, system
 clipboard, file properties/permissions/owner editing, and a transfer queue with
 retry/resume, conflict choices (skip/rename/overwrite), and up to 4 concurrent
-transfers. Paths and names are validated against traversal; remote file
+transfers. On Windows, dragging regular remote files to Explorer or another app
+streams them directly to the target instead of materializing a full temporary
+copy; other platforms and remote directories fall back to a local temporary
+copy cleaned up when the session closes. Paths and names are validated against traversal; remote file
 operations require an SSH/SFTP connection.
 
 ## Built-in text editor
