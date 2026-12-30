@@ -10,6 +10,7 @@ import 'package:rsterm/src/app/app_shortcuts.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/app/theme.dart';
 import 'package:rsterm/src/features/terminal/terminal_input.dart';
 import 'package:rsterm/src/features/terminal/terminal_page.dart';
 import 'package:rsterm/src/features/terminal/terminal_surface.dart';
@@ -695,6 +696,74 @@ void main() {
     await tester.tap(find.text(l10n.t('terminal_paste_multiline_confirm')));
     await tester.pumpAndSettle();
     expect(bridge.pasted.single.$2, 'echo 1\necho 2');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('dark terminal status bar fills width and matches terminal bg', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: _bootstrap(),
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            const SessionInfo(
+              id: 's1',
+              number: 1,
+              kind: 'terminal',
+              label: 'Local',
+              name: 'Local',
+              connType: 'local',
+              state: 'connected',
+              unread: 0,
+              ports: [],
+              activePort: 0,
+              title: 'Local',
+            ),
+          ];
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(800, 420));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness: Brightness.dark),
+        home: AppScope(
+          controller: controller,
+          child: const Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 360,
+              child: TerminalPage(sessionId: 's1'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final pageRect = tester.getRect(find.byType(TerminalPage));
+    final barRect = tester.getRect(
+      find.byKey(const ValueKey('terminal-status-bar')),
+    );
+    expect(barRect.width, closeTo(pageRect.width, 0.01));
+    expect(barRect.left, closeTo(pageRect.left, 0.01));
+    expect(barRect.right, closeTo(pageRect.right, 0.01));
+    final container = tester.widget<Container>(
+      find.byKey(const ValueKey('terminal-status-bar')),
+    );
+    final decoration = container.decoration! as BoxDecoration;
+    final profile = controller.profileById(null)!;
+    final terminalBg = Color(profile.theme.bg);
+    expect(decoration.color, terminalBg);
+    final scheme = Theme.of(tester.element(find.byType(TerminalPage)))
+        .colorScheme;
+    expect(decoration.color, isNot(scheme.surfaceContainerLow));
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

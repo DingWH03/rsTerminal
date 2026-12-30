@@ -252,6 +252,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     }
 
     return Container(
+      key: const ValueKey('terminal-status-bar'),
       width: double.infinity,
       height: 19,
       decoration: BoxDecoration(
