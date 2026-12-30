@@ -111,6 +111,7 @@
 | `ISSUE-027` | 待办 | 前端/体验 | noopener 误报、Web 字体导入/首帧阻塞、目录拖拽与多页 dirty 细节 |
 | `ISSUE-028` | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 |
 | `ISSUE-029` | 待办 | 打包/供应链 | Android versionCode 递增、发行版依赖/入口验证、cargo-audit 固定与静态检查（部分已修） |
+| `ISSUE-037` | 进行中 | 文件/拖拽 | Windows 远端文件拖出虚拟文件流式直写目标路径；不能直写场景与 Linux 保留临时目录回退，临时目录随会话关闭/页面销毁清理，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
 
 ### 3.4 Engine 深化优化计划（1.3.6 开发线）
 

@@ -16,6 +16,7 @@
 | [0008](0008-persistence-schema-and-secrets.md) | 数据库迁移、配置兼容与凭据边界 | Accepted | schema 迁移、DTO 脱敏、偏好默认值 |
 | [0009](0009-iteration-docs-governance.md) | 迭代协作规范与文档治理 | Superseded in part by 0010 | 方案拍板、提交/打包门禁、文档结构 |
 | [0010](0010-documentation-information-architecture.md) | 文档信息架构：功能清单、路线图与历史归档 | Accepted | features/roadmap/archive、公开与内部文档分层、缺失文档补齐 |
+| [0011](0011-windows-file-drag-direct-stream.md) | Windows 文件拖出直写（虚拟文件流） | Accepted | Windows 虚拟文件流直写、临时目录回退、会话清理 |
 
 ## ADR 状态约定
 
