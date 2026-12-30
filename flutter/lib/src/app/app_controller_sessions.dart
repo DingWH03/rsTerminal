@@ -102,6 +102,34 @@ extension AppControllerSessionsExtension on AppController {
     notifyChanged();
   }
 
+  /// Reorder one session in the shared active-session/task-switcher order.
+  /// The local projection updates immediately for drag animations; the engine
+  /// remains authoritative and a failed move refreshes the list.
+  Future<void> reorderSession(String id, int targetIndex) async {
+    final oldIndex = sessions.indexWhere((s) => s.id == id);
+    if (oldIndex < 0 || sessions.length < 2) return;
+    final newIndex = targetIndex.clamp(0, sessions.length - 1);
+    if (newIndex == oldIndex) return;
+    final next = List<SessionInfo>.of(sessions);
+    final item = next.removeAt(oldIndex);
+    next.insert(newIndex, item);
+    _pendingSessionOrder = [for (final s in next) s.id];
+    sessions = List<SessionInfo>.unmodifiable(next);
+    notifyChanged();
+    try {
+      final res = await bridge.reorderSession(id, newIndex);
+      if (!res.ok) {
+        _pendingSessionOrder = null;
+        _fail(res.message ?? 'reorder session failed');
+        await refreshSessions();
+      }
+    } catch (e) {
+      _pendingSessionOrder = null;
+      _fail('$e');
+      await refreshSessions();
+    }
+  }
+
   Future<void> closeSession(String id) async {
     await _closeSessionInternal(id);
   }

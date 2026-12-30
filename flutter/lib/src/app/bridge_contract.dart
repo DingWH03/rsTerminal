@@ -84,23 +84,20 @@ abstract class BridgeContract {
   Future<OpResult> openLocalTerminal({String? shell, String? workingDir});
   Future<List<SessionInfo>> sessions();
   Future<void> focusSession(String id);
+  Future<OpResult> reorderSession(String id, int index);
   Future<OpResult> closeSession(String id);
   Future<OpResult> duplicateSession(String id);
   Future<RuntimeDelta> tick({bool editorOnly = false});
-  TerminalFrame? terminalFrame(String id);
-
-  /// Async frame fetch for the main terminal surface so frame projection and
-  /// copying can run off the UI isolate. Defaults to the sync bridge method
-  /// for lightweight/test implementations.
-  Future<TerminalFrame?> terminalFrameAsync(String id) async =>
-      terminalFrame(id);
-  int terminalFilesRevision(String id);
+  /// Async frame fetch so frame projection, copying and FFI serialization
+  /// stay off the Flutter UI isolate.
+  Future<TerminalFrame?> terminalFrameAsync(String id);
+  Future<int> terminalFilesRevision(String id);
   void sendBytes(String id, Uint8List bytes);
   void sendText(String id, String text);
-  void paste(String id, String text);
-  void resize(String id, int rows, int cols);
+  Future<void> paste(String id, String text);
+  Future<void> resize(String id, int rows, int cols);
   int scroll(String id, int offset);
-  void switchPort(String id, int port);
+  Future<void> switchPort(String id, int port);
   Future<String> selectionText(
     String id,
     int startLine,
@@ -122,9 +119,16 @@ abstract class BridgeContract {
     bool motion,
   );
   void sendWheel(String id, int delta);
-  SessionFilesData? terminalFiles(String id);
+  Future<SessionFilesData?> terminalFiles(String id);
   Future<OpResult> terminalFilesEnter(String id, String name);
   Future<OpResult> terminalFilesUp(String id);
+  Future<OpResult> terminalFilesNavigate(String id, String path);
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  );
+  Future<OpResult> terminalFilesDelete(String id, List<String> names);
   Future<EntryInfoData?> terminalFilesInfo(String id, String name);
   Future<BigInt> terminalFilesDirSize(String id, String name);
   Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names);
@@ -156,8 +160,8 @@ abstract class BridgeContract {
     String group,
   );
   Future<OpResult> openFileManager({String? connectionId, String? initialPath});
-  FileManagerFrame? filesFrame(String id);
-  int filesRevision(String id);
+  Future<FileManagerFrame?> filesFrame(String id);
+  Future<int> filesRevision(String id);
   Future<OpResult> filesNavigate(String id, String pane, String path);
   Future<OpResult> filesRefresh(String id);
   Future<FileOpenData> terminalFilesOpen(
@@ -193,7 +197,7 @@ abstract class BridgeContract {
     required bool showHidden,
     bool recursive = true,
   });
-  void filesSearchCancel(String id);
+  Future<OpResult> filesSearchCancel(String id);
   Future<List<FileEntryData>> filesListChildren(
     String id,
     String pane,
@@ -364,8 +368,8 @@ abstract class BridgeContract {
   Future<OpResult> filesTransferCancel(String id);
   Future<OpResult> filesTransferClear(String id);
   Future<OpResult> filesTransferRetry(String id);
-  MonitorData monitor(String id);
-  int monitorRevision(String id);
+  Future<MonitorData> monitor(String id);
+  Future<int> monitorRevision(String id);
   Future<List<SerialPortData>> serialPorts();
   Future<List<String>> scanBle();
   Future<void> logMessage({

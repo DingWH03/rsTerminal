@@ -61,7 +61,8 @@ use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
 #[allow(unused_imports)]
 pub(super) use rsterm_engine::file_jobs::{
     FileOpenJob, FileSource, JOB_STAGE_CANCELLED, JOB_STAGE_DECODING, JOB_STAGE_DONE,
-    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress, OpenJobPayload,
+    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress,
+    MAX_CONCURRENT_OPEN_JOBS, OPEN_JOB_IDLE_TIMEOUT, OPEN_JOB_RESULT_RETENTION, OpenJobPayload,
     create_private_temp_dir, file_source_key, resolve_file_source, resolve_local_source_path,
     resolve_terminal_file_source, resolve_text_open_mode, run_local_open_job, run_open_job,
     run_remote_open_job,
@@ -76,6 +77,26 @@ fn ensure_platform() {
         #[cfg(target_os = "android")]
         rsterm_platform::init_android_headless_platform();
     });
+}
+
+/// Run a blocking Engine operation on FRB's blocking pool.
+///
+/// Generated async FFI wrappers use this so slow filesystem/SFTP/database work
+/// never occupies the shared FRB thread pool that also services `tick()` and
+/// frame polling.
+pub(super) async fn offload<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let handle = flutter_rust_bridge::spawn_blocking_with(
+        f,
+        crate::frb_generated::FLUTTER_RUST_BRIDGE_HANDLER.thread_pool(),
+    );
+    match handle.await {
+        Ok(value) => value,
+        Err(_) => panic!("engine blocking operation failed"),
+    }
 }
 
 type CachedTerminalFrame = rsterm_engine::state::CachedTerminalFrame<TerminalFrame>;
@@ -122,6 +143,23 @@ pub struct Engine {
     /// Serializes complete `tick()` passes while per-session work still runs
     /// in parallel inside a tick.
     tick_gate: Arc<Mutex<()>>,
+}
+
+impl Clone for Engine {
+    fn clone(&self) -> Self {
+        Self {
+            catalog: Arc::clone(&self.catalog),
+            runtime: Arc::clone(&self.runtime),
+            sessions: Arc::clone(&self.sessions),
+            jobs: Arc::clone(&self.jobs),
+            monitors: Arc::clone(&self.monitors),
+            prompts: Arc::clone(&self.prompts),
+            input_routes: Arc::clone(&self.input_routes),
+            drag_temp_dirs: Arc::clone(&self.drag_temp_dirs),
+            drag_streams: Arc::clone(&self.drag_streams),
+            tick_gate: Arc::clone(&self.tick_gate),
+        }
+    }
 }
 
 /// All Flutter engines in the same desktop process (main window + detached
@@ -380,7 +418,6 @@ impl Engine {
         Arc::clone(&catalog.persistence_gate)
     }
 
-    #[flutter_rust_bridge::frb(sync)]
     pub fn bootstrap(&self) -> BootstrapData {
         let st = self.catalog_snapshot();
         let caps = rsterm_platform::get();
@@ -474,6 +511,7 @@ use edit_monitor::*;
 use file_panes::*;
 use file_text::*;
 use open_jobs::*;
+pub(super) use rsterm_engine::file_errors::*;
 use session_helpers::*;
 use terminal_helpers::*;
 

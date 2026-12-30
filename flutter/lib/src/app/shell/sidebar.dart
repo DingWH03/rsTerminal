@@ -22,7 +22,7 @@ class _Sidebar extends StatelessWidget {
           const Divider(height: 1),
           Expanded(
             child: ScrollConfiguration(
-              behavior: const AppDragScrollBehavior(),
+              behavior: const AppDragScrollBehavior(includeMouse: false),
               child: SidebarBodySwitcher(
                 tab: tab,
                 child: KeyedSubtree(

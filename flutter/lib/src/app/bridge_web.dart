@@ -94,13 +94,14 @@ class Bridge extends BridgeContract {
     final headers = <String, String>{'Content-Type': 'application/json'};
     final token = _token;
     if (token != null) headers['X-Rsterm-Token'] = token;
-    final response = await _httpClient
-        .post(
-          _endpoint,
-          headers: headers,
-          body: jsonEncode({'method': method, 'params': params}),
-        )
-        .timeout(const Duration(seconds: 120));
+    // Do not impose a total timeout on the RPC: slow but progressing remote
+    // file saves/reloads can run longer than a fixed client deadline, and an
+    // actual connection/server failure still surfaces as an HTTP error.
+    final response = await _httpClient.post(
+      _endpoint,
+      headers: headers,
+      body: jsonEncode({'method': method, 'params': params}),
+    );
     if (response.statusCode != 200) {
       throw StateError('RPC $method failed: HTTP ${response.statusCode}');
     }
@@ -379,6 +380,10 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<OpResult> reorderSession(String id, int index) async =>
+      decodeOpResult(await _rpc('reorderSession', {'id': id, 'index': index}));
+
+  @override
   Future<OpResult> closeSession(String id) async =>
       decodeOpResult(await _rpc('closeSession', {'id': id}));
   @override
@@ -443,11 +448,10 @@ class Bridge extends BridgeContract {
   }
 
   @override
-  TerminalFrame? terminalFrame(String id) => _frames[id];
-  @override
   Future<TerminalFrame?> terminalFrameAsync(String id) async => _frames[id];
   @override
-  int terminalFilesRevision(String id) => _terminalFilesRevisions[id] ?? 0;
+  Future<int> terminalFilesRevision(String id) async =>
+      _terminalFilesRevisions[id] ?? 0;
 
   @override
   void sendBytes(String id, Uint8List bytes) =>
@@ -456,10 +460,10 @@ class Bridge extends BridgeContract {
   void sendText(String id, String text) =>
       _fire('sendText', {'id': id, 'text': text});
   @override
-  void paste(String id, String text) =>
+  Future<void> paste(String id, String text) async =>
       _fire('paste', {'id': id, 'text': text});
   @override
-  void resize(String id, int rows, int cols) =>
+  Future<void> resize(String id, int rows, int cols) async =>
       _fire('resize', {'id': id, 'rows': rows, 'cols': cols});
   @override
   int scroll(String id, int offset) {
@@ -468,7 +472,7 @@ class Bridge extends BridgeContract {
   }
 
   @override
-  void switchPort(String id, int port) =>
+  Future<void> switchPort(String id, int port) async =>
       _fire('switchPort', {'id': id, 'port': port});
 
   @override
@@ -526,7 +530,8 @@ class Bridge extends BridgeContract {
       _fire('sendWheel', {'id': id, 'delta': delta});
 
   @override
-  SessionFilesData? terminalFiles(String id) => _terminalFilesData[id];
+  Future<SessionFilesData?> terminalFiles(String id) async =>
+      _terminalFilesData[id];
   @override
   Future<OpResult> terminalFilesEnter(String id, String name) async =>
       decodeOpResult(
@@ -535,6 +540,28 @@ class Bridge extends BridgeContract {
   @override
   Future<OpResult> terminalFilesUp(String id) async =>
       decodeOpResult(await _rpc('terminalFilesUp', {'id': id}));
+  @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async =>
+      decodeOpResult(
+        await _rpc('terminalFilesNavigate', {'id': id, 'path': path}),
+      );
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async => decodeOpResult(
+    await _rpc('terminalFilesRename', {
+      'id': id,
+      'oldName': oldName,
+      'newName': newName,
+    }),
+  );
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async =>
+      decodeOpResult(
+        await _rpc('terminalFilesDelete', {'id': id, 'names': names}),
+      );
   @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async {
     final raw = await _rpc('terminalFilesInfo', {'id': id, 'name': name});
@@ -636,9 +663,10 @@ class Bridge extends BridgeContract {
     }),
   );
   @override
-  FileManagerFrame? filesFrame(String id) => _filesFramesData[id];
+  Future<FileManagerFrame?> filesFrame(String id) async =>
+      _filesFramesData[id];
   @override
-  int filesRevision(String id) => _filesRevisions[id] ?? 0;
+  Future<int> filesRevision(String id) async => _filesRevisions[id] ?? 0;
   @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       decodeOpResult(
@@ -747,7 +775,9 @@ class Bridge extends BridgeContract {
           .map((e) => decodeFileSearchResultData(e))
           .toList(growable: false);
   @override
-  void filesSearchCancel(String id) => _fire('filesSearchCancel', {'id': id});
+  Future<OpResult> filesSearchCancel(String id) async => decodeOpResult(
+    await _rpc('filesSearchCancel', {'id': id}),
+  );
   @override
   Future<List<FileEntryData>> filesListChildren(
     String id,
@@ -1182,10 +1212,10 @@ class Bridge extends BridgeContract {
       decodeOpResult(await _rpc('filesTransferRetry', {'id': id}));
 
   @override
-  MonitorData monitor(String id) =>
+  Future<MonitorData> monitor(String id) async =>
       _monitorData[id] ?? const MonitorData(available: false, history: []);
   @override
-  int monitorRevision(String id) => _monitorRevisions[id] ?? 0;
+  Future<int> monitorRevision(String id) async => _monitorRevisions[id] ?? 0;
   @override
   Future<List<SerialPortData>> serialPorts() async =>
       ((await _rpc('serialPorts')) as List? ?? const [])

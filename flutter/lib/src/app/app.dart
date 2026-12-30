@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 
 import 'app_controller.dart';
+import 'app_log.dart';
 import 'editor_ipc.dart';
 import 'l10n.dart';
 import '../shared/widgets.dart';
@@ -145,9 +146,14 @@ class _RsTermAppState extends State<RsTermApp> with WidgetsBindingObserver {
       if (!ok) return AppExitResponse.cancel;
     }
     if (!await controller.requestCloseDocumentsForSession(null)) {
+      AppLog.info('exit cancelled while closing editor documents', target: 'rsterm::window');
       return AppExitResponse.cancel;
     }
-    await EditorIpcServer.instance.stop();
+    try {
+      await EditorIpcServer.instance.stop().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      AppLog.warn('editor IPC stop failed during exit: $e', target: 'rsterm::editor');
+    }
     return AppExitResponse.exit;
   }
 

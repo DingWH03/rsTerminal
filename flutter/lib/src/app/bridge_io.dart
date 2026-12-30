@@ -213,10 +213,10 @@ class Bridge extends BridgeContract {
   // ── sessions ──
   @override
   Future<OpResult> connect(String connectionId) async =>
-      engine.connect(connectionId: connectionId);
+      engine.connectOffload(connectionId: connectionId);
   @override
   Future<OpResult> connectTemporary(ConnectionData data) async =>
-      engine.connectTemporary(data: data);
+      engine.connectTemporaryOffload(data: data);
   @override
   Future<OpResult> resolveHostKeyPrompt(String id, bool accept) async =>
       engine.resolveHostKeyPrompt(id: id, accept: accept);
@@ -224,28 +224,32 @@ class Bridge extends BridgeContract {
   Future<OpResult> openLocalTerminal({
     String? shell,
     String? workingDir,
-  }) async => engine.openLocalTerminal(shell: shell, workingDir: workingDir);
+  }) async =>
+      engine.openLocalTerminalOffload(shell: shell, workingDir: workingDir);
   @override
   Future<List<SessionInfo>> sessions() async => engine.sessions();
   @override
   Future<void> focusSession(String id) async => engine.focusSession(id: id);
   @override
-  Future<OpResult> closeSession(String id) async => engine.closeSession(id: id);
+  Future<OpResult> reorderSession(String id, int index) async =>
+      engine.reorderSession(id: id, index: index);
+  @override
+  Future<OpResult> closeSession(String id) async =>
+      engine.closeSessionOffload(id: id);
   @override
   Future<OpResult> duplicateSession(String id) async =>
-      engine.duplicateSession(id: id);
+      engine.duplicateSessionOffload(id: id);
   @override
-  Future<RuntimeDelta> tick({bool editorOnly = false}) async => engine.tick();
+  Future<RuntimeDelta> tick({bool editorOnly = false}) async =>
+      engine.tickOffload();
 
   // ── terminal ──
-  @override
-  TerminalFrame? terminalFrame(String id) => engine.terminalFrame(id: id);
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) =>
       engine.terminalFrameAsync(id: id);
   @override
-  int terminalFilesRevision(String id) =>
-      engine.terminalFilesRevision(id: id).toInt();
+  Future<int> terminalFilesRevision(String id) async =>
+      (await engine.terminalFilesRevision(id: id)).toInt();
   @override
   void sendBytes(String id, Uint8List bytes) {
     engine.sendBytes(id: id, bytes: bytes);
@@ -259,21 +263,22 @@ class Bridge extends BridgeContract {
   }
 
   @override
-  void paste(String id, String text) {
-    engine.paste(id: id, text: text);
+  Future<void> paste(String id, String text) async {
+    await engine.paste(id: id, text: text);
     onUserInput?.call();
   }
 
   @override
-  void resize(String id, int rows, int cols) {
-    engine.resize(id: id, rows: rows, cols: cols);
+  Future<void> resize(String id, int rows, int cols) async {
+    await engine.resize(id: id, rows: rows, cols: cols);
     onUserInput?.call();
   }
 
   @override
   int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
   @override
-  void switchPort(String id, int port) => engine.switchPort(id: id, port: port);
+  Future<void> switchPort(String id, int port) async =>
+      engine.switchPort(id: id, port: port);
   @override
   Future<String> selectionText(
     String id,
@@ -293,8 +298,11 @@ class Bridge extends BridgeContract {
     String id,
     String query,
     bool caseSensitive,
-  ) async =>
-      engine.terminalSearch(id: id, query: query, caseSensitive: caseSensitive);
+  ) async => engine.terminalSearchOffload(
+    id: id,
+    query: query,
+    caseSensitive: caseSensitive,
+  );
   @override
   void sendMouse(
     String id,
@@ -323,7 +331,8 @@ class Bridge extends BridgeContract {
 
   // ── sidebar files ──
   @override
-  SessionFilesData? terminalFiles(String id) => engine.terminalFiles(id: id);
+  Future<SessionFilesData?> terminalFiles(String id) async =>
+      engine.terminalFiles(id: id);
   @override
   Future<OpResult> terminalFilesEnter(String id, String name) async =>
       engine.terminalFilesEnter(id: id, name: name);
@@ -331,24 +340,43 @@ class Bridge extends BridgeContract {
   Future<OpResult> terminalFilesUp(String id) async =>
       engine.terminalFilesUp(id: id);
   @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async =>
+      engine.terminalFilesNavigateOffload(id: id, path: path);
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async => engine.terminalFilesRenameOffload(
+    id: id,
+    oldName: oldName,
+    newName: newName,
+  );
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async =>
+      engine.terminalFilesDeleteOffload(id: id, names: names);
+  @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
-      engine.terminalFilesInfo(id: id, name: name);
+      engine.terminalFilesInfoOffload(id: id, name: name);
   @override
   Future<BigInt> terminalFilesDirSize(String id, String name) async =>
-      engine.terminalFilesDirSize(id: id, name: name);
+      engine.terminalFilesDirSizeOffload(id: id, name: name);
   @override
   Future<FileDragData> terminalFilesPrepareDrag(
     String id,
     List<String> names,
-  ) async => engine.terminalFilesPrepareDrag(id: id, names: names);
+  ) async => engine.terminalFilesPrepareDragOffload(id: id, names: names);
   @override
   Future<FileDragChunkData> filesDragStreamRead(
     String streamId,
     int maxBytes,
-  ) async => engine.filesDragStreamRead(streamId: streamId, maxBytes: maxBytes);
+  ) async => engine.filesDragStreamReadOffload(
+    streamId: streamId,
+    maxBytes: maxBytes,
+  );
   @override
   void filesDragStreamClose(String streamId) =>
-      engine.filesDragStreamClose(streamId: streamId);
+      unawaited(engine.filesDragStreamClose(streamId: streamId));
   @override
   Future<OpResult> terminalFilesImportExternal(
     String id,
@@ -356,7 +384,7 @@ class Bridge extends BridgeContract {
     List<String> paths, {
     bool cut = false,
     String conflict = 'rename',
-  }) async => engine.terminalFilesImportExternal(
+  }) async => engine.terminalFilesImportExternalOffload(
     id: id,
     destDir: destDir,
     paths: paths,
@@ -370,7 +398,7 @@ class Bridge extends BridgeContract {
     String destDir, {
     bool cut = false,
     String conflict = 'rename',
-  }) async => engine.terminalFilesMoveCopy(
+  }) async => engine.terminalFilesMoveCopyOffload(
     id: id,
     names: names,
     destDir: destDir,
@@ -382,14 +410,18 @@ class Bridge extends BridgeContract {
     String id,
     String name,
     int mode,
-  ) async => engine.terminalFilesSetPermissions(id: id, name: name, mode: mode);
+  ) async => engine.terminalFilesSetPermissionsOffload(
+    id: id,
+    name: name,
+    mode: mode,
+  );
   @override
   Future<OpResult> terminalFilesSetOwner(
     String id,
     String name,
     String owner,
     String group,
-  ) async => engine.terminalFilesSetOwner(
+  ) async => engine.terminalFilesSetOwnerOffload(
     id: id,
     name: name,
     owner: owner,
@@ -401,17 +433,19 @@ class Bridge extends BridgeContract {
   Future<OpResult> openFileManager({
     String? connectionId,
     String? initialPath,
-  }) async => engine.openFileManager(
+  }) async => engine.openFileManagerOffload(
     connectionId: connectionId,
     initialPath: initialPath,
   );
   @override
-  FileManagerFrame? filesFrame(String id) => engine.filesFrame(id: id);
+  Future<FileManagerFrame?> filesFrame(String id) async =>
+      engine.filesFrame(id: id);
   @override
-  int filesRevision(String id) => engine.filesRevision(id: id).toInt();
+  Future<int> filesRevision(String id) async =>
+      (await engine.filesRevision(id: id)).toInt();
   @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
-      engine.filesNavigate(id: id, pane: pane, path: path);
+      engine.filesNavigateOffload(id: id, pane: pane, path: path);
   @override
   Future<OpResult> filesRefresh(String id) async => engine.filesRefresh(id: id);
   @override
@@ -419,8 +453,11 @@ class Bridge extends BridgeContract {
     String id,
     String name, {
     bool withChooser = false,
-  }) async =>
-      engine.terminalFilesOpen(id: id, name: name, withChooser: withChooser);
+  }) async => engine.terminalFilesOpenOffload(
+    id: id,
+    name: name,
+    withChooser: withChooser,
+  );
   @override
   Future<FileOpenStartData> beginTerminalFileOpen(
     String id,
@@ -444,7 +481,7 @@ class Bridge extends BridgeContract {
       engine.takeFileOpenResult(jobId: jobId, includeContent: includeContent);
   @override
   Future<OpResult> cancelFileOpen(String jobId) async =>
-      engine.cancelFileOpen(jobId: jobId);
+      engine.cancelFileOpenOffload(jobId: jobId);
   @override
   Future<EditorSnapshotData> editorSnapshot() async {
     final remote = _remote;
@@ -463,7 +500,7 @@ class Bridge extends BridgeContract {
     String id,
     String pane,
     String input,
-  ) async => engine.filesAutocomplete(id: id, pane: pane, input: input);
+  ) async => engine.filesAutocompleteOffload(id: id, pane: pane, input: input);
   @override
   Future<List<FileSearchResultData>> filesSearch(
     String id,
@@ -473,7 +510,7 @@ class Bridge extends BridgeContract {
     required bool caseSensitive,
     required bool showHidden,
     bool recursive = true,
-  }) async => engine.filesSearch(
+  }) async => engine.filesSearchOffload(
     id: id,
     pane: pane,
     query: query,
@@ -483,20 +520,21 @@ class Bridge extends BridgeContract {
     recursive: recursive,
   );
   @override
-  void filesSearchCancel(String id) => engine.filesSearchCancel(id: id);
+  Future<OpResult> filesSearchCancel(String id) async =>
+      engine.filesSearchCancel(id: id);
   @override
   Future<List<FileEntryData>> filesListChildren(
     String id,
     String pane,
     String path,
-  ) async => engine.filesListChildren(id: id, pane: pane, path: path);
+  ) async => engine.filesListChildrenOffload(id: id, pane: pane, path: path);
   @override
   Future<List<DirectoryPreviewData>> filesPreviewChildren(
     String id,
     String pane,
     List<String> paths, {
     int limit = 4,
-  }) async => engine.filesPreviewChildren(
+  }) async => engine.filesPreviewChildrenOffload(
     id: id,
     pane: pane,
     paths: paths,
@@ -508,7 +546,7 @@ class Bridge extends BridgeContract {
     String targetPane,
     String destDir,
     List<String> names,
-  ) async => engine.filesCheckConflicts(
+  ) async => engine.filesCheckConflictsOffload(
     id: id,
     targetPane: targetPane,
     destDir: destDir,
@@ -519,7 +557,7 @@ class Bridge extends BridgeContract {
     String id,
     String targetPane,
     String destDir,
-  ) async => engine.filesCheckClipboardConflicts(
+  ) async => engine.filesCheckClipboardConflictsOffload(
     id: id,
     targetPane: targetPane,
     destDir: destDir,
@@ -529,7 +567,7 @@ class Bridge extends BridgeContract {
     String id,
     String pane,
     List<String> names,
-  ) async => engine.filesPrepareDrag(id: id, pane: pane, names: names);
+  ) async => engine.filesPrepareDragOffload(id: id, pane: pane, names: names);
   @override
   @override
   Future<OpResult> filesImportExternal(
@@ -565,14 +603,14 @@ class Bridge extends BridgeContract {
   );
   @override
   Future<OpResult> filesCreateDir(String id, String pane, String name) async =>
-      engine.filesCreateDir(id: id, pane: pane, name: name);
+      engine.filesCreateDirOffload(id: id, pane: pane, name: name);
   @override
   Future<OpResult> filesRename(
     String id,
     String pane,
     String oldName,
     String newName,
-  ) async => engine.filesRename(
+  ) async => engine.filesRenameOffload(
     id: id,
     pane: pane,
     oldName: oldName,
@@ -583,7 +621,7 @@ class Bridge extends BridgeContract {
     String id,
     String pane,
     List<String> names,
-  ) async => engine.filesDelete(id: id, pane: pane, names: names);
+  ) async => engine.filesDeleteOffload(id: id, pane: pane, names: names);
   @override
   Future<OpResult> filesSetClipboard(
     String id,
@@ -618,18 +656,22 @@ class Bridge extends BridgeContract {
   );
   @override
   Future<EntryInfoData?> filesInfo(String id, String pane, String name) async =>
-      engine.filesInfo(id: id, pane: pane, name: name);
+      engine.filesInfoOffload(id: id, pane: pane, name: name);
   @override
   Future<BigInt> filesDirSize(String id, String pane, String name) async =>
-      engine.filesDirSize(id: id, pane: pane, name: name);
+      engine.filesDirSizeOffload(id: id, pane: pane, name: name);
   @override
   Future<OpResult> filesSetPermissions(
     String id,
     String pane,
     String name,
     int mode,
-  ) async =>
-      engine.filesSetPermissions(id: id, pane: pane, name: name, mode: mode);
+  ) async => engine.filesSetPermissionsOffload(
+    id: id,
+    pane: pane,
+    name: name,
+    mode: mode,
+  );
   @override
   Future<OpResult> filesSetOwner(
     String id,
@@ -637,7 +679,7 @@ class Bridge extends BridgeContract {
     String name,
     String owner,
     String group,
-  ) async => engine.filesSetOwner(
+  ) async => engine.filesSetOwnerOffload(
     id: id,
     pane: pane,
     name: name,
@@ -650,7 +692,7 @@ class Bridge extends BridgeContract {
     String pane,
     String name, {
     bool withChooser = false,
-  }) async => engine.filesOpen(
+  }) async => engine.filesOpenOffload(
     id: id,
     pane: pane,
     name: name,
@@ -665,7 +707,7 @@ class Bridge extends BridgeContract {
     required BigInt expectedSize,
     required String expectedModified,
     bool force = false,
-  }) async => engine.filesSaveText(
+  }) async => engine.filesSaveTextOffload(
     id: id,
     pane: pane,
     name: name,
@@ -676,7 +718,7 @@ class Bridge extends BridgeContract {
   );
   @override
   Future<List<ExternalOpenData>> filesPollExternal(String id) async =>
-      engine.filesPollExternal(id: id);
+      engine.filesPollExternalOffload(id: id);
   @override
   Future<TextPageData> filesTextPage(
     String id,
@@ -796,7 +838,7 @@ class Bridge extends BridgeContract {
   Future<FileOpenData> filesTextReload(String id, String editId) async {
     final remote = _remote;
     if (remote != null) return remote.reload(id, editId);
-    return engine.filesTextReload(id: id, editId: editId);
+    return engine.filesTextReloadOffload(id: id, editId: editId);
   }
 
   @override
@@ -817,7 +859,7 @@ class Bridge extends BridgeContract {
         force: force,
       );
     }
-    return engine.filesTextSave(
+    return engine.filesTextSaveOffload(
       id: id,
       editId: editId,
       expectedSize: expectedSize,
@@ -917,7 +959,11 @@ class Bridge extends BridgeContract {
     String id,
     String openId, {
     bool force = false,
-  }) async => engine.filesCommitExternal(id: id, openId: openId, force: force);
+  }) async => engine.filesCommitExternalOffload(
+    id: id,
+    openId: openId,
+    force: force,
+  );
   @override
   Future<OpResult> filesTransferCancel(String id) async =>
       engine.filesTransferCancel(id: id);
@@ -930,13 +976,15 @@ class Bridge extends BridgeContract {
 
   // ── monitor / devices ──
   @override
-  MonitorData monitor(String id) => engine.monitor(id: id);
+  Future<MonitorData> monitor(String id) async => engine.monitor(id: id);
   @override
-  int monitorRevision(String id) => engine.monitorRevision(id: id).toInt();
+  Future<int> monitorRevision(String id) async =>
+      (await engine.monitorRevision(id: id)).toInt();
   @override
-  Future<List<SerialPortData>> serialPorts() async => engine.serialPorts();
+  Future<List<SerialPortData>> serialPorts() async =>
+      engine.serialPortsOffload();
   @override
-  Future<List<String>> scanBle() async => engine.scanBle();
+  Future<List<String>> scanBle() async => engine.scanBleOffload();
 
   @override
   Future<void> logMessage({

@@ -141,7 +141,7 @@ extension _FilesPageActions on _FilesPageState {
     ui.searchDebounce = Timer(const Duration(milliseconds: 90), () {
       if (!mounted) return;
       if (ui.searchResults != null || ui.searching) {
-        _controller.bridge.filesSearchCancel(widget.sessionId);
+        unawaited(_controller.bridge.filesSearchCancel(widget.sessionId));
         setState(() {
           ui.searchResults = null;
           ui.searching = false;
@@ -159,7 +159,7 @@ extension _FilesPageActions on _FilesPageState {
       _clearSearch(pane, ui);
       return;
     }
-    _controller.bridge.filesSearchCancel(widget.sessionId);
+    unawaited(_controller.bridge.filesSearchCancel(widget.sessionId));
     setState(() {
       ui.searching = true;
       ui.searchResults = null;
@@ -192,7 +192,7 @@ extension _FilesPageActions on _FilesPageState {
   void _clearSearch(FilePaneData pane, _PaneUi ui) {
     ui.searchDebounce?.cancel();
     if (ui.searching) {
-      _controller.bridge.filesSearchCancel(widget.sessionId);
+      unawaited(_controller.bridge.filesSearchCancel(widget.sessionId));
     }
     ui.search.clear();
     setState(() {
@@ -267,7 +267,7 @@ extension _FilesPageActions on _FilesPageState {
         filter: ui.search.text,
       );
     }
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _applyOptions(String pane) async {
@@ -280,7 +280,7 @@ extension _FilesPageActions on _FilesPageState {
       showHidden: ui.showHidden,
       filter: ui.search.text,
     );
-    _poll();
+    unawaited(_poll());
   }
 
   bool _isGrid(String mode) =>
@@ -299,7 +299,7 @@ extension _FilesPageActions on _FilesPageState {
       path,
     );
     if (!res.ok) _error(res.message);
-    _poll();
+    unawaited(_poll());
     if (!res.ok) return;
     final ui = _paneUi(pane);
     final resolved =
@@ -463,7 +463,7 @@ extension _FilesPageActions on _FilesPageState {
       openMode: openMode,
     );
     if (!mounted) return;
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane.pane);
   }
 
@@ -478,7 +478,7 @@ extension _FilesPageActions on _FilesPageState {
       for (final item in items) {
         if (!item.modified) continue;
         if (!item.remote) {
-          _poll();
+          unawaited(_poll());
           _refreshExpanded(item.pane);
           continue;
         }
@@ -554,7 +554,7 @@ extension _FilesPageActions on _FilesPageState {
         _error(res.message ?? l10n.t('save_failed'));
         return;
       }
-      _poll();
+      unawaited(_poll());
       _refreshExpanded(item.pane);
       if (mounted) {
         showAppToast(

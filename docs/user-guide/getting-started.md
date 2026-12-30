@@ -81,8 +81,12 @@ copy whose lifetime is bound to the source session and is cleaned up only when
 that session closes (not when the drag ends or the file page is switched or
 destroyed). Closing the source session while the target is still copying
 (direct stream or temporary copy) interrupts the copy, so wait for it to
-finish first. Paths and names are validated against traversal; remote file
-operations require an SSH/SFTP connection.
+finish first. In pointer mode use right-click for file menus and drag rows to
+drag files; in touch mode swipe to scroll and long-press for the bottom action
+sheet. The sidebar file panel menu supports open, rename, delete, copy path and
+properties; double-click its path bar to edit the path and use the adjacent
+button to copy the current path. Paths and names are validated against
+traversal; remote file operations require an SSH/SFTP connection.
 
 ## Built-in text editor
 

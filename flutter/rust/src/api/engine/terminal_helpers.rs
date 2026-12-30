@@ -1,7 +1,7 @@
 //! Terminal frame DTO projection and encoding helpers.
 
 use super::*;
-pub(super) use rsterm_terminal::frame::encode_mouse;
+pub(super) use rsterm_terminal::frame::encode_mouse_mode;
 use rsterm_terminal::frame::{
     FrameRowCache, FrameTheme, FrameView, build_frame_cached as build_frame_domain,
 };
@@ -93,4 +93,32 @@ pub(super) fn argb_to_rgba(v: u32) -> Rgba {
         g: ((v >> 8) & 0xFF) as u8,
         b: (v & 0xFF) as u8,
     }
+}
+
+/// Refresh the lock-free input cache from the session's active terminal screen.
+pub(super) fn sync_input_cache(slot: &SessionSlot, term: &ActiveSession) {
+    let screen = &term.core.terminal.screen;
+    slot.set_mouse_state(screen.mouse_tracking_active(), screen.mouse_sgr_encoding());
+}
+
+/// Apply a scroll offset under the session lock, updating view/frame revision.
+/// Returns true when the stored scroll offset changed.
+pub(super) fn apply_scroll_offset(
+    term: &mut ActiveSession,
+    slot: &SessionSlot,
+    offset: u32,
+) -> bool {
+    let max = term
+        .core
+        .terminal
+        .screen
+        .max_scroll_offset(term.view.grid_rows);
+    let next = (offset as usize).min(max);
+    if next == term.view.scroll_offset {
+        return false;
+    }
+    term.view.scroll_offset = next;
+    term.view.frame_revision = term.view.frame_revision.wrapping_add(1);
+    slot.set_frame_revision(term.view.frame_revision);
+    true
 }

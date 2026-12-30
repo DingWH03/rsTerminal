@@ -6,7 +6,6 @@ impl Engine {
     // ───────────────────────── asynchronous file open ─────────────────────────
 
     /// Shared editor window snapshot: open text documents + open jobs.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn editor_snapshot(&self) -> EditorSnapshotData {
         let mut documents = Vec::new();
         for slot in self.sessions.snapshot() {
@@ -32,7 +31,6 @@ impl Engine {
     }
 
     /// Cheap poll payload for active file-open jobs.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn open_jobs(&self) -> Vec<FileOpenJobData> {
         open_job_snapshots(&self.jobs.lock_recover())
     }
@@ -317,7 +315,7 @@ impl Engine {
         }
     }
 
-    #[flutter_rust_bridge::frb(sync)]
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn cancel_file_open(&self, job_id: String) -> OpResult {
         let temp_dir = {
             let mut jobs = self.jobs.lock_recover();
@@ -338,7 +336,6 @@ impl Engine {
     }
 
     /// Stop monitoring one open edit for external changes until it is closed.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn mute_text_edit_monitor(&self, session_id: String, edit_id: String) -> OpResult {
         let monitors = self.monitors.lock_recover();
         let Some(monitor) = monitors.get(&edit_id) else {
@@ -354,6 +351,7 @@ impl Engine {
     }
 
     /// Reload an open text edit from its source file (after an external change).
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_text_reload(&self, id: String, edit_id: String) -> FileOpenData {
         let Some(handle) = self.clone_text_edit(&id, &edit_id) else {
             return file_open_error("", "", "text edit session not found");
@@ -435,5 +433,17 @@ impl Engine {
             page_revision,
             ..Default::default()
         }
+    }
+}
+
+impl Engine {
+    pub async fn cancel_file_open_offload(&self, job_id: String) -> OpResult {
+        let engine = self.clone();
+        super::offload(move || engine.cancel_file_open(job_id)).await
+    }
+
+    pub async fn files_text_reload_offload(&self, id: String, edit_id: String) -> FileOpenData {
+        let engine = self.clone();
+        super::offload(move || engine.files_text_reload(id, edit_id)).await
     }
 }

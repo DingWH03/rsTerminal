@@ -131,6 +131,206 @@ fn local_pane_listing_completes_asynchronously() {
     assert!(loaded, "local pane listing never completed");
 }
 
+/// `ENGINE-FILES-08`: local navigation enumerates the directory before
+/// locking the session slot, so a session lock held by a long tick/operation
+/// cannot make a failed/blocked navigation freeze other work.
+#[test]
+fn files_navigate_local_error_does_not_wait_for_session_lock() {
+    let dir = TempDir::new("navigate-lock");
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(dir.path().to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let slot = engine
+        .sessions
+        .get(&session_id)
+        .expect("file manager session");
+    let _guard = slot.lock();
+    let missing = dir.path().join("does-not-exist");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker_engine = engine.clone();
+    let worker_id = session_id.clone();
+    std::thread::spawn(move || {
+        let result = worker_engine.files_navigate(
+            worker_id,
+            "right".into(),
+            missing.to_string_lossy().into_owned(),
+        );
+        let _ = tx.send(result);
+    });
+    let result = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("local filesystem error must be reported without waiting for the session lock");
+    assert!(!result.ok);
+    drop(_guard);
+    assert!(engine.sessions().iter().any(|s| s.id == session_id));
+}
+
+/// `ENGINE-FILES-10`: external-open polling probes local files before taking
+/// the session lock and acknowledges local changes once.
+#[test]
+fn files_poll_external_updates_local_baseline_once() {
+    let dir = TempDir::new("poll-external");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let file = work.join("ext.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let id = opened.id.expect("file manager session id");
+    {
+        let slot = engine.sessions.get(&id).expect("file session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file session");
+        fm.external_opens.push(ExternalOpenState {
+            id: "ext-1".into(),
+            pane: "right".into(),
+            name: "ext.txt".into(),
+            remote_path: String::new(),
+            local_path: file.clone(),
+            temp_dir: PathBuf::new(),
+            remote: false,
+            remote_size: 0,
+            remote_modified: String::new(),
+            local_baseline: Some((0, None)),
+        });
+    }
+    let first = engine.files_poll_external(id.clone());
+    assert_eq!(first.len(), 1);
+    assert!(first[0].modified);
+    let second = engine.files_poll_external(id);
+    assert_eq!(second.len(), 1);
+    assert!(!second[0].modified);
+}
+
+/// `ENGINE-FILES-11`: unfinished open jobs stalled without progress are
+/// failed once and surfaced to the UI, retained for result pickup, then
+/// removed only after the completion retention window.
+#[test]
+fn stalled_open_job_times_out_and_is_retained_for_result_pickup() {
+    let dir = TempDir::new("open-job-timeout");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "slow.bin".into(),
+        true,
+        false,
+        "remote:/slow.bin".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - Duration::from_secs(3600);
+    *job.last_activity.lock().unwrap() =
+        Instant::now() - OPEN_JOB_IDLE_TIMEOUT - Duration::from_secs(1);
+    let job_id = job.id.clone();
+    let job_handle = job.clone();
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job);
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|job| job.job_id == job_id)
+        .expect("timed-out job should be reported on this tick");
+    assert_eq!(reported.stage, "error");
+    assert_eq!(reported.error.as_deref(), Some("File open timed out"));
+    assert!(reported.done);
+    let next = engine.tick();
+    assert!(
+        next.file_open_jobs.iter().any(|job| job.job_id == job_id),
+        "timed-out result should remain available for pickup"
+    );
+    *job_handle.completed_at.lock().unwrap() =
+        Some(Instant::now() - OPEN_JOB_RESULT_RETENTION - Duration::from_secs(1));
+    let expired = engine.tick();
+    assert!(
+        expired
+            .file_open_jobs
+            .iter()
+            .all(|job| job.job_id != job_id),
+        "expired completed job should be removed"
+    );
+}
+
+/// `ENGINE-FILES-13`: an open job that ran longer than the result retention
+/// window still surfaces its completion when it finishes; cleanup must use
+/// completion time rather than the original creation time.
+#[test]
+fn long_running_job_completion_is_reported_before_cleanup() {
+    let dir = TempDir::new("open-job-long-complete");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "slow.txt".into(),
+        true,
+        false,
+        "remote:/slow.txt".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - Duration::from_secs(3600);
+    let job_id = job.id.clone();
+    job.complete(OpenJobPayload::Text {
+        pages: vec!["done".into()],
+        size: 4,
+        modified: String::new(),
+        remote: true,
+        path: "/slow.txt".into(),
+        client: None,
+    });
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job);
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|job| job.job_id == job_id)
+        .expect("slow completed job must be reported before cleanup");
+    assert!(reported.done);
+    assert_eq!(reported.stage, "done");
+}
+
+/// `ENGINE-FILES-12`: a long-running open job that keeps reporting progress is
+/// not timed out just because its total age exceeds the idle threshold.
+#[test]
+fn actively_progressing_open_job_is_not_timed_out() {
+    let dir = TempDir::new("open-job-active");
+    let engine = test_engine(&dir.path().join("config"));
+    let mut job = FileOpenJob::new(
+        "session-1".into(),
+        "right".into(),
+        "large.bin".into(),
+        true,
+        false,
+        "remote:/large.bin".into(),
+    );
+    Arc::get_mut(&mut job).expect("unique job").created_at =
+        Instant::now() - Duration::from_secs(3600);
+    let job_id = job.id.clone();
+    {
+        let mut jobs = engine.jobs.lock_recover();
+        jobs.jobs.insert(job_id.clone(), job.clone());
+        jobs.by_session.insert("session-1".into(), job_id.clone());
+    }
+    job.touch();
+    let delta = engine.tick();
+    let reported = delta
+        .file_open_jobs
+        .iter()
+        .find(|reported| reported.job_id == job_id)
+        .expect("active job remains listed");
+    assert!(!reported.done);
+    assert!(reported.error.is_none());
+    assert!(!job.done.load(Ordering::Relaxed));
+}
+
 /// `ENGINE-FILES-02`: grid directory previews are bounded per directory and
 /// per batch while still reporting accurate total counts and per-path errors.
 #[test]

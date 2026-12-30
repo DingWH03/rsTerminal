@@ -367,16 +367,19 @@ extension _FilesPageRender on _FilesPageState {
             rows,
             onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
           ),
-          onLongPress: () =>
-              _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
-          onSecondaryTapDown: (details) => _showEntryMenu(
-            pane,
-            rel,
-            e.isDir,
-            e.name,
-            selected,
-            details.globalPosition,
-          ),
+          onLongPress: touch
+              ? () => _showEntryMenu(pane, rel, e.isDir, e.name, selected, null)
+              : () {},
+          onSecondaryTapDown: touch
+              ? null
+              : (details) => _showEntryMenu(
+                  pane,
+                  rel,
+                  e.isDir,
+                  e.name,
+                  selected,
+                  details.globalPosition,
+                ),
           onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
         );
         final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
@@ -570,16 +573,26 @@ extension _FilesPageRender on _FilesPageState {
                       ? null
                       : () => _openEntry(pane, rel, e.isDir),
                 ),
-                onLongPress: () =>
-                    _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
-                onSecondaryTapDown: (details) => _showEntryMenu(
-                  pane,
-                  rel,
-                  e.isDir,
-                  e.name,
-                  selected,
-                  details.globalPosition,
-                ),
+                onLongPress: touch
+                    ? () => _showEntryMenu(
+                        pane,
+                        rel,
+                        e.isDir,
+                        e.name,
+                        selected,
+                        null,
+                      )
+                    : () {},
+                onSecondaryTapDown: touch
+                    ? null
+                    : (details) => _showEntryMenu(
+                        pane,
+                        rel,
+                        e.isDir,
+                        e.name,
+                        selected,
+                        details.globalPosition,
+                      ),
                 onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
               );
               final draggable = _wrapDraggable(
@@ -664,16 +677,19 @@ extension _FilesPageRender on _FilesPageState {
             rows,
             onDoubleTap: touch ? null : () => _openEntry(pane, rel, e.isDir),
           ),
-          onLongPress: () =>
-              _showEntryMenu(pane, rel, e.isDir, e.name, selected, null),
-          onSecondaryTapDown: (details) => _showEntryMenu(
-            pane,
-            rel,
-            e.isDir,
-            e.name,
-            selected,
-            details.globalPosition,
-          ),
+          onLongPress: touch
+              ? () => _showEntryMenu(pane, rel, e.isDir, e.name, selected, null)
+              : () {},
+          onSecondaryTapDown: touch
+              ? null
+              : (details) => _showEntryMenu(
+                  pane,
+                  rel,
+                  e.isDir,
+                  e.name,
+                  selected,
+                  details.globalPosition,
+                ),
         );
         final draggable = _wrapDraggable(tile, pane, _dragNames(rel, selected));
         return KeyedSubtree(
@@ -768,22 +784,26 @@ extension _FilesPageRender on _FilesPageState {
                             ? null
                             : () => _revealSearchResult(pane, ui, r),
                       ),
-                      onLongPress: () => _showEntryMenu(
-                        pane,
-                        rel,
-                        r.isDir,
-                        r.name,
-                        selected,
-                        null,
-                      ),
-                      onSecondaryTapDown: (details) => _showEntryMenu(
-                        pane,
-                        rel,
-                        r.isDir,
-                        r.name,
-                        selected,
-                        details.globalPosition,
-                      ),
+                      onLongPress: touch
+                          ? () => _showEntryMenu(
+                              pane,
+                              rel,
+                              r.isDir,
+                              r.name,
+                              selected,
+                              null,
+                            )
+                          : () {},
+                      onSecondaryTapDown: touch
+                          ? null
+                          : (details) => _showEntryMenu(
+                              pane,
+                              rel,
+                              r.isDir,
+                              r.name,
+                              selected,
+                              details.globalPosition,
+                            ),
                     );
                     return KeyedSubtree(
                       key: ValueKey('${pane.pane}:search:$rel'),

@@ -79,7 +79,7 @@ extension _FilesPageOperations on _FilesPageState {
 
   Future<void> _refresh() async {
     await _controller.bridge.filesRefresh(widget.sessionId);
-    _poll();
+    unawaited(_poll());
   }
 
   List<String>? _localClipboardPaths(String pane, Iterable<String> names) {
@@ -108,7 +108,7 @@ extension _FilesPageOperations on _FilesPageState {
     if (localPaths != null) {
       await SystemFileClipboard.writeFiles(localPaths, cut: cut);
     }
-    _poll();
+    unawaited(_poll());
   }
 
   Future<void> _paste() async {
@@ -147,7 +147,7 @@ extension _FilesPageOperations on _FilesPageState {
         conflict: policy,
       );
       if (!res.ok) _error(res.message);
-      _poll();
+      unawaited(_poll());
       if (res.ok) _refreshExpanded(pane);
       return;
     }
@@ -169,7 +169,7 @@ extension _FilesPageOperations on _FilesPageState {
       conflict: policy,
     );
     if (!res.ok) _error(res.message);
-    _poll();
+    unawaited(_poll());
     if (res.ok) _refreshExpanded(pane);
   }
 
@@ -198,7 +198,7 @@ extension _FilesPageOperations on _FilesPageState {
         (rel) => names.any((n) => rel == n || rel.startsWith('$n/')),
       );
     });
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 
@@ -220,7 +220,7 @@ extension _FilesPageOperations on _FilesPageState {
       name.trim(),
     );
     if (!res.ok) _error(res.message);
-    _poll();
+    unawaited(_poll());
     if (res.ok) _refreshExpanded(pane);
   }
 
@@ -252,7 +252,7 @@ extension _FilesPageOperations on _FilesPageState {
       if (sel.remove(oldRel)) sel.add(nextRel);
       if (_anchor[pane] == oldRel) _anchor[pane] = nextRel;
     });
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 
@@ -284,7 +284,7 @@ extension _FilesPageOperations on _FilesPageState {
           : null,
     );
     if (!mounted || !saved) return;
-    _poll();
+    unawaited(_poll());
     _refreshExpanded(pane);
   }
 
@@ -314,38 +314,42 @@ extension _FilesPageOperations on _FilesPageState {
       ('info', l10n.t('file_properties'), Icons.info_outline),
     ];
     String? action;
-    if (_touchInput || globalPosition == null) {
+    if (FileInteractionPolicy.of(context).useTouchMenu) {
       action = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
         builder: (context) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text(
-                  displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              for (final entry in entries)
-                ListTile(
-                  dense: true,
-                  leading: Icon(entry.$3, size: 19),
-                  title: Text(entry.$2),
-                  onTap: () => Navigator.pop(context, entry.$1),
-                ),
-            ],
+                for (final entry in entries)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(entry.$3, size: 19),
+                    title: Text(entry.$2),
+                    onTap: () => Navigator.pop(context, entry.$1),
+                  ),
+              ],
+            ),
           ),
         ),
       );
     } else {
+      final position = globalPosition;
+      if (position == null) return;
       final index = await showAnchoredMenuAt(
         context,
-        globalPosition: globalPosition,
+        globalPosition: position,
         menuWidth: 190,
         entries: [
           for (final entry in entries)
@@ -573,7 +577,7 @@ extension _FilesPageOperations on _FilesPageState {
     );
   }
 
-  bool get _touchInput => _controller.prefs.inputMode == 'touch';
+  bool get _touchInput => FileInteractionPolicy.of(context).touch;
 
   void _error(String? message) {
     if (message == null || message.isEmpty) return;

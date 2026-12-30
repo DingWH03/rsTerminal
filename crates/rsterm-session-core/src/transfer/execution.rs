@@ -514,6 +514,7 @@ fn resolve_remote_dest(
     mode: FileClipboardMode,
     policy: ConflictPolicy,
 ) -> Result<Option<String>, String> {
+    rsterm_fs::validate_entry_name(name)?;
     let candidate = join_remote(cwd, name);
     let same = src.is_some_and(|p| p == candidate);
     if same {

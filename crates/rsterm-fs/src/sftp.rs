@@ -138,6 +138,17 @@ fn as_progress(p: Option<Arc<ByteProgress>>) -> Option<Arc<dyn SftpProgress>> {
     p.map(|p| p as Arc<dyn SftpProgress>)
 }
 
+/// Wait for an SFTP worker reply without a deadline on the whole operation.
+/// Each underlying SFTP request is bounded by the session request timeout, and
+/// transfer loops report errors or respect cancellation as they make progress,
+/// so large uploads/downloads over slow links are not cut off by total age.
+fn await_reply<T>(rx: mpsc::Receiver<Result<T, String>>) -> Result<T, String> {
+    match rx.recv() {
+        Ok(result) => result,
+        Err(_) => Err("SFTP operation stopped".to_string()),
+    }
+}
+
 impl SftpClient {
     pub fn connect(
         host: impl Into<String>,
@@ -221,10 +232,7 @@ impl SftpClient {
         build: impl FnOnce(mpsc::SyncSender<Result<(), String>>) -> SftpRequest,
     ) -> Result<(), String> {
         let rx = self.begin_unit(build)?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     fn begin_unit(
@@ -278,18 +286,12 @@ impl SftpClient {
 
     pub fn home_dir(&self) -> Result<String, String> {
         let rx = self.begin_home_dir()?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     pub fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, String> {
         let rx = self.begin_list_dir(path)?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     pub fn upload(&self, local: &Path, remote: &str) -> Result<(), String> {
@@ -351,10 +353,7 @@ impl SftpClient {
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     pub fn read_bytes_with_progress(
@@ -372,10 +371,7 @@ impl SftpClient {
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     pub fn file_probe(&self, path: &str) -> Result<(bool, u64), String> {
@@ -386,26 +382,34 @@ impl SftpClient {
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
-    pub fn read_range(&self, path: &str, offset: u64, max_bytes: u64) -> Result<Vec<u8>, String> {
+    pub fn open_read_stream(&self, stream_id: &str, path: &str) -> Result<(), String> {
+        self.call_unit(|reply| SftpRequest::OpenReadStream {
+            stream_id: stream_id.to_string(),
+            path: path.to_string(),
+            reply,
+        })
+    }
+
+    pub fn read_stream(&self, stream_id: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.req_tx
-            .send(SftpRequest::ReadRange {
-                path: path.to_string(),
-                offset,
+            .send(SftpRequest::ReadStream {
+                stream_id: stream_id.to_string(),
                 max_bytes,
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP read timed out".to_string()),
-        }
+        await_reply(rx)
+    }
+
+    /// Fire-and-forget close for a persistent drag read stream.
+    pub fn close_read_stream(&self, stream_id: &str) {
+        let _ = self.req_tx.send(SftpRequest::CloseReadStream {
+            stream_id: stream_id.to_string(),
+        });
     }
 
     pub fn write_bytes(&self, path: &str, data: &[u8]) -> Result<(), String> {
@@ -424,11 +428,7 @@ impl SftpClient {
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(Ok(s)) => Ok(entry_info_from(s)),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx).map(entry_info_from)
     }
 
     pub fn path_bytes(&self, path: &str) -> Result<u64, String> {
@@ -439,10 +439,7 @@ impl SftpClient {
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        match rx.recv_timeout(Duration::from_secs(120)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP operation timed out".to_string()),
-        }
+        await_reply(rx)
     }
 
     pub fn remove(&self, path: &str, is_dir: bool) -> Result<(), String> {
@@ -497,10 +494,7 @@ impl SftpClient {
 
     pub fn disk_usage(&self, path: &str) -> Result<(u64, u64), String> {
         let rx = self.begin_disk_usage(path)?;
-        match rx.recv_timeout(Duration::from_secs(30)) {
-            Ok(r) => r,
-            Err(_) => Err("SFTP disk usage timed out".to_string()),
-        }
+        await_reply(rx)
     }
 }
 
@@ -566,6 +560,7 @@ fn sftp_worker(
     sftp.set_timeout(120);
 
     let sftp = Arc::new(sftp);
+    let read_streams = sftp_mux::new_read_streams();
     let mut tasks = Vec::new();
     while let Ok(req) = req_rx.recv() {
         if matches!(req, SftpRequest::Shutdown) {
@@ -573,12 +568,32 @@ fn sftp_worker(
         }
         tasks.retain(|task: &tokio::task::JoinHandle<()>| !task.is_finished());
         let sftp = Arc::clone(&sftp);
+        let streams = Arc::clone(&read_streams);
         tasks.push(rt.spawn(async move {
-            sftp_mux::apply_sftp_request(sftp.as_ref(), req).await;
+            sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
         }));
     }
-    for task in tasks {
-        let _ = rt.block_on(task);
+    for task in &tasks {
+        task.abort();
+    }
+    if rt
+        .block_on(timeout(Duration::from_millis(500), async {
+            for task in tasks {
+                let _ = task.await;
+            }
+        }))
+        .is_err()
+    {
+        log::warn!("SFTP worker shutdown timed out waiting for background tasks");
+    }
+    if rt
+        .block_on(timeout(
+            Duration::from_millis(500),
+            sftp_mux::close_all_read_streams(&read_streams),
+        ))
+        .is_err()
+    {
+        log::warn!("SFTP worker shutdown timed out closing read streams");
     }
     Ok(())
 }
@@ -756,9 +771,13 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
             SftpRequest::FileProbe { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
-            SftpRequest::ReadRange { reply, .. } => {
+            SftpRequest::OpenReadStream { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
+            SftpRequest::ReadStream { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::CloseReadStream { .. } => {}
             SftpRequest::Shutdown => {}
         }
     }
@@ -769,5 +788,28 @@ pub fn join_remote(base: &str, name: &str) -> String {
         format!("{base}{name}")
     } else {
         format!("{base}/{name}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn await_reply_waits_for_slow_successful_operations() {
+        let (tx, rx) = mpsc::channel();
+        let sender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            let _ = tx.send(Ok(42));
+        });
+        assert_eq!(await_reply(rx).unwrap(), 42);
+        sender.join().unwrap();
+    }
+
+    #[test]
+    fn await_reply_reports_stopped_worker_when_channel_closes() {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        drop(tx);
+        assert_eq!(await_reply(rx).unwrap_err(), "SFTP operation stopped");
     }
 }

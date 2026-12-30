@@ -5,6 +5,7 @@
 //! `flutter_rust_bridge`, Flutter DTOs, or the desktop shell.
 
 pub mod edit_monitor;
+pub mod file_errors;
 pub mod file_jobs;
 pub mod file_panes;
 pub mod input_route;

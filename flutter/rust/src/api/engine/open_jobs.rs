@@ -173,6 +173,18 @@ pub(super) fn begin_file_open_locked(
             ..Default::default()
         };
     }
+    let active_jobs = state
+        .jobs
+        .values()
+        .filter(|job| !job.done.load(Ordering::Relaxed))
+        .count();
+    if active_jobs >= MAX_CONCURRENT_OPEN_JOBS {
+        return FileOpenStartData {
+            status: "error".into(),
+            message: Some("Too many files are opening at once; wait for one to finish.".into()),
+            ..Default::default()
+        };
+    }
     let job = FileOpenJob::new(session_id.clone(), pane, name, remote, false, key);
     let job_id = job.id.clone();
     state.jobs.insert(job_id.clone(), job.clone());
@@ -184,5 +196,46 @@ pub(super) fn begin_file_open_locked(
         job_id,
         job: Some(file_open_job_snapshot(&job)),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_open_jobs_are_globally_capped() {
+        let mut state = JobStore::new();
+        for index in 0..MAX_CONCURRENT_OPEN_JOBS {
+            let job = FileOpenJob::new(
+                format!("session-{index}"),
+                "right".into(),
+                format!("file-{index}.txt"),
+                false,
+                false,
+                format!("local:/tmp/file-{index}.txt"),
+            );
+            state.jobs.insert(job.id.clone(), job);
+        }
+        let sessions = SessionRegistry::new();
+        let monitors = HashMap::new();
+        let result = begin_file_open_locked(
+            &mut state,
+            &sessions,
+            &monitors,
+            "new-session".into(),
+            "right".into(),
+            "new-file.txt".into(),
+            true,
+            Ok(FileSource::Local(PathBuf::from("/tmp/new-file.txt"))),
+        );
+        assert_eq!(result.status, "error");
+        assert!(
+            result
+                .message
+                .unwrap_or_default()
+                .contains("Too many files")
+        );
+        assert_eq!(state.jobs.len(), MAX_CONCURRENT_OPEN_JOBS);
     }
 }

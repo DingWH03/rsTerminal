@@ -28,19 +28,22 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
   MonitorData _data = const MonitorData(available: false, history: []);
   int _revision = -1;
   bool _loaded = false;
+  bool _polling = false;
+  int _pollGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    _timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(_poll()),
+    );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Populate synchronously before the first frame so switching sessions does
-    // not flash the placeholder "waiting" strip for one frame.
-    _poll(notify: false);
+    unawaited(_poll());
   }
 
   @override
@@ -50,7 +53,9 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
       _revision = -1;
       _loaded = false;
       _data = const MonitorData(available: false, history: []);
-      _poll(notify: false);
+      _pollGeneration++;
+      _polling = false;
+      unawaited(_poll());
     }
   }
 
@@ -78,40 +83,49 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     });
   }
 
-  void _poll({bool notify = true}) {
+  Future<void> _poll() async {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final session = controller.sessionById(widget.sessionId);
     final supportsMetrics =
         session?.connType == 'local' || session?.connType == 'ssh';
     if (!supportsMetrics) {
+      _pollGeneration++;
+      _polling = false;
       if (_loaded) {
-        if (notify) {
-          setState(() {
-            _loaded = false;
-            _data = const MonitorData(available: false, history: []);
-          });
-        } else {
+        setState(() {
           _loaded = false;
           _data = const MonitorData(available: false, history: []);
-        }
+        });
       }
       return;
     }
+    if (_polling) return;
+    final sessionId = widget.sessionId;
+    final generation = _pollGeneration;
+    _polling = true;
     try {
-      final revision = controller.bridge.monitorRevision(widget.sessionId);
+      final revision = await controller.bridge.monitorRevision(sessionId);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          widget.sessionId != sessionId) {
+        return;
+      }
       if (_loaded && revision == _revision) return;
-      final data = controller.bridge.monitor(widget.sessionId);
-      if (!mounted) return;
+      final data = await controller.bridge.monitor(sessionId);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          widget.sessionId != sessionId) {
+        return;
+      }
       _revision = revision;
       _loaded = true;
       if (_data == data) return;
-      if (notify) {
-        setState(() => _data = data);
-      } else {
-        _data = data;
-      }
-    } catch (_) {}
+      setState(() => _data = data);
+    } catch (_) {
+    } finally {
+      if (generation == _pollGeneration) _polling = false;
+    }
   }
 
   @override
@@ -238,6 +252,7 @@ class _TerminalStatusBarState extends State<TerminalStatusBar> {
     }
 
     return Container(
+      key: const ValueKey('terminal-status-bar'),
       width: double.infinity,
       height: 19,
       decoration: BoxDecoration(

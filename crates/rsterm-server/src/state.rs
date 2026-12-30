@@ -167,6 +167,65 @@ impl LongPollLimiter {
     }
 }
 
+const AUTH_FAILURE_LIMIT: usize = 20;
+const AUTH_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct AuthFailureState {
+    window_started: Option<Instant>,
+    failures: usize,
+}
+
+/// Small fixed-window throttle for failed token authentication attempts.
+pub(crate) struct AuthLimiter {
+    state: Mutex<AuthFailureState>,
+}
+
+impl AuthLimiter {
+    pub(crate) fn new() -> Self {
+        Self {
+            state: Mutex::new(AuthFailureState::default()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, AuthFailureState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn reset_if_expired(&self, state: &mut AuthFailureState, now: Instant) {
+        if state
+            .window_started
+            .is_some_and(|started| now.duration_since(started) >= AUTH_FAILURE_WINDOW)
+        {
+            state.window_started = None;
+            state.failures = 0;
+        }
+    }
+
+    pub(crate) fn is_limited(&self, now: Instant) -> bool {
+        let mut state = self.lock();
+        self.reset_if_expired(&mut state, now);
+        state.failures >= AUTH_FAILURE_LIMIT
+    }
+
+    pub(crate) fn record_failure(&self, now: Instant) {
+        let mut state = self.lock();
+        self.reset_if_expired(&mut state, now);
+        if state.window_started.is_none() {
+            state.window_started = Some(now);
+        }
+        state.failures = state.failures.saturating_add(1);
+    }
+
+    pub(crate) fn record_success(&self) {
+        let mut state = self.lock();
+        state.window_started = None;
+        state.failures = 0;
+    }
+}
+
 /// Shared HTTP/RPC server dependencies.
 pub(crate) struct ServerContext {
     pub(crate) engine: Arc<Engine>,
@@ -179,6 +238,7 @@ pub(crate) struct ServerContext {
     pub(crate) long_polls: LongPollLimiter,
     pub(crate) max_poll_wait_ms: u64,
     pub(crate) update_lock: Arc<Mutex<()>>,
+    pub(crate) auth_limiter: AuthLimiter,
 }
 
 fn lock_guard<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
@@ -508,5 +568,20 @@ mod tests {
         });
         let guard = lock_guard(&mutex).expect("poisoned cache should recover");
         assert_eq!(*guard, 1);
+    }
+    #[test]
+    fn auth_limiter_throttles_failures_and_resets_after_window() {
+        let limiter = AuthLimiter::new();
+        let start = Instant::now();
+        for _ in 0..AUTH_FAILURE_LIMIT {
+            assert!(!limiter.is_limited(start));
+            limiter.record_failure(start);
+        }
+        assert!(limiter.is_limited(start));
+        assert!(limiter.is_limited(start + Duration::from_secs(30)));
+        assert!(!limiter.is_limited(start + AUTH_FAILURE_WINDOW));
+        limiter.record_failure(start + AUTH_FAILURE_WINDOW);
+        limiter.record_success();
+        assert!(!limiter.is_limited(start + AUTH_FAILURE_WINDOW));
     }
 }

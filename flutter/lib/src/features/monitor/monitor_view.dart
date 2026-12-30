@@ -26,19 +26,22 @@ class _MonitorViewState extends State<MonitorView> {
   String? _localIp;
   bool _localIpLoading = false;
   bool _localIpResolved = false;
+  bool _polling = false;
+  int _pollGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    _timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(_poll()),
+    );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Load synchronously before the first build so switching tabs does not
-    // briefly show the "waiting" placeholder before the post-frame poll.
-    _poll();
+    unawaited(_poll());
   }
 
   @override
@@ -48,11 +51,13 @@ class _MonitorViewState extends State<MonitorView> {
     super.dispose();
   }
 
-  void _poll() {
+  Future<void> _poll() async {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
     if (id == null) {
+      _pollGeneration++;
+      _polling = false;
       if (_data.available) {
         setState(
           () => _data = const MonitorData(available: false, history: []),
@@ -68,6 +73,8 @@ class _MonitorViewState extends State<MonitorView> {
         session?.kind == 'terminal' &&
         (session?.connType == 'local' || session?.connType == 'ssh');
     if (!supportsMetrics) {
+      _pollGeneration++;
+      _polling = false;
       if (_data.available) {
         setState(
           () => _data = const MonitorData(available: false, history: []),
@@ -82,6 +89,8 @@ class _MonitorViewState extends State<MonitorView> {
       _sessionId = id;
       _revision = -1;
       _loaded = false;
+      _pollGeneration++;
+      _polling = false;
     }
     if (session?.connType == 'local' && !_localIpResolved && !_localIpLoading) {
       _localIpLoading = true;
@@ -94,16 +103,31 @@ class _MonitorViewState extends State<MonitorView> {
         }),
       );
     }
+    if (_polling) return;
+    final generation = _pollGeneration;
+    _polling = true;
     try {
-      final revision = controller.bridge.monitorRevision(id);
+      final revision = await controller.bridge.monitorRevision(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id) {
+        return;
+      }
       if (_loaded && revision == _revision) return;
-      final data = controller.bridge.monitor(id);
-      if (!mounted) return;
+      final data = await controller.bridge.monitor(id);
+      if (!mounted ||
+          generation != _pollGeneration ||
+          controller.activeSessionId != id) {
+        return;
+      }
       _revision = revision;
       _loaded = true;
       if (_sameMonitorData(_data, data)) return;
       setState(() => _data = data);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (generation == _pollGeneration) _polling = false;
+    }
   }
 
   @override

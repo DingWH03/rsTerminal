@@ -421,12 +421,12 @@ fn write_key_file(path: &Path, content: &str, private: bool) -> Result<(), Strin
 }
 
 fn ensure_system_ssh_dir(dir: &Path) -> Result<(), String> {
-    let existed = dir.exists();
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
     #[cfg(unix)]
-    if !existed {
+    {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Failed to secure {}: {e}", dir.display()))?;
     }
     Ok(())
 }

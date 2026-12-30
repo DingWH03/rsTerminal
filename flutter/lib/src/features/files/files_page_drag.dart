@@ -266,7 +266,7 @@ extension _FilesPageDrag on _FilesPageState {
           conflict: policy,
         );
         if (!res.ok) _error(res.message);
-        _poll();
+        unawaited(_poll());
         if (res.ok) _refreshExpanded(pane.pane);
         return;
       }
@@ -291,7 +291,7 @@ extension _FilesPageDrag on _FilesPageState {
         conflict: policy,
       );
       if (!res.ok) _error(res.message);
-      _poll();
+      unawaited(_poll());
       if (res.ok) _refreshExpanded(pane.pane);
     } catch (e) {
       if (mounted) {

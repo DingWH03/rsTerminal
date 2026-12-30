@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
@@ -10,6 +13,7 @@ import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/files/sidebar_files_view.dart';
 import 'package:rsterm/src/features/monitor/monitor_view.dart';
 import 'package:rsterm/src/rust/api/types.dart';
+import 'package:rsterm/src/shared/scroll_behavior.dart';
 
 import 'test_support.dart';
 
@@ -42,31 +46,84 @@ class _SidebarBridge extends Bridge {
   final BootstrapData data;
   final MonitorData? monitorData;
   final SessionFilesData? filesData;
+  String? navigatedPath;
+  final renames = <(String, String)>[];
+  final deletes = <List<String>>[];
+  final moves = <(String, int)>[];
+  int focusCalls = 0;
+
+  @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async {
+    navigatedPath = path;
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async {
+    renames.add((oldName, newName));
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async {
+    deletes.add(List.of(names));
+    return const OpResult(ok: true);
+  }
 
   @override
   Future<BootstrapData> bootstrap() async => data;
 
   @override
-  int monitorRevision(String id) => 1;
+  Future<OpResult> reorderSession(String id, int index) async {
+    moves.add((id, index));
+    return const OpResult(ok: true);
+  }
 
   @override
-  MonitorData monitor(String id) =>
+  Future<void> focusSession(String id) async {
+    focusCalls++;
+  }
+
+  @override
+  Future<int> monitorRevision(String id) async => 1;
+
+  @override
+  Future<MonitorData> monitor(String id) async =>
       monitorData ?? const MonitorData(available: false, history: []);
 
   @override
-  int terminalFilesRevision(String id) => 1;
+  Future<int> terminalFilesRevision(String id) async => 1;
 
   @override
-  SessionFilesData? terminalFiles(String id) => filesData;
+  Future<SessionFilesData?> terminalFiles(String id) async => filesData;
 
   @override
-  TerminalFrame? terminalFrame(String id) => null;
-
-  @override
-  FileManagerFrame? filesFrame(String id) => null;
+  Future<FileManagerFrame?> filesFrame(String id) async => null;
 }
 
-BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
+class _SlowSidebarBridge extends _SidebarBridge {
+  _SlowSidebarBridge(super.data, {super.filesData});
+
+  int revisionCalls = 0;
+  final pendingRevisions = <Completer<int>>[];
+
+  @override
+  Future<int> terminalFilesRevision(String id) {
+    revisionCalls++;
+    final completer = Completer<int>();
+    pendingRevisions.add(completer);
+    return completer.future;
+  }
+}
+
+BootstrapData _bootstrap({
+  List<ConnectionData> connections = const [],
+  String inputMode = 'pointer',
+}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: '1.3.0',
@@ -83,7 +140,7 @@ BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
     prefs: PrefsData(
       language: 'en',
       uiTheme: 'dark',
-      inputMode: 'pointer',
+      inputMode: inputMode,
       monitorRemoteFiles: true,
       checkUpdates: false,
       updateCheckPrompted: true,
@@ -128,6 +185,20 @@ SessionInfo _localSession() => const SessionInfo(
   ports: [],
   activePort: 0,
   title: 'Local',
+);
+
+SessionInfo _namedSession(int number, String name, {String? id}) => SessionInfo(
+  id: id ?? 's$number',
+  number: number,
+  kind: 'terminal',
+  label: name,
+  name: name,
+  connType: 'local',
+  state: 'connected',
+  unread: 0,
+  ports: const [],
+  activePort: 0,
+  title: name,
 );
 
 void main() {
@@ -284,7 +355,7 @@ void main() {
     expect(closed, 1);
   });
 
-  testWidgets('monitor view renders initial data before the first frame ends', (
+  testWidgets('monitor view renders initial data after async poll', (
     tester,
   ) async {
     final bridge = _SidebarBridge(
@@ -309,65 +380,62 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
     expect(find.text(l10n.t('sidebar_monitor_cpu')), findsOneWidget);
     expect(find.text(l10n.t('sidebar_monitor_waiting_hint')), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'sidebar files renders initial data before the first frame ends',
-    (tester) async {
-      final bridge = _SidebarBridge(
-        _bootstrap(),
-        filesData: SessionFilesData(
-          cwd: '/tmp/demo',
-          entries: [
-            FileEntryData(
-              name: 'README.md',
-              isDir: false,
-              isSymlink: false,
-              size: BigInt.from(42),
-              permissions: 'rw-r--r--',
-              owner: 'user',
-              group: 'group',
-            ),
-          ],
-          error: null,
-          loading: false,
-          waitingCwd: false,
-          storageTotal: BigInt.from(1000000),
-          storageAvail: BigInt.from(500000),
-        ),
-      );
-      final controller = AppController(
-        bridge: bridge,
-        bootstrap: bridge.data,
-        l10n: l10n,
-        runtimeTicker: false,
-      )..sessions = [_localSession()];
-      addTearDown(controller.dispose);
+  testWidgets('sidebar files renders initial data after async poll', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
 
-      await tester.pumpWidget(
-        AppScope(
-          controller: controller,
-          child: const MaterialApp(
-            home: Scaffold(
-              body: SizedBox(
-                width: 260,
-                height: 600,
-                child: SidebarFilesView(),
-              ),
-            ),
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 600, child: SidebarFilesView()),
           ),
         ),
-      );
-      expect(find.text('/tmp/demo'), findsOneWidget);
-      expect(find.text('README.md'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+      ),
+    );
+    await tester.pump();
+    expect(find.text('/tmp/demo'), findsOneWidget);
+    expect(find.text('README.md'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('active sessions keep stable identity on the first line', (
     tester,
   ) async {
@@ -509,6 +577,463 @@ void main() {
     expect(find.text('/srv/app'), findsNothing);
     expect(find.text('2. Dev(10.0.0.6)'), findsOneWidget);
     expect(find.text('/home/dev'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('pointer sidebar long press does not open touch sheet', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'pointer'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 200, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(l10n.t('file_properties')), findsNothing);
+
+    await tester.tapAt(
+      tester.getCenter(find.text('README.md')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(l10n.t('file_properties')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('touch sidebar long press opens touch actions sheet', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'touch'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 200, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text(l10n.t('rename')), findsOneWidget);
+    expect(find.text(l10n.t('delete')), findsOneWidget);
+    expect(find.text(l10n.t('fm_copy_path')), findsOneWidget);
+    expect(find.text(l10n.t('file_properties')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('sidebar double-click path edits and copies current path', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    String? clipboardText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final path = find.text('/tmp/demo');
+    expect(path, findsOneWidget);
+    await tester.tap(path);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(path);
+    await tester.pump();
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    await tester.enterText(field, '/tmp/other');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.pump();
+    expect(bridge.navigatedPath, '/tmp/other');
+
+    await tester.tap(find.byTooltip(l10n.t('fm_copy_path')));
+    await tester.pump();
+    await tester.pump();
+    expect(clipboardText, '/tmp/demo');
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('sidebar touch menu renames and deletes file', (tester) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'touch'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text(l10n.t('rename')));
+    await tester.tap(find.text(l10n.t('rename')));
+    await tester.pump(const Duration(milliseconds: 300));
+    final renameField = find.byType(TextField);
+    expect(renameField, findsOneWidget);
+    await tester.enterText(renameField, 'NOTES.md');
+    await tester.tap(find.widgetWithText(FilledButton, l10n.t('ok')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(bridge.renames, [('README.md', 'NOTES.md')]);
+
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text(l10n.t('delete')));
+    await tester.tap(find.text(l10n.t('delete')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.widgetWithText(FilledButton, l10n.t('delete')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(bridge.deletes, [
+      ['README.md'],
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('sidebar files poll does not overlap while a fetch is pending', (
+    tester,
+  ) async {
+    final bridge = _SlowSidebarBridge(
+      _bootstrap(),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 600, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(bridge.revisionCalls, 1);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      bridge.revisionCalls,
+      1,
+      reason: 'timer ticks must not queue another poll while one is in flight',
+    );
+    bridge.pendingRevisions.first.complete(1);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('/tmp/demo'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    for (final pending in bridge.pendingRevisions) {
+      if (!pending.isCompleted) pending.complete(1);
+    }
+  });
+
+  testWidgets('active sessions can be dragged to a new order', (tester) async {
+    final bridge = _SidebarBridge(_bootstrap(inputMode: 'pointer'));
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: bridge.data,
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            _namedSession(1, 'Alpha', id: 'a'),
+            _namedSession(2, 'Beta', id: 'b'),
+            _namedSession(3, 'Gamma', id: 'c'),
+          ];
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(320, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: ScrollConfiguration(
+              behavior: AppDragScrollBehavior(includeMouse: false),
+              child: SizedBox(
+                width: 280,
+                height: 400,
+                child: ActiveSessionsView(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('2. Beta'));
+    await tester.pump();
+    expect(bridge.focusCalls, 1);
+    expect(controller.activeSessionId, 'b');
+
+    final start = tester.getCenter(find.text('1. Alpha'));
+    final end = tester.getCenter(find.text('2. Beta'));
+    final gesture = await tester.startGesture(
+      start,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+    await gesture.moveBy(const Offset(0, 25));
+    await tester.pump(const Duration(milliseconds: 80));
+    await gesture.moveTo(Offset(end.dx, end.dy + 6));
+    await tester.pump(const Duration(milliseconds: 120));
+    await gesture.moveTo(end);
+    await tester.pump(const Duration(milliseconds: 120));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(bridge.moves, [('a', 1)]);
+    expect(controller.sessions.map((s) => s.id).toList(growable: false), [
+      'b',
+      'a',
+      'c',
+    ]);
+    expect([for (final s in controller.sessions) s.number], [2, 1, 3]);
+  });
+
+  testWidgets('task switcher long press drag animates and reorders sessions', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller =
+        AppController(
+            bridge: bridge,
+            bootstrap: bridge.data,
+            l10n: l10n,
+            runtimeTicker: false,
+          )
+          ..sessions = [
+            _namedSession(1, 'Alpha', id: 'a'),
+            _namedSession(2, 'Beta', id: 'b'),
+            _namedSession(3, 'Gamma', id: 'c'),
+          ];
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(1000, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Widget app({required bool open}) => MaterialApp(
+      home: AppScope(
+        controller: controller,
+        child: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: TaskSwitcherStage(
+            controller: controller,
+            open: open,
+            onClosed: () {},
+            child: const ColoredBox(color: Colors.black),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(open: false));
+    await tester.pumpWidget(app(open: true));
+    await tester.pump();
+    expect(find.byType(AnimatedPositioned), findsNWidgets(3));
+
+    final start = tester.getCenter(find.text('1. Alpha').last);
+    final end = tester.getCenter(find.text('3. Gamma').last);
+    final gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 380));
+    await gesture.moveTo(end);
+    await tester.pump(const Duration(milliseconds: 60));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(bridge.moves, [('a', 2)]);
+    expect(controller.sessions.map((s) => s.id).toList(growable: false), [
+      'b',
+      'c',
+      'a',
+    ]);
+    expect(bridge.focusCalls, 0);
+    // Both views read the same session projection order.
+    expect(find.text('1. Alpha'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

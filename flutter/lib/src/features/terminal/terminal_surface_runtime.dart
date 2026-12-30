@@ -395,7 +395,6 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     if (rows == _lastRows && cols == _lastCols) return;
     _lastRows = rows;
     _lastCols = cols;
-    _controller.bridge.resize(widget.sessionId, rows, cols);
     final now = DateTime.now();
     _sizeLabel = '$cols×$rows';
     _sizeLabelUntil = now.add(const Duration(milliseconds: 900));
@@ -403,6 +402,14 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _updateImeWindowRect();
     });
+    unawaited(_applyResizeAsync(rows, cols));
+  }
+
+  Future<void> _applyResizeAsync(int rows, int cols) async {
+    try {
+      await _controller.bridge.resize(widget.sessionId, rows, cols);
+    } catch (_) {}
+    if (!mounted) return;
     _poll(force: true);
   }
 }

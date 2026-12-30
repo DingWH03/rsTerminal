@@ -1,6 +1,6 @@
 //! `WEB-RPC-*`: parameter validation on editor edit endpoints.
 
-use crate::support::{TestEnv, rpc_raw};
+use crate::support::{TestEnv, rpc_ok, rpc_raw};
 use serde_json::json;
 
 /// `WEB-RPC-01`: revision-protected edit RPCs reject missing/zero revisions,
@@ -80,4 +80,45 @@ fn editor_edit_rpc_requires_positive_revision_and_batch_payload() {
             .is_some_and(|error| error.contains("unknown")),
         "{body}"
     );
+}
+
+/// `WEB-RPC-02`: session reorder RPC updates the shared session order used by
+/// sidebar/task-switcher projections and rejects unknown sessions.
+#[test]
+fn session_reorder_rpc_updates_shared_order() {
+    let env = TestEnv::new("rpc-session-order");
+    let server = env.start_server(&[]);
+    let open = || {
+        let result = rpc_ok(&server.base, "openFileManager", json!({}));
+        assert_eq!(result["ok"], json!(true), "{result}");
+        result["id"].as_str().unwrap().to_string()
+    };
+    let first = open();
+    let second = open();
+    let third = open();
+
+    let moved = rpc_ok(
+        &server.base,
+        "reorderSession",
+        json!({"id": third, "index": 0}),
+    );
+    assert_eq!(moved["ok"], json!(true), "{moved}");
+    let sessions = rpc_ok(&server.base, "sessions", json!({}));
+    let ids: Vec<String> = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, vec![third, first, second]);
+
+    let invalid = rpc_raw(
+        &server.base,
+        "reorderSession",
+        json!({"id": "missing-session", "index": 0}),
+    );
+    assert_eq!(invalid.status, 200);
+    let body = invalid.json();
+    assert_eq!(body["ok"], json!(true), "{body}");
+    assert_eq!(body["result"]["ok"], json!(false), "{body}");
 }

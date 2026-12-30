@@ -282,6 +282,7 @@ impl Engine {
     }
 
     /// Save all pages of an open text edit session, with conflict detection.
+    #[flutter_rust_bridge::frb(ignore)]
     pub fn files_text_save(
         &self,
         id: String,
@@ -364,7 +365,6 @@ impl Engine {
     }
 
     /// Release a Rust text edit session (working copies are discarded).
-    #[flutter_rust_bridge::frb(sync)]
     pub fn files_text_close(&self, id: String, edit_id: String) -> OpResult {
         if let Some(slot) = self.sessions.get(&id) {
             let mut entry = slot.lock();
@@ -478,5 +478,22 @@ impl Engine {
                 .cloned(),
             _ => None,
         }
+    }
+}
+
+impl Engine {
+    pub async fn files_text_save_offload(
+        &self,
+        id: String,
+        edit_id: String,
+        expected_size: u64,
+        expected_modified: String,
+        force: bool,
+    ) -> FileSaveResultData {
+        let engine = self.clone();
+        super::offload(move || {
+            engine.files_text_save(id, edit_id, expected_size, expected_modified, force)
+        })
+        .await
     }
 }

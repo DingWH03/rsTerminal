@@ -242,13 +242,25 @@ fn save_auto_key_to(dir: &Path, key: &[u8; KEY_LEN]) -> Result<(), String> {
     write_atomic(&key_path(dir), key, true)
 }
 
-pub(crate) fn remove_security_files(dir: &Path) -> Result<(), String> {
-    for path in [meta_path(dir), key_path(dir)] {
-        if path.exists() {
-            fs::remove_file(&path).map_err(|e| e.to_string())?;
-        }
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(())
+}
+
+pub(crate) fn remove_meta_file(dir: &Path) -> Result<(), String> {
+    remove_file_if_exists(&meta_path(dir))
+}
+
+pub(crate) fn remove_auto_key_file(dir: &Path) -> Result<(), String> {
+    remove_file_if_exists(&key_path(dir))
+}
+
+pub(crate) fn remove_security_files(dir: &Path) -> Result<(), String> {
+    remove_meta_file(dir)?;
+    remove_auto_key_file(dir)
 }
 
 pub(crate) fn load_meta(dir: &Path) -> Result<Option<DbMeta>, String> {
@@ -347,7 +359,7 @@ fn unique_sibling(path: &Path, marker: &str) -> PathBuf {
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        crate::paths::ensure_private_dir(parent)?;
     }
     let mut tmp = unique_sibling(path, "tmp");
     let mut options = fs::OpenOptions::new();
@@ -456,6 +468,29 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec!["data.bin".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_tightens_parent_directory_and_private_file_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "rsterm-atomic-mode-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("secret.bin");
+        write_atomic(&path, b"secret", true).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
