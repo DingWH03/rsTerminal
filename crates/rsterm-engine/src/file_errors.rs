@@ -12,7 +12,7 @@ fn subject(is_dir: Option<bool>) -> &'static str {
     }
 }
 
-pub(super) fn describe_file_error(action: &str, raw: &str, is_dir: Option<bool>) -> String {
+pub fn describe_file_error(action: &str, raw: &str, is_dir: Option<bool>) -> String {
     let lower = raw.to_ascii_lowercase();
     let subject = subject(is_dir);
     if lower.contains("permission denied")
@@ -58,12 +58,7 @@ pub(super) fn describe_file_error(action: &str, raw: &str, is_dir: Option<bool>)
     }
 }
 
-pub(super) fn log_file_error(
-    action: &str,
-    context: &str,
-    raw: &str,
-    is_dir: Option<bool>,
-) -> String {
+pub fn log_file_error(action: &str, context: &str, raw: &str, is_dir: Option<bool>) -> String {
     log::warn!("{action} failed ({context}): {raw}");
     describe_file_error(action, raw, is_dir)
 }

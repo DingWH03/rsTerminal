@@ -16,7 +16,7 @@ if grep -REn 'struct FrameRowCache|fn compute_row_auto_colors|fn take_dirty_auto
   echo "error: terminal frame/auto-color logic must live in rsterm-terminal" >&2
   fail=1
 fi
-if grep -REn 'fn (refresh_file_panes|split_text_pages|build_text_search_cache|open_terminal|build_active_session|resolve_terminal_file_source|run_local_open_job|apply_monitor_result)\b|struct (FileOpenJob|EditMonitor)|enum FileSource' \
+if grep -REn 'fn (refresh_file_panes|split_text_pages|build_text_search_cache|open_terminal|build_active_session|resolve_terminal_file_source|run_local_open_job|apply_monitor_result|describe_file_error|log_file_error)\b|struct (FileOpenJob|EditMonitor)|enum FileSource' \
   flutter/rust/src/api/engine --include='*.rs' >/dev/null 2>&1; then
   echo "error: extracted file/text/session/job helpers must stay in rsterm-engine" >&2
   fail=1

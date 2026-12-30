@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rsterm_data::Persist;
@@ -131,6 +131,11 @@ pub struct SessionSlot<F> {
     /// Epoch millis until which a consumer recently requested frames; allows
     /// session workers to eagerly publish snapshots for visible terminals.
     frame_wanted_until_ms: AtomicU64,
+    /// Cached terminal mouse-reporting flags for lock-free input encoding:
+    /// bit 0 = tracking active, bit 1 = SGR encoding.
+    mouse_flags: AtomicU8,
+    /// Latest scroll request queued while the session lock was contended.
+    pending_scroll: AtomicU64,
     entry: Mutex<SessionEntry<F>>,
 }
 
@@ -148,6 +153,8 @@ impl<F: Send> SessionSlot<F> {
             frame_snapshot: Mutex::new(None),
             frame_revision: AtomicU64::new(0),
             frame_wanted_until_ms: AtomicU64::new(0),
+            mouse_flags: AtomicU8::new(0),
+            pending_scroll: AtomicU64::new(u64::MAX),
             entry: Mutex::new(entry),
         })
     }
@@ -171,6 +178,51 @@ impl<F: Send> SessionSlot<F> {
 
     pub fn lock(&self) -> MutexGuard<'_, SessionEntry<F>> {
         lock_recover(&self.entry)
+    }
+
+    /// Try to lock without blocking; used by ordered UI input paths so a busy
+    /// session can never block the Flutter UI isolate.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, SessionEntry<F>>> {
+        match self.entry.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Cached `(mouse_tracking_active, mouse_sgr_encoding)` flags.
+    pub fn mouse_state(&self) -> (bool, bool) {
+        let flags = self.mouse_flags.load(Ordering::Relaxed);
+        (flags & 1 != 0, flags & 2 != 0)
+    }
+
+    pub fn set_mouse_state(&self, active: bool, sgr: bool) {
+        let mut flags = 0u8;
+        if active {
+            flags |= 1;
+        }
+        if sgr {
+            flags |= 2;
+        }
+        self.mouse_flags.store(flags, Ordering::Relaxed);
+    }
+
+    pub fn queue_scroll(&self, offset: u32) {
+        self.pending_scroll
+            .store(u64::from(offset), Ordering::Release);
+    }
+
+    pub fn has_pending_scroll(&self) -> bool {
+        self.pending_scroll.load(Ordering::Acquire) != u64::MAX
+    }
+
+    pub fn take_pending_scroll(&self) -> Option<u32> {
+        let value = self.pending_scroll.swap(u64::MAX, Ordering::AcqRel);
+        if value == u64::MAX {
+            None
+        } else {
+            Some(value.min(u64::from(u32::MAX)) as u32)
+        }
     }
 
     pub fn frame_revision(&self) -> u64 {

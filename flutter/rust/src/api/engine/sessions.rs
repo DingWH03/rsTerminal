@@ -163,6 +163,12 @@ fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> S
                     &ctx.catalog.users,
                     &ctx.catalog.ssh_keys,
                 );
+                if let Some(offset) = slot.take_pending_scroll()
+                    && apply_scroll_offset(&mut term.session, slot, offset)
+                {
+                    changed = true;
+                }
+                sync_input_cache(slot, &term.session);
                 let finish_seq = term.core.terminal.screen.semantic.command_finish_seq;
                 let previous = ctx.previous_finish.get(&id).copied().unwrap_or(0);
                 let finish = if finish_seq > previous {

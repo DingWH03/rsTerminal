@@ -570,6 +570,7 @@ fn response_head(
         304 => "Not Modified",
         400 => "Bad Request",
         403 => "Forbidden",
+        429 => "Too Many Requests",
         404 => "Not Found",
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",

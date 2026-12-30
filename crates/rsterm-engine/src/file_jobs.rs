@@ -149,6 +149,9 @@ pub const JOB_STAGE_DONE: u8 = 3;
 pub const JOB_STAGE_ERROR: u8 = 4;
 pub const JOB_STAGE_CANCELLED: u8 = 5;
 
+/// Global cap on concurrently running file-open jobs across all sessions.
+pub const MAX_CONCURRENT_OPEN_JOBS: usize = 8;
+
 pub enum OpenJobPayload {
     Text {
         pages: Vec<String>,

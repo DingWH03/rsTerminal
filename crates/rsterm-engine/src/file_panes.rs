@@ -108,6 +108,7 @@ pub fn remote_drop_destination(
     name: &str,
     conflict: &str,
 ) -> Result<Option<String>, String> {
+    rsterm_fs::validate_entry_name(name)?;
     let candidate = join_remote(dir, name);
     if client.entry_info(&candidate).is_err() {
         return Ok(Some(candidate));

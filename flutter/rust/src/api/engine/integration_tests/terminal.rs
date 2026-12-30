@@ -115,6 +115,114 @@ fn input_routing_bypasses_state_lock() {
     sender.join().expect("input thread");
 }
 
+/// `ENGINE-TERMINAL-16`: scroll requests arriving while a session lock is held
+/// are queued and applied by the next lock holder instead of blocking input.
+#[test]
+fn scroll_queues_when_session_lock_is_busy() {
+    let dir = TempDir::new("terminal-scroll-queue");
+    let engine = test_engine(dir.path());
+    engine.catalog().prefs.general.terminal_auto_highlight = false;
+    let in_tx = install_terminal(&engine, "scroll-lock");
+    let mut lines = String::new();
+    for index in 0..200 {
+        lines.push_str(&format!("line {index}\r\n"));
+    }
+    inject_input(
+        &engine,
+        "scroll-lock",
+        &in_tx,
+        ConnIn::Data(lines.into_bytes()),
+    );
+    engine.tick();
+    let slot = engine.sessions.get("scroll-lock").expect("session slot");
+    let guard = slot.lock();
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = engine.clone();
+    std::thread::spawn(move || {
+        let result = worker.scroll("scroll-lock".into(), 5);
+        let _ = done_tx.send(result);
+    });
+    let returned = done_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("scroll must not wait for the session lock");
+    assert_eq!(returned, 5);
+    drop(guard);
+    engine.tick();
+    let frame = engine
+        .terminal_frame("scroll-lock".into())
+        .expect("terminal frame");
+    assert_eq!(frame.scroll_offset, 5);
+}
+
+/// `ENGINE-TERMINAL-17`: mouse/wheel bytes are encoded from cached protocol
+/// flags and routed directly to the connection without taking the session lock.
+#[test]
+fn mouse_and_wheel_input_use_lock_free_route() {
+    let dir = TempDir::new("terminal-mouse-route");
+    let engine = test_engine(dir.path());
+    engine.catalog().prefs.general.terminal_auto_highlight = false;
+    let (out_tx, out_rx) = mpsc::channel();
+    let (in_tx, in_rx) = mpsc::channel();
+    let handle = ConnectionHandle::new(
+        out_tx,
+        in_rx,
+        std::thread::spawn(|| {}),
+        std::thread::spawn(|| {}),
+        RepaintNotifier::default(),
+    );
+    let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session(opened, &config, &TerminalProfile::default(), None);
+    active.core.id = "mouse-route".into();
+    engine.register_input_route(&active);
+    engine
+        .sessions
+        .push(SessionEntry::Terminal(Box::new(TerminalEntry::new(active))))
+        .expect("push session");
+    inject_input(
+        &engine,
+        "mouse-route",
+        &in_tx,
+        ConnIn::Data(b"\x1b[?1000h\x1b[?1006h".to_vec()),
+    );
+    engine.tick();
+
+    let slot = engine.sessions.get("mouse-route").expect("session slot");
+    let guard = slot.lock();
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = engine.clone();
+    std::thread::spawn(move || {
+        worker.send_mouse("mouse-route".into(), 0, 1, 2, false, false);
+        worker.send_wheel("mouse-route".into(), 1);
+        let _ = done_tx.send(());
+    });
+    done_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("mouse/wheel input must not wait for the session lock");
+    drop(guard);
+
+    let first = out_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("mouse bytes");
+    assert!(
+        matches!(first, rsterm_connection::ConnOut::Data(ref data) if data == b"\x1b[<0;2;3M"),
+        "unexpected mouse payload: {first:?}"
+    );
+    let second = out_rx
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .expect("wheel bytes");
+    assert!(
+        matches!(second, rsterm_connection::ConnOut::Data(ref data) if data == b"\x1b[<64;1;1M"),
+        "unexpected wheel payload: {second:?}"
+    );
+}
+
 /// `ENGINE-TERMINAL-07`: a large output burst is drained with a per-tick byte
 /// budget; the backwards-compatible wake notification triggers an immediate
 /// follow-up tick while preserving event order.

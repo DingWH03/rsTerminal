@@ -61,10 +61,10 @@ use crate::runtime_wake::{RuntimeWake, attach_runtime_wake_for};
 #[allow(unused_imports)]
 pub(super) use rsterm_engine::file_jobs::{
     FileOpenJob, FileSource, JOB_STAGE_CANCELLED, JOB_STAGE_DECODING, JOB_STAGE_DONE,
-    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress, OpenJobPayload,
-    create_private_temp_dir, file_source_key, resolve_file_source, resolve_local_source_path,
-    resolve_terminal_file_source, resolve_text_open_mode, run_local_open_job, run_open_job,
-    run_remote_open_job,
+    JOB_STAGE_ERROR, JOB_STAGE_PREPARING, JOB_STAGE_READING, JobSftpProgress,
+    MAX_CONCURRENT_OPEN_JOBS, OpenJobPayload, create_private_temp_dir, file_source_key,
+    resolve_file_source, resolve_local_source_path, resolve_terminal_file_source,
+    resolve_text_open_mode, run_local_open_job, run_open_job, run_remote_open_job,
 };
 
 static PLATFORM_INIT: Once = Once::new();
@@ -488,7 +488,6 @@ mod drag_stream;
 mod dto;
 mod edit_monitor;
 mod file_editor;
-mod file_errors;
 mod file_manager;
 mod file_operations;
 mod file_panes;
@@ -508,10 +507,10 @@ mod terminal_helpers;
 
 use dto::*;
 use edit_monitor::*;
-use file_errors::*;
 use file_panes::*;
 use file_text::*;
 use open_jobs::*;
+pub(super) use rsterm_engine::file_errors::*;
 use session_helpers::*;
 use terminal_helpers::*;
 
