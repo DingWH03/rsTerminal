@@ -314,38 +314,42 @@ extension _FilesPageOperations on _FilesPageState {
       ('info', l10n.t('file_properties'), Icons.info_outline),
     ];
     String? action;
-    if (_touchInput || globalPosition == null) {
+    if (FileInteractionPolicy.of(context).useTouchMenu) {
       action = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
         builder: (context) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text(
-                  displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              for (final entry in entries)
-                ListTile(
-                  dense: true,
-                  leading: Icon(entry.$3, size: 19),
-                  title: Text(entry.$2),
-                  onTap: () => Navigator.pop(context, entry.$1),
-                ),
-            ],
+                for (final entry in entries)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(entry.$3, size: 19),
+                    title: Text(entry.$2),
+                    onTap: () => Navigator.pop(context, entry.$1),
+                  ),
+              ],
+            ),
           ),
         ),
       );
     } else {
+      final position = globalPosition;
+      if (position == null) return;
       final index = await showAnchoredMenuAt(
         context,
-        globalPosition: globalPosition,
+        globalPosition: position,
         menuWidth: 190,
         entries: [
           for (final entry in entries)
@@ -573,7 +577,7 @@ extension _FilesPageOperations on _FilesPageState {
     );
   }
 
-  bool get _touchInput => _controller.prefs.inputMode == 'touch';
+  bool get _touchInput => FileInteractionPolicy.of(context).touch;
 
   void _error(String? message) {
     if (message == null || message.isEmpty) return;

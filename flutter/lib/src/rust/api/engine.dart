@@ -580,6 +580,12 @@ abstract class Engine implements RustOpaqueInterface {
 
   SessionFilesData? terminalFiles({required String id});
 
+  /// Delete one or more entries in the terminal sidebar's current directory.
+  Future<OpResult> terminalFilesDelete({
+    required String id,
+    required List<String> names,
+  });
+
   /// Compute a directory's recursive size on a worker thread so large
   /// folders do not block the properties dialog or engine lock.
   Future<BigInt> terminalFilesDirSize({
@@ -609,6 +615,12 @@ abstract class Engine implements RustOpaqueInterface {
     required String conflict,
   });
 
+  /// Navigate a terminal sidebar explicitly to a typed path.
+  Future<OpResult> terminalFilesNavigate({
+    required String id,
+    required String path,
+  });
+
   /// Open a file from a terminal session's sidebar file list.
   Future<FileOpenData> terminalFilesOpen({
     required String id,
@@ -620,6 +632,13 @@ abstract class Engine implements RustOpaqueInterface {
   Future<FileDragData> terminalFilesPrepareDrag({
     required String id,
     required List<String> names,
+  });
+
+  /// Rename one entry in the terminal sidebar's current directory.
+  Future<OpResult> terminalFilesRename({
+    required String id,
+    required String oldName,
+    required String newName,
   });
 
   BigInt terminalFilesRevision({required String id});

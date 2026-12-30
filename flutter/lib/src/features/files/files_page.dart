@@ -14,6 +14,7 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_entry_tile.dart';
+import 'file_interaction.dart';
 import 'file_drag.dart';
 import 'file_preview_policy.dart';
 import 'file_properties_dialog.dart';

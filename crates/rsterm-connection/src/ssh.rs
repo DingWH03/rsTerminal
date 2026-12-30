@@ -547,6 +547,7 @@ async fn run_ssh_session(
     let forward_tasks = start_port_forwards(Arc::clone(&handle), &forwards, &reverse_routes).await;
 
     // Shared SFTP subsystem (sidebar listing + agent script upload).
+    let sftp_streams = sftp_mux::new_read_streams();
     let sftp_session = match sftp_mux::open_sftp_on_handle(&handle).await {
         Ok(s) => {
             mark_connected(&sftp_status);
@@ -809,13 +810,15 @@ async fn run_ssh_session(
                 match req {
                     Some(SftpRequest::Shutdown) | None => {
                         while sftp_tasks.join_next().await.is_some() {}
+                        sftp_mux::close_all_read_streams(&sftp_streams).await;
                         sftp_session = None;
                     }
                     Some(req) => {
                         if let Some(sftp) = sftp_session.as_ref() {
                             let sftp = Arc::clone(sftp);
+                            let streams = Arc::clone(&sftp_streams);
                             sftp_tasks.spawn(async move {
-                                sftp_mux::apply_sftp_request(sftp.as_ref(), req).await;
+                                sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
                             });
                         } else {
                             reply_sftp_gone(req);

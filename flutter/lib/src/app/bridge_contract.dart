@@ -125,6 +125,13 @@ abstract class BridgeContract {
   SessionFilesData? terminalFiles(String id);
   Future<OpResult> terminalFilesEnter(String id, String name);
   Future<OpResult> terminalFilesUp(String id);
+  Future<OpResult> terminalFilesNavigate(String id, String path);
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  );
+  Future<OpResult> terminalFilesDelete(String id, List<String> names);
   Future<EntryInfoData?> terminalFilesInfo(String id, String name);
   Future<BigInt> terminalFilesDirSize(String id, String name);
   Future<FileDragData> terminalFilesPrepareDrag(String id, List<String> names);

@@ -536,6 +536,28 @@ class Bridge extends BridgeContract {
   Future<OpResult> terminalFilesUp(String id) async =>
       decodeOpResult(await _rpc('terminalFilesUp', {'id': id}));
   @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async =>
+      decodeOpResult(
+        await _rpc('terminalFilesNavigate', {'id': id, 'path': path}),
+      );
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async => decodeOpResult(
+    await _rpc('terminalFilesRename', {
+      'id': id,
+      'oldName': oldName,
+      'newName': newName,
+    }),
+  );
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async =>
+      decodeOpResult(
+        await _rpc('terminalFilesDelete', {'id': id, 'names': names}),
+      );
+  @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async {
     final raw = await _rpc('terminalFilesInfo', {'id': id, 'name': name});
     return raw == null ? null : decodeEntryInfoData(raw);

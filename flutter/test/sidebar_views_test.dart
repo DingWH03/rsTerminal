@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
@@ -42,6 +44,31 @@ class _SidebarBridge extends Bridge {
   final BootstrapData data;
   final MonitorData? monitorData;
   final SessionFilesData? filesData;
+  String? navigatedPath;
+  final renames = <(String, String)>[];
+  final deletes = <List<String>>[];
+
+  @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async {
+    navigatedPath = path;
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async {
+    renames.add((oldName, newName));
+    return const OpResult(ok: true);
+  }
+
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async {
+    deletes.add(List.of(names));
+    return const OpResult(ok: true);
+  }
 
   @override
   Future<BootstrapData> bootstrap() async => data;
@@ -66,7 +93,10 @@ class _SidebarBridge extends Bridge {
   FileManagerFrame? filesFrame(String id) => null;
 }
 
-BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
+BootstrapData _bootstrap({
+  List<ConnectionData> connections = const [],
+  String inputMode = 'pointer',
+}) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
     appVersion: '1.3.0',
@@ -83,7 +113,7 @@ BootstrapData _bootstrap({List<ConnectionData> connections = const []}) {
     prefs: PrefsData(
       language: 'en',
       uiTheme: 'dark',
-      inputMode: 'pointer',
+      inputMode: inputMode,
       monitorRemoteFiles: true,
       checkUpdates: false,
       updateCheckPrompted: true,
@@ -509,6 +539,276 @@ void main() {
     expect(find.text('/srv/app'), findsNothing);
     expect(find.text('2. Dev(10.0.0.6)'), findsOneWidget);
     expect(find.text('/home/dev'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('pointer sidebar long press does not open touch sheet', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'pointer'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 200, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(l10n.t('file_properties')), findsNothing);
+
+    await tester.tapAt(
+      tester.getCenter(find.text('README.md')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(l10n.t('file_properties')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('touch sidebar long press opens touch actions sheet', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'touch'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 200, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text(l10n.t('rename')), findsOneWidget);
+    expect(find.text(l10n.t('delete')), findsOneWidget);
+    expect(find.text(l10n.t('fm_copy_path')), findsOneWidget);
+    expect(find.text(l10n.t('file_properties')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('sidebar double-click path edits and copies current path', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    String? clipboardText;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final path = find.text('/tmp/demo');
+    expect(path, findsOneWidget);
+    await tester.tap(path);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(path);
+    await tester.pump();
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    await tester.enterText(field, '/tmp/other');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.pump();
+    expect(bridge.navigatedPath, '/tmp/other');
+
+    await tester.tap(find.byTooltip(l10n.t('fm_copy_path')));
+    await tester.pump();
+    await tester.pump();
+    expect(clipboardText, '/tmp/demo');
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('sidebar touch menu renames and deletes file', (tester) async {
+    final bridge = _SidebarBridge(
+      _bootstrap(inputMode: 'touch'),
+      filesData: SessionFilesData(
+        cwd: '/tmp/demo',
+        entries: [
+          FileEntryData(
+            name: 'README.md',
+            isDir: false,
+            isSymlink: false,
+            size: BigInt.from(42),
+            permissions: 'rw-r--r--',
+            owner: 'user',
+            group: 'group',
+          ),
+        ],
+        error: null,
+        loading: false,
+        waitingCwd: false,
+        storageTotal: BigInt.from(1000000),
+        storageAvail: BigInt.from(500000),
+      ),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    )..sessions = [_localSession()];
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 260, height: 500, child: SidebarFilesView()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text(l10n.t('rename')));
+    await tester.tap(find.text(l10n.t('rename')));
+    await tester.pump(const Duration(milliseconds: 300));
+    final renameField = find.byType(TextField);
+    expect(renameField, findsOneWidget);
+    await tester.enterText(renameField, 'NOTES.md');
+    await tester.tap(find.widgetWithText(FilledButton, l10n.t('ok')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(bridge.renames, [('README.md', 'NOTES.md')]);
+
+    await tester.longPress(find.text('README.md'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text(l10n.t('delete')));
+    await tester.tap(find.text(l10n.t('delete')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.widgetWithText(FilledButton, l10n.t('delete')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(bridge.deletes, [
+      ['README.md'],
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

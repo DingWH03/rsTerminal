@@ -137,6 +137,18 @@ impl SessionFilesCache {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    /// Navigate to an explicitly entered path (local or SFTP). Validation is
+    /// performed by the caller; the next listing tick reports errors.
+    pub fn navigate(&mut self, conn_type: ConnectionType, path: String) {
+        if !matches!(conn_type, ConnectionType::Local | ConnectionType::Ssh) {
+            return;
+        }
+        self.browse_cwd = Some(path);
+        self.request_reload();
+        self.entries.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn go_up(&mut self, conn_type: ConnectionType) {
         let Some(cur) = self.effective_cwd().map(str::to_string) else {
             return;

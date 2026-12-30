@@ -539,8 +539,15 @@ impl Engine {
             }
         };
         let result = match target {
-            Target::Remote(client, src, dst) => client.rename(&src, &dst),
+            Target::Remote(client, src, dst) => client.rename(&src, &dst).map_err(|e| {
+                let is_dir = client
+                    .entry_info(&src)
+                    .ok()
+                    .map(|info| info.kind.eq_ignore_ascii_case("folder"));
+                log_file_error("rename", &format!("{src} -> {dst}"), &e, is_dir)
+            }),
             Target::Local(src, dst) => (|| -> Result<(), String> {
+                let is_dir = src.is_dir();
                 if !src.exists() {
                     return Err("Source not found".into());
                 }
@@ -548,9 +555,23 @@ impl Engine {
                     return Err("A file with that name already exists".into());
                 }
                 if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        log_file_error(
+                            "rename",
+                            &format!("{} -> {}", src.display(), dst.display()),
+                            &e.to_string(),
+                            Some(is_dir),
+                        )
+                    })?;
                 }
-                local_fs::move_path(&src, &dst)
+                local_fs::move_path(&src, &dst).map_err(|e| {
+                    log_file_error(
+                        "rename",
+                        &format!("{} -> {}", src.display(), dst.display()),
+                        &e,
+                        Some(is_dir),
+                    )
+                })
             })(),
             Target::UnknownPane => Err("unknown pane".to_string()),
             Target::MissingPane(message) => Err(message.to_string()),
@@ -649,15 +670,23 @@ impl Engine {
                                 .map(|info| info.kind.to_lowercase().contains("dir"))
                         })
                         .unwrap_or(false);
-                    client.remove(&path, is_dir)?;
+                    if let Err(e) = client.remove(&path, is_dir) {
+                        return Err(log_file_error("delete", &path, &e, Some(is_dir)));
+                    }
                 }
                 Ok(())
             })(),
             Target::Local(paths) => {
                 let mut outcome = Ok(());
                 for path in paths {
+                    let is_dir = path.is_dir();
                     if let Err(e) = local_fs::remove_path(&path) {
-                        outcome = Err(e);
+                        outcome = Err(log_file_error(
+                            "delete",
+                            &path.display().to_string(),
+                            &e,
+                            Some(is_dir),
+                        ));
                         break;
                     }
                 }

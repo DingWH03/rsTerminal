@@ -328,6 +328,290 @@ impl Engine {
         ok_result()
     }
 
+    fn normalize_remote_nav_path(path: &str) -> String {
+        let mut parts = Vec::new();
+        for component in path.split('/') {
+            match component {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                other => parts.push(other),
+            }
+        }
+        format!("/{}", parts.join("/"))
+    }
+
+    /// Navigate a terminal sidebar explicitly to a typed path.
+    pub fn terminal_files_navigate(&self, id: String, path: String) -> OpResult {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return err_result("Path cannot be empty");
+        }
+        let info = {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("session not found");
+            };
+            let entry = slot.lock();
+            let Some(term) = entry.as_terminal() else {
+                return err_result("session not found");
+            };
+            (
+                term.core.conn_type,
+                term.core.files.effective_cwd().map(str::to_string),
+                term.core.session_sftp.clone(),
+            )
+        };
+        let (conn_type, cwd, sftp) = info;
+        let target = match conn_type {
+            ConnectionType::Local => {
+                let expanded = expand_local_home(trimmed);
+                let mut path = PathBuf::from(&expanded);
+                if !path.is_absolute() {
+                    let Some(cur) = cwd.as_deref() else {
+                        return err_result("current directory not ready");
+                    };
+                    path = local_fs::join_path(Path::new(cur), &expanded);
+                }
+                match std::fs::metadata(&path) {
+                    Ok(meta) if meta.is_dir() => {}
+                    Ok(_) => return err_result("That path is not a folder."),
+                    Err(e) => {
+                        return err_result(log_file_error(
+                            "open",
+                            &path.display().to_string(),
+                            &e.to_string(),
+                            Some(true),
+                        ));
+                    }
+                }
+                let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+                resolved.to_string_lossy().into_owned()
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                let raw = if trimmed == "~" {
+                    match client.home_dir() {
+                        Ok(home) => home,
+                        Err(e) => {
+                            return err_result(log_file_error("open", "~", &e, Some(true)));
+                        }
+                    }
+                } else if let Some(rest) = trimmed.strip_prefix("~/") {
+                    match client.home_dir() {
+                        Ok(home) => join_remote(&home, rest),
+                        Err(e) => {
+                            return err_result(log_file_error("open", "~", &e, Some(true)));
+                        }
+                    }
+                } else if trimmed.starts_with('/') {
+                    trimmed.to_string()
+                } else {
+                    let Some(cur) = cwd.as_deref() else {
+                        return err_result("current directory not ready");
+                    };
+                    join_remote(cur, trimmed)
+                };
+                Self::normalize_remote_nav_path(&raw)
+            }
+            _ => return err_result("this session has no filesystem"),
+        };
+        let Some(slot) = self.sessions.get(&id) else {
+            return err_result("session not found");
+        };
+        let mut entry = slot.lock();
+        let Some(term) = entry.as_terminal_session_mut() else {
+            return err_result("session not found");
+        };
+        term.core.files.navigate(conn_type, target);
+        ok_result()
+    }
+
+    /// Rename one entry in the terminal sidebar's current directory.
+    pub fn terminal_files_rename(
+        &self,
+        id: String,
+        old_name: String,
+        new_name: String,
+    ) -> OpResult {
+        if let Err(e) = rsterm_fs::validate_relative_path(&old_name) {
+            return err_result(e);
+        }
+        let new_name = match rsterm_fs::validate_entry_name(new_name.trim()) {
+            Ok(name) => name.to_string(),
+            Err(e) => return err_result(e),
+        };
+        if old_name == new_name {
+            return ok_result();
+        }
+        let info = {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("session not found");
+            };
+            let entry = slot.lock();
+            let Some(term) = entry.as_terminal() else {
+                return err_result("session not found");
+            };
+            let Some(cwd) = term.core.files.effective_cwd().map(str::to_string) else {
+                return err_result("current directory not ready");
+            };
+            (
+                term.core.conn_type,
+                cwd,
+                term.core.session_sftp.clone(),
+                term.core
+                    .files
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.name == old_name)
+                    .map(|entry| entry.is_dir),
+            )
+        };
+        let (conn_type, cwd, sftp, known_is_dir) = info;
+        let result = match conn_type {
+            ConnectionType::Local => (|| -> Result<(), String> {
+                let src = local_fs::join_path(Path::new(&cwd), &old_name);
+                let dst = local_fs::join_path(Path::new(&cwd), &new_name);
+                let is_dir = known_is_dir.unwrap_or_else(|| src.is_dir());
+                if !src.exists() {
+                    return Err("Source not found".into());
+                }
+                if dst.exists() {
+                    return Err("A file with that name already exists".into());
+                }
+                local_fs::move_path(&src, &dst).map_err(|e| {
+                    log_file_error(
+                        "rename",
+                        &format!("{} -> {}", src.display(), dst.display()),
+                        &e,
+                        Some(is_dir),
+                    )
+                })
+            })(),
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                let src = join_remote(&cwd, &old_name);
+                let dst = join_remote(&cwd, &new_name);
+                if client.entry_info(&dst).is_ok() {
+                    return err_result("A file with that name already exists");
+                }
+                let is_dir = known_is_dir.or_else(|| {
+                    client
+                        .entry_info(&src)
+                        .ok()
+                        .map(|info| info.kind.eq_ignore_ascii_case("folder"))
+                });
+                client
+                    .rename(&src, &dst)
+                    .map_err(|e| log_file_error("rename", &format!("{src} -> {dst}"), &e, is_dir))
+            }
+            _ => Err("this session has no filesystem".into()),
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_terminal_files(&id);
+                ok_result()
+            }
+            Err(e) => err_result(e),
+        }
+    }
+
+    /// Delete one or more entries in the terminal sidebar's current directory.
+    pub fn terminal_files_delete(&self, id: String, names: Vec<String>) -> OpResult {
+        if let Err(e) = names
+            .iter()
+            .try_for_each(|name| rsterm_fs::validate_relative_path(name).map(|_| ()))
+        {
+            return err_result(e);
+        }
+        if names.is_empty() {
+            return ok_result();
+        }
+        let info = {
+            let Some(slot) = self.sessions.get(&id) else {
+                return err_result("session not found");
+            };
+            let entry = slot.lock();
+            let Some(term) = entry.as_terminal() else {
+                return err_result("session not found");
+            };
+            let Some(cwd) = term.core.files.effective_cwd().map(str::to_string) else {
+                return err_result("current directory not ready");
+            };
+            let entries: Vec<(String, Option<bool>)> = names
+                .iter()
+                .map(|name| {
+                    let is_dir = term
+                        .core
+                        .files
+                        .entries()
+                        .iter()
+                        .find(|entry| entry.name == *name)
+                        .map(|entry| entry.is_dir);
+                    (name.clone(), is_dir)
+                })
+                .collect();
+            (
+                term.core.conn_type,
+                cwd,
+                term.core.session_sftp.clone(),
+                entries,
+            )
+        };
+        let (conn_type, cwd, sftp, entries) = info;
+        let result = match conn_type {
+            ConnectionType::Local => {
+                let mut outcome = Ok(());
+                for (name, known_is_dir) in entries {
+                    let path = local_fs::join_path(Path::new(&cwd), &name);
+                    let is_dir = known_is_dir.unwrap_or_else(|| path.is_dir());
+                    if let Err(e) = local_fs::remove_path(&path) {
+                        outcome = Err(log_file_error(
+                            "delete",
+                            &path.display().to_string(),
+                            &e,
+                            Some(is_dir),
+                        ));
+                        break;
+                    }
+                }
+                outcome
+            }
+            ConnectionType::Ssh => {
+                let Some(client) = sftp else {
+                    return err_result("SFTP not connected");
+                };
+                let mut outcome = Ok(());
+                for (name, known_is_dir) in entries {
+                    let path = join_remote(&cwd, &name);
+                    let is_dir = known_is_dir
+                        .or_else(|| {
+                            client
+                                .entry_info(&path)
+                                .ok()
+                                .map(|info| info.kind.eq_ignore_ascii_case("folder"))
+                        })
+                        .unwrap_or(false);
+                    if let Err(e) = client.remove(&path, is_dir) {
+                        outcome = Err(log_file_error("delete", &path, &e, Some(is_dir)));
+                        break;
+                    }
+                }
+                outcome
+            }
+            _ => Err("this session has no filesystem".into()),
+        };
+        self.refresh_terminal_files(&id);
+        match result {
+            Ok(()) => ok_result(),
+            Err(e) => err_result(e),
+        }
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn terminal_files_up(&self, id: String) -> OpResult {
         let Some(slot) = self.sessions.get(&id) else {

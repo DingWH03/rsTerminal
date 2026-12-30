@@ -452,6 +452,7 @@ mod drag_stream;
 mod dto;
 mod edit_monitor;
 mod file_editor;
+mod file_errors;
 mod file_manager;
 mod file_operations;
 mod file_panes;
@@ -471,6 +472,7 @@ mod terminal_helpers;
 
 use dto::*;
 use edit_monitor::*;
+use file_errors::*;
 use file_panes::*;
 use file_text::*;
 use open_jobs::*;

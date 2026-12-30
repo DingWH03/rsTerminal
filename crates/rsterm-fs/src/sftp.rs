@@ -392,20 +392,34 @@ impl SftpClient {
         }
     }
 
-    pub fn read_range(&self, path: &str, offset: u64, max_bytes: u64) -> Result<Vec<u8>, String> {
+    pub fn open_read_stream(&self, stream_id: &str, path: &str) -> Result<(), String> {
+        self.call_unit(|reply| SftpRequest::OpenReadStream {
+            stream_id: stream_id.to_string(),
+            path: path.to_string(),
+            reply,
+        })
+    }
+
+    pub fn read_stream(&self, stream_id: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.req_tx
-            .send(SftpRequest::ReadRange {
-                path: path.to_string(),
-                offset,
+            .send(SftpRequest::ReadStream {
+                stream_id: stream_id.to_string(),
                 max_bytes,
                 reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
         match rx.recv_timeout(Duration::from_secs(120)) {
             Ok(r) => r,
-            Err(_) => Err("SFTP read timed out".to_string()),
+            Err(_) => Err("SFTP stream read timed out".to_string()),
         }
+    }
+
+    /// Fire-and-forget close for a persistent drag read stream.
+    pub fn close_read_stream(&self, stream_id: &str) {
+        let _ = self.req_tx.send(SftpRequest::CloseReadStream {
+            stream_id: stream_id.to_string(),
+        });
     }
 
     pub fn write_bytes(&self, path: &str, data: &[u8]) -> Result<(), String> {
@@ -566,6 +580,7 @@ fn sftp_worker(
     sftp.set_timeout(120);
 
     let sftp = Arc::new(sftp);
+    let read_streams = sftp_mux::new_read_streams();
     let mut tasks = Vec::new();
     while let Ok(req) = req_rx.recv() {
         if matches!(req, SftpRequest::Shutdown) {
@@ -573,13 +588,15 @@ fn sftp_worker(
         }
         tasks.retain(|task: &tokio::task::JoinHandle<()>| !task.is_finished());
         let sftp = Arc::clone(&sftp);
+        let streams = Arc::clone(&read_streams);
         tasks.push(rt.spawn(async move {
-            sftp_mux::apply_sftp_request(sftp.as_ref(), req).await;
+            sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
         }));
     }
     for task in tasks {
         let _ = rt.block_on(task);
     }
+    rt.block_on(sftp_mux::close_all_read_streams(&read_streams));
     Ok(())
 }
 
@@ -756,9 +773,13 @@ fn drain_requests_with_error(req_rx: &mpsc::Receiver<SftpRequest>, err: &str) {
             SftpRequest::FileProbe { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
-            SftpRequest::ReadRange { reply, .. } => {
+            SftpRequest::OpenReadStream { reply, .. } => {
                 let _ = reply.send(Err(err.into()));
             }
+            SftpRequest::ReadStream { reply, .. } => {
+                let _ = reply.send(Err(err.into()));
+            }
+            SftpRequest::CloseReadStream { .. } => {}
             SftpRequest::Shutdown => {}
         }
     }

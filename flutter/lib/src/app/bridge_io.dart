@@ -331,6 +331,19 @@ class Bridge extends BridgeContract {
   Future<OpResult> terminalFilesUp(String id) async =>
       engine.terminalFilesUp(id: id);
   @override
+  Future<OpResult> terminalFilesNavigate(String id, String path) async =>
+      engine.terminalFilesNavigate(id: id, path: path);
+  @override
+  Future<OpResult> terminalFilesRename(
+    String id,
+    String oldName,
+    String newName,
+  ) async =>
+      engine.terminalFilesRename(id: id, oldName: oldName, newName: newName);
+  @override
+  Future<OpResult> terminalFilesDelete(String id, List<String> names) async =>
+      engine.terminalFilesDelete(id: id, names: names);
+  @override
   Future<EntryInfoData?> terminalFilesInfo(String id, String name) async =>
       engine.terminalFilesInfo(id: id, name: name);
   @override

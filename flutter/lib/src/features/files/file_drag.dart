@@ -152,7 +152,7 @@ Future<void> streamVirtualFile({
   required void Function(String streamId) closeStream,
   required VirtualFileEventSinkProvider sinkProvider,
   required WriteProgress progress,
-  int chunkBytes = 256 * 1024,
+  int chunkBytes = 1024 * 1024,
 }) async {
   var cancelled = false;
   void onCancel() => cancelled = true;
