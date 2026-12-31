@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/features/terminal/terminal_input.dart';
 import 'package:rsterm/src/features/terminal/virtual_keyboard.dart';
 
+Key _vk(String label) => ValueKey('virtual-key-$label');
+
 class _KeyboardHarness extends StatefulWidget {
   const _KeyboardHarness({
     required this.onText,
@@ -92,6 +94,10 @@ void main() {
       ),
     );
     expect(find.text('F12'), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(VirtualKeyboardPanel)).height,
+      lessThanOrEqualTo(150),
+    );
     await tester.tap(find.text('F1'));
     await tester.tap(find.text('←'));
     await tester.tap(find.byTooltip('Hide keyboard'));
@@ -111,6 +117,62 @@ void main() {
     await tester.pump();
     expect(find.text('F1'), findsOneWidget);
     expect(find.text('F12'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact full keyboard keeps shift and backspace proportional', (
+    tester,
+  ) async {
+    final modes = <bool>[];
+    await tester.binding.setSurfaceSize(const Size(360, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: VirtualKeyboardPanel(
+              modifiers: TerminalModifierState(),
+              onText: (_, _) {},
+              onSpecialKey: (_, _) {},
+              onFullLayoutChanged: modes.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final panel = tester.getSize(find.byType(VirtualKeyboardPanel));
+    expect(panel.height, lessThanOrEqualTo(175));
+    final letter = tester.getSize(find.byKey(_vk('z')));
+    final shift = tester.getSize(find.byKey(_vk('⇧')));
+    final backspace = tester.getSize(find.byKey(_vk('⌫')));
+    expect(letter.height, lessThanOrEqualTo(26));
+    expect(shift.height, lessThanOrEqualTo(26));
+    expect(backspace.height, lessThanOrEqualTo(26));
+    expect(shift.width, lessThanOrEqualTo(letter.width * 1.4));
+    expect(backspace.width, lessThanOrEqualTo(letter.width * 1.4));
+    for (final label in ['z', 'x', 'c', 'v', 'b', 'n', 'm']) {
+      expect(
+        tester.getSize(find.byKey(_vk(label))).width,
+        greaterThanOrEqualTo(28),
+        reason: '$label should not be squeezed by shift/backspace',
+      );
+    }
+
+    await tester.tap(find.text('Fn'));
+    await tester.pump();
+    final f1 = tester.getSize(find.byKey(_vk('F1')));
+    expect(f1.height, lessThanOrEqualTo(26));
+    expect(f1.width, lessThanOrEqualTo(36));
+
+    await tester.tap(find.byTooltip('Function Keys'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Full Keyboard'));
+    await tester.pump();
+    expect(modes, [false, true]);
     expect(tester.takeException(), isNull);
   });
 }

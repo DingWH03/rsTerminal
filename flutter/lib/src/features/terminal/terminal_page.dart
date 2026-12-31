@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/app.dart';
+import '../../app/platform_info.dart';
 import '../../shared/app_toast.dart';
 import '../../rust/api/types.dart';
 import '../../shared/disconnected_overlay.dart';
@@ -32,6 +33,8 @@ class _TerminalPageState extends State<TerminalPage> {
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
   int _searchSeq = 0;
+  bool _keyboardFullActive = true;
+  String? _keyboardProfileMode;
 
   @override
   void dispose() {
@@ -413,6 +416,13 @@ class _TerminalPageState extends State<TerminalPage> {
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final disconnected = isSessionDisconnected(session);
     final searchOpen = controller.terminalSearchVisible;
+    final profileKeyboardMode = profile?.keyboardMode ?? 'full';
+    if (_keyboardProfileMode != profileKeyboardMode) {
+      _keyboardProfileMode = profileKeyboardMode;
+      _keyboardFullActive = profileKeyboardMode != 'special';
+    }
+    final touchUi = appIsAndroid || controller.prefs.inputMode == 'touch';
+    final suppressSystemIme = keyboardVisible && _keyboardFullActive && touchUi;
 
     void restoreTerminalFocus() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -456,6 +466,7 @@ class _TerminalPageState extends State<TerminalPage> {
                   searchMatches: searchOpen ? _searchMatches : const [],
                   searchCurrentIndex: _searchIndex,
                   modifiers: _modifiers,
+                  suppressSystemIme: suppressSystemIme,
                 ),
                 if (searchOpen)
                   Positioned(
@@ -491,6 +502,23 @@ class _TerminalPageState extends State<TerminalPage> {
                 hideLabel: l10n.t('terminal_keyboard_hide'),
                 onSpecialKey: _surface.sendVirtualKey,
                 onText: _surface.sendVirtualText,
+                onFullLayoutChanged: (full) {
+                  if (!mounted) return;
+                  if (_keyboardFullActive != full) {
+                    setState(() => _keyboardFullActive = full);
+                  }
+                  if (full) {
+                    _surface.hideInput();
+                  } else if (controller.virtualKeyboardVisible) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted &&
+                          controller.virtualKeyboardVisible &&
+                          !_keyboardFullActive) {
+                        _surface.showInput();
+                      }
+                    });
+                  }
+                },
                 onHide: () {
                   controller.hideVirtualKeyboard();
                   _surface.requestFocus();

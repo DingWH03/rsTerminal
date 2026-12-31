@@ -3,6 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'terminal_input.dart';
 
+const double _kKeyboardKeyHeight = 24;
+const double _kKeyboardRowGap = 3;
+const double _kKeyboardKeyRadius = 6;
+const double _kKeyboardToolbarHeight = 24;
+
 /// Sticky modifiers shared between the on-screen keyboard and the Android IME.
 /// Screen-keyboard input bypasses application shortcuts and is encoded for the
 /// terminal only.
@@ -28,6 +33,7 @@ class VirtualKeyboardPanel extends StatefulWidget {
     this.fullLabel = 'Full Keyboard',
     this.specialLabel = 'Function Keys',
     this.hideLabel = 'Hide keyboard',
+    this.onFullLayoutChanged,
   });
 
   final void Function(LogicalKeyboardKey key, TerminalModifiers modifiers)
@@ -39,6 +45,9 @@ class VirtualKeyboardPanel extends StatefulWidget {
   final String fullLabel;
   final String specialLabel;
   final String hideLabel;
+
+  /// Emits whether the full character layout is currently active.
+  final ValueChanged<bool>? onFullLayoutChanged;
 
   @override
   State<VirtualKeyboardPanel> createState() => _VirtualKeyboardPanelState();
@@ -80,7 +89,14 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.keyboardMode != widget.keyboardMode) {
       _mode = _modeFor(widget.keyboardMode);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notifyFullLayout();
+      });
     }
+  }
+
+  void _notifyFullLayout() {
+    widget.onFullLayoutChanged?.call(_mode == _Mode.full);
   }
 
   TerminalModifiers get _modifiers =>
@@ -99,6 +115,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   void _toggleMode(_Mode mode) {
     if (_mode == mode) return;
     setState(() => _mode = mode);
+    _notifyFullLayout();
   }
 
   void _toggleShift() {
@@ -123,12 +140,12 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 5),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             _buildToolbar(context),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             if (_mode == _Mode.special)
               ..._buildSpecialLayout()
             else
@@ -142,11 +159,11 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   Widget _buildToolbar(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 28,
+      height: _kKeyboardToolbarHeight,
       child: Row(
         children: [
           Container(
-            height: 28,
+            height: _kKeyboardToolbarHeight,
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(8),
@@ -176,16 +193,16 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             active: _ctrl,
             onTap: () => setState(() => widget.modifiers.ctrl = !_ctrl),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 3),
           _ToolbarChip(
             label: 'Alt',
             active: _alt,
             onTap: () => setState(() => widget.modifiers.alt = !_alt),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 3),
           _ToolbarChip(label: '⇧', active: _shift, onTap: _toggleShift),
           if (_mode == _Mode.full) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             _ToolbarChip(
               label: 'Fn',
               active: _showFn,
@@ -193,7 +210,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             ),
           ],
           if (widget.onHide != null) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             Tooltip(
               message: widget.hideLabel,
               child: Material(
@@ -202,11 +219,11 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                   borderRadius: BorderRadius.circular(7),
                   onTap: widget.onHide,
                   child: SizedBox(
-                    width: 28,
-                    height: 28,
+                    width: _kKeyboardToolbarHeight,
+                    height: _kKeyboardToolbarHeight,
                     child: Icon(
                       Icons.keyboard_arrow_down,
-                      size: 19,
+                      size: 17,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
@@ -231,35 +248,39 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             flex: 10,
           ),
       ]),
-      const SizedBox(height: 5),
+      const SizedBox(height: _kKeyboardRowGap),
       if (_layer == _Layer.alpha) ...[
         _row([
           for (final char in 'qwertyuiop'.split(''))
             _key(shifting ? char.toUpperCase() : char, () => _text(char)),
         ]),
-        const SizedBox(height: 5),
+        const SizedBox(height: _kKeyboardRowGap),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: _row([
             for (final char in 'asdfghjkl'.split(''))
               _key(shifting ? char.toUpperCase() : char, () => _text(char)),
           ]),
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: _kKeyboardRowGap),
         _row([
           _key(
             '⇧',
             _toggleShift,
-            flex: 13,
+            flex: 5,
             active: shifting,
             kind: _KeyKind.function,
           ),
           for (final char in 'zxcvbnm'.split(''))
-            _key(shifting ? char.toUpperCase() : char, () => _text(char)),
+            _key(
+              shifting ? char.toUpperCase() : char,
+              () => _text(char),
+              flex: 4,
+            ),
           _key(
             '⌫',
             () => _specialKey(LogicalKeyboardKey.backspace),
-            flex: 14,
+            flex: 5,
             kind: _KeyKind.function,
           ),
         ]),
@@ -268,7 +289,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
           for (final char in r'!@#$%^&*()'.split(''))
             _key(char, () => _text(char)),
         ]),
-        const SizedBox(height: 5),
+        const SizedBox(height: _kKeyboardRowGap),
         _row([
           for (final char in const [
             '-',
@@ -284,7 +305,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
           ])
             _key(char, () => _text(char)),
         ]),
-        const SizedBox(height: 5),
+        const SizedBox(height: _kKeyboardRowGap),
         _row([
           for (final char in const [
             '~',
@@ -301,23 +322,23 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             _key(char, () => _text(char)),
         ]),
       ],
-      const SizedBox(height: 5),
+      const SizedBox(height: _kKeyboardRowGap),
       if (_showFn && _layer == _Layer.alpha) ...[
         _buildFunctionStrip(),
-        const SizedBox(height: 5),
+        const SizedBox(height: _kKeyboardRowGap),
       ],
       _buildBottomRow(
         leading: [
           _key(
             'Tab',
             () => _specialKey(LogicalKeyboardKey.tab),
-            flex: 14,
+            flex: 6,
             kind: _KeyKind.function,
           ),
           _key(
             _layer == _Layer.alpha ? '?123' : 'ABC',
             _toggleLayer,
-            flex: 14,
+            flex: 6,
             active: _layer == _Layer.symbols,
           ),
         ],
@@ -326,7 +347,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                 _key(
                   '⌫',
                   () => _specialKey(LogicalKeyboardKey.backspace),
-                  flex: 13,
+                  flex: 6,
                   kind: _KeyKind.function,
                 ),
               ]
@@ -348,17 +369,17 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
         _key('PU', () => _specialKey(LogicalKeyboardKey.pageUp)),
         _key('PD', () => _specialKey(LogicalKeyboardKey.pageDown)),
       ]),
-      const SizedBox(height: 5),
+      const SizedBox(height: _kKeyboardRowGap),
       _row([
         for (var number = 1; number <= 6; number++)
           _key('F$number', () => _fkey(number)),
       ]),
-      const SizedBox(height: 5),
+      const SizedBox(height: _kKeyboardRowGap),
       _row([
         for (var number = 7; number <= 12; number++)
           _key('F$number', () => _fkey(number)),
       ]),
-      const SizedBox(height: 5),
+      const SizedBox(height: _kKeyboardRowGap),
       _row([
         _key('←', () => _specialKey(LogicalKeyboardKey.arrowLeft), flex: 11),
         _key('↑', () => _specialKey(LogicalKeyboardKey.arrowUp), flex: 11),
@@ -381,14 +402,14 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   }) {
     return _row([
       ...leading,
-      _key(',', () => _text(','), flex: 9),
-      _key('Space', () => _text(' '), flex: 32),
-      _key('.', () => _text('.'), flex: 9),
+      _key(',', () => _text(','), flex: 4),
+      _key('Space', () => _text(' '), flex: 16),
+      _key('.', () => _text('.'), flex: 4),
       ...trailing,
       _key(
         '↵',
         () => _specialKey(LogicalKeyboardKey.enter),
-        flex: 15,
+        flex: 6,
         kind: _KeyKind.accent,
       ),
     ]);
@@ -396,17 +417,18 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
 
   Widget _buildFunctionStrip() {
     return SizedBox(
-      height: 34,
+      height: _kKeyboardKeyHeight,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
             for (var number = 1; number <= 12; number++) ...[
-              if (number > 1) const SizedBox(width: 4),
+              if (number > 1) const SizedBox(width: _kKeyboardRowGap),
               SizedBox(
-                width: 44,
-                height: 34,
+                width: 32,
+                height: _kKeyboardKeyHeight,
                 child: _Key(
+                  key: ValueKey('virtual-key-F$number'),
                   label: 'F$number',
                   onTap: () => _fkey(number),
                   kind: _KeyKind.function,
@@ -425,7 +447,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   Widget _row(List<Widget> keys) => Row(
     children: [
       for (var index = 0; index < keys.length; index++) ...[
-        if (index > 0) const SizedBox(width: 4),
+        if (index > 0) const SizedBox(width: _kKeyboardRowGap),
         Expanded(
           flex: keys[index] is _Key ? (keys[index] as _Key).flex : 1,
           child: keys[index],
@@ -440,8 +462,14 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     int flex = 1,
     bool active = false,
     _KeyKind kind = _KeyKind.normal,
-  }) =>
-      _Key(label: label, flex: flex, active: active, kind: kind, onTap: onTap);
+  }) => _Key(
+    key: ValueKey('virtual-key-$label'),
+    label: label,
+    flex: flex,
+    active: active,
+    kind: kind,
+    onTap: onTap,
+  );
 }
 
 enum _KeyKind { normal, function, accent }
@@ -469,11 +497,11 @@ class _ModeButton extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            width: 30,
-            height: 28,
+            width: 26,
+            height: _kKeyboardToolbarHeight,
             child: Icon(
               icon,
-              size: 16,
+              size: 15,
               color: selected
                   ? scheme.onPrimaryContainer
                   : scheme.onSurfaceVariant,
@@ -501,18 +529,18 @@ class _ToolbarChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: active ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Container(
-          height: 28,
+          height: _kKeyboardToolbarHeight,
           alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 5),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: FontWeight.w600,
               color: active
                   ? scheme.onPrimaryContainer
@@ -527,6 +555,7 @@ class _ToolbarChip extends StatelessWidget {
 
 class _Key extends StatelessWidget {
   const _Key({
+    super.key,
     required this.label,
     required this.onTap,
     this.flex = 1,
@@ -559,24 +588,24 @@ class _Key extends StatelessWidget {
       foreground = scheme.onSurface;
     }
     return SizedBox(
-      height: 34,
+      height: _kKeyboardKeyHeight,
       child: Material(
         color: background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(_kKeyboardKeyRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(_kKeyboardKeyRadius),
           onTap: onTap,
           child: Center(
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 3),
                 child: Text(
                   label,
                   maxLines: 1,
                   style: TextStyle(
-                    fontSize: kind == _KeyKind.normal ? 12.5 : 11.5,
+                    fontSize: kind == _KeyKind.normal ? 12 : 10.5,
                     fontWeight: FontWeight.w600,
                     fontFamily: kind == _KeyKind.normal
                         ? 'RsTerminalMono'
