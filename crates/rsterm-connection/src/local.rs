@@ -60,77 +60,54 @@ fn apply_pty_resize(master: &dyn MasterPty, rows: u16, cols: u16, shell_pid: Opt
 }
 
 #[cfg(unix)]
-fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
-    use std::sync::atomic::{AtomicU64, Ordering};
+struct IntegrationTempCleanup(Vec<std::path::PathBuf>);
 
-    static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
+#[cfg(unix)]
+impl Drop for IntegrationTempCleanup {
+    fn drop(&mut self) {
+        for path in self.0.drain(..) {
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
 
-    let Some(script) = crate::shell_integration::script_for_shell(shell) else {
+#[cfg(unix)]
+fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> IntegrationTempCleanup {
+    let kind = crate::shell_integration::ShellKind::detect(shell);
+    if kind == crate::shell_integration::ShellKind::Other {
         // Android's /system/bin/sh (mksh) is interactive as soon as it has a
         // controlling TTY; avoid passing the GNU login flag there.
         #[cfg(not(target_os = "android"))]
         cmd.arg("-l");
-        return;
-    };
-    let base = std::path::Path::new(shell)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(shell)
-        .to_ascii_lowercase();
-    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-    if base == "bash" || base.ends_with("-bash") {
-        let path =
-            std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-        let content = crate::shell_integration::bash_rcfile(script);
-        if std::fs::write(&path, content).is_ok() {
-            cmd.arg("--rcfile");
-            cmd.arg(path.to_string_lossy().as_ref());
-            cmd.arg("-i");
-            return;
+        return IntegrationTempCleanup(Vec::new());
+    }
+    let original_zdotdir = cmd
+        .get_env("ZDOTDIR")
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty());
+    let home = cmd
+        .get_env("HOME")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("HOME").ok())
+        .unwrap_or_default();
+    if let Some(plan) =
+        crate::shell_integration::prepare_local(shell, original_zdotdir.as_deref(), &home)
+    {
+        for arg in plan.args {
+            cmd.arg(arg);
         }
-        cmd.arg("-l");
-        return;
+        for (key, value) in plan.env {
+            cmd.env(key, value);
+        }
+        return IntegrationTempCleanup(plan.cleanup_paths);
     }
-    // zsh: use a temporary ZDOTDIR only while zsh loads our startup shims.
-    // The shims restore the user's real ZDOTDIR before user files run and again
-    // before returning to the prompt, so child processes (installers, editors)
-    // never see the temporary path.
-    let dir = std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
-    let dir_text = dir.to_string_lossy().into_owned();
-    let wrote_shims = std::fs::create_dir_all(&dir).is_ok()
-        && std::fs::write(
-            dir.join(".zshenv"),
-            crate::shell_integration::zsh_env_rc(&dir_text),
-        )
-        .is_ok()
-        && std::fs::write(
-            dir.join(".zprofile"),
-            crate::shell_integration::zsh_profile_rc(&dir_text),
-        )
-        .is_ok()
-        && std::fs::write(dir.join(".zshrc"), crate::shell_integration::zsh_rc(script)).is_ok();
-    if wrote_shims {
-        let original_zdotdir = cmd
-            .get_env("ZDOTDIR")
-            .map(|value| value.to_string_lossy().into_owned())
-            .filter(|value| !value.is_empty());
-        let home = cmd
-            .get_env("HOME")
-            .map(|value| value.to_string_lossy().into_owned())
-            .or_else(|| std::env::var("HOME").ok())
-            .unwrap_or_default();
-        let user_zdotdir = original_zdotdir.clone().unwrap_or(home);
-        cmd.env("_RSTERM_USER_ZDOTDIR", &user_zdotdir);
-        cmd.env(
-            "_RSTERM_ZDOTDIR_WAS_SET",
-            if original_zdotdir.is_some() { "1" } else { "0" },
-        );
-        cmd.env("ZDOTDIR", &dir_text);
-        cmd.arg("-l");
-        return;
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    #[cfg(not(target_os = "android"))]
     cmd.arg("-l");
+    IntegrationTempCleanup(Vec::new())
 }
 
 #[cfg(unix)]
@@ -239,12 +216,16 @@ pub fn connect_local(
 
     // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
     #[cfg(unix)]
-    prepare_shell_integration(&mut cmd, &shell);
+    let integration_cleanup = prepare_shell_integration(&mut cmd, &shell);
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Failed to spawn command: {e}"))?;
+    let child = match pair.slave.spawn_command(cmd) {
+        Ok(child) => child,
+        Err(e) => {
+            #[cfg(unix)]
+            drop(integration_cleanup);
+            return Err(format!("Failed to spawn command: {e}"));
+        }
+    };
 
     let shell_pid = child.process_id();
 
@@ -261,7 +242,11 @@ pub fn connect_local(
 
     let reader_from_tx = from_conn_tx.clone();
     let reader_repaint = repaint.clone();
+    #[cfg(unix)]
+    let reader_integration_cleanup = integration_cleanup;
     let reader_thread = std::thread::spawn(move || {
+        #[cfg(unix)]
+        let _integration_cleanup = reader_integration_cleanup;
         let mut buf = [0u8; 32 * 1024];
         loop {
             match reader.read(&mut buf) {
@@ -454,6 +439,69 @@ mod tests {
             handle.send(b"exit\n".to_vec());
             drop(handle);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_fish_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("fish")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-fish-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let config_dir = home.join(".config");
+        std::fs::create_dir_all(config_dir.join("fish")).unwrap();
+        std::fs::write(
+            config_dir.join("fish/config.fish"),
+            "echo RS_FISH_CONFIG_LOADED\n",
+        )
+        .unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        env_vars.insert(
+            "XDG_CONFIG_HOME".to_string(),
+            config_dir.to_string_lossy().into_owned(),
+        );
+        let params = LocalConnectParams {
+            shell: Some("fish".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn fish");
+        handle.send(b"printf 'RS_END_%s\\n' ok; echo RS_PROBE_LINE\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_END_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_FISH_CONFIG_LOADED"),
+            "fish output: {text}"
+        );
+        assert!(text.contains("RS_END_ok"), "fish output: {text}");
+        assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
         let _ = std::fs::remove_dir_all(&root);
     }
 

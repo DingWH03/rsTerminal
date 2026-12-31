@@ -574,67 +574,35 @@ async fn run_ssh_session(
         }
     };
 
-    // Detect bash/zsh and prepare a temporary startup file/dir. We start the
-    // shell via exec with --rcfile/ZDOTDIR so no `. /tmp/...` bootstrap line is
-    // ever echoed into the user's PTY or recorded in shell history.
+    // Detect supported shells and prepare temporary integration files.
+    // The shell is started via exec with --rcfile/ZDOTDIR/-C so no visible
+    // bootstrap line is typed into the PTY or recorded in shell history.
     let mut cleanup_files: Vec<String> = Vec::new();
     let mut cleanup_dir: Option<String> = None;
     let mut shell_exec: Option<String> = None;
-    if let Some((kind, shell_path)) = detect_remote_shell(&handle).await
+    if let Some((_kind, shell_path)) = detect_remote_shell(&handle).await
         && let Some(ref sftp) = sftp_session
     {
         let token = uuid::Uuid::new_v4().simple().to_string();
-        if kind == "bash" {
-            let path = format!("/tmp/rsterm-integration-{token}.bashrc");
-            let content =
-                crate::shell_integration::bash_rcfile(crate::shell_integration::BASH_INTEGRATION);
-            match sftp_mux::write_remote_bytes(sftp, &path, content.as_bytes()).await {
-                Ok(()) => {
-                    cleanup_files.push(path.clone());
-                    shell_exec = Some(format!(
-                        "exec {} --rcfile {} -i",
-                        shell_quote(&shell_path),
-                        shell_quote(&path)
-                    ));
-                }
-                Err(e) => log::warn!("shell integration upload failed: {e}"),
-            }
-        } else if kind == "zsh" {
-            let dir = format!("/tmp/rsterm-integration-{token}.zsh");
-            if let Err(e) = sftp.create_dir(&dir).await {
+        if let Some(plan) = crate::shell_integration::prepare_remote(&shell_path, &token) {
+            if let Err(e) = sftp.create_dir(&plan.dir).await {
                 log::warn!("shell integration mkdir failed: {e}");
             } else {
-                let files = [
-                    (".zshenv", crate::shell_integration::zsh_env_rc(&dir)),
-                    (".zprofile", crate::shell_integration::zsh_profile_rc(&dir)),
-                    (
-                        ".zshrc",
-                        crate::shell_integration::zsh_rc(crate::shell_integration::ZSH_INTEGRATION),
-                    ),
-                ];
+                cleanup_dir = Some(plan.dir.clone());
                 let mut ok = true;
-                for (name, content) in files {
-                    let path = format!("{dir}/{name}");
+                for file in &plan.files {
                     if let Err(e) =
-                        sftp_mux::write_remote_bytes(sftp, &path, content.as_bytes()).await
+                        sftp_mux::write_remote_bytes(sftp, &file.path, file.content.as_bytes())
+                            .await
                     {
-                        log::warn!("zsh integration upload failed: {e}");
+                        log::warn!("shell integration upload failed: {e}");
                         ok = false;
                         break;
                     }
-                    cleanup_files.push(path);
+                    cleanup_files.push(file.path.clone());
                 }
                 if ok {
-                    cleanup_dir = Some(dir.clone());
-                    shell_exec = Some(format!(
-                        "__rs_user_zdotdir=\"${{ZDOTDIR:-$HOME}}\"; \
-                         if [ -n \"${{ZDOTDIR+x}}\" ]; then __rs_zdotdir_set=1; else __rs_zdotdir_set=0; fi; \
-                         export _RSTERM_USER_ZDOTDIR=\"$__rs_user_zdotdir\" _RSTERM_ZDOTDIR_WAS_SET=\"$__rs_zdotdir_set\"; \
-                         unset __rs_user_zdotdir __rs_zdotdir_set; \
-                         export ZDOTDIR={}; exec {} -l",
-                        shell_quote(&dir),
-                        shell_quote(&shell_path)
-                    ));
+                    shell_exec = Some(plan.shell_exec);
                 }
             }
         }
@@ -959,10 +927,6 @@ fn ingest_agent_bytes(
     }
 }
 
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// Wait for the shell/exec request to be accepted while forwarding any early
 /// banner/MOTD bytes so they are not lost.
 async fn wait_shell_start(
@@ -991,12 +955,14 @@ async fn wait_shell_start(
     }
 }
 
-async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<(String, String)> {
+async fn detect_remote_shell(
+    handle: &Handle<SshClient>,
+) -> Option<(crate::shell_integration::ShellKind, String)> {
     let mut ch = timeout(Duration::from_secs(5), handle.channel_open_session())
         .await
         .ok()?
         .ok()?;
-    let cmd = "/bin/sh -c 'printf %s \"$SHELL\"'";
+    let cmd = r#"/bin/sh -c 's="$SHELL"; if [ -z "$s" ]; then s=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); fi; if [ -z "$s" ]; then s=$(awk -F: -v u="$(id -un)" '''$1==u{print $7;exit}''' /etc/passwd 2>/dev/null); fi; printf %s "$s"'"#;
     timeout(Duration::from_secs(5), ch.exec(true, cmd))
         .await
         .ok()?
@@ -1013,13 +979,11 @@ async fn detect_remote_shell(handle: &Handle<SshClient>) -> Option<(String, Stri
         }
     }
     let shell = String::from_utf8_lossy(&out).trim().to_string();
-    let lower = shell.to_ascii_lowercase();
-    if lower.ends_with("zsh") {
-        Some(("zsh".into(), shell))
-    } else if lower.ends_with("bash") {
-        Some(("bash".into(), shell))
-    } else {
+    let kind = crate::shell_integration::ShellKind::detect(&shell);
+    if kind == crate::shell_integration::ShellKind::Other {
         None
+    } else {
+        Some((kind, shell))
     }
 }
 
