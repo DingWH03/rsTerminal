@@ -138,6 +138,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `FLUTTER-WAKE-01` | `runtime wake stream triggers an immediate tick` / `a wake during an in-flight tick runs one more tick` | `flutter/test/runtime_wake_test.dart` | 运行时唤醒事件立即触发 tick；tick 进行中收到的唤醒不会丢失，完成后补跑一次 |
 | `FLUTTER-FRAME-01` | `async terminal frame polling coalesces in-flight updates` | `flutter/test/terminal_surface_test.dart` | 主终端异步取帧期间的新刷新只标记待处理而不重复发起请求，前一次返回后再拉取最新帧 |
 | `FLUTTER-DRAG-01` | `virtual file stream pumps chunks, closes sink and releases handle` / `virtual file stream reports read errors to the sink` / `virtual file stream stops on cancel and closes the stream handle` / `unsupported virtual-file platforms release stream handles` / `virtual file stream slices large chunks into bounded sink writes` | `flutter/test/file_drag_stream_test.dart` | Windows 虚拟文件流式拖出按块送入 sink、EOF 关闭并释放句柄；读取错误上报 sink；取消时停止拉取并关闭句柄；大块拆成 16 KiB 有界 sink 写入并让出事件循环；非 Windows 平台拒绝虚拟文件并释放已登记句柄 |
+| `FLUTTER-DRAG-02` | `folder rows keep drag sources in every file view` | `flutter/test/files_page_drag_test.dart` | 文件管理器列表/详情/网格视图中文件夹行与普通文件行都挂载拖拽源，避免文件夹无法拖出或内部拖放 |
 | `FLUTTER-SIDEBAR-01` | `pointer sidebar long press does not open touch sheet` / `touch sidebar long press opens touch actions sheet` / `sidebar double-click path edits and copies current path` / `sidebar touch menu renames and deletes file` | `flutter/test/sidebar_views_test.dart` | pointer 模式长按不弹触屏底部面板且窄侧栏无横向滚动；touch 模式长按打开底部操作面板并支持重命名/删除等操作；双击路径进入编辑并可复制当前路径 |
 
 ### 3.4 发布产物运行时冒烟（仅 Release）
