@@ -277,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
+  List<TerminalClusterData> dco_decode_list_terminal_cluster_data(dynamic raw);
+
+  @protected
   List<TerminalLinkData> dco_decode_list_terminal_link_data(dynamic raw);
 
   @protected
@@ -399,6 +402,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalCellData dco_decode_terminal_cell_data(dynamic raw);
+
+  @protected
+  TerminalClusterData dco_decode_terminal_cluster_data(dynamic raw);
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
@@ -779,6 +785,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TerminalClusterData> sse_decode_list_terminal_cluster_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TerminalLinkData> sse_decode_list_terminal_link_data(
     SseDeserializer deserializer,
   );
@@ -927,6 +938,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalCellData sse_decode_terminal_cell_data(SseDeserializer deserializer);
+
+  @protected
+  TerminalClusterData sse_decode_terminal_cluster_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
@@ -1420,6 +1436,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_terminal_cluster_data(
+    List<TerminalClusterData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_terminal_link_data(
     List<TerminalLinkData> self,
     SseSerializer serializer,
@@ -1605,6 +1627,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_terminal_cell_data(
     TerminalCellData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_terminal_cluster_data(
+    TerminalClusterData self,
     SseSerializer serializer,
   );
 

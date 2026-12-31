@@ -1668,7 +1668,7 @@ fn scrollback_visual_rows_trim_default_trailing_cells() {
     assert_eq!(row[1].ch, 'i');
     let row2 = term.screen.scrollback_row(1).expect("second scrolled row");
     assert_eq!(row2.len(), 6);
-    assert!(std::mem::size_of::<Cell>() <= 20);
+    assert!(std::mem::size_of::<Cell>() <= 32);
 }
 
 #[test]
@@ -1834,4 +1834,299 @@ fn dirty_auto_jobs_do_not_report_backlog_when_all_rows_fit_budget() {
     let (remaining, truncated) = term.screen.take_dirty_auto_jobs_budgeted(128);
     assert!(remaining.is_empty());
     assert!(!truncated);
+}
+
+#[test]
+fn grapheme_combining_and_emoji_clusters_stay_in_one_cell() {
+    let mut term = Terminal::new(1, 30);
+    term.set_zsh_quirks(false);
+    term.write("e\u{0301} ".as_bytes());
+    assert_eq!(term.screen.cells[0][0].ch, 'e');
+    assert_eq!(
+        term.screen.cell_grapheme(&term.screen.cells[0][0]),
+        Some("e\u{0301}")
+    );
+    assert_eq!(term.screen.cursor_x, 2);
+
+    let emoji_col = term.screen.cursor_x;
+    let emoji = "👨‍👩‍👧‍👦";
+    term.write(emoji.as_bytes());
+    // Base emoji occupies two cells; joined ZWJ scalars extend the cluster
+    // without advancing the cursor.
+    assert_eq!(term.screen.cursor_x, emoji_col + 2);
+    assert_eq!(
+        term.screen
+            .cell_grapheme(&term.screen.cells[0][emoji_col])
+            .unwrap_or(""),
+        emoji
+    );
+    assert!(term.screen.cells[0][emoji_col + 1].wide_continuation());
+
+    let heart_col = term.screen.cursor_x;
+    term.write("❤\u{fe0f}".as_bytes());
+    let heart = term
+        .screen
+        .cell_grapheme(&term.screen.cells[0][heart_col])
+        .expect("heart cluster");
+    assert!(heart.contains('❤'));
+    assert!(heart.contains('\u{fe0f}'));
+    assert!(term.screen.cells[0][heart_col + 1].wide_continuation());
+    assert_eq!(term.screen.cursor_x, heart_col + 2);
+
+    let flag_col = term.screen.cursor_x;
+    term.write("🇨🇳".as_bytes());
+    assert_eq!(
+        term.screen
+            .cell_grapheme(&term.screen.cells[0][flag_col])
+            .unwrap_or(""),
+        "🇨🇳"
+    );
+    assert!(term.screen.cells[0][flag_col + 1].wide_continuation());
+    assert_eq!(term.screen.cursor_x, flag_col + 2);
+}
+
+#[test]
+fn sgr_colon_subparams_and_extended_attributes() {
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[4:3;38:2::10:20:30;48:5:196;58:2::1:2:3;53;8;9mX");
+    let cell = term.screen.cells[0][0];
+    assert!(cell.underline());
+    assert_eq!(cell.underline_style(), 2);
+    assert_eq!(cell.fg, Color::Rgb(10, 20, 30));
+    assert_eq!(cell.bg, Color::Indexed(196));
+    assert_eq!(cell.underline_color, Color::Rgb(1, 2, 3));
+    assert!(cell.overline());
+    assert!(cell.conceal());
+    assert!(cell.strikethrough());
+    term.write(b"\x1b[24;59;55;28;29;8;28mY");
+    let reset = term.screen.cells[0][1];
+    assert!(!reset.underline());
+    assert_eq!(reset.underline_color, Color::Default);
+    assert!(!reset.overline());
+    assert!(!reset.conceal());
+    assert!(!reset.strikethrough());
+}
+
+#[test]
+fn private_modify_other_keys_does_not_apply_sgr_or_scorc() {
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[>4;2mX");
+    let cell = term.screen.cells[0][0];
+    assert_eq!(cell.ch, 'X');
+    assert!(!cell.underline(), "CSI >4;2m must not be treated as SGR");
+    assert!(!cell.dim());
+    assert_eq!(term.screen.modify_other_keys_mode(), 2);
+
+    term.write(b"\x1b[2;5H\x1b[>2u\x1b[>1u\x1b[<u");
+    assert_eq!((term.screen.cursor_x, term.screen.cursor_y), (4, 1));
+    term.write(b"\x1b[?u");
+    let reply = term.drain_pending();
+    assert_eq!(reply.len(), 1);
+    match &reply[0] {
+        TermEvent::Response(bytes) => assert_eq!(bytes.as_slice(), b"\x1b[?2u"),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+}
+
+#[test]
+fn decsc_restores_full_rendition_and_1048_saves_cursor() {
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[1;31mA\x1b7\x1b[0;32mBC\x1b8D");
+    let d = term.screen.cells[0][1];
+    assert_eq!(d.ch, 'D');
+    assert!(d.bold());
+    assert_eq!(d.fg, Color::Indexed(1));
+
+    term.write(b"\x1b[2;1H\x1b[?1048h\x1b[2;5H\x1b[?1048lZ");
+    let row2: String = term.screen.cells[1].iter().map(|c| c.ch).collect();
+    assert_eq!(row2.trim_end(), "Z");
+}
+
+#[test]
+fn missing_vt_controls_work() {
+    let mut term = Terminal::new(4, 30);
+    term.set_zsh_quirks(false);
+
+    // DECALN
+    term.write(b"\x1b#8");
+    assert_eq!(term.screen.cells[3][29].ch, 'E');
+
+    // DECSCUSR + DECSTR
+    term.write(b"\x1b[4 q\x1b[1m\x1b[!p");
+    assert_eq!(term.screen.cursor_style(), 4);
+    term.write(b"Z");
+    assert!(!term.screen.cells[0][0].bold());
+
+    // REP
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"ab\x1b[3b");
+    let line: String = term.screen.cells[0].iter().map(|c| c.ch).collect();
+    assert_eq!(line.trim_end(), "abbbb");
+
+    // HPA + TBC + CHT/CBT
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[5`");
+    assert_eq!(term.screen.cursor_x, 4);
+    term.write(b"\x1b[g\x1b[1G\x1b[1I");
+    assert_eq!(term.screen.cursor_x, 8);
+    term.write(b"\x1b[1Z");
+    assert_eq!(term.screen.cursor_x, 0);
+
+    // IRM insert mode
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[4habc\x1b[1GX");
+    let line: String = term.screen.cells[0].iter().map(|c| c.ch).collect();
+    assert_eq!(line.trim_end(), "Xabc");
+
+    // LNM newline mode
+    let mut term = Terminal::new(3, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[20hab\ncd");
+    assert_eq!(term.screen.cells[0][0].ch, 'a');
+    assert_eq!(term.screen.cells[1][0].ch, 'c');
+
+    // Title stack CSI 22/23 t
+    let mut term = Terminal::new(2, 20);
+    term.write(b"\x1b]2;one\x1b\\\x1b[22t\x1b]2;two\x1b\\\x1b[23t");
+    assert_eq!(term.screen.title, "one");
+}
+
+#[test]
+fn query_replies_include_decrqm_decrqss_and_xtgettcap() {
+    let mut term = Terminal::new(24, 80);
+    term.set_zsh_quirks(false);
+    term.write(b"\x1b[?1004h\x1b[?1004$p\x1b[4h\x1b[4$p");
+    let replies: Vec<Vec<u8>> = term
+        .drain_pending()
+        .into_iter()
+        .filter_map(|e| match e {
+            TermEvent::Response(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0], b"\x1b[?1004;1$y");
+    assert_eq!(replies[1], b"\x1b[4;1$y");
+
+    term.write(b"\x1bP$qm\x1b\\");
+    let reply = term.drain_pending();
+    match &reply[0] {
+        TermEvent::Response(bytes) => {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(
+                text.starts_with("\x1bP1$r0m"),
+                "SGR DECRQSS reply: {text:?}"
+            );
+            assert!(text.ends_with("\x1b\\"));
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    term.write(b"\x1bP$qr\x1b\\");
+    let reply = term.drain_pending();
+    match &reply[0] {
+        TermEvent::Response(bytes) => assert_eq!(bytes.as_slice(), b"\x1bP1$r1;24r\x1b\\"),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    term.write(b"\x1bP+q546e\x1b\\");
+    let reply = term.drain_pending();
+    match &reply[0] {
+        TermEvent::Response(bytes) => {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(text.contains("1+r546e="), "XTGETTCAP Tn reply: {text:?}");
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+}
+
+#[test]
+fn osc_notifications_pointer_and_cwd() {
+    let mut term = Terminal::new(2, 40);
+    term.write(b"\x1b]777;notify;Build;Done\x07");
+    assert_eq!(term.screen.notification_seq(), 1);
+    assert_eq!(term.screen.notification_title(), "Build");
+    assert_eq!(term.screen.notification_body(), "Done");
+    term.write(b"\x1b]9;Hello\x07");
+    assert_eq!(term.screen.notification_seq(), 2);
+    assert_eq!(term.screen.notification_body(), "Hello");
+    term.write(b"\x1b]22;pointer\x07");
+    assert_eq!(term.screen.pointer_shape(), "pointer");
+    term.write(b"\x1b]22;\x07");
+    assert_eq!(term.screen.pointer_shape(), "");
+    term.write(b"\x1b]133;P;Cwd=/tmp/demo\x07");
+    assert_eq!(term.screen.cwd.as_deref(), Some("/tmp/demo"));
+}
+
+#[test]
+fn mouse_encodings_and_private_modes() {
+    let mut term = Terminal::new(4, 40);
+    assert_eq!(term.screen.mouse_encoding(), 0);
+    term.write(b"\x1b[?1005h");
+    assert_eq!(term.screen.mouse_encoding(), 1);
+    let utf8 = crate::frame::encode_mouse_event(1, 0, 1, 2, false, false, 0, 0);
+    assert!(utf8.starts_with(b"\x1b[M"));
+    term.write(b"\x1b[?1015h");
+    assert_eq!(term.screen.mouse_encoding(), 3);
+    assert_eq!(
+        crate::frame::encode_mouse_event(3, 0, 2, 3, false, false, 0, 0),
+        b"\x1b[32;3;4M"
+    );
+    term.write(b"\x1b[?1016h");
+    assert_eq!(term.screen.mouse_encoding(), 4);
+    assert_eq!(
+        crate::frame::encode_mouse_event(4, 0, 2, 3, false, false, 120, 45),
+        b"\x1b[<0;120;45M"
+    );
+    term.write(b"\x1b[?1006h");
+    assert_eq!(term.screen.mouse_encoding(), 2);
+    assert_eq!(
+        crate::frame::encode_mouse_event(2, 0, 2, 3, true, false, 0, 0),
+        b"\x1b[<0;3;4m"
+    );
+    assert_eq!(
+        crate::frame::encode_mouse_event(0, 0, 2, 3, true, false, 0, 0),
+        b"\x1b[M\x23\x23\x24"
+    );
+    term.write(b"\x1b[?1004h\x1b[?1002h");
+    assert!(term.screen.focus_reporting_enabled());
+    assert!(term.screen.mouse_report_drag());
+    assert!(!term.screen.mouse_report_clicks());
+}
+
+#[test]
+fn c1_8bit_controls_work_without_breaking_utf8() {
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.write(b"\x9b2;1HOK");
+    term.write(b"\x9d2;C1\x9c");
+    assert_eq!(term.screen.title, "C1");
+    assert_eq!(term.screen.cells[1][0].ch, 'O');
+    assert_eq!(term.screen.cells[1][1].ch, 'K');
+    term.write("中文".as_bytes());
+    assert_eq!(term.screen.cells[1][2].ch, '中');
+}
+
+#[test]
+fn window_pixel_size_queries_use_updated_cell_metrics() {
+    let mut term = Terminal::new(10, 20);
+    term.screen.set_cell_pixel_size(9, 18);
+    term.write(b"\x1b[14t\x1b[16t");
+    let replies: Vec<Vec<u8>> = term
+        .drain_pending()
+        .into_iter()
+        .filter_map(|e| match e {
+            TermEvent::Response(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0], b"\x1b[4;180;180t");
+    assert_eq!(replies[1], b"\x1b[6;18;9t");
 }

@@ -26,7 +26,9 @@ class _TerminalBridge extends Bridge {
   final List<(String, String)> pasted = [];
   final List<String> sentText = [];
   final List<int> scrollOffsets = [];
+  final List<(int, int, int, bool, bool)> sentMouse = [];
   int selectionCalls = 0;
+  bool? lastRectangular;
 
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) async => frame;
@@ -51,6 +53,9 @@ class _TerminalBridge extends Bridge {
   Future<void> resize(String id, int rows, int cols) async {}
 
   @override
+  Future<void> setTerminalCellPixels(String id, int width, int height) async {}
+
+  @override
   int scroll(String id, int offset) {
     scrollOffsets.add(offset);
     return offset;
@@ -64,7 +69,11 @@ class _TerminalBridge extends Bridge {
     int row,
     bool release,
     bool motion,
-  ) {}
+    int pixelX,
+    int pixelY,
+  ) {
+    sentMouse.add((button, col, row, release, motion));
+  }
 
   @override
   void sendWheel(String id, int delta) {}
@@ -75,9 +84,11 @@ class _TerminalBridge extends Bridge {
     int startLine,
     int startCol,
     int endLine,
-    int endCol,
-  ) async {
+    int endCol, {
+    bool rectangular = false,
+  }) async {
     selectionCalls++;
+    lastRectangular = rectangular;
     return 'hello';
   }
 }
@@ -101,6 +112,9 @@ TerminalFrame _frame({
   BigInt? revision,
   BigInt? clipboardSeq,
   String clipboardText = '',
+  bool mouseReporting = false,
+  bool mouseReportDrag = false,
+  bool mouseReportMotion = false,
 }) {
   const rows = 3;
   const cols = 20;
@@ -117,8 +131,21 @@ TerminalFrame _frame({
     viewportStart: 0,
     alternateScreen: false,
     bracketedPaste: false,
-    mouseReporting: false,
+    mouseReporting: mouseReporting,
+    mouseReportClicks: mouseReporting,
+    mouseReportDrag: mouseReportDrag,
+    mouseReportMotion: mouseReportMotion,
+    mouseEncoding: 0,
+    focusReporting: false,
     appCursorKeys: false,
+    appKeypad: false,
+    modifyOtherKeys: 0,
+    kittyKeyboard: 0,
+    cursorStyle: 0,
+    pointerShape: '',
+    notificationSeq: BigInt.zero,
+    notificationTitle: '',
+    notificationBody: '',
     title: 'test',
     cwd: '/tmp',
     bellSeq: BigInt.zero,
@@ -132,9 +159,12 @@ TerminalFrame _frame({
         fg: 0xffeeeeee,
         bg: 0xff111111,
         flags: 0,
+        grapheme: 0,
+        underlineColor: 0,
       );
     }),
     links: const [],
+    clusters: const [],
   );
 }
 
@@ -268,6 +298,19 @@ void main() {
 
     expect(await surfaceController.copyToClipboard(), isTrue);
     expect(clipboardText, 'hello');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    final rectDrag = await tester.startGesture(
+      rect.topLeft + const Offset(20, 12),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await rectDrag.moveTo(rect.topLeft + const Offset(100, 40));
+    await tester.pump();
+    await rectDrag.up();
+    await tester.pumpAndSettle();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(bridge.lastRectangular, isTrue);
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
@@ -882,4 +925,119 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'mouse reporting captures right click and shift right opens terminal menu',
+    (tester) async {
+      final bridge = _TerminalBridge(
+        _frame(mouseReporting: true, mouseReportDrag: true),
+      );
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+      final surfaceController = TerminalSurfaceController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 640,
+                  height: 240,
+                  child: TerminalSurface(
+                    sessionId: 's1',
+                    surfaceController: surfaceController,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final rect = tester.getRect(find.byType(TerminalSurface));
+
+      final right = await tester.startGesture(
+        rect.topLeft + const Offset(80, 30),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump();
+      await right.up();
+      await tester.pumpAndSettle();
+      expect(bridge.sentMouse.any((m) => m.$1 == 2 && !m.$4), isTrue);
+
+      bridge.sentMouse.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      final shifted = await tester.startGesture(
+        rect.topLeft + const Offset(80, 30),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump();
+      await shifted.up();
+      await tester.pumpAndSettle();
+      expect(bridge.sentMouse, isEmpty);
+      expect(find.text('Paste'), findsOneWidget);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    },
+  );
+
+  testWidgets('shift drag overrides mouse reporting for local selection', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(
+      _frame(mouseReporting: true, mouseReportDrag: true),
+    );
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    final surfaceController = TerminalSurfaceController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppScope(
+          controller: controller,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 640,
+                height: 240,
+                child: TerminalSurface(
+                  sessionId: 's1',
+                  surfaceController: surfaceController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final rect = tester.getRect(find.byType(TerminalSurface));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final gesture = await tester.startGesture(
+      rect.topLeft + const Offset(12, 12),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await gesture.moveTo(rect.topLeft + const Offset(150, 12));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(bridge.sentMouse, isEmpty);
+    expect(bridge.selectionCalls, greaterThan(0));
+    expect(surfaceController.hasSelection, isTrue);
+  });
 }

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rust_lib_rsterm::api::types::{TerminalFrame, TerminalLinkData};
+use rust_lib_rsterm::api::types::{TerminalClusterData, TerminalFrame, TerminalLinkData};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -79,6 +79,20 @@ impl Serialize for CompactCells<'_> {
                 field: |c| c.flags,
             },
         )?;
+        map.serialize_entry(
+            "graphemes",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.grapheme,
+            },
+        )?;
+        map.serialize_entry(
+            "underlineColors",
+            &CellColumn {
+                cells: self.0,
+                field: |c| c.underline_color,
+            },
+        )?;
         map.end()
     }
 }
@@ -99,7 +113,20 @@ struct WireFrame<'a> {
     alternate_screen: bool,
     bracketed_paste: bool,
     mouse_reporting: bool,
+    mouse_report_clicks: bool,
+    mouse_report_drag: bool,
+    mouse_report_motion: bool,
+    mouse_encoding: u32,
+    focus_reporting: bool,
     app_cursor_keys: bool,
+    app_keypad: bool,
+    modify_other_keys: u32,
+    kitty_keyboard: u32,
+    cursor_style: u32,
+    pointer_shape: &'a str,
+    notification_seq: u64,
+    notification_title: &'a str,
+    notification_body: &'a str,
     title: &'a str,
     cwd: Option<&'a str>,
     bell_seq: u64,
@@ -108,6 +135,7 @@ struct WireFrame<'a> {
     cursor_color: Option<u32>,
     cells: CompactCells<'a>,
     links: &'a [TerminalLinkData],
+    clusters: &'a [TerminalClusterData],
 }
 
 pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFrame {
@@ -125,7 +153,20 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
         alternate_screen: frame.alternate_screen,
         bracketed_paste: frame.bracketed_paste,
         mouse_reporting: frame.mouse_reporting,
+        mouse_report_clicks: frame.mouse_report_clicks,
+        mouse_report_drag: frame.mouse_report_drag,
+        mouse_report_motion: frame.mouse_report_motion,
+        mouse_encoding: frame.mouse_encoding,
+        focus_reporting: frame.focus_reporting,
         app_cursor_keys: frame.app_cursor_keys,
+        app_keypad: frame.app_keypad,
+        modify_other_keys: frame.modify_other_keys,
+        kitty_keyboard: frame.kitty_keyboard,
+        cursor_style: frame.cursor_style,
+        pointer_shape: &frame.pointer_shape,
+        notification_seq: frame.notification_seq,
+        notification_title: &frame.notification_title,
+        notification_body: &frame.notification_body,
         title: &frame.title,
         cwd: frame.cwd.as_deref(),
         bell_seq: frame.bell_seq,
@@ -134,6 +175,7 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
         cursor_color: frame.cursor_color,
         cells: CompactCells(&frame.cells),
         links: &frame.links,
+        clusters: &frame.clusters,
     };
     let json = serde_json::to_string(&wire).expect("terminal frame is serializable");
     let raw = RawValue::from_string(json).expect("encoded terminal frame is valid JSON");
@@ -158,6 +200,7 @@ mod tests {
                 fg: 0xFF11_2233,
                 bg: 0xFF00_0000,
                 flags: 0x100,
+                ..Default::default()
             })
             .collect();
         let frame = TerminalFrame {
@@ -201,12 +244,14 @@ mod tests {
                     fg: 0xFF112233,
                     bg: 0xFF445566,
                     flags: 1,
+                    ..Default::default()
                 },
                 TerminalCellData {
                     code: 'B' as u32,
                     fg: 0xFF778899,
                     bg: 0xFFAABBCC,
                     flags: 2,
+                    ..Default::default()
                 },
             ],
             links: vec![TerminalLinkData {

@@ -275,6 +275,11 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<void> setTerminalCellPixels(String id, int width, int height) async {
+    engine.setTerminalCellPixels(id: id, width: width, height: height);
+  }
+
+  @override
   int scroll(String id, int offset) => engine.scroll(id: id, offset: offset);
   @override
   Future<void> switchPort(String id, int port) async =>
@@ -285,23 +290,27 @@ class Bridge extends BridgeContract {
     int startLine,
     int startCol,
     int endLine,
-    int endCol,
-  ) async => engine.selectionText(
+    int endCol, {
+    bool rectangular = false,
+  }) async => engine.selectionText(
     id: id,
     startLine: startLine,
     startCol: startCol,
     endLine: endLine,
     endCol: endCol,
+    rectangular: rectangular,
   );
   @override
   Future<List<TextSearchMatchData>> terminalSearch(
     String id,
     String query,
-    bool caseSensitive,
-  ) async => engine.terminalSearchOffload(
+    bool caseSensitive, {
+    bool regex = false,
+  }) async => engine.terminalSearchOffload(
     id: id,
     query: query,
     caseSensitive: caseSensitive,
+    regex: regex,
   );
   @override
   void sendMouse(
@@ -311,6 +320,8 @@ class Bridge extends BridgeContract {
     int row,
     bool release,
     bool motion,
+    int pixelX,
+    int pixelY,
   ) {
     engine.sendMouse(
       id: id,
@@ -319,6 +330,8 @@ class Bridge extends BridgeContract {
       row: row,
       release: release,
       motion: motion,
+      pixelX: pixelX,
+      pixelY: pixelY,
     );
     onUserInput?.call();
   }
@@ -370,10 +383,8 @@ class Bridge extends BridgeContract {
   Future<FileDragChunkData> filesDragStreamRead(
     String streamId,
     int maxBytes,
-  ) async => engine.filesDragStreamReadOffload(
-    streamId: streamId,
-    maxBytes: maxBytes,
-  );
+  ) async =>
+      engine.filesDragStreamReadOffload(streamId: streamId, maxBytes: maxBytes);
   @override
   void filesDragStreamClose(String streamId) =>
       unawaited(engine.filesDragStreamClose(streamId: streamId));
@@ -410,11 +421,8 @@ class Bridge extends BridgeContract {
     String id,
     String name,
     int mode,
-  ) async => engine.terminalFilesSetPermissionsOffload(
-    id: id,
-    name: name,
-    mode: mode,
-  );
+  ) async =>
+      engine.terminalFilesSetPermissionsOffload(id: id, name: name, mode: mode);
   @override
   Future<OpResult> terminalFilesSetOwner(
     String id,
@@ -959,11 +967,8 @@ class Bridge extends BridgeContract {
     String id,
     String openId, {
     bool force = false,
-  }) async => engine.filesCommitExternalOffload(
-    id: id,
-    openId: openId,
-    force: force,
-  );
+  }) async =>
+      engine.filesCommitExternalOffload(id: id, openId: openId, force: force);
   @override
   Future<OpResult> filesTransferCancel(String id) async =>
       engine.filesTransferCancel(id: id);

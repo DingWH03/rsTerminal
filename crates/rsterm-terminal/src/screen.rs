@@ -71,6 +71,22 @@ pub struct Screen {
 
     saved_cursor_x: usize,
     saved_cursor_y: usize,
+    saved_attrs: Cell,
+    saved_charset: u8,
+    saved_g0_charset: Charset,
+    saved_g1_charset: Charset,
+    saved_origin_mode: bool,
+    saved_auto_wrap: bool,
+    saved_pending_wrap: bool,
+
+    /// Grapheme cluster table (index 0 unused) and dedupe map.
+    graphemes: Vec<Box<str>>,
+    grapheme_ids: HashMap<String, u32>,
+    grapheme_epoch: u64,
+    /// True after a zero-width joiner was appended, so the next scalar joins.
+    join_next_grapheme: bool,
+    /// Last printed grapheme payload, used by REP (CSI Ps b).
+    last_printed: Option<String>,
 
     scroll_top: usize,
     scroll_bottom: usize,
@@ -150,6 +166,33 @@ pub struct Screen {
     mouse_report_motion: bool,
     /// xterm DECSET ?1006 — SGR extended mouse coordinates.
     mouse_sgr_encoding: bool,
+    /// xterm DECSET ?1005 — UTF-8 mouse coordinates.
+    mouse_utf8_encoding: bool,
+    /// urxvt DECSET ?1015 — decimal mouse coordinates.
+    mouse_urxvt_encoding: bool,
+    /// xterm DECSET ?1016 — SGR pixel mouse coordinates.
+    mouse_sgr_pixel_encoding: bool,
+    /// xterm DECSET ?1004 — report focus in/out.
+    focus_reporting: bool,
+    /// xterm modifyOtherKeys mode (0/1/2).
+    modify_other_keys: u8,
+    /// Kitty keyboard protocol progressive-enhancement flag stack.
+    kitty_keyboard_stack: Vec<u8>,
+    /// DECSCUSR cursor shape/blink style (0 = profile default, 1..=6).
+    cursor_style: u8,
+    /// CSI 22/23 t saved window title/icon pairs.
+    title_stack: Vec<(String, String)>,
+    /// OSC 22 pointer shape request (empty = default).
+    pointer_shape: String,
+    /// Latest desktop notification from OSC 9/777/99.
+    notification_seq: u64,
+    notification_title: String,
+    notification_body: String,
+    /// ANSI mode 20 (LNM): LF also returns to column 0.
+    linefeed_newline_mode: bool,
+    /// Cell pixel size used for CSI 14/16 t responses (updated by the UI when known).
+    cell_pixel_width: u32,
+    cell_pixel_height: u32,
 
     /// Title
     pub title: String,
@@ -228,6 +271,13 @@ struct MainScreenState {
     current_attrs: Cell,
     saved_cursor_x: usize,
     saved_cursor_y: usize,
+    saved_attrs: Cell,
+    saved_charset: u8,
+    saved_g0_charset: Charset,
+    saved_g1_charset: Charset,
+    saved_origin_mode: bool,
+    saved_auto_wrap: bool,
+    saved_pending_wrap: bool,
     scroll_top: usize,
     scroll_bottom: usize,
     origin_mode: bool,
@@ -325,6 +375,18 @@ impl Screen {
             cursor_y: 0,
             saved_cursor_x: 0,
             saved_cursor_y: 0,
+            saved_attrs: Cell::default(),
+            saved_charset: 0,
+            saved_g0_charset: Charset::UsAscii,
+            saved_g1_charset: Charset::UsAscii,
+            saved_origin_mode: false,
+            saved_auto_wrap: true,
+            saved_pending_wrap: false,
+            graphemes: Vec::new(),
+            grapheme_ids: HashMap::new(),
+            grapheme_epoch: 0,
+            join_next_grapheme: false,
+            last_printed: None,
             scroll_top: 0,
             scroll_bottom: rows.saturating_sub(1),
             current_attrs: Cell::default(),
@@ -356,6 +418,21 @@ impl Screen {
             mouse_report_drag: false,
             mouse_report_motion: false,
             mouse_sgr_encoding: false,
+            mouse_utf8_encoding: false,
+            mouse_urxvt_encoding: false,
+            mouse_sgr_pixel_encoding: false,
+            focus_reporting: false,
+            modify_other_keys: 0,
+            kitty_keyboard_stack: vec![0],
+            cursor_style: 0,
+            title_stack: Vec::new(),
+            pointer_shape: String::new(),
+            notification_seq: 0,
+            notification_title: String::new(),
+            notification_body: String::new(),
+            linefeed_newline_mode: false,
+            cell_pixel_width: 8,
+            cell_pixel_height: 16,
             title: String::new(),
             cwd: None,
             semantic: SemanticShell::default(),
@@ -989,6 +1066,7 @@ impl Screen {
     fn erased_cell_from(&self, attrs: Cell) -> Cell {
         let mut cell = attrs;
         cell.ch = ' ';
+        cell.grapheme = 0;
         cell.set_wide_continuation(false);
         cell.hyperlink = 0;
         cell.set_auto_color(AutoColor::None);
@@ -1130,6 +1208,13 @@ impl Screen {
             current_attrs: self.current_attrs,
             saved_cursor_x: self.saved_cursor_x,
             saved_cursor_y: self.saved_cursor_y,
+            saved_attrs: self.saved_attrs,
+            saved_charset: self.saved_charset,
+            saved_g0_charset: self.saved_g0_charset,
+            saved_g1_charset: self.saved_g1_charset,
+            saved_origin_mode: self.saved_origin_mode,
+            saved_auto_wrap: self.saved_auto_wrap,
+            saved_pending_wrap: self.saved_pending_wrap,
             scroll_top: self.scroll_top,
             scroll_bottom: self.scroll_bottom,
             origin_mode: self.origin_mode,
@@ -1175,6 +1260,13 @@ impl Screen {
             self.cursor_y = main.cursor_y;
             self.saved_cursor_x = main.saved_cursor_x;
             self.saved_cursor_y = main.saved_cursor_y;
+            self.saved_attrs = main.saved_attrs;
+            self.saved_charset = main.saved_charset;
+            self.saved_g0_charset = main.saved_g0_charset;
+            self.saved_g1_charset = main.saved_g1_charset;
+            self.saved_origin_mode = main.saved_origin_mode;
+            self.saved_auto_wrap = main.saved_auto_wrap;
+            self.saved_pending_wrap = main.saved_pending_wrap;
         }
         self.pending_cr = false;
         self.pending_double_cr = false;
@@ -1493,6 +1585,13 @@ impl Screen {
         let alt_cursor_y = self.cursor_y;
         let alt_saved_cursor_x = self.saved_cursor_x;
         let alt_saved_cursor_y = self.saved_cursor_y;
+        let alt_saved_attrs = self.saved_attrs;
+        let alt_saved_charset = self.saved_charset;
+        let alt_saved_g0_charset = self.saved_g0_charset;
+        let alt_saved_g1_charset = self.saved_g1_charset;
+        let alt_saved_origin_mode = self.saved_origin_mode;
+        let alt_saved_auto_wrap = self.saved_auto_wrap;
+        let alt_saved_pending_wrap = self.saved_pending_wrap;
         let alt_scroll_top = self.scroll_top;
         let alt_scroll_bottom = self.scroll_bottom;
         let alt_origin_mode = self.origin_mode;
@@ -1502,6 +1601,13 @@ impl Screen {
         self.cursor_y = main.cursor_y;
         self.saved_cursor_x = main.saved_cursor_x;
         self.saved_cursor_y = main.saved_cursor_y;
+        self.saved_attrs = main.saved_attrs;
+        self.saved_charset = main.saved_charset;
+        self.saved_g0_charset = main.saved_g0_charset;
+        self.saved_g1_charset = main.saved_g1_charset;
+        self.saved_origin_mode = main.saved_origin_mode;
+        self.saved_auto_wrap = main.saved_auto_wrap;
+        self.saved_pending_wrap = main.saved_pending_wrap;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
         self.origin_mode = main.origin_mode;
@@ -1516,6 +1622,13 @@ impl Screen {
         main.cursor_y = self.cursor_y.min(rows.saturating_sub(1));
         main.saved_cursor_x = self.saved_cursor_x.min(cols.saturating_sub(1));
         main.saved_cursor_y = self.saved_cursor_y.min(rows.saturating_sub(1));
+        main.saved_attrs = self.saved_attrs;
+        main.saved_charset = self.saved_charset;
+        main.saved_g0_charset = self.saved_g0_charset;
+        main.saved_g1_charset = self.saved_g1_charset;
+        main.saved_origin_mode = self.saved_origin_mode;
+        main.saved_auto_wrap = self.saved_auto_wrap;
+        main.saved_pending_wrap = self.saved_pending_wrap;
         main.scroll_top = 0;
         main.scroll_bottom = rows.saturating_sub(1);
         main.origin_mode = false;
@@ -1525,6 +1638,13 @@ impl Screen {
         self.cursor_y = alt_cursor_y;
         self.saved_cursor_x = alt_saved_cursor_x;
         self.saved_cursor_y = alt_saved_cursor_y;
+        self.saved_attrs = alt_saved_attrs;
+        self.saved_charset = alt_saved_charset;
+        self.saved_g0_charset = alt_saved_g0_charset;
+        self.saved_g1_charset = alt_saved_g1_charset;
+        self.saved_origin_mode = alt_saved_origin_mode;
+        self.saved_auto_wrap = alt_saved_auto_wrap;
+        self.saved_pending_wrap = alt_saved_pending_wrap;
         self.scroll_top = alt_scroll_top;
         self.scroll_bottom = alt_scroll_bottom;
         self.origin_mode = alt_origin_mode;
@@ -1716,11 +1836,128 @@ impl Screen {
         }
     }
 
+    /// Append a combining mark / ZWJ-continuation to the previously printed
+    /// cell so grapheme clusters stay attached to one terminal cell.
+    fn append_to_previous_grapheme(&mut self, c: char) -> bool {
+        if self.rows == 0 || self.cols == 0 {
+            return false;
+        }
+        let y = self.cursor_y.min(self.rows - 1);
+        let mut idx = if self.pending_wrap {
+            self.cursor_x.min(self.cols - 1)
+        } else if self.cursor_x > 0 {
+            self.cursor_x - 1
+        } else {
+            return false;
+        };
+        if self.cells[y][idx].wide_continuation() {
+            if idx == 0 {
+                return false;
+            }
+            idx -= 1;
+        }
+        let cell = self.cells[y][idx];
+        if cell.grapheme == 0 && (cell.ch == ' ' || cell.ch == '\0') {
+            return false;
+        }
+        let mut text = if cell.grapheme != 0 {
+            self.graphemes
+                .get(cell.grapheme as usize - 1)
+                .map(|s| s.as_ref().to_string())
+                .unwrap_or_else(|| cell.ch.to_string())
+        } else {
+            cell.ch.to_string()
+        };
+        if text.len() > 64 {
+            return false;
+        }
+        text.push(c);
+        let id = self.intern_grapheme(text);
+        if id == 0 {
+            return false;
+        }
+        self.cells[y][idx].grapheme = id;
+        let cluster = self.graphemes[id as usize - 1].to_string();
+        // A single-width base followed by VS16 / a second regional indicator
+        // becomes a two-column emoji/flag. Widen it when the cursor is still
+        // directly after the base cell and there is a free column.
+        let desired = grapheme_display_width(&cluster);
+        if desired == 2
+            && cell_display_width(&self.cells[y], idx) == 1
+            && idx + 1 < self.cols
+            && self.cursor_x == idx + 1
+            && !self.cells[y][idx + 1].wide_continuation()
+        {
+            let base = self.cells[y][idx];
+            let mut continuation = base;
+            continuation.ch = ' ';
+            continuation.grapheme = 0;
+            continuation.set_wide_continuation(true);
+            continuation.set_auto_color(AutoColor::None);
+            continuation.clear_auto_dirty();
+            self.cells[y][idx + 1] = continuation;
+            if idx + 2 >= self.cols {
+                self.cursor_x = self.cols.saturating_sub(1);
+                self.pending_wrap = self.auto_wrap;
+            } else {
+                self.cursor_x = idx + 2;
+            }
+        }
+        self.last_printed = Some(cluster);
+        self.mark_auto_row_dirty(y);
+        true
+    }
+
     pub fn put_char(&mut self, c: char) {
-        let width = char_display_width(c);
-        if width == 0 || self.cols == 0 || self.rows == 0 {
+        if self.cols == 0 || self.rows == 0 {
             return;
         }
+        let width = char_display_width(c);
+        let is_zwj = c == '\u{200d}';
+        let is_means_join = self.join_next_grapheme;
+        let is_ri = ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+        let prev_is_ri = if is_ri && !is_means_join {
+            let y = self.cursor_y.min(self.rows - 1);
+            let mut idx = if self.pending_wrap {
+                self.cursor_x.min(self.cols - 1)
+            } else if self.cursor_x > 0 {
+                self.cursor_x - 1
+            } else {
+                0
+            };
+            if self.cells[y]
+                .get(idx)
+                .is_some_and(|cell| cell.wide_continuation())
+                && idx > 0
+            {
+                idx -= 1;
+            }
+            let cell = self.cells[y][idx];
+            if cell.grapheme != 0 {
+                self.graphemes
+                    .get(cell.grapheme as usize - 1)
+                    .is_some_and(|s| {
+                        s.chars()
+                            .last()
+                            .is_some_and(|ch| ('\u{1f1e6}'..='\u{1f1ff}').contains(&ch))
+                    })
+            } else {
+                ('\u{1f1e6}'..='\u{1f1ff}').contains(&cell.ch)
+            }
+        } else {
+            false
+        };
+        if width == 0 || is_means_join || (is_ri && prev_is_ri) {
+            if self.append_to_previous_grapheme(c) {
+                self.join_next_grapheme = is_zwj;
+                return;
+            }
+            self.join_next_grapheme = false;
+            if width == 0 {
+                return;
+            }
+        }
+        self.join_next_grapheme = false;
 
         let shell_heuristics = self.zsh_quirks && !self.in_alternate_screen();
         if shell_heuristics && c == '%' && self.cursor_x == 0 {
@@ -1751,6 +1988,7 @@ impl Screen {
                 self.clear_wide_trailer(row, col);
                 let mut cell = attrs;
                 cell.ch = ' ';
+                cell.grapheme = 0;
                 cell.set_wide_continuation(false);
                 cell.hyperlink = self.active_hyperlink;
                 cell.set_auto_color(AutoColor::None);
@@ -1787,10 +2025,12 @@ impl Screen {
 
         let mut cell = attrs;
         cell.ch = c;
+        cell.grapheme = 0;
         cell.set_wide_continuation(false);
         cell.hyperlink = self.active_hyperlink;
         cell.set_auto_color(AutoColor::None);
         self.cells[row][col] = cell;
+        self.last_printed = Some(c.to_string());
 
         if width == 2 {
             if col + 2 < self.cols && self.cells[row][col + 2].wide_continuation() {
@@ -1798,6 +2038,7 @@ impl Screen {
             }
             let mut continuation = attrs;
             continuation.ch = ' ';
+            continuation.grapheme = 0;
             continuation.set_wide_continuation(true);
             continuation.hyperlink = self.active_hyperlink;
             continuation.set_auto_color(AutoColor::None);
@@ -1827,6 +2068,7 @@ impl Screen {
     /// flags on stale rows (e.g. from a prior wrap that was overtaken by a hard
     /// newline) would otherwise cause reflow to merge unrelated content.
     fn newline_with_wrap(&mut self, wrapped: bool) {
+        self.join_next_grapheme = false;
         self.pending_wrap = false;
         if self.cursor_y == self.scroll_bottom {
             self.scroll_up(1);
@@ -2149,6 +2391,79 @@ impl Screen {
         }
     }
 
+    /// Save cursor position and full rendition/mode state (DECSC / CSI s).
+    pub(super) fn save_cursor_state(&mut self) {
+        self.saved_cursor_x = self.cursor_x;
+        self.saved_cursor_y = self.cursor_y;
+        self.saved_attrs = self.current_attrs;
+        self.saved_charset = self.charset;
+        self.saved_g0_charset = self.g0_charset;
+        self.saved_g1_charset = self.g1_charset;
+        self.saved_origin_mode = self.origin_mode;
+        self.saved_auto_wrap = self.auto_wrap;
+        self.saved_pending_wrap = self.pending_wrap;
+    }
+
+    /// Restore cursor position and rendition/mode state (DECRC / CSI u).
+    pub(super) fn restore_cursor_state(&mut self) {
+        self.cursor_x = self.saved_cursor_x.min(self.cols.saturating_sub(1));
+        self.cursor_y = self.saved_cursor_y.min(self.rows.saturating_sub(1));
+        self.current_attrs = self.saved_attrs;
+        self.charset = self.saved_charset;
+        self.g0_charset = self.saved_g0_charset;
+        self.g1_charset = self.saved_g1_charset;
+        self.origin_mode = self.saved_origin_mode;
+        self.auto_wrap = self.saved_auto_wrap;
+        self.pending_wrap = self.saved_pending_wrap;
+        self.join_next_grapheme = false;
+    }
+
+    /// DECSTR soft terminal reset.
+    pub(super) fn soft_reset(&mut self) {
+        self.cursor_visible = true;
+        self.current_attrs = self.default_attrs;
+        self.origin_mode = false;
+        self.auto_wrap = true;
+        self.insert_mode = false;
+        self.app_cursor_keys = false;
+        self.app_keypad = false;
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows.saturating_sub(1);
+        self.g0_charset = Charset::UsAscii;
+        self.g1_charset = Charset::UsAscii;
+        self.charset = 0;
+        self.pending_wrap = false;
+        self.pending_cr = false;
+        self.pending_double_cr = false;
+        self.in_zsh_line_pad = false;
+        self.postdisplay_leading_space = false;
+        self.join_next_grapheme = false;
+        self.tab_stops = vec![false; self.cols];
+        for t in (0..self.cols).step_by(TAB_STOPS_EVERY) {
+            self.tab_stops[t] = true;
+        }
+    }
+
+    /// DECALN screen alignment pattern.
+    pub(super) fn screen_alignment_pattern(&mut self) {
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows.saturating_sub(1);
+        self.origin_mode = false;
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                self.cells[y][x] = Cell {
+                    ch: 'E',
+                    ..Cell::default()
+                };
+            }
+            self.wrapped[y] = false;
+            self.mark_auto_row_dirty(y);
+        }
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.pending_wrap = false;
+    }
+
     /// Register or activate an OSC 8 hyperlink URI.
     pub(super) fn set_active_hyperlink(&mut self, uri: Option<&str>) {
         let Some(uri) = uri.map(str::trim).filter(|uri| !uri.is_empty()) else {
@@ -2179,6 +2494,153 @@ impl Screen {
             return None;
         }
         self.hyperlinks.get(id as usize - 1).map(String::as_str)
+    }
+
+    /// Intern a grapheme cluster string and return its table id (0 = overflow).
+    pub(super) fn intern_grapheme(&mut self, text: String) -> u32 {
+        if text.is_empty() {
+            return 0;
+        }
+        if let Some(id) = self.grapheme_ids.get(&text) {
+            return *id;
+        }
+        // Bound the table so arbitrarily long output cannot grow memory without limit.
+        if self.graphemes.len() >= 8192 {
+            return 0;
+        }
+        self.graphemes.push(text.as_str().into());
+        let id = self.graphemes.len() as u32;
+        self.grapheme_ids.insert(text, id);
+        id
+    }
+
+    /// Resolve a cell's full grapheme cluster text when it has one.
+    pub fn cell_grapheme(&self, cell: &Cell) -> Option<&str> {
+        if cell.grapheme == 0 {
+            None
+        } else {
+            self.graphemes
+                .get(cell.grapheme as usize - 1)
+                .map(|s| s.as_ref())
+        }
+    }
+
+    /// Resolve a raw grapheme table id.
+    pub fn grapheme_text(&self, id: u32) -> Option<&str> {
+        if id == 0 {
+            None
+        } else {
+            self.graphemes.get(id as usize - 1).map(|s| s.as_ref())
+        }
+    }
+
+    /// Append the full visual text of a cell (grapheme cluster or base char).
+    pub fn push_cell_text(&self, cell: &Cell, out: &mut String) {
+        if let Some(text) = self.cell_grapheme(cell) {
+            out.push_str(text);
+        } else if cell.ch != '\0' {
+            out.push(cell.ch);
+        }
+    }
+
+    pub(crate) fn grapheme_epoch(&self) -> u64 {
+        self.grapheme_epoch
+    }
+
+    pub fn cursor_style(&self) -> u8 {
+        self.cursor_style
+    }
+
+    pub fn focus_reporting_enabled(&self) -> bool {
+        self.focus_reporting
+    }
+
+    pub fn modify_other_keys_mode(&self) -> u8 {
+        self.modify_other_keys
+    }
+
+    pub fn kitty_keyboard_flags(&self) -> u8 {
+        self.kitty_keyboard_stack.last().copied().unwrap_or(0)
+    }
+
+    pub fn application_keypad(&self) -> bool {
+        self.app_keypad
+    }
+
+    pub fn mouse_utf8_encoding(&self) -> bool {
+        self.mouse_utf8_encoding
+    }
+
+    pub fn mouse_urxvt_encoding(&self) -> bool {
+        self.mouse_urxvt_encoding
+    }
+
+    pub fn mouse_sgr_pixel_encoding(&self) -> bool {
+        self.mouse_sgr_pixel_encoding
+    }
+
+    /// Active mouse encoding: 0=x10, 1=utf8, 2=sgr, 3=urxvt, 4=sgr-pixels.
+    pub fn mouse_encoding(&self) -> u8 {
+        if self.mouse_sgr_pixel_encoding {
+            4
+        } else if self.mouse_sgr_encoding {
+            2
+        } else if self.mouse_urxvt_encoding {
+            3
+        } else if self.mouse_utf8_encoding {
+            1
+        } else {
+            0
+        }
+    }
+
+    pub fn set_cell_pixel_size(&mut self, width: u32, height: u32) {
+        self.cell_pixel_width = width.max(1);
+        self.cell_pixel_height = height.max(1);
+    }
+
+    pub fn cell_pixel_size(&self) -> (u32, u32) {
+        (self.cell_pixel_width, self.cell_pixel_height)
+    }
+
+    /// Repeat the last printed grapheme (REP / CSI Ps b).
+    pub(super) fn repeat_last_printed(&mut self, count: usize) {
+        let Some(text) = self.last_printed.clone() else {
+            return;
+        };
+        let max = self.cols.saturating_mul(self.rows).max(1);
+        let count = count.min(max);
+        let mut chars = text.chars();
+        let Some(base) = chars.next() else {
+            return;
+        };
+        let tail: Vec<char> = chars.collect();
+        for _ in 0..count {
+            self.put_char(base);
+            for &ch in &tail {
+                if !self.append_to_previous_grapheme(ch) {
+                    break;
+                }
+            }
+            self.join_next_grapheme = false;
+            self.last_printed = Some(text.clone());
+        }
+    }
+
+    pub fn pointer_shape(&self) -> &str {
+        &self.pointer_shape
+    }
+
+    pub fn notification_seq(&self) -> u64 {
+        self.notification_seq
+    }
+
+    pub fn notification_title(&self) -> &str {
+        &self.notification_title
+    }
+
+    pub fn notification_body(&self) -> &str {
+        &self.notification_body
     }
 
     pub fn bracketed_paste_enabled(&self) -> bool {
@@ -2271,6 +2733,23 @@ impl Screen {
     pub fn effective_cursor_rgb(&self) -> (u8, u8, u8) {
         self.cursor_override.unwrap_or(self.default_cursor_rgb)
     }
+}
+
+fn grapheme_display_width(text: &str) -> usize {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return 1;
+    };
+    let mut width = char_display_width(first).max(1);
+    let rest: Vec<char> = chars.collect();
+    let regional = ('\u{1f1e6}'..='\u{1f1ff}').contains(&first)
+        && rest
+            .first()
+            .is_some_and(|c| ('\u{1f1e6}'..='\u{1f1ff}').contains(c));
+    if regional || rest.contains(&'\u{fe0f}') || rest.contains(&'\u{200d}') {
+        width = width.max(2);
+    }
+    width.min(2)
 }
 
 fn xterm_indexed_rgb(index: u8) -> (u8, u8, u8) {

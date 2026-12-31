@@ -16,6 +16,10 @@ const AUTO_COLOR_SHIFT: u32 = 8;
 const AUTO_COLOR_MASK: u32 = 0b1111 << AUTO_COLOR_SHIFT;
 const FLAG_LOGICAL_WIDTH_TWO: u32 = 1 << 12;
 const FLAG_AUTO_DIRTY: u32 = 1 << 13;
+const FLAG_CONCEAL: u32 = 1 << 14;
+const FLAG_OVERLINE: u32 = 1 << 15;
+const UNDERLINE_STYLE_SHIFT: u32 = 16;
+const UNDERLINE_STYLE_MASK: u32 = 0b111 << UNDERLINE_STYLE_SHIFT;
 
 #[inline]
 const fn flag(meta: u32, mask: u32) -> bool {
@@ -40,6 +44,9 @@ pub(super) struct LogicalCell {
     meta: u32,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+    /// Screen grapheme cluster table id (0 = single scalar cell).
+    pub grapheme: u32,
+    pub underline_color: Color,
 }
 
 impl LogicalCell {
@@ -52,6 +59,8 @@ impl LogicalCell {
             bg: cell.bg,
             meta,
             hyperlink: cell.hyperlink,
+            grapheme: cell.grapheme,
+            underline_color: cell.underline_color,
         }
     }
 
@@ -70,12 +79,15 @@ impl LogicalCell {
             bg: self.bg,
             meta: self.meta & !FLAG_LOGICAL_WIDTH_TWO,
             hyperlink: self.hyperlink,
+            grapheme: self.grapheme,
+            underline_color: self.underline_color,
         }
     }
 
     fn continuation(self) -> Cell {
         let mut cell = self.to_cell();
         cell.ch = ' ';
+        cell.grapheme = 0;
         cell.set_wide_continuation(true);
         cell.set_auto_color(AutoColor::None);
         cell.clear_auto_dirty();
@@ -116,6 +128,10 @@ pub struct Cell {
     pub(super) meta: u32,
     /// Index into the screen hyperlink table (0 = none).
     pub hyperlink: u32,
+    /// Index into the screen grapheme-cluster table (0 = single scalar `ch`).
+    pub grapheme: u32,
+    /// Explicit underline color from SGR 58 (`Color::Default` follows fg).
+    pub underline_color: Color,
 }
 
 impl Cell {
@@ -138,6 +154,30 @@ impl Cell {
     }
     pub fn set_underline(&mut self, value: bool) {
         set_flag(&mut self.meta, FLAG_UNDERLINE, value);
+        if !value {
+            self.set_underline_style(0);
+        }
+    }
+    /// Underline style: 0=single, 1=double, 2=curly, 3=dotted, 4=dashed.
+    pub fn underline_style(&self) -> u8 {
+        ((self.meta & UNDERLINE_STYLE_MASK) >> UNDERLINE_STYLE_SHIFT) as u8
+    }
+    pub fn set_underline_style(&mut self, style: u8) {
+        let style = style.min(4);
+        self.meta =
+            (self.meta & !UNDERLINE_STYLE_MASK) | (u32::from(style) << UNDERLINE_STYLE_SHIFT);
+    }
+    pub fn conceal(&self) -> bool {
+        flag(self.meta, FLAG_CONCEAL)
+    }
+    pub fn set_conceal(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_CONCEAL, value);
+    }
+    pub fn overline(&self) -> bool {
+        flag(self.meta, FLAG_OVERLINE)
+    }
+    pub fn set_overline(&mut self, value: bool) {
+        set_flag(&mut self.meta, FLAG_OVERLINE, value);
     }
 
     pub fn blink(&self) -> bool {
@@ -189,13 +229,15 @@ impl Cell {
     }
 
     /// Style/content identity excluding stored auto-color and dirty bits.
-    pub(super) fn content_hash_parts(&self) -> (u32, Color, Color, u32, u32) {
+    pub(super) fn content_hash_parts(&self) -> (u32, Color, Color, u32, u32, u32, Color) {
         (
             self.ch as u32,
             self.fg,
             self.bg,
             self.meta & !(AUTO_COLOR_MASK | FLAG_AUTO_DIRTY),
             self.hyperlink,
+            self.grapheme,
+            self.underline_color,
         )
     }
 
@@ -204,6 +246,8 @@ impl Cell {
             && self.bg == Color::Default
             && (self.meta & !FLAG_AUTO_DIRTY) == 0
             && self.hyperlink == 0
+            && self.grapheme == 0
+            && self.underline_color == Color::Default
             && (self.ch == ' ' || self.ch == '\0')
     }
 }
@@ -216,6 +260,8 @@ impl Default for Cell {
             bg: Color::Default,
             meta: 0,
             hyperlink: 0,
+            grapheme: 0,
+            underline_color: Color::Default,
         }
     }
 }

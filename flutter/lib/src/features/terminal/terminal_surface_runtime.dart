@@ -5,6 +5,15 @@ part of 'terminal_surface.dart';
 /// Terminal focus, blink timers, selection toolbar, polling, bell and resize handling.
 extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   void _handleFocusChange() {
+    final frame = _frame;
+    if (frame != null && frame.focusReporting) {
+      _controller.bridge.sendBytes(
+        widget.sessionId,
+        Uint8List.fromList(
+          _focus.hasFocus ? const [0x1b, 0x5b, 0x49] : const [0x1b, 0x5b, 0x4f],
+        ),
+      );
+    }
     if (!_focus.hasFocus) {
       _hideIme();
       return;
@@ -344,6 +353,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     required int controllerRevision,
   }) {
     _applyClipboard(frame);
+    _applyNotification(frame);
     _retryTimer?.cancel();
     _retryTimer = null;
     final profile = _profile();
@@ -372,6 +382,25 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       }
       _updateImeWindowRect();
       _scheduleImeWindowRectUpdate();
+    }
+  }
+
+  void _applyNotification(TerminalFrame frame) {
+    if (_lastNotificationSeq == null) {
+      _lastNotificationSeq = frame.notificationSeq;
+      return;
+    }
+    if (frame.notificationSeq == _lastNotificationSeq) return;
+    _lastNotificationSeq = frame.notificationSeq;
+    final title = frame.notificationTitle.trim();
+    final body = frame.notificationBody.trim();
+    final message = title.isEmpty
+        ? body
+        : body.isEmpty
+        ? title
+        : '$title: $body';
+    if (message.isNotEmpty && mounted) {
+      showAppToast(context, message, kind: AppToastKind.info);
     }
   }
 

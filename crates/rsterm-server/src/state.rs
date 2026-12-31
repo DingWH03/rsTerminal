@@ -446,6 +446,7 @@ mod tests {
                 fg: 1,
                 bg: 2,
                 flags: 0,
+                ..Default::default()
             }],
             ..Default::default()
         };

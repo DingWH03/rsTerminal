@@ -3,6 +3,8 @@
 //! Pure terminal-domain logic lives here so Flutter/Web adapters only map the
 //! resulting frame data to their transport DTOs.
 
+use std::collections::BTreeMap;
+
 use rsterm_highlight::SyntaxPalette;
 
 use crate::screen::{AutoColor, Cell, Color, Screen};
@@ -50,6 +52,16 @@ pub struct FrameCell {
     pub fg: u32,
     pub bg: u32,
     pub flags: u32,
+    /// Screen grapheme table id (0 = single scalar `code`).
+    pub grapheme: u32,
+    /// Resolved underline color ARGB (0 = use foreground).
+    pub underline_color: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameCluster {
+    pub id: u32,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,7 +87,23 @@ pub struct TerminalFrameData {
     pub alternate_screen: bool,
     pub bracketed_paste: bool,
     pub mouse_reporting: bool,
+    pub mouse_report_clicks: bool,
+    pub mouse_report_drag: bool,
+    pub mouse_report_motion: bool,
+    /// 0=x10, 1=utf8 (1005), 2=sgr (1006), 3=urxvt (1015), 4=sgr pixels (1016).
+    pub mouse_encoding: u8,
+    pub focus_reporting: bool,
     pub app_cursor_keys: bool,
+    pub app_keypad: bool,
+    pub modify_other_keys: u8,
+    pub kitty_keyboard: u8,
+    /// DECSCUSR 0..=6 (0 = profile default).
+    pub cursor_style: u8,
+    /// OSC 22 pointer shape request.
+    pub pointer_shape: String,
+    pub notification_seq: u64,
+    pub notification_title: String,
+    pub notification_body: String,
     pub title: String,
     pub cwd: Option<String>,
     pub bell_seq: u64,
@@ -84,6 +112,7 @@ pub struct TerminalFrameData {
     pub cursor_color: Option<u32>,
     pub cells: Vec<FrameCell>,
     pub links: Vec<FrameLink>,
+    pub clusters: Vec<FrameCluster>,
 }
 
 #[derive(Clone)]
@@ -137,6 +166,7 @@ struct RowProjectionContext {
     fg_override: Option<(u8, u8, u8)>,
     bg_override: Option<(u8, u8, u8)>,
     palette_epoch: u64,
+    grapheme_epoch: u64,
 }
 
 fn hash_row(line: Option<&[Cell]>, cols: usize) -> u64 {
@@ -195,11 +225,25 @@ fn project_row(
         if cell.fg == Color::Default {
             flags |= 1 << 8;
         }
+        if cell.conceal() {
+            flags |= 1 << 9;
+        }
+        if cell.overline() {
+            flags |= 1 << 10;
+        }
+        flags |= u32::from(cell.underline_style().min(4)) << 11;
+        let underline_color = if cell.underline_color == Color::Default {
+            0
+        } else {
+            resolve_color(screen, theme, cell.underline_color, true)
+        };
         cells.push(FrameCell {
             code: cell.ch as u32,
             fg,
             bg,
             flags,
+            grapheme: cell.grapheme,
+            underline_color,
         });
     }
     let mut links = Vec::new();
@@ -229,10 +273,117 @@ fn project_row(
             }
         }
     }
+    if let Some(line) = line {
+        append_plain_url_links(line, cols, row, &mut links);
+    }
     CachedProjectedRow {
         hash: hash_row(line, cols),
         cells,
         links,
+    }
+}
+
+/// Detect plain-text URLs in a rendered row (in addition to OSC 8 hyperlinks).
+fn append_plain_url_links(line: &[Cell], cols: usize, row: usize, links: &mut Vec<FrameLink>) {
+    let mut run = String::new();
+    let mut run_start = 0usize;
+    let mut scanned_links = 0usize;
+    for col in 0..cols {
+        let cell = line.get(col).copied().unwrap_or_default();
+        if !cell.wide_continuation() && ('\x21'..='\x7e').contains(&cell.ch) {
+            if run.is_empty() {
+                run_start = col;
+            }
+            run.push(cell.ch);
+        } else if !run.is_empty() {
+            extract_url_links(&run, run_start, row, cols, links, &mut scanned_links);
+            run.clear();
+        }
+    }
+    if !run.is_empty() {
+        extract_url_links(&run, run_start, row, cols, links, &mut scanned_links);
+    }
+}
+
+fn extract_url_links(
+    run: &str,
+    start: usize,
+    row: usize,
+    cols: usize,
+    links: &mut Vec<FrameLink>,
+    scanned_links: &mut usize,
+) {
+    let mut cursor = 0usize;
+    while cursor < run.len() && *scanned_links < 8 {
+        let rest = &run[cursor..];
+        let lower = rest.to_ascii_lowercase();
+        let mut found: Option<usize> = None;
+        for needle in ["https://", "http://", "ftp://", "www."] {
+            if let Some(pos) = lower.find(needle)
+                && found.is_none_or(|p| pos < p)
+            {
+                found = Some(pos);
+            }
+        }
+        let Some(pos) = found else {
+            break;
+        };
+        let abs = cursor + pos;
+        if abs > 0 {
+            let before = run[..abs].chars().last().unwrap_or(' ');
+            if before.is_ascii_alphanumeric() || before == '_' || before == '/' {
+                cursor = abs + 1;
+                continue;
+            }
+        }
+        let tail = &run[abs..];
+        let end = tail
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace() || !c.is_ascii_graphic())
+            .map(|(i, _)| i)
+            .unwrap_or(tail.len());
+        let mut candidate = &tail[..end];
+        while candidate.chars().last().is_some_and(|c| {
+            matches!(
+                c,
+                '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '\'' | '"'
+            )
+        }) {
+            candidate = &candidate[..candidate.len() - 1];
+        }
+        let is_www = candidate.to_ascii_lowercase().starts_with("www.");
+        let is_url = if is_www {
+            candidate.len() > 5
+        } else {
+            candidate
+                .split_once("://")
+                .is_some_and(|(s, rest)| !s.is_empty() && !rest.is_empty())
+        };
+        if is_url && candidate.len() <= 2048 {
+            let start_col = start + abs;
+            let len = candidate.len();
+            if start_col + len <= cols
+                && !links.iter().any(|link| {
+                    link.row == row as u32
+                        && start_col < link.col as usize + link.length as usize
+                        && (start_col + len) > link.col as usize
+                })
+            {
+                let url = if is_www {
+                    format!("https://{candidate}")
+                } else {
+                    candidate.to_string()
+                };
+                links.push(FrameLink {
+                    row: row as u32,
+                    col: start_col as u32,
+                    length: len as u32,
+                    url,
+                });
+                *scanned_links += 1;
+            }
+        }
+        cursor = abs + candidate.len().max(1);
     }
 }
 
@@ -274,6 +425,7 @@ pub fn build_frame_cached(
         fg_override,
         bg_override,
         palette_epoch,
+        grapheme_epoch: screen.grapheme_epoch(),
     };
     let cache_enabled = rows.saturating_mul(cols) <= MAX_CACHED_FRAME_CELLS;
     if !cache_enabled {
@@ -323,10 +475,23 @@ pub fn build_frame_cached(
     }
     let mut cells = Vec::with_capacity(rows * cols);
     let mut links = Vec::new();
+    let mut clusters: BTreeMap<u32, String> = BTreeMap::new();
     for row in &next_rows {
+        for cell in &row.cells {
+            if cell.grapheme != 0
+                && !clusters.contains_key(&cell.grapheme)
+                && let Some(text) = screen.grapheme_text(cell.grapheme)
+            {
+                clusters.insert(cell.grapheme, text.to_string());
+            }
+        }
         cells.extend_from_slice(&row.cells);
         links.extend(row.links.iter().cloned());
     }
+    let clusters: Vec<FrameCluster> = clusters
+        .into_iter()
+        .map(|(id, text)| FrameCluster { id, text })
+        .collect();
     if cache_enabled {
         cache.rows = next_rows;
     }
@@ -349,7 +514,20 @@ pub fn build_frame_cached(
         alternate_screen: in_alt,
         bracketed_paste: screen.bracketed_paste_enabled(),
         mouse_reporting: screen.mouse_tracking_active(),
+        mouse_report_clicks: screen.mouse_report_clicks(),
+        mouse_report_drag: screen.mouse_report_drag(),
+        mouse_report_motion: screen.mouse_report_motion(),
+        mouse_encoding: screen.mouse_encoding(),
+        focus_reporting: screen.focus_reporting_enabled(),
         app_cursor_keys: screen.application_cursor_keys(),
+        app_keypad: screen.application_keypad(),
+        modify_other_keys: screen.modify_other_keys_mode(),
+        kitty_keyboard: screen.kitty_keyboard_flags(),
+        cursor_style: screen.cursor_style(),
+        pointer_shape: screen.pointer_shape().to_string(),
+        notification_seq: screen.notification_seq(),
+        notification_title: screen.notification_title().to_string(),
+        notification_body: screen.notification_body().to_string(),
         title: screen.title.clone(),
         cwd: screen.cwd.clone(),
         bell_seq: screen.bell_seq,
@@ -360,6 +538,7 @@ pub fn build_frame_cached(
             .map(|(r, g, b)| 0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32),
         cells,
         links,
+        clusters,
     }
 }
 
@@ -433,11 +612,82 @@ pub fn encode_mouse(
     row: usize,
     release: bool,
 ) -> Vec<u8> {
-    encode_mouse_mode(screen.mouse_sgr_encoding(), button, col, row, release)
+    encode_mouse_event(
+        screen.mouse_encoding(),
+        button,
+        col,
+        row,
+        release,
+        false,
+        0,
+        0,
+    )
 }
 
-/// Encode a mouse event from cached protocol flags. Used by the lock-free
-/// input path so mouse/wheel events never wait on a terminal session lock.
+/// Encode one mouse event for the active xterm/urxvt mouse encoding.
+///
+/// `encoding`: 0 = legacy X10, 1 = UTF-8 (1005), 2 = SGR (1006),
+/// 3 = urxvt (1015), 4 = SGR pixels (1016). `button` carries the button number
+/// in its low 2 bits plus xterm modifier bits 4/8/16; wheel buttons are 64/65.
+pub fn encode_mouse_event(
+    encoding: u8,
+    button: u32,
+    col: usize,
+    row: usize,
+    release: bool,
+    motion: bool,
+    pixel_x: u32,
+    pixel_y: u32,
+) -> Vec<u8> {
+    let mods = button & 0x1C;
+    let base_code = if release {
+        3 | mods
+    } else if motion && button < 64 {
+        button.saturating_add(32)
+    } else {
+        button
+    };
+    match encoding {
+        2 | 4 => {
+            let sgr_button = if release { button } else { base_code };
+            let (x, y) = if encoding == 4 {
+                (pixel_x.max(1), pixel_y.max(1))
+            } else {
+                ((col + 1) as u32, (row + 1) as u32)
+            };
+            let suffix = if release { 'm' } else { 'M' };
+            format!("\x1b[<{};{};{}{}", sgr_button, x, y, suffix).into_bytes()
+        }
+        1 => {
+            // UTF-8 extended coordinates (DECSET 1005).
+            let cb = base_code.saturating_add(32).min(2047);
+            let cx = (col as u32).saturating_add(33).min(2047);
+            let cy = (row as u32).saturating_add(33).min(2047);
+            let mut out = vec![0x1b, b'[', b'M'];
+            for code in [cb, cx, cy] {
+                if let Some(ch) = char::from_u32(code) {
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                }
+            }
+            out
+        }
+        3 => {
+            // urxvt decimal coordinates (DECSET 1015).
+            let cb = base_code.saturating_add(32);
+            format!("\x1b[{};{};{}M", cb, col + 1, row + 1).into_bytes()
+        }
+        _ => {
+            // Legacy X10 encoding; coordinates are limited to 223 cells.
+            let cb = base_code.saturating_add(32).min(255) as u8;
+            let cx = (col as u32).saturating_add(33).min(223) as u8;
+            let cy = (row as u32).saturating_add(33).min(223) as u8;
+            vec![0x1b, b'[', b'M', cb, cx, cy]
+        }
+    }
+}
+
+/// Compatibility helper for callers that only track the SGR flag.
 pub fn encode_mouse_mode(
     sgr_encoding: bool,
     button: u32,
@@ -445,19 +695,16 @@ pub fn encode_mouse_mode(
     row: usize,
     release: bool,
 ) -> Vec<u8> {
-    if sgr_encoding {
-        let suffix = if release { 'm' } else { 'M' };
-        format!("\x1b[<{};{};{}{}", button, col + 1, row + 1, suffix).into_bytes()
-    } else {
-        let mut b = button;
-        if release {
-            b = b.saturating_add(3);
-        }
-        let cb = (b + 32).min(255) as u8;
-        let cx = (col + 33).min(255) as u8;
-        let cy = (row + 33).min(255) as u8;
-        vec![0x1b, b'M', cb, cx, cy]
-    }
+    encode_mouse_event(
+        if sgr_encoding { 2 } else { 0 },
+        button,
+        col,
+        row,
+        release,
+        false,
+        0,
+        0,
+    )
 }
 
 fn apply_auto_foreground(fg: u32, cell: &Cell, enabled: bool, dark: bool) -> u32 {
@@ -600,6 +847,82 @@ mod tests {
         );
         assert_eq!(second.cells[0].code, 'X' as u32);
         assert_eq!(second.cells[0].fg, 0xFF00_FF00);
+    }
+
+    #[test]
+    fn frame_projects_grapheme_clusters_and_plain_url_links() {
+        let mut term = crate::Terminal::new(2, 40);
+        term.set_zsh_quirks(false);
+        term.write("e\u{0301} ".as_bytes());
+        term.write(b"see https://example.com/path.");
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (30, 30, 30),
+            palette: [(0, 0, 0); 16],
+        };
+        let mut cache = FrameRowCache::new();
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 2,
+                cols: 40,
+                scroll_offset: 0,
+            },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut cache,
+        );
+        assert_eq!(frame.cells[0].grapheme, 1);
+        assert_eq!(frame.clusters.len(), 1);
+        assert_eq!(frame.clusters[0].text, "e\u{0301}");
+        assert_eq!(frame.clusters[0].id, 1);
+        let url = frame
+            .links
+            .iter()
+            .find(|link| link.url == "https://example.com/path")
+            .expect("plain URL detected");
+        assert_eq!(url.col, 6);
+        assert_eq!(url.length, "https://example.com/path".len() as u32);
+    }
+
+    #[test]
+    fn frame_exposes_modes_cursor_style_and_notifications() {
+        let mut term = crate::Terminal::new(2, 20);
+        term.write(b"\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[4 q\x1b]22;pointer\x07\x1b[>4;2m\x1b[>3u\x1b]9;hello\x07");
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (30, 30, 30),
+            palette: [(0, 0, 0); 16],
+        };
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 2,
+                cols: 20,
+                scroll_offset: 0,
+            },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut FrameRowCache::new(),
+        );
+        assert!(frame.focus_reporting);
+        assert!(!frame.mouse_report_clicks);
+        assert!(frame.mouse_report_drag);
+        assert_eq!(frame.mouse_encoding, 2);
+        assert_eq!(frame.cursor_style, 4);
+        assert_eq!(frame.pointer_shape, "pointer");
+        assert_eq!(frame.modify_other_keys, 2);
+        assert_eq!(frame.kitty_keyboard, 3);
+        assert_eq!(frame.notification_seq, 1);
+        assert_eq!(frame.notification_body, "hello");
     }
 
     #[test]

@@ -520,6 +520,7 @@ abstract class Engine implements RustOpaqueInterface {
     required int startCol,
     required int endLine,
     required int endCol,
+    required bool rectangular,
   });
 
   void sendBytes({required String id, required List<int> bytes});
@@ -531,6 +532,8 @@ abstract class Engine implements RustOpaqueInterface {
     required int row,
     required bool release,
     required bool motion,
+    required int pixelX,
+    required int pixelY,
   });
 
   void sendText({required String id, required String text});
@@ -549,6 +552,13 @@ abstract class Engine implements RustOpaqueInterface {
   });
 
   Future<OpResult> setDefaultProfile({required String id});
+
+  /// Update the cell pixel dimensions used for CSI 14/16 t reports.
+  Future<void> setTerminalCellPixels({
+    required String id,
+    required int width,
+    required int height,
+  });
 
   /// Set or clear the stored password for an existing user.
   /// Passing an empty string clears the stored password.
@@ -653,6 +663,7 @@ abstract class Engine implements RustOpaqueInterface {
     required String id,
     required String query,
     required bool caseSensitive,
+    required bool regex,
   });
 
   /// Offloaded FRB entry for the runtime tick loop. Running ticks on the

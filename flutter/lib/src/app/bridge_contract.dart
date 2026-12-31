@@ -88,6 +88,7 @@ abstract class BridgeContract {
   Future<OpResult> closeSession(String id);
   Future<OpResult> duplicateSession(String id);
   Future<RuntimeDelta> tick({bool editorOnly = false});
+
   /// Async frame fetch so frame projection, copying and FFI serialization
   /// stay off the Flutter UI isolate.
   Future<TerminalFrame?> terminalFrameAsync(String id);
@@ -96,6 +97,7 @@ abstract class BridgeContract {
   void sendText(String id, String text);
   Future<void> paste(String id, String text);
   Future<void> resize(String id, int rows, int cols);
+  Future<void> setTerminalCellPixels(String id, int width, int height);
   int scroll(String id, int offset);
   Future<void> switchPort(String id, int port);
   Future<String> selectionText(
@@ -103,13 +105,15 @@ abstract class BridgeContract {
     int startLine,
     int startCol,
     int endLine,
-    int endCol,
-  );
+    int endCol, {
+    bool rectangular = false,
+  });
   Future<List<TextSearchMatchData>> terminalSearch(
     String id,
     String query,
-    bool caseSensitive,
-  );
+    bool caseSensitive, {
+    bool regex = false,
+  });
   void sendMouse(
     String id,
     int button,
@@ -117,6 +121,8 @@ abstract class BridgeContract {
     int row,
     bool release,
     bool motion,
+    int pixelX,
+    int pixelY,
   );
   void sendWheel(String id, int delta);
   Future<SessionFilesData?> terminalFiles(String id);

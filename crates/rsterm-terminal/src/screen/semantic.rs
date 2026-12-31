@@ -16,12 +16,15 @@ impl Screen {
                 self.semantic.bump_mark(Osc133Kind::PromptStart);
             }
             "B" => {
-                self.semantic.command_running = true;
-                self.semantic.last_kind = Some(Osc133Kind::CommandStart);
+                // Prompt end: the user is now editing a command line; no
+                // command is executing yet.
+                self.semantic.command_running = false;
+                self.semantic.last_kind = Some(Osc133Kind::PromptEnd);
             }
             "C" => {
+                // Command output/execution start.
                 self.semantic.command_running = true;
-                self.semantic.last_kind = Some(Osc133Kind::OutputStart);
+                self.semantic.last_kind = Some(Osc133Kind::CommandStarted);
             }
             "D" => {
                 let had_command = self.semantic.command_running;
@@ -95,7 +98,8 @@ impl Screen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Osc133Kind {
     PromptStart,
-    CommandStart,
+    PromptEnd,
+    CommandStarted,
     OutputStart,
     CommandFinished,
     PromptProperty,
@@ -107,7 +111,7 @@ pub struct SemanticShell {
     /// Bumps when a prompt begins (`A` / `P;k=i`) or a command finishes (`D`).
     /// UI can watch this to refresh (e.g. sidebar file listing) without injecting hooks.
     pub mark_seq: u64,
-    /// True between command start (`B`/`C`) and command end (`D`).
+    /// True between command execution start (`C`) and command end (`D`).
     pub command_running: bool,
     /// Exit status from the last `OSC 133;D;<n>`, if provided.
     pub last_exit_status: Option<i32>,
@@ -217,11 +221,13 @@ mod osc133_tests {
         assert_eq!(screen.semantic.last_kind, Some(Osc133Kind::PromptStart));
 
         screen.osc_dispatch("133;B");
-        assert!(screen.semantic.command_running);
+        assert!(!screen.semantic.command_running);
         assert_eq!(screen.semantic.mark_seq, 1);
+        assert_eq!(screen.semantic.last_kind, Some(Osc133Kind::PromptEnd));
 
         screen.osc_dispatch("133;C");
         assert!(screen.semantic.command_running);
+        assert_eq!(screen.semantic.last_kind, Some(Osc133Kind::CommandStarted));
 
         screen.osc_dispatch("133;D;0");
         assert!(!screen.semantic.command_running);

@@ -13,6 +13,7 @@ import '../../app/terminal_frame_wire.dart';
 import '../../app/theme.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/app_toast.dart';
 import '../../shared/disconnected_overlay.dart';
 import 'terminal_fonts.dart';
 import 'terminal_glyph_layout.dart';
@@ -211,6 +212,15 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   Timer? _labelTimer;
   Timer? _bellTimer;
   bool _mouseDown = false;
+  bool _rightMouseDown = false;
+  bool _middleMouseDown = false;
+  Offset _lastMouseLocal = Offset.zero;
+  CellPos? _lastHoverCell;
+  bool _rectSelecting = false;
+  _CellMetrics? _lastMetrics;
+  int _lastCellPixelWidth = 0;
+  int _lastCellPixelHeight = 0;
+  BigInt? _lastNotificationSeq;
   bool _showHandles = false;
   bool _bellFlash = false;
   double _zoom = 1.0;
@@ -514,6 +524,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       });
     }
     final metrics = _CellMetrics.measure(profile, _zoom, _fontFamily);
+    _scheduleCellPixelSync(context, metrics);
     final frame = _frame;
 
     return LayoutBuilder(
@@ -545,6 +556,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                 _onWheel(event, f, metrics);
               }
             },
+            onPointerDown: (event) {
+              _lastMetrics = metrics;
+              _onPointerDown(event, f);
+            },
+            onPointerUp: (event) => _onPointerUp(event, f),
+            onPointerCancel: (_) => _onPointerCancel(f),
             child: Focus(
               focusNode: _focus,
               autofocus: true,
@@ -565,6 +582,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                       0,
                       true,
                       false,
+                      0,
+                      0,
                     );
                   }
                 },
@@ -580,8 +599,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                 onScaleStart: (details) => _onScaleStart(details, f, metrics),
                 onScaleUpdate: (details) => _onScaleUpdate(details, f, metrics),
                 onScaleEnd: (_) => _onScaleEnd(f),
-                onSecondaryTapDown: (details) =>
-                    _showContextMenu(details.globalPosition),
+                onSecondaryTapDown: (details) {
+                  if (f.mouseReporting && !_shiftDown) return;
+                  _showContextMenu(details.globalPosition);
+                },
                 onLongPressStart: (details) {
                   _hideIme();
                   if (_touchUi) {
@@ -593,9 +614,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                   }
                 },
                 child: MouseRegion(
-                  cursor: f.mouseReporting
-                      ? SystemMouseCursors.precise
-                      : SystemMouseCursors.text,
+                  cursor: _cursorFor(f),
+                  onHover: (event) {
+                    _lastMetrics = metrics;
+                    _onPointerHover(event, f);
+                  },
+                  onExit: (_) => _onPointerExit(),
                   child: Stack(
                     key: _surfaceKey,
                     children: [
@@ -607,6 +631,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                               profile: profile,
                               metrics: metrics,
                               selection: selection,
+                              rectangularSelection: _rectSelecting,
                               searchMatches: widget.searchMatches,
                               searchCurrentIndex: widget.searchCurrentIndex,
                             ),
@@ -762,6 +787,69 @@ class _TerminalSurfaceState extends State<TerminalSurface>
         );
       },
     );
+  }
+
+  void _scheduleCellPixelSync(BuildContext context, _CellMetrics metrics) {
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    final width = (metrics.width * dpr).round().clamp(1, 10000);
+    final height = (metrics.height * dpr).round().clamp(1, 10000);
+    if (width == _lastCellPixelWidth && height == _lastCellPixelHeight) {
+      return;
+    }
+    _lastCellPixelWidth = width;
+    _lastCellPixelHeight = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        _controller.bridge.setTerminalCellPixels(
+          widget.sessionId,
+          width,
+          height,
+        ),
+      );
+    });
+  }
+
+  MouseCursor _cursorFor(TerminalFrame f) {
+    final shape = f.pointerShape.trim().toLowerCase();
+    switch (shape) {
+      case 'pointer':
+      case 'hand':
+        return SystemMouseCursors.click;
+      case 'text':
+      case 'ibeam':
+        return SystemMouseCursors.text;
+      case 'wait':
+      case 'busy':
+        return SystemMouseCursors.wait;
+      case 'progress':
+        return SystemMouseCursors.progress;
+      case 'crosshair':
+      case 'cross':
+        return SystemMouseCursors.precise;
+      case 'help':
+        return SystemMouseCursors.help;
+      case 'move':
+        return SystemMouseCursors.move;
+      case 'grab':
+        return SystemMouseCursors.grab;
+      case 'grabbing':
+        return SystemMouseCursors.grabbing;
+      case 'not-allowed':
+      case 'no-drop':
+      case 'forbidden':
+        return SystemMouseCursors.forbidden;
+      case 'cell':
+        return SystemMouseCursors.cell;
+      case 'context-menu':
+        return SystemMouseCursors.contextMenu;
+      case 'vertical-text':
+        return SystemMouseCursors.verticalText;
+      default:
+        return f.mouseReporting
+            ? SystemMouseCursors.precise
+            : SystemMouseCursors.text;
+    }
   }
 
   List<Widget> _buildHandles(

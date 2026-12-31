@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -2173,14 +2173,23 @@ class TerminalCellData {
 
   /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
   /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
-  /// (eligible for auto syntax coloring).
+  /// (eligible for auto syntax coloring), 9 conceal, 10 overline,
+  /// 11..=13 underline style (0 single, 1 double, 2 curly, 3 dotted, 4 dashed).
   final int flags;
+
+  /// Index into [`TerminalFrame::clusters`] (0 = single scalar `code`).
+  final int grapheme;
+
+  /// 0xAARRGGBB underline color (0 = follow foreground color).
+  final int underlineColor;
 
   const TerminalCellData({
     required this.code,
     required this.fg,
     required this.bg,
     required this.flags,
+    required this.grapheme,
+    required this.underlineColor,
   });
 
   static Future<TerminalCellData> default_() =>
@@ -2188,7 +2197,12 @@ class TerminalCellData {
 
   @override
   int get hashCode =>
-      code.hashCode ^ fg.hashCode ^ bg.hashCode ^ flags.hashCode;
+      code.hashCode ^
+      fg.hashCode ^
+      bg.hashCode ^
+      flags.hashCode ^
+      grapheme.hashCode ^
+      underlineColor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2198,7 +2212,31 @@ class TerminalCellData {
           code == other.code &&
           fg == other.fg &&
           bg == other.bg &&
-          flags == other.flags;
+          flags == other.flags &&
+          grapheme == other.grapheme &&
+          underlineColor == other.underlineColor;
+}
+
+/// One non-trivial grapheme cluster referenced by terminal cells.
+class TerminalClusterData {
+  final int id;
+  final String text;
+
+  const TerminalClusterData({required this.id, required this.text});
+
+  static Future<TerminalClusterData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalClusterDataDefault();
+
+  @override
+  int get hashCode => id.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalClusterData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          text == other.text;
 }
 
 class TerminalFrame {
@@ -2217,7 +2255,26 @@ class TerminalFrame {
   final bool alternateScreen;
   final bool bracketedPaste;
   final bool mouseReporting;
+  final bool mouseReportClicks;
+  final bool mouseReportDrag;
+  final bool mouseReportMotion;
+
+  /// 0=x10, 1=utf8 (1005), 2=sgr (1006), 3=urxvt (1015), 4=sgr pixels (1016).
+  final int mouseEncoding;
+  final bool focusReporting;
   final bool appCursorKeys;
+  final bool appKeypad;
+  final int modifyOtherKeys;
+  final int kittyKeyboard;
+
+  /// DECSCUSR cursor shape/style (0 = profile default, 1..=6).
+  final int cursorStyle;
+
+  /// OSC 22 pointer shape request.
+  final String pointerShape;
+  final BigInt notificationSeq;
+  final String notificationTitle;
+  final String notificationBody;
   final String title;
   final String? cwd;
 
@@ -2236,8 +2293,11 @@ class TerminalFrame {
   /// Row-major, `rows * cols` cells.
   final List<TerminalCellData> cells;
 
-  /// Visible OSC 8 hyperlink spans.
+  /// Visible OSC 8/plain-URL link spans.
   final List<TerminalLinkData> links;
+
+  /// Non-trivial grapheme clusters referenced by cells.
+  final List<TerminalClusterData> clusters;
 
   const TerminalFrame({
     required this.sessionId,
@@ -2253,7 +2313,20 @@ class TerminalFrame {
     required this.alternateScreen,
     required this.bracketedPaste,
     required this.mouseReporting,
+    required this.mouseReportClicks,
+    required this.mouseReportDrag,
+    required this.mouseReportMotion,
+    required this.mouseEncoding,
+    required this.focusReporting,
     required this.appCursorKeys,
+    required this.appKeypad,
+    required this.modifyOtherKeys,
+    required this.kittyKeyboard,
+    required this.cursorStyle,
+    required this.pointerShape,
+    required this.notificationSeq,
+    required this.notificationTitle,
+    required this.notificationBody,
     required this.title,
     this.cwd,
     required this.bellSeq,
@@ -2262,6 +2335,7 @@ class TerminalFrame {
     this.cursorColor,
     required this.cells,
     required this.links,
+    required this.clusters,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -2282,7 +2356,20 @@ class TerminalFrame {
       alternateScreen.hashCode ^
       bracketedPaste.hashCode ^
       mouseReporting.hashCode ^
+      mouseReportClicks.hashCode ^
+      mouseReportDrag.hashCode ^
+      mouseReportMotion.hashCode ^
+      mouseEncoding.hashCode ^
+      focusReporting.hashCode ^
       appCursorKeys.hashCode ^
+      appKeypad.hashCode ^
+      modifyOtherKeys.hashCode ^
+      kittyKeyboard.hashCode ^
+      cursorStyle.hashCode ^
+      pointerShape.hashCode ^
+      notificationSeq.hashCode ^
+      notificationTitle.hashCode ^
+      notificationBody.hashCode ^
       title.hashCode ^
       cwd.hashCode ^
       bellSeq.hashCode ^
@@ -2290,7 +2377,8 @@ class TerminalFrame {
       clipboardText.hashCode ^
       cursorColor.hashCode ^
       cells.hashCode ^
-      links.hashCode;
+      links.hashCode ^
+      clusters.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2310,7 +2398,20 @@ class TerminalFrame {
           alternateScreen == other.alternateScreen &&
           bracketedPaste == other.bracketedPaste &&
           mouseReporting == other.mouseReporting &&
+          mouseReportClicks == other.mouseReportClicks &&
+          mouseReportDrag == other.mouseReportDrag &&
+          mouseReportMotion == other.mouseReportMotion &&
+          mouseEncoding == other.mouseEncoding &&
+          focusReporting == other.focusReporting &&
           appCursorKeys == other.appCursorKeys &&
+          appKeypad == other.appKeypad &&
+          modifyOtherKeys == other.modifyOtherKeys &&
+          kittyKeyboard == other.kittyKeyboard &&
+          cursorStyle == other.cursorStyle &&
+          pointerShape == other.pointerShape &&
+          notificationSeq == other.notificationSeq &&
+          notificationTitle == other.notificationTitle &&
+          notificationBody == other.notificationBody &&
           title == other.title &&
           cwd == other.cwd &&
           bellSeq == other.bellSeq &&
@@ -2318,7 +2419,8 @@ class TerminalFrame {
           clipboardText == other.clipboardText &&
           cursorColor == other.cursorColor &&
           cells == other.cells &&
-          links == other.links;
+          links == other.links &&
+          clusters == other.clusters;
 }
 
 /// One visible OSC 8 hyperlink span in a terminal frame.

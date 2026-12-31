@@ -31,5 +31,6 @@ pub use terminal::{
 pub use transfer::{TransferDone, apply_transfer_done};
 pub use view::{
     CellPos, Point2, PortViewState, TerminalSearchMatch, TerminalSelection, TerminalTouchState,
-    TerminalViewState, extract_range_text, search_screen,
+    TerminalViewState, extract_range_text, extract_rectangular_text, search_screen,
+    search_screen_regex,
 };

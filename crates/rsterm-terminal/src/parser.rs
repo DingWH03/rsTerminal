@@ -36,8 +36,11 @@ enum State {
 pub struct Parser {
     state: State,
     params: Vec<i64>,
+    subparams: Vec<Vec<i64>>,
     intermediates: Vec<u8>,
     current_param: i64,
+    current_sub: Vec<i64>,
+    current_has_sub: bool,
     osc_buf: Vec<u8>,
     osc_overflow: bool,
     dcs_buf: Vec<u8>,
@@ -66,8 +69,11 @@ impl Parser {
         Self {
             state: State::Ground,
             params: Vec::with_capacity(16),
+            subparams: Vec::with_capacity(16),
             intermediates: Vec::new(),
             current_param: 0,
+            current_sub: Vec::new(),
+            current_has_sub: false,
             osc_buf: Vec::new(),
             osc_overflow: false,
             dcs_buf: Vec::new(),
@@ -108,15 +114,33 @@ impl Parser {
 
     fn reset_csi(&mut self) {
         self.params.clear();
+        self.subparams.clear();
         self.intermediates.clear();
         self.current_param = 0;
+        self.current_sub.clear();
+        self.current_has_sub = false;
         self.sequence_overflow = false;
     }
 
     fn push_param(&mut self) -> bool {
         if self.params.len() < MAX_SEQUENCE_PARAMS {
-            self.params.push(self.current_param);
+            if self.current_has_sub {
+                self.current_sub.push(self.current_param);
+                let main = self
+                    .current_sub
+                    .first()
+                    .copied()
+                    .unwrap_or(self.current_param);
+                self.params.push(main);
+                let sub = std::mem::take(&mut self.current_sub);
+                self.subparams.push(sub);
+            } else {
+                self.params.push(self.current_param);
+                self.subparams.push(Vec::new());
+                self.current_sub.clear();
+            }
             self.current_param = 0;
+            self.current_has_sub = false;
             true
         } else {
             self.sequence_overflow = true;
@@ -135,7 +159,12 @@ impl Parser {
     fn finish_csi(&mut self, handler: &mut dyn TermHandler, final_byte: u8) {
         let accepted = self.push_param();
         if accepted && !self.sequence_overflow {
-            handler.csi_dispatch(&self.params, &self.intermediates, final_byte);
+            handler.csi_dispatch_sub(
+                &self.params,
+                &self.subparams,
+                &self.intermediates,
+                final_byte,
+            );
         }
         self.reset_csi();
         self.state = State::Ground;
@@ -151,7 +180,10 @@ impl Parser {
         self.dcs_buf.clear();
         self.intermediates.clear();
         self.params.clear();
+        self.subparams.clear();
         self.current_param = 0;
+        self.current_sub.clear();
+        self.current_has_sub = false;
         self.dcs_overflow = false;
         self.dcs_ignored = false;
         self.sequence_overflow = false;
@@ -202,6 +234,10 @@ impl Parser {
     }
 
     fn ground(&mut self, byte: u8, handler: &mut dyn TermHandler) {
+        if self.utf8_pending.is_empty() && (0x80..=0x9f).contains(&byte) {
+            self.handle_c1(byte, handler);
+            return;
+        }
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => {
                 self.flush_utf8(handler);
@@ -228,6 +264,43 @@ impl Parser {
             0x80..=0xF4 => {
                 self.push_utf8(byte, handler);
             }
+            _ => {}
+        }
+    }
+
+    /// 8-bit C1 controls. Only recognised when no UTF-8 sequence is pending so
+    /// UTF-8 continuation bytes 0x80..=0x9F keep decoding as text.
+    fn handle_c1(&mut self, byte: u8, handler: &mut dyn TermHandler) {
+        match byte {
+            0x84 => handler.esc_dispatch(&[], b'D'), // IND
+            0x85 => handler.esc_dispatch(&[], b'E'), // NEL
+            0x88 => handler.esc_dispatch(&[], b'H'), // HTS
+            0x8D => handler.esc_dispatch(&[], b'M'), // RI
+            0x90 => {
+                self.params.clear();
+                self.subparams.clear();
+                self.intermediates.clear();
+                self.current_param = 0;
+                self.current_sub.clear();
+                self.current_has_sub = false;
+                self.dcs_buf.clear();
+                self.dcs_overflow = false;
+                self.dcs_ignored = false;
+                self.sequence_overflow = false;
+                self.state = State::DcsEntry;
+            }
+            0x98 | 0x9E | 0x9F => self.state = State::SosPmApcString,
+            0x9B => {
+                self.reset_csi();
+                self.intermediates.clear();
+                self.state = State::CsiEntry;
+            }
+            0x9D => {
+                self.osc_buf.clear();
+                self.osc_overflow = false;
+                self.state = State::OscString;
+            }
+            0x9C => {} // ST outside a string
             _ => {}
         }
     }
@@ -337,7 +410,11 @@ impl Parser {
                 self.state = State::CsiIntermediate;
             }
             0x3A => {
-                self.state = State::CsiIgnore;
+                self.current_has_sub = true;
+                self.current_sub.clear();
+                self.current_sub.push(self.current_param);
+                self.current_param = 0;
+                self.state = State::CsiParam;
             }
             0x30..=0x39 => {
                 self.current_param = (byte - 0x30) as i64;
@@ -381,8 +458,10 @@ impl Parser {
                 }
             }
             0x3A => {
-                // SGR subparameters (e.g. 38:2:r:g:b) — ignore until final byte.
-                self.state = State::CsiIgnore;
+                // Keep colon-separated subparameters (SGR 38:2::r:g:b, 4:3).
+                self.current_has_sub = true;
+                self.current_sub.push(self.current_param);
+                self.current_param = 0;
             }
             0x3C..=0x3F => {
                 self.push_intermediate(byte);
@@ -451,6 +530,18 @@ impl Parser {
             // box-drawing `├` is E2 94 9C). Treating raw 0x9C as 8-bit ST
             // truncates OSC payloads and corrupts modern UTF-8 TUIs.
             0x7F => handler.execute(byte),
+            0x9C if std::str::from_utf8(&self.osc_buf).is_ok() => {
+                // 8-bit ST (C1) is accepted only when the buffered payload is
+                // complete UTF-8; otherwise 0x9C may be a continuation byte of
+                // a multi-byte character (e.g. box drawing `├`).
+                if !self.osc_overflow {
+                    let s = String::from_utf8_lossy(&self.osc_buf).to_string();
+                    handler.osc_dispatch(&s);
+                }
+                self.osc_buf.clear();
+                self.osc_overflow = false;
+                self.state = State::Ground;
+            }
             _ => {
                 if self.osc_buf.len() < MAX_OSC_BYTES {
                     self.osc_buf.push(byte);
@@ -646,6 +737,19 @@ pub trait TermHandler {
     fn execute(&mut self, byte: u8);
     fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8);
     fn csi_dispatch(&mut self, params: &[i64], intermediates: &[u8], final_byte: u8);
+    /// Dispatch a CSI with optional colon-separated subparameters. When no
+    /// subparameters are present this forwards to [`Self::csi_dispatch`].
+    fn csi_dispatch_sub(
+        &mut self,
+        params: &[i64],
+        subparams: &[Vec<i64>],
+        intermediates: &[u8],
+        final_byte: u8,
+    ) {
+        if subparams.iter().all(Vec::is_empty) {
+            self.csi_dispatch(params, intermediates, final_byte);
+        }
+    }
     fn osc_dispatch(&mut self, data: &str);
     fn dcs_dispatch(&mut self, _data: &str) {}
 }

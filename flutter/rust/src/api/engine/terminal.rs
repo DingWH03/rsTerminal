@@ -151,6 +151,26 @@ impl Engine {
         }
     }
 
+    /// Update the cell pixel dimensions used for CSI 14/16 t reports.
+    pub fn set_terminal_cell_pixels(&self, id: String, width: u32, height: u32) {
+        let Some(slot) = self.sessions.get(&id) else {
+            return;
+        };
+        let mut entry = slot.lock();
+        if let Some(term) = entry.as_terminal_session_mut() {
+            term.core
+                .terminal
+                .screen
+                .set_cell_pixel_size(width.clamp(1, 10_000), height.clamp(1, 10_000));
+            for state in term.core.inactive_port_states.values_mut() {
+                state
+                    .terminal
+                    .screen
+                    .set_cell_pixel_size(width.clamp(1, 10_000), height.clamp(1, 10_000));
+            }
+        }
+    }
+
     pub fn resize(&self, id: String, rows: u32, cols: u32) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
@@ -232,6 +252,7 @@ impl Engine {
         start_col: u32,
         end_line: u32,
         end_col: u32,
+        rectangular: bool,
     ) -> String {
         let Some(slot) = self.sessions.get(&id) else {
             return String::new();
@@ -240,19 +261,21 @@ impl Engine {
         let Some(term) = entry.as_terminal() else {
             return String::new();
         };
-        extract_range_text(
-            &term.core.terminal.screen,
-            (
-                CellPos {
-                    line: start_line as usize,
-                    col: start_col as usize,
-                },
-                CellPos {
-                    line: end_line as usize,
-                    col: end_col as usize,
-                },
-            ),
-        )
+        let range = (
+            CellPos {
+                line: start_line as usize,
+                col: start_col as usize,
+            },
+            CellPos {
+                line: end_line as usize,
+                col: end_col as usize,
+            },
+        );
+        if rectangular {
+            rsterm_session_core::extract_rectangular_text(&term.core.terminal.screen, range)
+        } else {
+            extract_range_text(&term.core.terminal.screen, range)
+        }
     }
 
     /// Open a validated http(s)/mailto URL with the OS default handler.
@@ -270,6 +293,7 @@ impl Engine {
         id: String,
         query: String,
         case_sensitive: bool,
+        regex: bool,
     ) -> Vec<TextSearchMatchData> {
         let Some(slot) = self.sessions.get(&id) else {
             return Vec::new();
@@ -278,7 +302,13 @@ impl Engine {
         let Some(term) = entry.as_terminal() else {
             return Vec::new();
         };
-        rsterm_session_core::search_screen(&term.core.terminal.screen, &query, case_sensitive, 1000)
+        let screen = &term.core.terminal.screen;
+        let matches = if regex {
+            rsterm_session_core::search_screen_regex(screen, &query, case_sensitive, 1000)
+        } else {
+            rsterm_session_core::search_screen(screen, &query, case_sensitive, 1000)
+        };
+        matches
             .into_iter()
             .map(|m| TextSearchMatchData {
                 page_index: m.line as u32,
@@ -295,12 +325,14 @@ impl Engine {
         id: String,
         query: String,
         case_sensitive: bool,
+        regex: bool,
     ) -> Vec<TextSearchMatchData> {
         let engine = self.clone();
-        super::offload(move || engine.terminal_search(id, query, case_sensitive)).await
+        super::offload(move || engine.terminal_search(id, query, case_sensitive, regex)).await
     }
 
     #[flutter_rust_bridge::frb(sync)]
+    #[allow(clippy::too_many_arguments)]
     pub fn send_mouse(
         &self,
         id: String,
@@ -309,34 +341,38 @@ impl Engine {
         row: u32,
         release: bool,
         motion: bool,
+        pixel_x: u32,
+        pixel_y: u32,
     ) {
         let Some(slot) = self.sessions.get(&id) else {
             return;
         };
-        let mut b = button;
-        if motion {
-            b = b.saturating_add(32);
-        }
         if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
-            let (_, sgr) = slot.mouse_state();
-            route.send(encode_mouse_mode(
-                sgr,
-                b,
+            let (_, encoding) = slot.mouse_state();
+            route.send(encode_mouse_event(
+                encoding,
+                button,
                 col as usize,
                 row as usize,
                 release,
+                motion,
+                pixel_x,
+                pixel_y,
             ));
             return;
         }
         if let Some(entry) = slot.try_lock() {
             if let Some(term) = entry.as_terminal() {
                 let screen = &term.core.terminal.screen;
-                let bytes = encode_mouse_mode(
-                    screen.mouse_sgr_encoding(),
-                    b,
+                let bytes = encode_mouse_event(
+                    screen.mouse_encoding(),
+                    button,
                     col as usize,
                     row as usize,
                     release,
+                    motion,
+                    pixel_x,
+                    pixel_y,
                 );
                 term.send_active(bytes);
             }
@@ -348,7 +384,7 @@ impl Engine {
         let Some(slot) = self.sessions.get(&id) else {
             return;
         };
-        let (active, sgr) = slot.mouse_state();
+        let (active, encoding) = slot.mouse_state();
         if let Some(route) = self.input_routes.lock_recover().get(&id).cloned() {
             if !active {
                 return;
@@ -356,7 +392,9 @@ impl Engine {
             let button = if delta > 0 { 64 } else { 65 };
             let count = delta.unsigned_abs().min(8);
             for _ in 0..count {
-                route.send(encode_mouse_mode(sgr, button, 0, 0, false));
+                route.send(encode_mouse_event(
+                    encoding, button, 0, 0, false, false, 0, 0,
+                ));
             }
             return;
         }
@@ -367,8 +405,16 @@ impl Engine {
                     let button = if delta > 0 { 64 } else { 65 };
                     let count = delta.unsigned_abs().min(8);
                     for _ in 0..count {
-                        let bytes =
-                            encode_mouse_mode(screen.mouse_sgr_encoding(), button, 0, 0, false);
+                        let bytes = encode_mouse_event(
+                            screen.mouse_encoding(),
+                            button,
+                            0,
+                            0,
+                            false,
+                            false,
+                            0,
+                            0,
+                        );
                         term.send_active(bytes);
                     }
                 }

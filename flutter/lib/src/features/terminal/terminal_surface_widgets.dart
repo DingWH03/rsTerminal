@@ -204,6 +204,7 @@ class _TerminalPainter extends CustomPainter {
     required this.profile,
     required this.metrics,
     required this.selection,
+    required this.rectangularSelection,
     required this.searchMatches,
     required this.searchCurrentIndex,
   });
@@ -212,6 +213,7 @@ class _TerminalPainter extends CustomPainter {
   final ProfileData profile;
   final _CellMetrics metrics;
   final (CellPos, CellPos)? selection;
+  final bool rectangularSelection;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
 
@@ -232,12 +234,65 @@ class _TerminalPainter extends CustomPainter {
     double width,
     int fg,
     int flags,
+    int underlineColor,
   ) {
     final color = Color(fg);
+    final lineY = y + metrics.height * .84;
     if (flags & 4 != 0) {
+      final style = (flags >> 11) & 7;
+      final paint = Paint()
+        ..color = underlineColor == 0 ? color : Color(underlineColor)
+        ..strokeWidth = 1;
+      if (style == 1) {
+        // Double underline.
+        canvas.drawLine(Offset(x, lineY), Offset(x + width, lineY), paint);
+        canvas.drawLine(
+          Offset(x, lineY - 2),
+          Offset(x + width, lineY - 2),
+          paint,
+        );
+      } else if (style == 2) {
+        // Curly underline as a small quadratic wave.
+        final path = Path();
+        final step = math.max(3.0, metrics.width / 2);
+        var cur = x;
+        var up = true;
+        path.moveTo(cur, lineY);
+        while (cur < x + width) {
+          final next = math.min(x + width, cur + step);
+          path.quadraticBezierTo(
+            (cur + next) / 2,
+            lineY + (up ? -2.0 : 2.0),
+            next,
+            lineY,
+          );
+          cur = next;
+          up = !up;
+        }
+        canvas.drawPath(
+          path,
+          paint
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+      } else if (style == 3 || style == 4) {
+        // Dotted / dashed underline.
+        final dash = style == 3 ? 1.5 : 4.0;
+        final gap = style == 3 ? 2.5 : 2.5;
+        var cur = x;
+        while (cur < x + width) {
+          final end = math.min(x + width, cur + dash);
+          canvas.drawLine(Offset(cur, lineY), Offset(end, lineY), paint);
+          cur += dash + gap;
+        }
+      } else {
+        canvas.drawLine(Offset(x, lineY), Offset(x + width, lineY), paint);
+      }
+    }
+    if (flags & 0x400 != 0) {
       canvas.drawLine(
-        Offset(x, y + metrics.height * .84),
-        Offset(x + width, y + metrics.height * .84),
+        Offset(x, y + 1),
+        Offset(x + width, y + 1),
         Paint()
           ..color = color
           ..strokeWidth = 1,
@@ -260,16 +315,17 @@ class _TerminalPainter extends CustomPainter {
   /// glyphs that exceed the available width (never stretch CJK wider).
   void _paintGlyph(
     Canvas canvas,
-    int code,
+    String text,
     int fg,
     int flags,
     double x,
     double y,
     double expectedWidth,
+    int underlineColor,
   ) {
     final style = _style(fg, flags);
-    final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$code';
-    final tp = _TerminalGlyphCache.get(key, style, String.fromCharCode(code));
+    final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$text';
+    final tp = _TerminalGlyphCache.get(key, style, text);
     final dy = y + (metrics.height - tp.height) / 2;
     final placement = placeTerminalGlyph(
       cellX: x,
@@ -285,7 +341,7 @@ class _TerminalPainter extends CustomPainter {
     } else {
       tp.paint(canvas, Offset(placement.dx, dy));
     }
-    _paintDecorations(canvas, x, y, expectedWidth, fg, flags);
+    _paintDecorations(canvas, x, y, expectedWidth, fg, flags, underlineColor);
   }
 
   @override
@@ -342,14 +398,25 @@ class _TerminalPainter extends CustomPainter {
         }
         final rawCode = frame.cellCodeAt(index);
         final code = rawCode == 0 ? 32 : rawCode;
-        if (code == 32) {
+        final grapheme = frame.cellGraphemeAt(index);
+        if (code == 32 && grapheme == 0) {
           col++;
           continue;
         }
         final fg = frame.cellFgAt(index);
         final lowFlags = flags & 0x7F;
+        final styleFlags = flags & 0x3E7F;
+        final underlineColor = frame.cellUnderlineColorAt(index);
+        // Concealed text still reserves cells/background but paints no glyph.
+        if (flags & 0x200 != 0) {
+          col++;
+          continue;
+        }
 
-        if (code >= 0x20 && code <= 0x7E) {
+        if (code >= 0x20 &&
+            code <= 0x7E &&
+            grapheme == 0 &&
+            underlineColor == 0) {
           final start = col;
           final buffer = StringBuffer();
           var cur = col;
@@ -358,18 +425,21 @@ class _TerminalPainter extends CustomPainter {
             if (nextIndex < 0 || nextIndex >= cellCount) break;
             final nextFlags = frame.cellFlagsAt(nextIndex);
             if (nextFlags & 0x80 != 0) break;
+            if (frame.cellGraphemeAt(nextIndex) != 0) break;
+            if (frame.cellUnderlineColorAt(nextIndex) != 0) break;
             final nextRawCode = frame.cellCodeAt(nextIndex);
             final nextCode = nextRawCode == 0 ? 32 : nextRawCode;
             if (nextCode < 0x20 || nextCode > 0x7E) break;
             if (frame.cellFgAt(nextIndex) != fg ||
-                (nextFlags & 0x7F) != lowFlags) {
+                (nextFlags & 0x3E7F) != styleFlags) {
               break;
             }
             buffer.writeCharCode(nextCode);
             cur++;
           }
           final style = _style(fg, lowFlags);
-          final key = '$fg|$lowFlags|${metrics.fontSize}|${metrics.fontFamily}';
+          final key =
+              '$fg|$styleFlags|${metrics.fontSize}|${metrics.fontFamily}';
           final tp = regular.putIfAbsent(key, () {
             return TextPainter(
               text: TextSpan(text: '', style: style),
@@ -390,19 +460,20 @@ class _TerminalPainter extends CustomPainter {
               if (ccCode == 32) continue;
               _paintGlyph(
                 canvas,
-                ccCode,
+                String.fromCharCode(ccCode),
                 frame.cellFgAt(ccIndex),
                 frame.cellFlagsAt(ccIndex) & 0x7F,
                 c * metrics.width,
                 y,
                 metrics.width,
+                frame.cellUnderlineColorAt(ccIndex),
               );
             }
           } else {
             final dx = start * metrics.width;
             final dy = y + (metrics.height - tp.height) / 2;
             tp.paint(canvas, Offset(dx, dy));
-            _paintDecorations(canvas, dx, y, expected, fg, lowFlags);
+            _paintDecorations(canvas, dx, y, expected, fg, styleFlags, 0);
           }
           col = cur;
         } else {
@@ -413,14 +484,17 @@ class _TerminalPainter extends CustomPainter {
               nextIndex < cellCount &&
               (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
           final span = nextIsContinuation ? 2 : 1;
+          final cluster = frame.clusterText(grapheme);
+          final text = cluster ?? String.fromCharCode(code);
           _paintGlyph(
             canvas,
-            code,
+            text,
             fg,
-            lowFlags,
+            styleFlags,
             col * metrics.width,
             y,
             span * metrics.width,
+            underlineColor,
           );
           col += span;
         }
@@ -470,6 +544,26 @@ class _TerminalPainter extends CustomPainter {
     if (sel == null) return;
     final (start, end) = sel;
     final color = Color(profile.theme.selection);
+    if (rectangularSelection) {
+      final firstLine = math.min(start.line, end.line);
+      final lastLine = math.max(start.line, end.line);
+      final from = math.min(start.col, end.col).clamp(0, frame.cols - 1);
+      final to = math.max(start.col, end.col).clamp(0, frame.cols - 1);
+      for (var row = 0; row < frame.rows; row++) {
+        final line = frame.viewportStart + row;
+        if (line < firstLine || line > lastLine) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            from * metrics.width,
+            row * metrics.height,
+            (to - from + 1) * metrics.width,
+            metrics.height + 0.5,
+          ),
+          Paint()..color = color,
+        );
+      }
+      return;
+    }
     for (var row = 0; row < frame.rows; row++) {
       final line = frame.viewportStart + row;
       if (line < start.line || line > end.line) continue;
@@ -508,6 +602,7 @@ class _TerminalPainter extends CustomPainter {
   bool shouldRepaint(covariant _TerminalPainter old) {
     return old.frame.revision != frame.revision ||
         old.selection != selection ||
+        old.rectangularSelection != rectangularSelection ||
         old.frame.links != frame.links ||
         !identical(old.searchMatches, searchMatches) ||
         old.searchCurrentIndex != searchCurrentIndex ||
@@ -533,8 +628,25 @@ class _TerminalCursorPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (!frame.cursorVisible) return;
-    final style = profile.cursorStyle;
-    final blink = style.contains('blink');
+    String shape;
+    bool blink;
+    if (frame.cursorStyle != 0) {
+      final cs = frame.cursorStyle.clamp(1, 6);
+      blink = cs.isOdd;
+      shape = switch ((cs + 1) ~/ 2) {
+        1 => 'block',
+        2 => 'underline',
+        _ => 'bar',
+      };
+    } else {
+      final style = profile.cursorStyle;
+      blink = style.contains('blink');
+      shape = style.startsWith('block')
+          ? 'block'
+          : style.startsWith('underline')
+          ? 'underline'
+          : 'bar';
+    }
     if (blink && !cursorBlinkOn) return;
     final row = frame.cursorRow;
     final col = frame.cursorCol;
@@ -546,9 +658,9 @@ class _TerminalCursorPainter extends CustomPainter {
       metrics.height,
     );
     final color = Color(frame.cursorColor ?? profile.theme.cursor);
-    if (style.startsWith('block')) {
+    if (shape == 'block') {
       canvas.drawRect(rect, Paint()..color = color.withValues(alpha: .75));
-    } else if (style.startsWith('underline')) {
+    } else if (shape == 'underline') {
       canvas.drawRect(
         Rect.fromLTWH(
           rect.left,
@@ -581,6 +693,7 @@ class _TerminalCursorPainter extends CustomPainter {
         old.metrics.height != metrics.height ||
         old.profile.cursorStyle != profile.cursorStyle ||
         old.frame.cursorColor != frame.cursorColor ||
+        old.frame.cursorStyle != frame.cursorStyle ||
         old.profile.theme.cursor != profile.theme.cursor;
   }
 }
