@@ -2216,3 +2216,51 @@ fn bidi_visual_cursor_column_for_rtl_row() {
     let visual = term.screen.visual_cursor_col();
     assert_eq!(visual, 3);
 }
+
+#[test]
+fn kitty_chunked_transfer_and_delete_preserve_other_protocol_images() {
+    let b64 = tiny_png_b64();
+    let mut term = Terminal::new(10, 40);
+    term.set_zsh_quirks(false);
+    term.write(format!("\x1b]1337;File=inline=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    let split = b64.len() / 2;
+    let first = &b64[..split];
+    let second = &b64[split..];
+    term.write(format!("\x1b_Ga=T,f=100,i=9,m=1;{first}\x1b\\").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    term.write(format!("\x1b_Gi=9,m=0;{second}\x1b\\").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 2);
+    assert_eq!(term.screen.screen_images()[1].kitty_id, Some(9));
+    // Deleting all Kitty images leaves iTerm2/Sixel images intact.
+    term.write(b"\x1b_Ga=d,i=0\x1b\\");
+    assert_eq!(term.screen.screen_images().len(), 1);
+    assert_eq!(term.screen.screen_images()[0].kitty_id, None);
+    // Repeated placement of the same Kitty id replaces its previous placement.
+    term.write(format!("\x1b_Ga=T,f=100,i=3;{b64}\x1b\\").as_bytes());
+    term.write(format!("\x1b_Ga=T,f=100,i=3;{b64}\x1b\\").as_bytes());
+    let kitty_count = term
+        .screen
+        .screen_images()
+        .iter()
+        .filter(|image| image.kitty_id == Some(3))
+        .count();
+    assert_eq!(kitty_count, 1);
+}
+
+#[test]
+fn images_follow_scroll_regions_and_are_clamped_on_resize() {
+    let mut term = Terminal::new(6, 20);
+    term.set_zsh_quirks(false);
+    let b64 = tiny_png_b64();
+    // Image below a scroll region must stay put while the region scrolls.
+    term.write(b"\x1b[5;1H\x1b]1337;File=inline=1;width=2;height=1:");
+    term.write(b64.as_bytes());
+    term.write(b"\x07");
+    term.write(b"\x1b[1;3r\x1b[3;1H\n");
+    let image = &term.screen.screen_images()[0];
+    assert_eq!(image.row, 4, "image below DECSTBM region should not move");
+    term.resize(5, 20);
+    assert_eq!(term.screen.screen_images()[0].row, 4);
+    assert!(term.screen.screen_images()[0].cols <= 20);
+}

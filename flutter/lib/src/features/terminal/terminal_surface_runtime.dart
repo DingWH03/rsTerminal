@@ -354,7 +354,6 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   }) {
     _applyClipboard(frame);
     _applyNotification(frame);
-    _syncTerminalImages(frame);
     _retryTimer?.cancel();
     _retryTimer = null;
     final profile = _profile();
@@ -384,6 +383,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       _updateImeWindowRect();
       _scheduleImeWindowRectUpdate();
     }
+    _syncTerminalImages(frame);
   }
 
   void _syncTerminalImages(TerminalFrame frame) {
@@ -411,13 +411,24 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
 
   Future<void> _decodeTerminalImage(TerminalImageData data) async {
     ui.Image? decoded;
+    ui.Codec? codec;
     try {
-      final codec = await ui.instantiateImageCodec(data.png);
+      final metrics = _profile() == null
+          ? null
+          : _CellMetrics.measure(_profile()!, _zoom, _fontFamily);
+      final targetWidth = metrics == null
+          ? 512
+          : (data.cols * metrics.width).round().clamp(1, 2048);
+      codec = await ui.instantiateImageCodec(
+        data.png,
+        targetWidth: targetWidth,
+      );
       final frame = await codec.getNextFrame();
       decoded = frame.image;
-      codec.dispose();
     } catch (_) {
       decoded = null;
+    } finally {
+      codec?.dispose();
     }
     _loadingImages.remove(data.id);
     if (!mounted) {

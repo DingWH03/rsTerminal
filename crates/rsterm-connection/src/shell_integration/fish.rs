@@ -5,8 +5,7 @@
 //! child processes.
 
 use super::{
-    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, fish_quote, posix_quote, tmux,
-    write_private_file,
+    LocalLaunch, RemoteFile, RemoteLaunch, fish_quote, posix_quote, tmux, write_private_file,
 };
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal fish integration (OSC 7 + OSC 133)
@@ -52,17 +51,21 @@ fn supports_init_command(shell_path: &str) -> bool {
     }
 }
 
-fn pane_inner_script(shell_path: &str) -> String {
-    let b64 = base64_encode(INTEGRATION.as_bytes());
+fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
     format!(
-        "rm -f -- \"$0\"\numask 077\nf=/tmp/rsterm-tmux-$$.fish\nprintf %s {b64} | base64 -d > \"$f\" 2>/dev/null || printf %s {b64} | base64 -D > \"$f\"\nexec {} -l -C \"source $f; command rm -f $f\"\n",
-        posix_quote(shell_path)
+        "exec {} -l -C {}",
+        tmux::double_quote(shell_path),
+        tmux::double_quote(&format!("source {}", tmux::double_quote(rc_path)))
     )
 }
 
-fn integration_content(shell_path: &str) -> String {
-    let command = tmux::default_command(&pane_inner_script(shell_path));
-    format!("{}{}", INTEGRATION, tmux::fish_function(&command))
+fn integration_content(_shell_path: &str, default_command: &str) -> String {
+    format!("{}{}", INTEGRATION, tmux::fish_function(default_command))
+}
+
+fn integration_content_for(shell_path: &str, rc_path: &str) -> String {
+    let command = tmux::shell_command(&pane_inner_script(shell_path, rc_path));
+    integration_content(shell_path, &command)
 }
 
 pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
@@ -71,8 +74,8 @@ pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
         return None;
     }
     let path = std::env::temp_dir().join(format!("rsterm-fish-{}-{seq}.fish", std::process::id()));
-    write_private_file(&path, &integration_content(shell_path)).ok()?;
     let path_text = path.to_string_lossy().into_owned();
+    write_private_file(&path, &integration_content_for(shell_path, &path_text)).ok()?;
     let source_cmd = format!("source {}", fish_quote(&path_text));
     Some(LocalLaunch {
         args: vec!["-l".into(), "-C".into(), source_cmd],
@@ -93,8 +96,8 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     RemoteLaunch {
         dir,
         files: vec![RemoteFile {
+            content: integration_content_for(shell_path, &path),
             path,
-            content: integration_content(shell_path),
         }],
         shell_exec,
     }

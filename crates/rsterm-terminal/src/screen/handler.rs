@@ -462,8 +462,12 @@ impl Screen {
                         for y in 0..self.rows {
                             self.erase_cells_in_row(y, 0, self.cols, true);
                         }
+                        self.screen_images.clear();
                     }
-                    3 => self.clear_scrollback(),
+                    3 => {
+                        self.clear_scrollback();
+                        self.screen_images.clear();
+                    }
                     _ => {}
                 }
             }
@@ -479,6 +483,7 @@ impl Screen {
             }
             b'L' => {
                 let n = bounded(0, 1, self.rows);
+                self.insert_lines_images(self.cursor_y, n);
                 for _ in 0..n {
                     self.cells.remove(self.scroll_bottom);
                     self.wrapped.remove(self.scroll_bottom);
@@ -491,6 +496,7 @@ impl Screen {
             }
             b'M' => {
                 let n = bounded(0, 1, self.rows);
+                self.delete_lines_images(self.cursor_y, n);
                 for _ in 0..n {
                     self.cells.remove(self.cursor_y);
                     self.wrapped.remove(self.cursor_y);

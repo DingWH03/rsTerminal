@@ -103,7 +103,14 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> Integrati
         .filter(|value| !value.is_empty());
     let nu_config = xdg_config_home
         .map(|base| format!("{base}/nushell/config.nu"))
-        .or_else(|| (!home.is_empty()).then(|| format!("{home}/.config/nushell/config.nu")));
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                (!home.is_empty())
+                    .then(|| format!("{home}/Library/Application Support/nushell/config.nu"))
+            } else {
+                (!home.is_empty()).then(|| format!("{home}/.config/nushell/config.nu"))
+            }
+        });
     if let Some(plan) = crate::shell_integration::prepare_local(
         shell,
         original_zdotdir.as_deref(),
@@ -504,6 +511,7 @@ mod tests {
         assert!(text.contains("RS_TCSH_DONE_ok"), "tcsh output: {text}");
         assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
         assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
         assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
         assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
         handle.send(b"exit\n".to_vec());
@@ -586,6 +594,7 @@ mod tests {
         assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
         assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
         assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
         assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
         assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
         handle.send(b"exit\n".to_vec());
@@ -812,16 +821,21 @@ mod tests {
             };
             let mut handle = connect_local(&params, 24, 100).expect("spawn shell");
             std::thread::sleep(Duration::from_millis(300));
+            let err_path = root.join("tmux.err");
             let cmd = format!(
-                "tmux -L {socket} new-session -d -s t\nsleep 0.3\ntmux -L {socket} pipe-pane -o -t t 'cat > {}'\nsleep 0.2\ntmux -L {socket} send-keys -t t 'printf RS_TMUX_ok' Enter\nsleep 0.5\ntmux -L {socket} kill-server\n",
+                "tmux -L {socket} new-session -d -s t 2>{}\nsleep 0.3\ntmux -L {socket} pipe-pane -o -t t 'cat > {}'\nsleep 0.2\ntmux -L {socket} send-keys -t t 'printf RS_TMUX_ok' Enter\nsleep 0.5\ntmux -L {socket} kill-server\n",
+                err_path.display(),
                 log.display()
             );
             handle.send(cmd.into_bytes());
             let deadline = Instant::now() + Duration::from_secs(8);
             let mut pane = String::new();
+            let mut outer = Vec::new();
             while Instant::now() < deadline {
                 for event in handle.drain() {
-                    let _ = event;
+                    if let ConnIn::Data(data) = event {
+                        outer.extend_from_slice(&data);
+                    }
                 }
                 if let Ok(text) = std::fs::read_to_string(&log) {
                     pane = text;
@@ -831,12 +845,14 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+            let tmux_err = std::fs::read_to_string(&err_path).unwrap_or_default();
+            let outer_text = String::from_utf8_lossy(&outer).into_owned();
             let _ = std::process::Command::new("tmux")
                 .args(["-L", &socket, "kill-server"])
                 .status();
             assert!(
                 pane.contains("RS_TMUX_ok"),
-                "{shell} tmux pane output: {pane:?}"
+                "{shell} tmux pane output: {pane:?}; outer: {outer_text:?}; err: {tmux_err:?}"
             );
             assert!(
                 pane.contains("133;A"),

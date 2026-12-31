@@ -1,8 +1,6 @@
 //! Bash startup integration for OSC 7 and OSC 133.
 
-use super::{
-    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, posix_quote, tmux, write_private_file,
-};
+use super::{LocalLaunch, RemoteFile, RemoteLaunch, posix_quote, tmux, write_private_file};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal bash integration (OSC 7 + OSC 133)
 __rs_osc133_prompt() {
@@ -58,36 +56,33 @@ fn base_rcfile_content() -> String {
     format!("{STARTUP}{INTEGRATION}")
 }
 
-fn pane_inner_script(shell_path: &str) -> String {
-    let b64 = base64_encode(base_rcfile_content().as_bytes());
+fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
     format!(
-        "rm -f -- \"$0\"\numask 077\nf=/tmp/rsterm-tmux-$$.rc\nprintf %s {b64} | base64 -d > \"$f\" 2>/dev/null || printf %s {b64} | base64 -D > \"$f\"\nexport __RSTERM_TMP_RC=\"$f\"\nexec {} --rcfile \"$f\" -i\n",
-        posix_quote(shell_path)
+        "exec {} --rcfile {} -i",
+        tmux::double_quote(shell_path),
+        tmux::double_quote(rc_path)
     )
 }
 
 #[cfg(test)]
 pub(super) fn rcfile_content() -> String {
-    let command = tmux::default_command(&pane_inner_script("bash"));
-    format!(
-        "{}{}",
-        base_rcfile_content(),
-        tmux::posix_function(&command)
-    )
+    let default = tmux::shell_command(&pane_inner_script("bash", "/tmp/rsterm-test-bashrc"));
+    rcfile_content_with("bash", &default)
 }
 
-fn rcfile_content_for(shell_path: &str) -> String {
-    let command = tmux::default_command(&pane_inner_script(shell_path));
+fn rcfile_content_with(_shell_path: &str, default_command: &str) -> String {
     format!(
         "{}{}",
         base_rcfile_content(),
-        tmux::posix_function(&command)
+        tmux::posix_function(default_command)
     )
 }
 
 pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-    let content = rcfile_content_for(shell_path);
+    let path_text = path.to_string_lossy().into_owned();
+    let default = tmux::shell_command(&pane_inner_script(shell_path, &path_text));
+    let content = rcfile_content_with(shell_path, &default);
     write_private_file(&path, &content).ok()?;
     Some(LocalLaunch {
         args: vec![
@@ -111,8 +106,11 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     RemoteLaunch {
         dir,
         files: vec![RemoteFile {
+            content: rcfile_content_with(
+                shell_path,
+                &tmux::shell_command(&pane_inner_script(shell_path, &path)),
+            ),
             path,
-            content: rcfile_content_for(shell_path),
         }],
         shell_exec,
     }

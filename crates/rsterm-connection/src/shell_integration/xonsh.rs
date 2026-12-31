@@ -1,9 +1,7 @@
 //! Xonsh integration loaded with `--rc <temp>` while still sourcing the user's
 //! default xonsh config files explicitly.
 
-use super::{
-    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, posix_quote, tmux, write_private_file,
-};
+use super::{LocalLaunch, RemoteFile, RemoteLaunch, posix_quote, tmux, write_private_file};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal xonsh integration (OSC 7 + OSC 133)
 import os as _rs_os
@@ -65,30 +63,31 @@ try:
 except Exception:
     pass
 
-try:
-    _rs_os.unlink(_rs_os.path.abspath(__file__))
-except Exception:
-    pass
 "#;
 
-fn pane_inner_script(shell_path: &str) -> String {
-    let b64 = base64_encode(INTEGRATION.as_bytes());
+fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
     format!(
-        "rm -f -- \"$0\"\numask 077\nf=/tmp/rsterm-tmux-$$.py\nprintf %s {b64} | base64 -d > \"$f\" 2>/dev/null || printf %s {b64} | base64 -D > \"$f\"\nexec {} --rc \"$f\" -i\n",
-        posix_quote(shell_path)
+        "exec {} --rc {} -i",
+        tmux::double_quote(shell_path),
+        tmux::double_quote(rc_path)
     )
 }
 
-fn integration_content(shell_path: &str) -> String {
-    let command = tmux::default_command(&pane_inner_script(shell_path));
+fn integration_content(_shell_path: &str, default_command: &str) -> String {
     format!(
-        "{INTEGRATION}\ntry:\n    import shutil as _rs_shutil\n    import subprocess as _rs_sp\n    _rs_tmux_bin = _rs_shutil.which(\"tmux\")\n    _rs_tmux_default = {command:?}\n    if _rs_tmux_bin:\n        def _rs_tmux_alias(args, stdin=None, stdout=None, stderr=None):\n            argv = list(args)\n            if argv and (argv[0] in (\"-V\", \"--version\", \"-h\", \"--help\", \"ls\", \"has-session\") or argv[0].startswith((\"list-\", \"show-\", \"kill-\"))):\n                return _rs_sp.call([_rs_tmux_bin] + argv)\n            prefix = [_rs_tmux_bin]\n            if len(argv) >= 2 and argv[0] in (\"-L\", \"-S\"):\n                prefix += argv[:2]\n                argv = argv[2:]\n            call = prefix + [\"start-server\", \";\", \"set-option\", \"-g\", \"default-command\", _rs_tmux_default, \";\"] + (argv or [\"new-session\"])\n            return _rs_sp.call(call)\n        try:\n            _rs_XSH.aliases[\"tmux\"] = _rs_tmux_alias\n        except Exception:\n            pass\nexcept Exception:\n    pass\n"
+        "{INTEGRATION}\ntry:\n    import shutil as _rs_shutil\n    import subprocess as _rs_sp\n    _rs_tmux_bin = _rs_shutil.which(\"tmux\")\n    _rs_tmux_default = {default_command:?}\n    if _rs_tmux_bin:\n        def _rs_tmux_alias(args, stdin=None, stdout=None, stderr=None):\n            argv = list(args)\n            prefix = [_rs_tmux_bin]\n            if len(argv) >= 2 and argv[0] in (\"-L\", \"-S\"):\n                prefix += argv[:2]\n                argv = argv[2:]\n            if argv and (argv[0] in (\"-V\", \"--version\", \"-h\", \"--help\", \"ls\", \"has-session\") or argv[0].startswith((\"list-\", \"show-\", \"kill-\"))):\n                return _rs_sp.call(prefix + argv, stdin=stdin, stdout=stdout, stderr=stderr)\n            call = prefix + [\"start-server\", \";\", \"set-option\", \"-g\", \"default-command\", _rs_tmux_default, \";\"] + (argv or [\"new-session\"])\n            return _rs_sp.call(call, stdin=stdin, stdout=stdout, stderr=stderr)\n        try:\n            _rs_XSH.aliases[\"tmux\"] = _rs_tmux_alias\n        except Exception:\n            pass\nexcept Exception:\n    pass\n"
     )
 }
 
-pub(super) fn prepare_local(seq: u64) -> Option<LocalLaunch> {
+fn integration_content_for(shell_path: &str, rc_path: &str) -> String {
+    let command = tmux::shell_command(&pane_inner_script(shell_path, rc_path));
+    integration_content(shell_path, &command)
+}
+
+pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-xonsh-{}-{seq}.py", std::process::id()));
-    write_private_file(&path, &integration_content("xonsh")).ok()?;
+    let path_text = path.to_string_lossy().into_owned();
+    write_private_file(&path, &integration_content_for(shell_path, &path_text)).ok()?;
     Some(LocalLaunch {
         args: vec![
             "--rc".into(),
@@ -111,8 +110,8 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     RemoteLaunch {
         dir,
         files: vec![RemoteFile {
+            content: integration_content_for(shell_path, &path),
             path,
-            content: integration_content(shell_path),
         }],
         shell_exec,
     }
@@ -133,12 +132,11 @@ mod tests {
         assert!(INTEGRATION.contains("]133;C"));
         assert!(INTEGRATION.contains("]133;D;"));
         assert!(INTEGRATION.contains("]7;file://"));
-        assert!(INTEGRATION.contains("unlink(_rs_os.path.abspath(__file__))"));
     }
 
     #[test]
     fn local_plan_uses_temp_rc_file() {
-        let plan = prepare_local(7).expect("xonsh local plan");
+        let plan = prepare_local(7, "xonsh").expect("xonsh local plan");
         assert_eq!(plan.args[0], "--rc");
         assert!(plan.args[1].contains("rsterm-xonsh-"));
         for path in &plan.cleanup_paths {
