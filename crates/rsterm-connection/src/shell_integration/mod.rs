@@ -6,6 +6,7 @@
 mod bash;
 mod cmd;
 mod fish;
+mod posix;
 mod powershell;
 mod zsh;
 
@@ -19,6 +20,8 @@ pub enum ShellKind {
     Fish,
     PowerShell,
     Cmd,
+    /// POSIX sh / dash / ksh family (prompt-only integration).
+    Posix,
     Other,
 }
 
@@ -41,6 +44,11 @@ impl ShellKind {
             Self::PowerShell
         } else if base == "cmd" {
             Self::Cmd
+        } else if matches!(
+            base,
+            "sh" | "dash" | "ash" | "ksh" | "ksh93" | "mksh" | "mirbsdksh"
+        ) {
+            Self::Posix
         } else {
             Self::Other
         }
@@ -84,12 +92,16 @@ pub fn prepare_local(
     shell_path: &str,
     original_zdotdir: Option<&str>,
     home: &str,
+    original_env_file: Option<&str>,
 ) -> Option<LocalLaunch> {
     let seq = next_temp_seq();
     match ShellKind::detect(shell_path) {
         ShellKind::Bash if cfg!(unix) => bash::prepare_local(seq),
         ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(seq, original_zdotdir, home),
         ShellKind::Fish if cfg!(unix) => fish::prepare_local(seq),
+        ShellKind::Posix if cfg!(all(unix, not(target_os = "android"))) => {
+            posix::prepare_local(seq, original_env_file)
+        }
         ShellKind::PowerShell => powershell::prepare_local(seq),
         ShellKind::Cmd => cmd::prepare_local(),
         _ => None,
@@ -105,6 +117,7 @@ pub fn prepare_remote(shell_path: &str, token: &str) -> Option<RemoteLaunch> {
         ShellKind::Bash => Some(bash::prepare_remote(shell_path, token)),
         ShellKind::Zsh => Some(zsh::prepare_remote(shell_path, token)),
         ShellKind::Fish => Some(fish::prepare_remote(shell_path, token)),
+        ShellKind::Posix => Some(posix::prepare_remote(shell_path, token)),
         // Remote Windows OpenSSH shell integration is not injected until a
         // reliable cross-shell detection/bootstrap path is available.
         _ => None,
@@ -163,7 +176,10 @@ mod tests {
             ShellKind::detect(r"C:\Windows\System32\cmd.exe"),
             ShellKind::Cmd
         );
-        assert_eq!(ShellKind::detect("/bin/sh"), ShellKind::Other);
+        assert_eq!(ShellKind::detect("/bin/sh"), ShellKind::Posix);
+        assert_eq!(ShellKind::detect("/usr/bin/dash"), ShellKind::Posix);
+        assert_eq!(ShellKind::detect("/bin/ksh"), ShellKind::Posix);
+        assert_eq!(ShellKind::detect("/bin/tcsh"), ShellKind::Other);
     }
 
     #[test]
@@ -213,11 +229,11 @@ mod tests {
 
     #[test]
     fn windows_local_plans_cover_powershell_and_cmd() {
-        let ps = prepare_local("powershell.exe", None, "").expect("powershell plan");
+        let ps = prepare_local("powershell.exe", None, "", None).expect("powershell plan");
         assert!(ps.args.iter().any(|arg| arg == "-NoExit"));
         assert!(ps.args.iter().any(|arg| arg.contains(".ps1")));
         assert_eq!(ps.cleanup_paths.len(), 1);
-        let cmd = prepare_local("cmd.exe", None, "").expect("cmd plan");
+        let cmd = prepare_local("cmd.exe", None, "", None).expect("cmd plan");
         let (_, prompt) = cmd
             .env
             .iter()
@@ -225,6 +241,7 @@ mod tests {
             .expect("cmd prompt");
         assert!(prompt.contains("$E]7;$P$E\\"));
         assert!(prompt.contains("$E]133;A$E\\"));
+        assert!(prompt.contains("$E]133;B$E\\"));
         for path in ps.cleanup_paths {
             let _ = std::fs::remove_file(path);
         }
@@ -232,7 +249,7 @@ mod tests {
 
     #[test]
     fn local_fish_plan_uses_init_command_and_cleanup_path() {
-        let plan = prepare_local("/usr/bin/fish", None, "/tmp").expect("fish local");
+        let plan = prepare_local("/usr/bin/fish", None, "/tmp", None).expect("fish local");
         assert!(plan.env.is_empty());
         assert!(plan.args.iter().any(|arg| arg == "-C"));
         assert!(plan.args.iter().any(|arg| arg.contains("source ")));
@@ -240,6 +257,40 @@ mod tests {
         for path in &plan.cleanup_paths {
             let _ = std::fs::remove_file(path);
             let _ = std::fs::remove_dir_all(path);
+        }
+    }
+
+    #[test]
+    fn posix_sh_plan_uses_env_startup_and_prompt_markers() {
+        let plan = prepare_remote("/bin/dash", "tok").expect("posix plan");
+        assert_eq!(plan.files.len(), 1);
+        assert!(plan.files[0].path.ends_with("/shrc"));
+        let content = &plan.files[0].content;
+        assert!(content.contains("__rs_osc133_pre"));
+        assert!(content.contains("133;D;"));
+        assert!(content.contains("]7;file://"));
+        assert!(content.contains("133;A"));
+        assert!(content.contains("133;B"));
+        assert!(content.contains("_RSTERM_USER_ENV"));
+        assert!(plan.shell_exec.contains("ENV="));
+        assert!(plan.shell_exec.contains("/bin/dash"));
+        let local = prepare_local("/usr/bin/dash", None, "/tmp", Some("/tmp/user-env"))
+            .expect("posix local");
+        assert!(local.env.iter().any(|(k, _)| *k == "ENV"));
+        assert!(
+            local
+                .env
+                .iter()
+                .any(|(k, v)| *k == "_RSTERM_USER_ENV" && v == "/tmp/user-env")
+        );
+        assert!(
+            local
+                .env
+                .iter()
+                .any(|(k, v)| *k == "_RSTERM_USER_ENV_SET" && v == "1")
+        );
+        for path in &local.cleanup_paths {
+            let _ = std::fs::remove_file(path);
         }
     }
 }

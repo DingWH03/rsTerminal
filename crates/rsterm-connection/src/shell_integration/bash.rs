@@ -32,6 +32,12 @@ case "${PS0:-}" in
   *__rs_osc133_ps0*) ;;
   *) PS0='$(__rs_osc133_ps0)'"${PS0:-}" ;;
 esac
+# Mark prompt end after the user's prompt text so command_running stays false
+# while editing a command line.
+case "${PS1:-}" in
+  *"133;B"*) ;;
+  *) PS1="${PS1-}\[\e]133;B\e\\\]" ;;
+esac
 "#;
 
 /// Startup files sourced before the integration hooks for an interactive,
@@ -89,5 +95,6 @@ mod tests {
         assert!(rc.contains("$HOME/.bash_profile"));
         assert!(rc.contains("__rs_osc133_ps0"));
         assert!(rc.contains("__rs_osc133_prompt"));
+        assert!(rc.contains("133;B"));
     }
 }

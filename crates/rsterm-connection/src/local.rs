@@ -91,9 +91,17 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> Integrati
         .map(|value| value.to_string_lossy().into_owned())
         .or_else(|| std::env::var("HOME").ok())
         .unwrap_or_default();
-    if let Some(plan) =
-        crate::shell_integration::prepare_local(shell, original_zdotdir.as_deref(), &home)
-    {
+    let original_env_file = cmd
+        .get_env("ENV")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("ENV").ok())
+        .filter(|value| !value.is_empty());
+    if let Some(plan) = crate::shell_integration::prepare_local(
+        shell,
+        original_zdotdir.as_deref(),
+        &home,
+        original_env_file.as_deref(),
+    ) {
         for arg in plan.args {
             cmd.arg(arg);
         }
@@ -427,6 +435,10 @@ mod tests {
                 text.contains(&expected_header),
                 "expected child ZDOTDIR {expected_header}: {text}"
             );
+            assert!(
+                text.contains("133;B"),
+                "missing prompt-end OSC 133 B: {text}"
+            );
             assert!(!text.contains("rsterm-zsh-"), "leaked shim path: {text}");
             handle.send(b"exit\n".to_vec());
             drop(handle);
@@ -492,6 +504,10 @@ mod tests {
         assert!(text.contains("RS_END_ok"), "fish output: {text}");
         assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
         assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        assert!(
+            text.contains("133;B"),
+            "missing prompt-end OSC 133 B: {text}"
+        );
         handle.send(b"exit\n".to_vec());
         drop(handle);
         let _ = std::fs::remove_dir_all(&root);
@@ -545,7 +561,68 @@ mod tests {
         assert!(text.contains("RS_BASH_DONE_ok"), "bash output: {text}");
         assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
         assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        assert!(
+            text.contains("133;B"),
+            "missing prompt-end OSC 133 B: {text}"
+        );
         handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn local_posix_sh_loads_env_and_emits_prompt_markers() {
+        use std::time::{Duration, Instant};
+        if !std::path::Path::new("/bin/sh").exists() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-sh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let user_env = root.join("user-env.sh");
+        std::fs::write(&user_env, "echo RS_SH_USER_ENV\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        env_vars.insert("ENV".to_string(), user_env.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("/bin/sh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn sh");
+        handle.send(
+            b"printf 'RS_SH_DONE_%s\n' ok
+"
+            .to_vec(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_SH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(text.contains("RS_SH_USER_ENV"), "sh output: {text}");
+        assert!(text.contains("RS_SH_DONE_ok"), "sh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(
+            b"exit
+"
+            .to_vec(),
+        );
         drop(handle);
         let _ = std::fs::remove_dir_all(&root);
     }

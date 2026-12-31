@@ -27,6 +27,10 @@ else
   precmd_functions+=(__rs_osc133_precmd)
   preexec_functions+=(__rs_osc133_preexec)
 fi
+case "${PROMPT:-}" in
+  *"133;B"*) ;;
+  *) PROMPT="${PROMPT:-}"$'%{\e]133;B\e\\%}' ;;
+esac
 "#;
 
 fn zsh_env_rc(shim_dir: &str) -> String {
@@ -195,5 +199,6 @@ mod tests {
         assert!(rc.contains(".zshrc"));
         assert!(rc.contains("unset __rs_user_zdotdir __rs_zdotdir_set"));
         assert!(rc.contains("__rs_osc133_precmd"));
+        assert!(rc.contains("133;B"));
     }
 }

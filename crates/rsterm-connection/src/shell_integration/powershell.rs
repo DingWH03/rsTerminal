@@ -15,9 +15,6 @@ if (-not (Test-Path variable:global:__rs_original_prompt)) {
         $global:__rs_original_prompt = { "PS $($executionContext.SessionState.Path.CurrentLocation)> " }
     }
 }
-if (-not (Test-Path variable:global:__rs_last_history_id)) {
-    $global:__rs_last_history_id = -1
-}
 function global:prompt {
     $__rs_ok = $?
     $__rs_code = $global:LASTEXITCODE
@@ -29,18 +26,29 @@ function global:prompt {
     $__rs_esc = [char]27
     $__rs_st = "$__rs_esc\"
     $__rs_path = (Get-Location).ProviderPath
-    $__rs_history = Get-History -Count 1 -ErrorAction SilentlyContinue
-    $__rs_history_id = if ($null -ne $__rs_history) { $__rs_history.Id } else { 0 }
-    if ($global:__rs_last_history_id -ge 0 -and $__rs_history_id -ne $global:__rs_last_history_id) {
-        Write-Host -NoNewline "$__rs_esc]133;C$__rs_st"
-    }
-    $global:__rs_last_history_id = $__rs_history_id
     Write-Host -NoNewline "$__rs_esc]133;D;$__rs_code$__rs_st"
     Write-Host -NoNewline "$__rs_esc]7;$__rs_path$__rs_st"
     Write-Host -NoNewline "$__rs_esc]133;A$__rs_st"
     $__rs_prompt = & $global:__rs_original_prompt
     Write-Host -NoNewline "$__rs_prompt$__rs_esc]133;B$__rs_st"
     return ''
+}
+if (-not $global:__rs_preexec_installed) {
+    $global:__rs_preexec_installed = $true
+    if (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue) {
+        try {
+            Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
+                $__rs_line = $null
+                $__rs_cursor = $null
+                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$__rs_line, [ref]$__rs_cursor)
+                if (-not [string]::IsNullOrWhiteSpace($__rs_line)) {
+                    $__rs_esc = [char]27
+                    Write-Host -NoNewline "$__rs_esc]133;C$__rs_esc\"
+                }
+                [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+            }
+        } catch {}
+    }
 }
 "#;
 

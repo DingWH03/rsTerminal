@@ -12,7 +12,7 @@ pub(super) fn prepare_local() -> Option<LocalLaunch> {
         .unwrap_or_else(|| "$P$G".to_string());
     // `$E` is the ESC character in Windows 10+ cmd prompt strings; `$P` is
     // the current drive/path and expands on every prompt.
-    let prompt = format!("$E]7;$P$E\\$E]133;A$E\\{original}");
+    let prompt = format!("$E]7;$P$E\\$E]133;A$E\\{original}$E]133;B$E\\");
     Some(LocalLaunch {
         args: Vec::new(),
         env: vec![("PROMPT", prompt)],
@@ -29,5 +29,6 @@ mod tests {
         let plan = prepare_local().expect("cmd plan");
         let (_, prompt) = plan.env.iter().find(|(key, _)| *key == "PROMPT").unwrap();
         assert!(prompt.starts_with("$E]7;$P$E\\$E]133;A$E\\"));
+        assert!(prompt.ends_with("$E]133;B$E\\"));
     }
 }

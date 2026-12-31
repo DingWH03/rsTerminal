@@ -7,10 +7,13 @@
 use super::{LocalLaunch, RemoteFile, RemoteLaunch, fish_quote, posix_quote, write_private_file};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal fish integration (OSC 7 + OSC 133)
+if functions -q fish_prompt; and not functions -q __rs_original_fish_prompt
+    functions -c fish_prompt __rs_original_fish_prompt
+end
 function __rs_osc133_preexec --on-event fish_preexec
     printf '\033]133;C\033\\'
 end
-function __rs_osc133_prompt --on-event fish_prompt
+function fish_prompt
     set -l __rs_status $status
     set -l __rs_host $hostname
     if test -z "$__rs_host"
@@ -19,6 +22,12 @@ function __rs_osc133_prompt --on-event fish_prompt
     printf '\033]133;D;%s\033\\' $__rs_status
     printf '\033]7;file://%s%s\033\\' $__rs_host $PWD
     printf '\033]133;A\033\\'
+    if functions -q __rs_original_fish_prompt
+        __rs_original_fish_prompt
+    end
+    set -l __rs_prompt_status $status
+    printf '\033]133;B\033\\'
+    return $__rs_prompt_status
 end
 "#;
 
@@ -60,7 +69,9 @@ mod tests {
     #[test]
     fn integration_defines_fish_events_without_zdotdir_hijack() {
         assert!(INTEGRATION.contains("fish_preexec"));
-        assert!(INTEGRATION.contains("fish_prompt"));
+        assert!(INTEGRATION.contains("function fish_prompt"));
+        assert!(INTEGRATION.contains("__rs_original_fish_prompt"));
+        assert!(INTEGRATION.contains("133;B"));
         assert!(INTEGRATION.contains("133;C"));
         assert!(INTEGRATION.contains("133;D"));
         assert!(INTEGRATION.contains("]7;file://"));
