@@ -531,7 +531,7 @@ impl TermHandler for Screen {
                 if intermediates.contains(&b'>') {
                     self.outgoing
                         .push(TermEvent::Response(b"\x1b[>0;276;0c".to_vec()));
-                } else if def(0, 0) == 0 {
+                } else if intermediates.is_empty() && def(0, 0) == 0 {
                     self.outgoing
                         .push(TermEvent::Response(b"\x1b[?1;2c".to_vec()));
                 }
