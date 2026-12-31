@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -60,7 +61,7 @@ enum _Layer { alpha, symbols }
 class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   late _Mode _mode = _modeFor(widget.keyboardMode);
   _Layer _layer = _Layer.alpha;
-  bool _showFn = false;
+  final ScrollController _functionScroll = ScrollController();
 
   bool get _shift => widget.modifiers.shift;
   bool get _ctrl => widget.modifiers.ctrl;
@@ -93,6 +94,58 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
         if (mounted) _notifyFullLayout();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _functionScroll.dispose();
+    super.dispose();
+  }
+
+  void _onFunctionPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_functionScroll.hasClients) return;
+    final delta = event.scrollDelta.dy != 0
+        ? event.scrollDelta.dy
+        : event.scrollDelta.dx;
+    if (delta == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+      if (resolved is! PointerScrollEvent || !_functionScroll.hasClients) {
+        return;
+      }
+      final delta = resolved.scrollDelta.dy != 0
+          ? resolved.scrollDelta.dy
+          : resolved.scrollDelta.dx;
+      final position = _functionScroll.position;
+      final target = (position.pixels + delta).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (target != position.pixels) _functionScroll.jumpTo(target);
+    });
+  }
+
+  Widget _scrollableFunctionRow({required Widget child}) {
+    final behavior = ScrollConfiguration.of(context).copyWith(
+      dragDevices: const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
+      },
+    );
+    return Listener(
+      onPointerSignal: _onFunctionPointerSignal,
+      child: ScrollConfiguration(
+        behavior: behavior,
+        child: SingleChildScrollView(
+          controller: _functionScroll,
+          scrollDirection: Axis.horizontal,
+          physics: const ClampingScrollPhysics(),
+          child: child,
+        ),
+      ),
+    );
   }
 
   void _notifyFullLayout() {
@@ -187,31 +240,12 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ],
             ),
           ),
-          if (_mode == _Mode.special) ...[
-            const SizedBox(width: 4),
-            Expanded(child: _buildSpecialFunctionStrip()),
-          ] else ...[
-            const Spacer(),
-            _ToolbarChip(
-              label: 'Ctrl',
-              active: _ctrl,
-              onTap: () => setState(() => widget.modifiers.ctrl = !_ctrl),
-            ),
-            const SizedBox(width: 3),
-            _ToolbarChip(
-              label: 'Alt',
-              active: _alt,
-              onTap: () => setState(() => widget.modifiers.alt = !_alt),
-            ),
-            const SizedBox(width: 3),
-            _ToolbarChip(label: '⇧', active: _shift, onTap: _toggleShift),
-            const SizedBox(width: 3),
-            _ToolbarChip(
-              label: 'Fn',
-              active: _showFn,
-              onTap: () => setState(() => _showFn = !_showFn),
-            ),
-          ],
+          const SizedBox(width: 4),
+          Expanded(
+            child: _mode == _Mode.special
+                ? _buildSpecialFunctionStrip()
+                : _buildFullFunctionStrip(),
+          ),
           if (widget.onHide != null) ...[
             const SizedBox(width: 3),
             Tooltip(
@@ -239,51 +273,75 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     );
   }
 
-  Widget _buildSpecialFunctionStrip() {
+  Widget _buildKeyStrip({
+    required int count,
+    required Widget Function(int index) buildKey,
+  }) {
+    const gap = _kKeyboardRowGap;
+    const minKeyWidth = 32.0;
     return LayoutBuilder(
       builder: (context, constraints) {
-        const gap = _kKeyboardRowGap;
-        const minKeyWidth = 32.0;
-        final neededWidth =
-            _functionKeys.length * minKeyWidth +
-            (_functionKeys.length - 1) * gap;
+        final neededWidth = count * minKeyWidth + (count - 1) * gap;
         if (constraints.maxWidth >= neededWidth) {
           return Row(
             children: [
-              for (var i = 0; i < _functionKeys.length; i++) ...[
+              for (var i = 0; i < count; i++) ...[
                 if (i > 0) const SizedBox(width: gap),
-                Expanded(
-                  child: _Key(
-                    key: ValueKey('virtual-key-F${i + 1}'),
-                    label: 'F${i + 1}',
-                    onTap: () => _fkey(i + 1),
-                    kind: _KeyKind.function,
-                  ),
-                ),
+                Expanded(child: buildKey(i)),
               ],
             ],
           );
         }
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        return _scrollableFunctionRow(
           child: Row(
             children: [
-              for (var i = 0; i < _functionKeys.length; i++) ...[
+              for (var i = 0; i < count; i++) ...[
                 if (i > 0) const SizedBox(width: gap),
                 SizedBox(
                   width: minKeyWidth,
                   height: _kKeyboardKeyHeight,
-                  child: _Key(
-                    key: ValueKey('virtual-key-F${i + 1}'),
-                    label: 'F${i + 1}',
-                    onTap: () => _fkey(i + 1),
-                    kind: _KeyKind.function,
-                  ),
+                  child: buildKey(i),
                 ),
               ],
             ],
           ),
         );
+      },
+    );
+  }
+
+  Widget _buildSpecialFunctionStrip() {
+    return _buildKeyStrip(
+      count: _functionKeys.length,
+      buildKey: (index) => _Key(
+        key: ValueKey('virtual-key-F${index + 1}'),
+        label: 'F${index + 1}',
+        onTap: () => _fkey(index + 1),
+        kind: _KeyKind.function,
+      ),
+    );
+  }
+
+  Widget _buildFullFunctionStrip() {
+    final quickKeys = <(String, VoidCallback)>[
+      ('←', () => _specialKey(LogicalKeyboardKey.arrowLeft)),
+      ('↑', () => _specialKey(LogicalKeyboardKey.arrowUp)),
+      ('↓', () => _specialKey(LogicalKeyboardKey.arrowDown)),
+      ('→', () => _specialKey(LogicalKeyboardKey.arrowRight)),
+      ('Hom', () => _specialKey(LogicalKeyboardKey.home)),
+      ('End', () => _specialKey(LogicalKeyboardKey.end)),
+      ('PU', () => _specialKey(LogicalKeyboardKey.pageUp)),
+      ('PD', () => _specialKey(LogicalKeyboardKey.pageDown)),
+      ('Ins', () => _specialKey(LogicalKeyboardKey.insert)),
+      ('Del', () => _specialKey(LogicalKeyboardKey.delete)),
+      for (var number = 1; number <= 12; number++)
+        ('F$number', () => _fkey(number)),
+    ];
+    return _buildKeyStrip(
+      count: quickKeys.length,
+      buildKey: (index) {
+        final (label, onTap) = quickKeys[index];
+        return _key(label, onTap, kind: _KeyKind.function);
       },
     );
   }
@@ -375,23 +433,33 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
         ]),
       ],
       const SizedBox(height: _kKeyboardRowGap),
-      if (_showFn && _layer == _Layer.alpha) ...[
-        _buildFunctionStrip(),
-        const SizedBox(height: _kKeyboardRowGap),
-      ],
       _buildBottomRow(
         leading: [
           _key(
             'Tab',
             () => _specialKey(LogicalKeyboardKey.tab),
-            flex: 6,
+            flex: 5,
             kind: _KeyKind.function,
           ),
           _key(
             _layer == _Layer.alpha ? '?123' : 'ABC',
             _toggleLayer,
-            flex: 6,
+            flex: 5,
             active: _layer == _Layer.symbols,
+          ),
+          _key(
+            'Ctrl',
+            () => setState(() => widget.modifiers.ctrl = !_ctrl),
+            flex: 4,
+            active: _ctrl,
+            kind: _KeyKind.function,
+          ),
+          _key(
+            'Alt',
+            () => setState(() => widget.modifiers.alt = !_alt),
+            flex: 4,
+            active: _alt,
+            kind: _KeyKind.function,
           ),
         ],
         trailing: _layer == _Layer.symbols
@@ -399,7 +467,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                 _key(
                   '⌫',
                   () => _specialKey(LogicalKeyboardKey.backspace),
-                  flex: 6,
+                  flex: 4,
                   kind: _KeyKind.function,
                 ),
               ]
@@ -470,43 +538,17 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   }) {
     return _row([
       ...leading,
-      _key(',', () => _text(','), flex: 4),
-      _key('Space', () => _text(' '), flex: 16),
-      _key('.', () => _text('.'), flex: 4),
+      _key(',', () => _text(','), flex: 3),
+      _key('Space', () => _text(' '), flex: 10),
+      _key('.', () => _text('.'), flex: 3),
       ...trailing,
       _key(
         '↵',
         () => _specialKey(LogicalKeyboardKey.enter),
-        flex: 6,
+        flex: 5,
         kind: _KeyKind.accent,
       ),
     ]);
-  }
-
-  Widget _buildFunctionStrip() {
-    return SizedBox(
-      height: _kKeyboardKeyHeight,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (var number = 1; number <= 12; number++) ...[
-              if (number > 1) const SizedBox(width: _kKeyboardRowGap),
-              SizedBox(
-                width: 32,
-                height: _kKeyboardKeyHeight,
-                child: _Key(
-                  key: ValueKey('virtual-key-F$number'),
-                  label: 'F$number',
-                  onTap: () => _fkey(number),
-                  kind: _KeyKind.function,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 
   String _shiftedDigit(int number) =>
@@ -571,46 +613,6 @@ class _ModeButton extends StatelessWidget {
               icon,
               size: 15,
               color: selected
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarChip extends StatelessWidget {
-  const _ToolbarChip({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: active ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: _kKeyboardToolbarHeight,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: active
                   ? scheme.onPrimaryContainer
                   : scheme.onSurfaceVariant,
             ),

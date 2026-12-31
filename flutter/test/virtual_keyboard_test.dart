@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -139,17 +140,71 @@ void main() {
     },
   );
 
-  testWidgets('function strip toggles in full layout', (tester) async {
+  testWidgets('special function strip scrolls by touch drag and mouse wheel', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _KeyboardHarness(
+        mode: 'special',
+        onText: (_, _) {},
+        onSpecialKey: (_, _) {},
+      ),
+    );
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scrollable.position.maxScrollExtent, greaterThan(0));
+    expect(scrollable.position.pixels, 0);
+
+    await tester.drag(find.byKey(_vk('F2')), const Offset(-120, 0));
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, greaterThan(0));
+
+    scrollable.position.jumpTo(0);
+    await tester.pump();
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    final center = tester.getCenter(find.byKey(_vk('F2')));
+    await tester.sendEventToBinding(pointer.hover(center));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 80)));
+    await tester.pump();
+    expect(scrollable.position.pixels, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('full keyboard top strip exposes useful keys and scrolls', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(360, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       _KeyboardHarness(onText: (_, _) {}, onSpecialKey: (_, _) {}),
     );
-    expect(find.text('F1'), findsNothing);
-    await tester.tap(find.text('Fn'));
+    expect(find.text('Fn'), findsNothing);
+    for (final label in ['←', 'Hom', 'F1', 'F12']) {
+      expect(find.byKey(_vk(label)), findsOneWidget);
+    }
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scrollable.position.maxScrollExtent, greaterThan(0));
+    expect(scrollable.position.pixels, 0);
+
+    await tester.drag(find.byKey(_vk('←')), const Offset(-100, 0));
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, greaterThan(0));
+
+    scrollable.position.jumpTo(0);
     await tester.pump();
-    expect(find.text('F1'), findsOneWidget);
-    expect(find.text('F12'), findsOneWidget);
+    final pointer = TestPointer(2, PointerDeviceKind.mouse);
+    final center = tester.getCenter(find.byKey(_vk('←')));
+    await tester.sendEventToBinding(pointer.hover(center));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 60)));
+    await tester.pump();
+    expect(scrollable.position.pixels, greaterThan(0));
+
+    final ctrl = tester.getRect(find.byKey(_vk('Ctrl')));
+    final space = tester.getRect(find.byKey(_vk('Space')));
+    final f1 = tester.getRect(find.byKey(_vk('F1')));
+    expect(ctrl.top, closeTo(space.top, .5));
+    expect(ctrl.top, greaterThan(f1.top));
     expect(tester.takeException(), isNull);
   });
 
@@ -195,11 +250,15 @@ void main() {
       );
     }
 
-    await tester.tap(find.text('Fn'));
-    await tester.pump();
     final f1 = tester.getSize(find.byKey(_vk('F1')));
     expect(f1.height, lessThanOrEqualTo(26));
     expect(f1.width, lessThanOrEqualTo(36));
+    final space = tester.getSize(find.byKey(_vk('Space')));
+    final ctrl = tester.getSize(find.byKey(_vk('Ctrl')));
+    final alt = tester.getSize(find.byKey(_vk('Alt')));
+    expect(space.width, lessThanOrEqualTo(letter.width * 3));
+    expect(ctrl.width, greaterThanOrEqualTo(24));
+    expect(alt.width, greaterThanOrEqualTo(24));
 
     await tester.tap(find.byTooltip('Function Keys'));
     await tester.pump();
