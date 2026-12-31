@@ -32,6 +32,45 @@ impl Screen {
                 let uri = rest.split_once(';').map(|(_, uri)| uri);
                 self.set_active_hyperlink(uri);
             }
+            "9" => {
+                // xterm-style notification; OSC 9;4 is progress and ignored.
+                let text = rest.trim();
+                if !text.is_empty() && !text.starts_with("4;") {
+                    self.push_notification("", text);
+                }
+            }
+            "22" => {
+                let shape = rest.trim();
+                if shape.is_empty() {
+                    self.pointer_shape.clear();
+                } else if shape.len() <= 32 && !shape.chars().any(char::is_control) {
+                    self.pointer_shape = shape.to_ascii_lowercase();
+                }
+            }
+            "99" => {
+                // Kitty notification: metadata ; title ; body (title/body optional).
+                let mut parts = rest.splitn(3, ';');
+                let _meta = parts.next().unwrap_or("");
+                let second = parts.next();
+                let third = parts.next();
+                let (title, body) = match (second, third) {
+                    (Some(t), Some(b)) => (t.trim(), b.trim()),
+                    (Some(b), None) => ("", b.trim()),
+                    _ => ("", ""),
+                };
+                if !body.is_empty() || !title.is_empty() {
+                    self.push_notification(title, body);
+                }
+            }
+            "777" => {
+                // urxvt/growl notification: notify ; title ; body
+                let mut parts = rest.splitn(3, ';');
+                if parts.next() == Some("notify") {
+                    let title = parts.next().unwrap_or("").trim();
+                    let body = parts.next().unwrap_or("").trim();
+                    self.push_notification(title, body);
+                }
+            }
             "10" => self.handle_osc_color(10, rest),
             "11" => self.handle_osc_color(11, rest),
             "12" => self.handle_osc_color(12, rest),
@@ -45,11 +84,22 @@ impl Screen {
             "112" => self.cursor_override = None,
             "133" => self.handle_osc133(rest),
             "633" => self.handle_osc633(rest),
+            "1337" => self.handle_osc1337(rest),
             _ => {
-                // Other families (notifications 9/777/99, iTerm2 1337, pointer
-                // shape 22, fonts 50, etc.) are intentionally ignored.
+                // Other OSC families (fonts 50, pointer/other extensions) are ignored.
             }
         }
+    }
+
+    fn push_notification(&mut self, title: &str, body: &str) {
+        let body: String = body.chars().take(1024).collect();
+        let title: String = title.chars().take(256).collect();
+        if body.is_empty() && title.is_empty() {
+            return;
+        }
+        self.notification_title = title;
+        self.notification_body = body;
+        self.notification_seq = self.notification_seq.wrapping_add(1);
     }
 
     fn handle_osc4(&mut self, rest: &str) {
@@ -196,7 +246,7 @@ fn format_xterm_rgb((r, g, b): (u8, u8, u8)) -> String {
     format!("rgb:{r:04x}/{g:04x}/{b:04x}")
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buffer = 0u32;
     let mut bits = 0u32;

@@ -76,15 +76,101 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     return CellPos(f.viewportStart + row, col);
   }
 
+  bool get _shiftDown => HardwareKeyboard.instance.isShiftPressed;
+
+  bool _capturesMouse(TerminalFrame f) => f.mouseReporting && !_shiftDown;
+
+  void _sendMouseAt(
+    TerminalFrame f,
+    int baseButton,
+    Offset localPos, {
+    bool release = false,
+    bool motion = false,
+  }) {
+    final metrics = _lastMetrics;
+    final profile = _profile();
+    if (metrics == null && profile == null) return;
+    final cell = _cellAt(
+      localPos,
+      f,
+      metrics ?? _CellMetrics.measure(profile!, _zoom, _fontFamily),
+    );
+    if (cell == null) return;
+    _lastMouseLocal = localPos;
+    _controller.bridge.sendMouse(
+      widget.sessionId,
+      _mouseButton(baseButton),
+      cell.col,
+      cell.line - f.viewportStart,
+      release,
+      motion,
+      localPos.dx.round(),
+      localPos.dy.round(),
+    );
+  }
+
+  void _onPointerDown(PointerDownEvent event, TerminalFrame f) {
+    if (!_capturesMouse(f)) return;
+    if ((event.buttons & kSecondaryMouseButton) != 0) {
+      _rightMouseDown = true;
+      _sendMouseAt(f, 2, event.localPosition);
+    } else if ((event.buttons & kMiddleMouseButton) != 0) {
+      _middleMouseDown = true;
+      _sendMouseAt(f, 1, event.localPosition);
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent event, TerminalFrame f) {
+    if (_rightMouseDown) {
+      _rightMouseDown = false;
+      _sendMouseAt(f, 2, event.localPosition, release: true);
+    }
+    if (_middleMouseDown) {
+      _middleMouseDown = false;
+      _sendMouseAt(f, 1, event.localPosition, release: true);
+    }
+  }
+
+  void _onPointerCancel(TerminalFrame f) {
+    if (_rightMouseDown) {
+      _rightMouseDown = false;
+      _sendMouseAt(f, 2, _lastMouseLocal, release: true);
+    }
+    if (_middleMouseDown) {
+      _middleMouseDown = false;
+      _sendMouseAt(f, 1, _lastMouseLocal, release: true);
+    }
+    if (_mouseDown) {
+      _mouseDown = false;
+      _sendMouseAt(f, 0, _lastMouseLocal, release: true);
+    }
+  }
+
+  void _onPointerHover(PointerHoverEvent event, TerminalFrame f) {
+    if (!f.mouseReportMotion || !_capturesMouse(f)) return;
+    final metrics = _lastMetrics;
+    if (metrics == null) return;
+    final cell = _cellAt(event.localPosition, f, metrics);
+    if (cell == null || cell == _lastHoverCell) return;
+    _lastHoverCell = cell;
+    _sendMouseAt(f, 3, event.localPosition, motion: true);
+  }
+
+  void _onPointerExit() {
+    _lastHoverCell = null;
+  }
+
   void _scrollTerminal(
     TerminalFrame f,
     int direction, {
     int steps = 1,
     int? col,
     int? row,
+    int? pixelX,
+    int? pixelY,
   }) {
     if (steps <= 0 || direction == 0) return;
-    if (f.mouseReporting) {
+    if (f.mouseReporting && !_shiftDown) {
       final button = direction > 0 ? 64 : 65; // wheel up / wheel down
       final c = (col ?? 0).clamp(0, math.max(0, f.cols - 1)).toInt();
       final r = (row ?? 0).clamp(0, math.max(0, f.rows - 1)).toInt();
@@ -93,11 +179,13 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         // position to decide which pane receives the wheel event.
         _controller.bridge.sendMouse(
           widget.sessionId,
-          button,
+          _mouseButton(button),
           c,
           r,
           false,
           false,
+          pixelX ?? (c + 1) * 8,
+          pixelY ?? (r + 1) * 16,
         );
       }
     } else if (f.alternateScreen) {
@@ -135,7 +223,15 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     final row = metrics.height > 0
         ? (event.localPosition.dy / metrics.height).floor()
         : 0;
-    _scrollTerminal(f, delta > 0 ? -1 : 1, steps: 3, col: col, row: row);
+    _scrollTerminal(
+      f,
+      delta > 0 ? -1 : 1,
+      steps: 3,
+      col: col,
+      row: row,
+      pixelX: event.localPosition.dx.round(),
+      pixelY: event.localPosition.dy.round(),
+    );
   }
 
   void _handleTouchScroll(double dy, TerminalFrame f, _CellMetrics metrics) {
@@ -229,11 +325,14 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     LogicalKeyboardKey key,
     TerminalModifiers modifiers,
   ) {
+    final frame = _frame;
     final decision = _input.handleVirtualSpecialKey(
       key,
       modifiers: modifiers,
-      appCursorKeys: _frame?.appCursorKeys ?? false,
+      appCursorKeys: frame?.appCursorKeys ?? false,
       imeAttached: _imeConnection?.attached == true,
+      appKeypad: frame?.appKeypad ?? false,
+      kittyKeyboard: frame?.kittyKeyboard ?? 0,
     );
     if (decision.bytes != null) {
       _controller.bridge.sendBytes(widget.sessionId, decision.bytes!);
@@ -290,6 +389,9 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       modifiers: modifiers,
       appCursorKeys: f.appCursorKeys,
       imeAttached: _imeConnection?.attached == true,
+      appKeypad: f.appKeypad,
+      modifyOtherKeys: f.modifyOtherKeys,
+      kittyKeyboard: f.kittyKeyboard,
     );
     if (decision.ensureIme) _showIme();
     if (decision.bytes != null) {
@@ -315,21 +417,15 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (cell == null) return;
     _lastTapCell = cell;
     final keyboard = HardwareKeyboard.instance;
-    if (f.mouseReporting) {
+    if (_capturesMouse(f)) {
       _mouseDown = true;
-      _controller.bridge.sendMouse(
-        widget.sessionId,
-        _mouseButton(0),
-        cell.col,
-        cell.line - f.viewportStart,
-        false,
-        false,
-      );
+      _sendMouseAt(f, 0, pos);
       return;
     }
     if (_touchUi) return;
     final extend = keyboard.isShiftPressed && _anchor != null;
     setState(() {
+      _rectSelecting = false;
       if (extend) {
         _cursor = cell;
         _showHandles = false;
@@ -365,25 +461,16 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
 
   void _onTapUp(Offset pos, TerminalFrame f, _CellMetrics metrics) {
     _showIme();
-    if (!f.mouseReporting) {
+    if (!_capturesMouse(f)) {
       final link = _linkAt(pos, f, metrics);
       if (link != null) {
         widget.onOpenLink?.call(link.url);
         return;
       }
     }
-    if (!f.mouseReporting || !_mouseDown) return;
+    if (!_capturesMouse(f) || !_mouseDown) return;
     _mouseDown = false;
-    final cell = _cellAt(pos, f, metrics);
-    if (cell == null) return;
-    _controller.bridge.sendMouse(
-      widget.sessionId,
-      _mouseButton(0),
-      cell.col,
-      cell.line - f.viewportStart,
-      true,
-      false,
-    );
+    _sendMouseAt(f, 0, pos, release: true);
   }
 
   void _onScaleStart(
@@ -408,21 +495,15 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     }
     final cell = _cellAt(details.localFocalPoint, f, metrics);
     if (cell == null) return;
-    if (f.mouseReporting) {
+    if (_capturesMouse(f)) {
       if (!_mouseDown) {
         _mouseDown = true;
-        _controller.bridge.sendMouse(
-          widget.sessionId,
-          _mouseButton(0),
-          cell.col,
-          cell.line - f.viewportStart,
-          false,
-          false,
-        );
+        _sendMouseAt(f, 0, details.localFocalPoint);
       }
       return;
     }
-    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final keyboard = HardwareKeyboard.instance;
+    final shift = keyboard.isShiftPressed;
     setState(() {
       if (shift && _anchor != null) {
         _cursor = cell;
@@ -432,6 +513,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       } else {
         _anchor = cell;
         _cursor = cell;
+        _rectSelecting = !_touchUi && keyboard.isAltPressed;
       }
     });
   }
@@ -459,15 +541,11 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     }
     final cell = _cellAt(details.localFocalPoint, f, metrics);
     if (cell == null) return;
-    if (f.mouseReporting) {
-      _controller.bridge.sendMouse(
-        widget.sessionId,
-        _mouseButton(0),
-        cell.col,
-        cell.line - f.viewportStart,
-        false,
-        true,
-      );
+    if (_capturesMouse(f)) {
+      if (!(f.mouseReportDrag || f.mouseReportMotion)) return;
+      if (cell == _lastHoverCell && !_mouseDown) return;
+      _lastHoverCell = cell;
+      _sendMouseAt(f, 0, details.localFocalPoint, motion: true);
       return;
     }
     setState(() => _cursor = cell);
@@ -480,15 +558,15 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     _touchScrolling = false;
     _touchScrollAccumulator = 0;
     if (wasTouchGesture) {
-      if (f.mouseReporting && _mouseDown) {
+      if (_mouseDown) {
         _mouseDown = false;
-        _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
+        _sendMouseAt(f, 0, _lastMouseLocal, release: true);
       }
       return;
     }
-    if (f.mouseReporting && _mouseDown) {
+    if (_mouseDown) {
       _mouseDown = false;
-      _controller.bridge.sendMouse(widget.sessionId, 0, 0, 0, true, false);
+      _sendMouseAt(f, 0, _lastMouseLocal, release: true);
     }
     if (_touchUi && !_showHandles && _selectionRange != null) {
       final range = _selectionRange!;
@@ -515,6 +593,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       range.$1.col,
       range.$2.line,
       range.$2.col,
+      rectangular: _rectSelecting,
     );
   }
 
@@ -543,6 +622,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
         range.$1.col,
         range.$2.line,
         range.$2.col,
+        rectangular: _rectSelecting,
       );
     } catch (_) {
       if (!mounted || request != _selectionTextRequest) return;
@@ -591,6 +671,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _anchor = CellPos(cell.line, start);
       _cursor = CellPos(cell.line, end);
       _showHandles = touch;
+      _rectSelecting = false;
     });
     _updateSelectionText();
     _syncSelectionToolbar();
@@ -602,6 +683,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _anchor = CellPos(f.viewportStart, 0);
       _cursor = CellPos(f.viewportStart + f.rows - 1, f.cols - 1);
       _showHandles = touch;
+      _rectSelecting = false;
     });
     _updateSelectionText();
     _syncSelectionToolbar();
@@ -613,6 +695,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       _anchor = null;
       _cursor = null;
       _showHandles = false;
+      _rectSelecting = false;
     });
     _clearSelectionText();
   }

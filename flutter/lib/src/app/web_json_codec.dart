@@ -690,6 +690,8 @@ TerminalCellData decodeTerminalCellData(Object? raw) {
     fg: ((m['fg'] as num?)?.toInt() ?? 0),
     bg: ((m['bg'] as num?)?.toInt() ?? 0),
     flags: ((m['flags'] as num?)?.toInt() ?? 0),
+    grapheme: ((m['grapheme'] as num?)?.toInt() ?? 0),
+    underlineColor: ((m['underlineColor'] as num?)?.toInt() ?? 0),
   );
 }
 
@@ -698,6 +700,46 @@ Map<String, dynamic> encodeTerminalCellData(TerminalCellData value) => {
   'fg': value.fg,
   'bg': value.bg,
   'flags': value.flags,
+  'grapheme': value.grapheme,
+  'underlineColor': value.underlineColor,
+};
+
+TerminalClusterData decodeTerminalClusterData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalClusterData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    text: (m['text'] as String? ?? ''),
+  );
+}
+
+Map<String, dynamic> encodeTerminalClusterData(TerminalClusterData value) => {
+  'id': value.id,
+  'text': value.text,
+};
+
+TerminalImageData decodeTerminalImageData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalImageData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    col: ((m['col'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    rows: ((m['rows'] as num?)?.toInt() ?? 0),
+    png: Uint8List.fromList(
+      (m['png'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+  );
+}
+
+Map<String, dynamic> encodeTerminalImageData(TerminalImageData value) => {
+  'id': value.id,
+  'row': value.row,
+  'col': value.col,
+  'cols': value.cols,
+  'rows': value.rows,
+  'png': value.png.toList(growable: false),
 };
 
 ImportedThemeData decodeImportedThemeData(Object? raw) {
@@ -748,7 +790,20 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
     alternateScreen: (m['alternateScreen'] as bool? ?? false),
     bracketedPaste: (m['bracketedPaste'] as bool? ?? false),
     mouseReporting: (m['mouseReporting'] as bool? ?? false),
+    mouseReportClicks: (m['mouseReportClicks'] as bool? ?? false),
+    mouseReportDrag: (m['mouseReportDrag'] as bool? ?? false),
+    mouseReportMotion: (m['mouseReportMotion'] as bool? ?? false),
+    mouseEncoding: ((m['mouseEncoding'] as num?)?.toInt() ?? 0),
+    focusReporting: (m['focusReporting'] as bool? ?? false),
     appCursorKeys: (m['appCursorKeys'] as bool? ?? false),
+    appKeypad: (m['appKeypad'] as bool? ?? false),
+    modifyOtherKeys: ((m['modifyOtherKeys'] as num?)?.toInt() ?? 0),
+    kittyKeyboard: ((m['kittyKeyboard'] as num?)?.toInt() ?? 0),
+    cursorStyle: ((m['cursorStyle'] as num?)?.toInt() ?? 0),
+    pointerShape: (m['pointerShape'] as String? ?? ''),
+    notificationSeq: BigInt.parse('${m['notificationSeq'] ?? 0}'),
+    notificationTitle: (m['notificationTitle'] as String? ?? ''),
+    notificationBody: (m['notificationBody'] as String? ?? ''),
     title: (m['title'] as String? ?? ''),
     cwd: m['cwd'] == null ? null : ((m['cwd'] as String? ?? '')),
     bellSeq: BigInt.parse('${m['bellSeq'] ?? 0}'),
@@ -762,6 +817,12 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
         .toList(growable: false),
     links: ((m['links'] as List?) ?? const [])
         .map((e) => decodeTerminalLinkData(e))
+        .toList(growable: false),
+    clusters: ((m['clusters'] as List?) ?? const [])
+        .map((e) => decodeTerminalClusterData(e))
+        .toList(growable: false),
+    images: ((m['images'] as List?) ?? const [])
+        .map((e) => decodeTerminalImageData(e))
         .toList(growable: false),
   );
 }
@@ -780,7 +841,20 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
   'alternateScreen': value.alternateScreen,
   'bracketedPaste': value.bracketedPaste,
   'mouseReporting': value.mouseReporting,
+  'mouseReportClicks': value.mouseReportClicks,
+  'mouseReportDrag': value.mouseReportDrag,
+  'mouseReportMotion': value.mouseReportMotion,
+  'mouseEncoding': value.mouseEncoding,
+  'focusReporting': value.focusReporting,
   'appCursorKeys': value.appCursorKeys,
+  'appKeypad': value.appKeypad,
+  'modifyOtherKeys': value.modifyOtherKeys,
+  'kittyKeyboard': value.kittyKeyboard,
+  'cursorStyle': value.cursorStyle,
+  'pointerShape': value.pointerShape,
+  'notificationSeq': value.notificationSeq.toString(),
+  'notificationTitle': value.notificationTitle,
+  'notificationBody': value.notificationBody,
   'title': value.title,
   'cwd': value.cwd == null ? null : (value.cwd),
   'bellSeq': value.bellSeq.toString(),
@@ -792,6 +866,12 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
       .toList(growable: false),
   'links': value.links
       .map((e) => encodeTerminalLinkData(e))
+      .toList(growable: false),
+  'clusters': value.clusters
+      .map((e) => encodeTerminalClusterData(e))
+      .toList(growable: false),
+  'images': value.images
+      .map((e) => encodeTerminalImageData(e))
       .toList(growable: false),
 };
 

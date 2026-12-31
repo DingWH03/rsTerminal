@@ -323,4 +323,73 @@ void main() {
     final ignored = windows.handleTextInputAction(TextInputAction.done);
     expect(ignored.isEmpty, isTrue);
   });
+
+  test('modifyOtherKeys, kitty keyboard, app keypad and F13-F24 encodings', () {
+    final input = TerminalInputController(platform: _linux);
+    final modify = input.handleKey(
+      _down(LogicalKeyboardKey.keyA, character: 'a'),
+      modifiers: const TerminalModifiers(ctrl: true),
+      appCursorKeys: false,
+      imeAttached: false,
+      modifyOtherKeys: 2,
+    );
+    expect(modify.bytes, '\x1b[27;5;97~'.codeUnits);
+
+    final kitty = input.handleKey(
+      _down(LogicalKeyboardKey.keyA, character: 'a'),
+      modifiers: const TerminalModifiers(ctrl: true),
+      appCursorKeys: false,
+      imeAttached: false,
+      kittyKeyboard: 1,
+    );
+    expect(kitty.bytes, '\x1b[97;5u'.codeUnits);
+
+    final kittyPress = input.handleKey(
+      _down(LogicalKeyboardKey.keyA, character: 'a'),
+      modifiers: const TerminalModifiers(ctrl: true),
+      appCursorKeys: false,
+      imeAttached: false,
+      kittyKeyboard: 3,
+    );
+    expect(kittyPress.bytes, '\x1b[97;5:1u'.codeUnits);
+    final release = input.handleKey(
+      _up(LogicalKeyboardKey.keyA),
+      modifiers: const TerminalModifiers(ctrl: true),
+      appCursorKeys: false,
+      imeAttached: false,
+      kittyKeyboard: 3,
+    );
+    expect(release.bytes, '\x1b[97;5:3u'.codeUnits);
+
+    final keypad = input.handleVirtualSpecialKey(
+      LogicalKeyboardKey.numpad5,
+      modifiers: const TerminalModifiers(),
+      appCursorKeys: false,
+      imeAttached: false,
+      appKeypad: true,
+    );
+    expect(keypad.bytes, [0x1b, 0x4f, 0x75]);
+    final keypadOff = input.handleKey(
+      _down(LogicalKeyboardKey.numpad5, character: '5'),
+      modifiers: const TerminalModifiers(),
+      appCursorKeys: false,
+      imeAttached: false,
+    );
+    expect(keypadOff.bytes, '5'.codeUnits);
+
+    final f13 = input.handleVirtualSpecialKey(
+      LogicalKeyboardKey.f13,
+      modifiers: const TerminalModifiers(),
+      appCursorKeys: false,
+      imeAttached: false,
+    );
+    expect(f13.bytes, '\x1b[25~'.codeUnits);
+    final f24 = input.handleVirtualSpecialKey(
+      LogicalKeyboardKey.f24,
+      modifiers: const TerminalModifiers(shift: true),
+      appCursorKeys: false,
+      imeAttached: false,
+    );
+    expect(f24.bytes, '\x1b[36;2~'.codeUnits);
+  });
 }

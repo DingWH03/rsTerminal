@@ -158,14 +158,20 @@ class TerminalInputController {
     required TerminalModifiers modifiers,
     required bool appCursorKeys,
     required bool imeAttached,
+    bool appKeypad = false,
+    int modifyOtherKeys = 0,
+    int kittyKeyboard = 0,
   }) {
+    final kittyKeyUp =
+        event is KeyUpEvent && kittyKeyboard != 0 && (kittyKeyboard & 2) != 0;
     if ((platform.isLinux || platform.isMacOS) &&
         event is KeyUpEvent &&
-        imeAttached) {
+        imeAttached &&
+        !kittyKeyUp) {
       // GTK/macOS input methods expect matching release events too.
       return const TerminalKeyDecision(result: KeyEventResult.ignored);
     }
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent && !kittyKeyUp) {
       return const TerminalKeyDecision(result: KeyEventResult.handled);
     }
 
@@ -211,6 +217,10 @@ class TerminalInputController {
       alt: modifiers.alt,
       shift: modifiers.shift,
       altGr: modifiers.altGr,
+      appKeypad: appKeypad,
+      modifyOtherKeys: modifyOtherKeys,
+      kittyKeyboard: kittyKeyboard,
+      meta: modifiers.meta,
     );
     if (bytes == null) {
       return const TerminalKeyDecision(result: KeyEventResult.handled);
@@ -238,6 +248,8 @@ class TerminalInputController {
     required TerminalModifiers modifiers,
     required bool appCursorKeys,
     required bool imeAttached,
+    bool appKeypad = false,
+    int kittyKeyboard = 0,
   }) {
     final bytes = _encoder.encodeSpecialKey(
       key,
@@ -245,6 +257,8 @@ class TerminalInputController {
       ctrl: modifiers.ctrl,
       alt: modifiers.alt,
       shift: modifiers.shift,
+      appKeypad: appKeypad,
+      kittyKeyboard: kittyKeyboard,
     );
     if (bytes == null) {
       return const TerminalKeyDecision(result: KeyEventResult.handled);

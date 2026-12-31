@@ -198,7 +198,7 @@ fn mouse_and_wheel_input_use_lock_free_route() {
     let (done_tx, done_rx) = mpsc::channel();
     let worker = engine.clone();
     std::thread::spawn(move || {
-        worker.send_mouse("mouse-route".into(), 0, 1, 2, false, false);
+        worker.send_mouse("mouse-route".into(), 0, 1, 2, false, false, 0, 0);
         worker.send_wheel("mouse-route".into(), 1);
         let _ = done_tx.send(());
     });

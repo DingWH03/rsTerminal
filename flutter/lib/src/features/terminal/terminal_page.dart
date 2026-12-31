@@ -30,6 +30,7 @@ class _TerminalPageState extends State<TerminalPage> {
   bool? _wasDisconnected;
   bool _editorWasVisible = false;
   bool _searchCaseSensitive = false;
+  bool _searchRegex = false;
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
   int _searchSeq = 0;
@@ -92,6 +93,7 @@ class _TerminalPageState extends State<TerminalPage> {
       widget.sessionId,
       query,
       _searchCaseSensitive,
+      regex: _searchRegex,
     );
     if (!mounted || seq != _searchSeq) return;
     setState(() {
@@ -350,6 +352,37 @@ class _TerminalPageState extends State<TerminalPage> {
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: _searchCaseSensitive
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Tooltip(
+                message: l10n.t('terminal_search_regex'),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    setState(() => _searchRegex = !_searchRegex);
+                    unawaited(_runSearch());
+                  },
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _searchRegex
+                          ? scheme.primary.withValues(alpha: .18)
+                          : null,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '.*',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _searchRegex
                             ? scheme.primary
                             : scheme.onSurfaceVariant,
                       ),

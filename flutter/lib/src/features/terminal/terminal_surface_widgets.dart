@@ -204,16 +204,20 @@ class _TerminalPainter extends CustomPainter {
     required this.profile,
     required this.metrics,
     required this.selection,
+    required this.rectangularSelection,
     required this.searchMatches,
     required this.searchCurrentIndex,
+    required this.images,
   });
 
   final TerminalFrame frame;
   final ProfileData profile;
   final _CellMetrics metrics;
   final (CellPos, CellPos)? selection;
+  final bool rectangularSelection;
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
+  final Map<int, ui.Image> images;
 
   TextStyle _style(int fg, int flags) => TextStyle(
     fontFamily: metrics.fontFamily,
@@ -232,12 +236,65 @@ class _TerminalPainter extends CustomPainter {
     double width,
     int fg,
     int flags,
+    int underlineColor,
   ) {
     final color = Color(fg);
+    final lineY = y + metrics.height * .84;
     if (flags & 4 != 0) {
+      final style = (flags >> 11) & 7;
+      final paint = Paint()
+        ..color = underlineColor == 0 ? color : Color(underlineColor)
+        ..strokeWidth = 1;
+      if (style == 1) {
+        // Double underline.
+        canvas.drawLine(Offset(x, lineY), Offset(x + width, lineY), paint);
+        canvas.drawLine(
+          Offset(x, lineY - 2),
+          Offset(x + width, lineY - 2),
+          paint,
+        );
+      } else if (style == 2) {
+        // Curly underline as a small quadratic wave.
+        final path = Path();
+        final step = math.max(3.0, metrics.width / 2);
+        var cur = x;
+        var up = true;
+        path.moveTo(cur, lineY);
+        while (cur < x + width) {
+          final next = math.min(x + width, cur + step);
+          path.quadraticBezierTo(
+            (cur + next) / 2,
+            lineY + (up ? -2.0 : 2.0),
+            next,
+            lineY,
+          );
+          cur = next;
+          up = !up;
+        }
+        canvas.drawPath(
+          path,
+          paint
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+      } else if (style == 3 || style == 4) {
+        // Dotted / dashed underline.
+        final dash = style == 3 ? 1.5 : 4.0;
+        final gap = style == 3 ? 2.5 : 2.5;
+        var cur = x;
+        while (cur < x + width) {
+          final end = math.min(x + width, cur + dash);
+          canvas.drawLine(Offset(cur, lineY), Offset(end, lineY), paint);
+          cur += dash + gap;
+        }
+      } else {
+        canvas.drawLine(Offset(x, lineY), Offset(x + width, lineY), paint);
+      }
+    }
+    if (flags & 0x400 != 0) {
       canvas.drawLine(
-        Offset(x, y + metrics.height * .84),
-        Offset(x + width, y + metrics.height * .84),
+        Offset(x, y + 1),
+        Offset(x + width, y + 1),
         Paint()
           ..color = color
           ..strokeWidth = 1,
@@ -260,16 +317,17 @@ class _TerminalPainter extends CustomPainter {
   /// glyphs that exceed the available width (never stretch CJK wider).
   void _paintGlyph(
     Canvas canvas,
-    int code,
+    String text,
     int fg,
     int flags,
     double x,
     double y,
     double expectedWidth,
+    int underlineColor,
   ) {
     final style = _style(fg, flags);
-    final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$code';
-    final tp = _TerminalGlyphCache.get(key, style, String.fromCharCode(code));
+    final key = '${metrics.fontFamily}|${metrics.fontSize}|$fg|$flags|$text';
+    final tp = _TerminalGlyphCache.get(key, style, text);
     final dy = y + (metrics.height - tp.height) / 2;
     final placement = placeTerminalGlyph(
       cellX: x,
@@ -285,7 +343,32 @@ class _TerminalPainter extends CustomPainter {
     } else {
       tp.paint(canvas, Offset(placement.dx, dy));
     }
-    _paintDecorations(canvas, x, y, expectedWidth, fg, flags);
+    _paintDecorations(canvas, x, y, expectedWidth, fg, flags, underlineColor);
+  }
+
+  void _paintImages(Canvas canvas) {
+    if (frame.images.isEmpty || images.isEmpty) return;
+    for (final image in frame.images) {
+      final decoded = images[image.id];
+      if (decoded == null) continue;
+      final dst = Rect.fromLTWH(
+        image.col * metrics.width,
+        image.row * metrics.height,
+        image.cols * metrics.width,
+        image.rows * metrics.height,
+      );
+      canvas.drawImageRect(
+        decoded,
+        Rect.fromLTWH(
+          0,
+          0,
+          decoded.width.toDouble(),
+          decoded.height.toDouble(),
+        ),
+        dst,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+    }
   }
 
   @override
@@ -294,6 +377,7 @@ class _TerminalPainter extends CustomPainter {
     final bgPaint = Paint()..color = argb(theme.bg);
     canvas.drawRect(Offset.zero & size, bgPaint);
 
+    _paintImages(canvas);
     _paintSearchMatches(canvas);
     _paintSelection(canvas);
 
@@ -340,90 +424,142 @@ class _TerminalPainter extends CustomPainter {
           col++;
           continue;
         }
-        final rawCode = frame.cellCodeAt(index);
-        final code = rawCode == 0 ? 32 : rawCode;
-        if (code == 32) {
-          col++;
+        if (flags & 0x200 != 0) {
+          final nextIndex = rowIndex + col + 1;
+          final wide =
+              col + 1 < frame.cols &&
+              nextIndex < cellCount &&
+              (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
+          col += wide ? 2 : 1;
           continue;
         }
         final fg = frame.cellFgAt(index);
-        final lowFlags = flags & 0x7F;
-
-        if (code >= 0x20 && code <= 0x7E) {
-          final start = col;
-          final buffer = StringBuffer();
-          var cur = col;
-          while (cur < frame.cols) {
-            final nextIndex = rowIndex + cur;
-            if (nextIndex < 0 || nextIndex >= cellCount) break;
-            final nextFlags = frame.cellFlagsAt(nextIndex);
-            if (nextFlags & 0x80 != 0) break;
-            final nextRawCode = frame.cellCodeAt(nextIndex);
-            final nextCode = nextRawCode == 0 ? 32 : nextRawCode;
-            if (nextCode < 0x20 || nextCode > 0x7E) break;
-            if (frame.cellFgAt(nextIndex) != fg ||
-                (nextFlags & 0x7F) != lowFlags) {
+        final styleFlags = flags & 0x3E7F;
+        final underlineColor = frame.cellUnderlineColorAt(index);
+        final start = col;
+        final buffer = StringBuffer();
+        var cur = col;
+        var expected = 0.0;
+        var hasContent = false;
+        while (cur < frame.cols) {
+          final ci = rowIndex + cur;
+          if (ci < 0 || ci >= cellCount) break;
+          final cf = frame.cellFlagsAt(ci);
+          if (cf & 0x80 != 0 || cf & 0x200 != 0) break;
+          final cg = frame.cellGraphemeAt(ci);
+          final cr = frame.cellCodeAt(ci);
+          final cc = cr == 0 ? 32 : cr;
+          if (frame.cellFgAt(ci) != fg ||
+              (cf & 0x3E7F) != styleFlags ||
+              frame.cellUnderlineColorAt(ci) != underlineColor) {
+            break;
+          }
+          final isBlank = cc == 32 && cg == 0;
+          if (isBlank && cur > start) {
+            // Keep single interior spaces inside shaped runs; stop at the
+            // trailing blank padding instead of painting spaces across a row.
+            final ni = rowIndex + cur + 1;
+            if (ni >= cellCount || (ni % frame.cols) == 0) break;
+            final nf = frame.cellFlagsAt(ni);
+            if ((nf & 0x80) != 0 || (nf & 0x200) != 0) break;
+            final ng = frame.cellGraphemeAt(ni);
+            final nr = frame.cellCodeAt(ni);
+            final nc = nr == 0 ? 32 : nr;
+            if (nc == 32 && ng == 0) break;
+            if (frame.cellFgAt(ni) != fg ||
+                (nf & 0x3E7F) != styleFlags ||
+                frame.cellUnderlineColorAt(ni) != underlineColor) {
               break;
             }
-            buffer.writeCharCode(nextCode);
-            cur++;
           }
-          final style = _style(fg, lowFlags);
-          final key = '$fg|$lowFlags|${metrics.fontSize}|${metrics.fontFamily}';
-          final tp = regular.putIfAbsent(key, () {
-            return TextPainter(
-              text: TextSpan(text: '', style: style),
-              textDirection: TextDirection.ltr,
-            );
-          });
-          tp.text = TextSpan(text: buffer.toString(), style: style);
-          tp.layout();
-          final expected = (cur - start) * metrics.width;
-          if ((tp.width - expected).abs() > 0.5) {
-            // User cell width scaling or a fallback font made the run wider or
-            // narrower than the grid: paint per cell to prevent drift.
-            for (var c = start; c < cur; c++) {
-              final ccIndex = rowIndex + c;
-              if (ccIndex < 0 || ccIndex >= cellCount) continue;
-              final ccRawCode = frame.cellCodeAt(ccIndex);
-              final ccCode = ccRawCode == 0 ? 32 : ccRawCode;
-              if (ccCode == 32) continue;
-              _paintGlyph(
-                canvas,
-                ccCode,
-                frame.cellFgAt(ccIndex),
-                frame.cellFlagsAt(ccIndex) & 0x7F,
-                c * metrics.width,
-                y,
-                metrics.width,
-              );
-            }
-          } else {
-            final dx = start * metrics.width;
-            final dy = y + (metrics.height - tp.height) / 2;
-            tp.paint(canvas, Offset(dx, dy));
-            _paintDecorations(canvas, dx, y, expected, fg, lowFlags);
-          }
-          col = cur;
-        } else {
-          final nextIndex = rowIndex + col + 1;
-          final nextIsContinuation =
-              col + 1 < frame.cols &&
-              nextIndex >= 0 &&
+          if (!isBlank) hasContent = true;
+          final nextIndex = rowIndex + cur + 1;
+          final wide =
+              cur + 1 < frame.cols &&
               nextIndex < cellCount &&
               (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
-          final span = nextIsContinuation ? 2 : 1;
-          _paintGlyph(
-            canvas,
-            code,
-            fg,
-            lowFlags,
-            col * metrics.width,
-            y,
-            span * metrics.width,
-          );
-          col += span;
+          final span = wide ? 2 : 1;
+          final cluster = frame.clusterText(cg);
+          if (cluster != null) {
+            buffer.write(cluster);
+          } else if (cc == 32) {
+            buffer.write(' ');
+          } else {
+            buffer.writeCharCode(cc);
+          }
+          expected += span * metrics.width;
+          cur += span;
         }
+        if (!hasContent) {
+          col = cur > start ? cur : start + 1;
+          continue;
+        }
+        final text = buffer.toString();
+        final style = _style(fg, styleFlags);
+        final key =
+            '$fg|$styleFlags|${metrics.fontSize}|${metrics.fontFamily}';
+        final tp = regular.putIfAbsent(key, () {
+          return TextPainter(
+            text: TextSpan(text: '', style: style),
+            textDirection: TextDirection.ltr,
+          );
+        });
+        tp.text = TextSpan(text: text, style: style);
+        tp.layout();
+        if ((tp.width - expected).abs() > 0.5) {
+          // Fallback per cell when fallback fonts or cell width scaling make
+          // the shaped run diverge from the grid width.
+          var c = start;
+          while (c < cur) {
+            final ci = rowIndex + c;
+            if (ci < 0 || ci >= cellCount) {
+              c++;
+              continue;
+            }
+            final cf = frame.cellFlagsAt(ci);
+            if ((cf & 0x80) != 0 || (cf & 0x200) != 0) {
+              c++;
+              continue;
+            }
+            final cg = frame.cellGraphemeAt(ci);
+            final cr = frame.cellCodeAt(ci);
+            final cc = cr == 0 ? 32 : cr;
+            final nextIndex = rowIndex + c + 1;
+            final wide =
+                c + 1 < frame.cols &&
+                nextIndex < cellCount &&
+                (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
+            final span = wide ? 2 : 1;
+            if (!(cc == 32 && cg == 0)) {
+              final txt = frame.clusterText(cg) ?? String.fromCharCode(cc);
+              _paintGlyph(
+                canvas,
+                txt,
+                frame.cellFgAt(ci),
+                frame.cellFlagsAt(ci) & 0x3E7F,
+                c * metrics.width,
+                y,
+                span * metrics.width,
+                frame.cellUnderlineColorAt(ci),
+              );
+            }
+            c += span;
+          }
+        } else {
+          final dx = start * metrics.width;
+          final dy = y + (metrics.height - tp.height) / 2;
+          tp.paint(canvas, Offset(dx, dy));
+          _paintDecorations(
+            canvas,
+            dx,
+            y,
+            expected,
+            fg,
+            styleFlags,
+            underlineColor,
+          );
+        }
+        col = cur;
       }
     }
     _paintLinkUnderlines(canvas);
@@ -470,6 +606,26 @@ class _TerminalPainter extends CustomPainter {
     if (sel == null) return;
     final (start, end) = sel;
     final color = Color(profile.theme.selection);
+    if (rectangularSelection) {
+      final firstLine = math.min(start.line, end.line);
+      final lastLine = math.max(start.line, end.line);
+      final from = math.min(start.col, end.col).clamp(0, frame.cols - 1);
+      final to = math.max(start.col, end.col).clamp(0, frame.cols - 1);
+      for (var row = 0; row < frame.rows; row++) {
+        final line = frame.viewportStart + row;
+        if (line < firstLine || line > lastLine) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            from * metrics.width,
+            row * metrics.height,
+            (to - from + 1) * metrics.width,
+            metrics.height + 0.5,
+          ),
+          Paint()..color = color,
+        );
+      }
+      return;
+    }
     for (var row = 0; row < frame.rows; row++) {
       final line = frame.viewportStart + row;
       if (line < start.line || line > end.line) continue;
@@ -504,10 +660,20 @@ class _TerminalPainter extends CustomPainter {
     }
   }
 
+  bool _sameImages(Map<int, ui.Image> a, Map<int, ui.Image> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!identical(b[entry.key], entry.value)) return false;
+    }
+    return true;
+  }
+
   @override
   bool shouldRepaint(covariant _TerminalPainter old) {
     return old.frame.revision != frame.revision ||
         old.selection != selection ||
+        old.rectangularSelection != rectangularSelection ||
+        !_sameImages(old.images, images) ||
         old.frame.links != frame.links ||
         !identical(old.searchMatches, searchMatches) ||
         old.searchCurrentIndex != searchCurrentIndex ||
@@ -533,8 +699,25 @@ class _TerminalCursorPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (!frame.cursorVisible) return;
-    final style = profile.cursorStyle;
-    final blink = style.contains('blink');
+    String shape;
+    bool blink;
+    if (frame.cursorStyle != 0) {
+      final cs = frame.cursorStyle.clamp(1, 6);
+      blink = cs.isOdd;
+      shape = switch ((cs + 1) ~/ 2) {
+        1 => 'block',
+        2 => 'underline',
+        _ => 'bar',
+      };
+    } else {
+      final style = profile.cursorStyle;
+      blink = style.contains('blink');
+      shape = style.startsWith('block')
+          ? 'block'
+          : style.startsWith('underline')
+          ? 'underline'
+          : 'bar';
+    }
     if (blink && !cursorBlinkOn) return;
     final row = frame.cursorRow;
     final col = frame.cursorCol;
@@ -546,9 +729,9 @@ class _TerminalCursorPainter extends CustomPainter {
       metrics.height,
     );
     final color = Color(frame.cursorColor ?? profile.theme.cursor);
-    if (style.startsWith('block')) {
+    if (shape == 'block') {
       canvas.drawRect(rect, Paint()..color = color.withValues(alpha: .75));
-    } else if (style.startsWith('underline')) {
+    } else if (shape == 'underline') {
       canvas.drawRect(
         Rect.fromLTWH(
           rect.left,
@@ -581,6 +764,7 @@ class _TerminalCursorPainter extends CustomPainter {
         old.metrics.height != metrics.height ||
         old.profile.cursorStyle != profile.cursorStyle ||
         old.frame.cursorColor != frame.cursorColor ||
+        old.frame.cursorStyle != frame.cursorStyle ||
         old.profile.theme.cursor != profile.theme.cursor;
   }
 }

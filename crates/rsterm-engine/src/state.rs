@@ -132,7 +132,7 @@ pub struct SessionSlot<F> {
     /// session workers to eagerly publish snapshots for visible terminals.
     frame_wanted_until_ms: AtomicU64,
     /// Cached terminal mouse-reporting flags for lock-free input encoding:
-    /// bit 0 = tracking active, bit 1 = SGR encoding.
+    /// bit 0 = tracking active, bits 1..=3 = encoding (0=x10..4=sgr pixels).
     mouse_flags: AtomicU8,
     /// Latest scroll request queued while the session lock was contended.
     pending_scroll: AtomicU64,
@@ -190,19 +190,16 @@ impl<F: Send> SessionSlot<F> {
         }
     }
 
-    /// Cached `(mouse_tracking_active, mouse_sgr_encoding)` flags.
-    pub fn mouse_state(&self) -> (bool, bool) {
+    /// Cached `(mouse_tracking_active, mouse_encoding)` flags.
+    pub fn mouse_state(&self) -> (bool, u8) {
         let flags = self.mouse_flags.load(Ordering::Relaxed);
-        (flags & 1 != 0, flags & 2 != 0)
+        (flags & 1 != 0, (flags >> 1) & 0x7)
     }
 
-    pub fn set_mouse_state(&self, active: bool, sgr: bool) {
-        let mut flags = 0u8;
+    pub fn set_mouse_state(&self, active: bool, encoding: u8) {
+        let mut flags = (encoding.min(7)) << 1;
         if active {
             flags |= 1;
-        }
-        if sgr {
-            flags |= 2;
         }
         self.mouse_flags.store(flags, Ordering::Relaxed);
     }

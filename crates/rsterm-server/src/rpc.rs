@@ -282,13 +282,23 @@ pub(crate) fn dispatch_rpc(
             p_str(params, "id")?,
             p_str(params, "query")?,
             p_bool(params, "caseSensitive", false),
+            p_bool(params, "regex", false),
         )),
+        "setTerminalCellPixels" => {
+            engine.set_terminal_cell_pixels(
+                p_str(params, "id")?,
+                p_u32(params, "width")?,
+                p_u32(params, "height")?,
+            );
+            Ok(json!(null))
+        }
         "selectionText" => to_value(engine.selection_text(
             p_str(params, "id")?,
             p_u32(params, "startLine")?,
             p_u32(params, "startCol")?,
             p_u32(params, "endLine")?,
             p_u32(params, "endCol")?,
+            p_bool(params, "rectangular", false),
         )),
         "sendMouse" => {
             engine.send_mouse(
@@ -298,6 +308,8 @@ pub(crate) fn dispatch_rpc(
                 p_u32(params, "row")?,
                 p_bool(params, "release", false),
                 p_bool(params, "motion", false),
+                p_u32(params, "pixelX").unwrap_or(0),
+                p_u32(params, "pixelY").unwrap_or(0),
             );
             Ok(json!(null))
         }

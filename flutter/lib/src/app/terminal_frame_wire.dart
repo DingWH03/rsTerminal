@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../rust/api/types.dart';
@@ -16,12 +17,16 @@ class ColumnarTerminalCells extends ListBase<TerminalCellData> {
     required this.fgs,
     required this.bgs,
     required this.flags,
+    required this.graphemes,
+    required this.underlineColors,
   });
 
   final Uint32List codes;
   final Uint32List fgs;
   final Uint32List bgs;
   final Uint32List flags;
+  final Uint32List graphemes;
+  final Uint32List underlineColors;
 
   @override
   int get length => codes.length;
@@ -36,6 +41,8 @@ class ColumnarTerminalCells extends ListBase<TerminalCellData> {
       fg: fgAt(index),
       bg: bgAt(index),
       flags: flagsAt(index),
+      grapheme: graphemeAt(index),
+      underlineColor: underlineColorAt(index),
     );
   }
 
@@ -50,6 +57,10 @@ class ColumnarTerminalCells extends ListBase<TerminalCellData> {
   int bgAt(int index) => index >= 0 && index < bgs.length ? bgs[index] : 0;
   int flagsAt(int index) =>
       index >= 0 && index < flags.length ? flags[index] : 0;
+  int graphemeAt(int index) =>
+      index >= 0 && index < graphemes.length ? graphemes[index] : 0;
+  int underlineColorAt(int index) =>
+      index >= 0 && index < underlineColors.length ? underlineColors[index] : 0;
 }
 
 /// Fast cell field access that avoids materializing [TerminalCellData] objects
@@ -84,7 +95,36 @@ extension TerminalFrameCellAccess on TerminalFrame {
     if (index < 0 || index >= cells.length) return 0;
     return cells[index].flags;
   }
+
+  int cellGraphemeAt(int index) {
+    final cells = this.cells;
+    if (cells is ColumnarTerminalCells) return cells.graphemeAt(index);
+    if (index < 0 || index >= cells.length) return 0;
+    return cells[index].grapheme;
+  }
+
+  int cellUnderlineColorAt(int index) {
+    final cells = this.cells;
+    if (cells is ColumnarTerminalCells) {
+      return cells.underlineColorAt(index);
+    }
+    if (index < 0 || index >= cells.length) return 0;
+    return cells[index].underlineColor;
+  }
+
+  String? clusterText(int id) {
+    if (id == 0) return null;
+    final cached = _clusterMaps[this];
+    var map = cached;
+    if (map == null || map.length != clusters.length) {
+      map = {for (final cluster in clusters) cluster.id: cluster.text};
+      _clusterMaps[this] = map;
+    }
+    return map[id];
+  }
 }
+
+final Expando<Map<int, String>> _clusterMaps = Expando('terminalClusters');
 
 Uint32List _decodeColumn(List? source, int count) {
   final out = Uint32List(count);
@@ -109,6 +149,8 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
     fgs: _decodeColumn(cells['fgs'] as List?, count),
     bgs: _decodeColumn(cells['bgs'] as List?, count),
     flags: _decodeColumn(cells['flags'] as List?, count),
+    graphemes: _decodeColumn(cells['graphemes'] as List?, count),
+    underlineColors: _decodeColumn(cells['underlineColors'] as List?, count),
   );
   return TerminalFrame(
     sessionId: (m['sessionId'] as String? ?? ''),
@@ -124,7 +166,20 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
     alternateScreen: (m['alternateScreen'] as bool? ?? false),
     bracketedPaste: (m['bracketedPaste'] as bool? ?? false),
     mouseReporting: (m['mouseReporting'] as bool? ?? false),
+    mouseReportClicks: (m['mouseReportClicks'] as bool? ?? false),
+    mouseReportDrag: (m['mouseReportDrag'] as bool? ?? false),
+    mouseReportMotion: (m['mouseReportMotion'] as bool? ?? false),
+    mouseEncoding: ((m['mouseEncoding'] as num?)?.toInt() ?? 0),
+    focusReporting: (m['focusReporting'] as bool? ?? false),
     appCursorKeys: (m['appCursorKeys'] as bool? ?? false),
+    appKeypad: (m['appKeypad'] as bool? ?? false),
+    modifyOtherKeys: ((m['modifyOtherKeys'] as num?)?.toInt() ?? 0),
+    kittyKeyboard: ((m['kittyKeyboard'] as num?)?.toInt() ?? 0),
+    cursorStyle: ((m['cursorStyle'] as num?)?.toInt() ?? 0),
+    pointerShape: (m['pointerShape'] as String? ?? ''),
+    notificationSeq: BigInt.parse('${m['notificationSeq'] ?? 0}'),
+    notificationTitle: (m['notificationTitle'] as String? ?? ''),
+    notificationBody: (m['notificationBody'] as String? ?? ''),
     title: (m['title'] as String? ?? ''),
     cwd: m['cwd'] == null ? null : ((m['cwd'] as String? ?? '')),
     bellSeq: BigInt.parse('${m['bellSeq'] ?? 0}'),
@@ -137,6 +192,43 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
     links: ((m['links'] as List?) ?? const [])
         .map((e) => decodeTerminalLinkData(e))
         .toList(growable: false),
+    clusters: ((m['clusters'] as List?) ?? const [])
+        .map((e) => decodeTerminalClusterData(e))
+        .toList(growable: false),
+    images: ((m['images'] as List?) ?? const [])
+        .map((e) => decodeTerminalImageData(e))
+        .toList(growable: false),
+  );
+}
+
+TerminalImageData decodeTerminalImageData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  final pngRaw = m['png'];
+  final Uint8List png;
+  if (pngRaw is String) {
+    png = base64Decode(pngRaw);
+  } else {
+    png = Uint8List.fromList(
+      ((pngRaw as List?) ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    );
+  }
+  return TerminalImageData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    col: ((m['col'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    rows: ((m['rows'] as num?)?.toInt() ?? 0),
+    png: png,
+  );
+}
+
+TerminalClusterData decodeTerminalClusterData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalClusterData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    text: (m['text'] as String? ?? ''),
   );
 }
 

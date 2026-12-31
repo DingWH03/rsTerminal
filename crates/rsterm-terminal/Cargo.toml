@@ -8,3 +8,5 @@ license.workspace = true
 [dependencies]
 rsterm-highlight = { workspace = true }
 unicode-width = { workspace = true }
+unicode-bidi = { workspace = true }
+png = { workspace = true }

@@ -1,7 +1,7 @@
 //! Terminal frame DTO projection and encoding helpers.
 
 use super::*;
-pub(super) use rsterm_terminal::frame::encode_mouse_mode;
+pub(super) use rsterm_terminal::frame::encode_mouse_event;
 use rsterm_terminal::frame::{
     FrameRowCache, FrameTheme, FrameView, build_frame_cached as build_frame_domain,
 };
@@ -52,7 +52,20 @@ pub(super) fn build_frame_cached(
         alternate_screen: frame.alternate_screen,
         bracketed_paste: frame.bracketed_paste,
         mouse_reporting: frame.mouse_reporting,
+        mouse_report_clicks: frame.mouse_report_clicks,
+        mouse_report_drag: frame.mouse_report_drag,
+        mouse_report_motion: frame.mouse_report_motion,
+        mouse_encoding: u32::from(frame.mouse_encoding),
+        focus_reporting: frame.focus_reporting,
         app_cursor_keys: frame.app_cursor_keys,
+        app_keypad: frame.app_keypad,
+        modify_other_keys: u32::from(frame.modify_other_keys),
+        kitty_keyboard: u32::from(frame.kitty_keyboard),
+        cursor_style: u32::from(frame.cursor_style),
+        pointer_shape: frame.pointer_shape,
+        notification_seq: frame.notification_seq,
+        notification_title: frame.notification_title,
+        notification_body: frame.notification_body,
         title: frame.title,
         cwd: frame.cwd,
         bell_seq: frame.bell_seq,
@@ -67,6 +80,8 @@ pub(super) fn build_frame_cached(
                 fg: cell.fg,
                 bg: cell.bg,
                 flags: cell.flags,
+                grapheme: cell.grapheme,
+                underline_color: cell.underline_color,
             })
             .collect(),
         links: frame
@@ -77,6 +92,26 @@ pub(super) fn build_frame_cached(
                 col: link.col,
                 length: link.length,
                 url: link.url,
+            })
+            .collect(),
+        clusters: frame
+            .clusters
+            .into_iter()
+            .map(|cluster| TerminalClusterData {
+                id: cluster.id,
+                text: cluster.text,
+            })
+            .collect(),
+        images: frame
+            .images
+            .into_iter()
+            .map(|image| TerminalImageData {
+                id: image.id,
+                row: image.row,
+                col: image.col,
+                cols: image.cols,
+                rows: image.rows,
+                png: image.png,
             })
             .collect(),
     }
@@ -98,7 +133,7 @@ pub(super) fn argb_to_rgba(v: u32) -> Rgba {
 /// Refresh the lock-free input cache from the session's active terminal screen.
 pub(super) fn sync_input_cache(slot: &SessionSlot, term: &ActiveSession) {
     let screen = &term.core.terminal.screen;
-    slot.set_mouse_state(screen.mouse_tracking_active(), screen.mouse_sgr_encoding());
+    slot.set_mouse_state(screen.mouse_tracking_active(), screen.mouse_encoding());
 }
 
 /// Apply a scroll offset under the session lock, updating view/frame revision.
