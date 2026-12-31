@@ -844,6 +844,19 @@ void main() {
         reason: 'full on-screen keyboard must not open the system IME',
       );
 
+      // Suppressing the system IME must not block hardware keyboard input:
+      // printable keys and special keys are still encoded directly.
+      bridge.sentBytes.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      expect(bridge.sentBytes.last, [0x61]);
+      bridge.sentBytes.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.backspace);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(bridge.sentBytes.last, [0x7f]);
+
       await tester.tap(find.byTooltip(l10n.t('settings_keyboard_special')));
       await tester.pump();
       await tester.pump();
