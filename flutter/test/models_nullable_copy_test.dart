@@ -42,6 +42,10 @@ void main() {
     },
   );
 
+  test('newProfile defaults to function key layout', () {
+    expect(newProfile().keyboardMode, 'special');
+  });
+
   test('UserData.copyWith can clear nullable fields', () {
     final user = UserData(
       id: 'u1',

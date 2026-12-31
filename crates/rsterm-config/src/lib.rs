@@ -14,9 +14,9 @@ pub mod theme_import;
 #[serde(rename_all = "snake_case")]
 pub enum KeyboardMode {
     /// Function / arrow keys only.
+    #[default]
     Special,
     /// Full alphanumeric keyboard.
-    #[default]
     Full,
 }
 

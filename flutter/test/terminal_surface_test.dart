@@ -143,8 +143,12 @@ BootstrapData _bootstrap({
   bool confirmPaste = true,
   bool statusBar = true,
   String inputMode = 'pointer',
+  String keyboardMode = 'special',
 }) {
-  final profile = newProfile().copyWith(isDefault: true);
+  final profile = newProfile().copyWith(
+    isDefault: true,
+    keyboardMode: keyboardMode,
+  );
   return BootstrapData(
     appVersion: 'test',
     configDir: '/tmp',
@@ -776,7 +780,7 @@ void main() {
       final controller =
           AppController(
               bridge: bridge,
-              bootstrap: _bootstrap(inputMode: 'touch'),
+              bootstrap: _bootstrap(inputMode: 'touch', keyboardMode: 'full'),
               l10n: l10n,
               runtimeTicker: false,
             )

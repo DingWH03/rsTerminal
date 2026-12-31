@@ -96,6 +96,13 @@ void main() {
       );
       expect(find.text('F1'), findsOneWidget);
       expect(find.text('F12'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(_vk('⌫')),
+          matching: find.byIcon(Icons.backspace_outlined),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Space'), findsNothing);
       expect(find.text('↵'), findsNothing);
       expect(
@@ -208,6 +215,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('virtual keyboard defaults to function keys', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: VirtualKeyboardPanel(
+              modifiers: TerminalModifierState(),
+              onText: (_, _) {},
+              onSpecialKey: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('F1'), findsOneWidget);
+    expect(find.text('Esc'), findsOneWidget);
+    expect(find.text('q'), findsNothing);
+    expect(find.text('Space'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact full keyboard keeps shift and backspace proportional', (
     tester,
   ) async {
@@ -221,6 +253,7 @@ void main() {
           body: Align(
             alignment: Alignment.bottomCenter,
             child: VirtualKeyboardPanel(
+              keyboardMode: 'full',
               modifiers: TerminalModifierState(),
               onText: (_, _) {},
               onSpecialKey: (_, _) {},
@@ -242,6 +275,13 @@ void main() {
     expect(backspace.height, lessThanOrEqualTo(26));
     expect(shift.width, lessThanOrEqualTo(letter.width * 1.4));
     expect(backspace.width, lessThanOrEqualTo(letter.width * 1.4));
+    expect(
+      find.descendant(
+        of: find.byKey(_vk('⌫')),
+        matching: find.byIcon(Icons.backspace_outlined),
+      ),
+      findsOneWidget,
+    );
     for (final label in ['z', 'x', 'c', 'v', 'b', 'n', 'm']) {
       expect(
         tester.getSize(find.byKey(_vk(label))).width,

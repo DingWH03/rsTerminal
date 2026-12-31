@@ -33,7 +33,7 @@ class _TerminalPageState extends State<TerminalPage> {
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
   int _searchSeq = 0;
-  bool _keyboardFullActive = true;
+  bool _keyboardFullActive = false;
   String? _keyboardProfileMode;
 
   @override
@@ -416,7 +416,7 @@ class _TerminalPageState extends State<TerminalPage> {
     final systemKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final disconnected = isSessionDisconnected(session);
     final searchOpen = controller.terminalSearchVisible;
-    final profileKeyboardMode = profile?.keyboardMode ?? 'full';
+    final profileKeyboardMode = profile?.keyboardMode ?? 'special';
     if (_keyboardProfileMode != profileKeyboardMode) {
       _keyboardProfileMode = profileKeyboardMode;
       _keyboardFullActive = profileKeyboardMode != 'special';
@@ -495,7 +495,7 @@ class _TerminalPageState extends State<TerminalPage> {
           if (keyboardVisible)
             ExcludeFocus(
               child: VirtualKeyboardPanel(
-                keyboardMode: profile?.keyboardMode ?? 'full',
+                keyboardMode: profile?.keyboardMode ?? 'special',
                 modifiers: _modifiers,
                 fullLabel: l10n.t('settings_keyboard_full'),
                 specialLabel: l10n.t('settings_keyboard_special'),

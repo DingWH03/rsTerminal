@@ -30,7 +30,7 @@ class VirtualKeyboardPanel extends StatefulWidget {
     required this.onText,
     required this.modifiers,
     this.onHide,
-    this.keyboardMode = 'full',
+    this.keyboardMode = 'special',
     this.fullLabel = 'Full Keyboard',
     this.specialLabel = 'Function Keys',
     this.hideLabel = 'Hide keyboard',
@@ -68,7 +68,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
   bool get _alt => widget.modifiers.alt;
 
   static _Mode _modeFor(String mode) =>
-      mode == 'special' ? _Mode.special : _Mode.full;
+      mode == 'full' ? _Mode.full : _Mode.special;
 
   static const List<LogicalKeyboardKey> _functionKeys = [
     LogicalKeyboardKey.f1,
@@ -392,6 +392,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
             () => _specialKey(LogicalKeyboardKey.backspace),
             flex: 5,
             kind: _KeyKind.function,
+            icon: Icons.backspace_outlined,
           ),
         ]),
       ] else ...[
@@ -469,6 +470,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
                   () => _specialKey(LogicalKeyboardKey.backspace),
                   flex: 4,
                   kind: _KeyKind.function,
+                  icon: Icons.backspace_outlined,
                 ),
               ]
             : const [],
@@ -512,6 +514,7 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
           '⌫',
           () => _specialKey(LogicalKeyboardKey.backspace),
           kind: _KeyKind.function,
+          icon: Icons.backspace_outlined,
         ),
         _key(
           '←',
@@ -572,12 +575,14 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     int flex = 1,
     bool active = false,
     _KeyKind kind = _KeyKind.normal,
+    IconData? icon,
   }) => _Key(
     key: ValueKey('virtual-key-$label'),
     label: label,
     flex: flex,
     active: active,
     kind: kind,
+    icon: icon,
     onTap: onTap,
   );
 }
@@ -631,6 +636,7 @@ class _Key extends StatelessWidget {
     this.flex = 1,
     this.active = false,
     this.kind = _KeyKind.normal,
+    this.icon,
   });
 
   final String label;
@@ -638,6 +644,7 @@ class _Key extends StatelessWidget {
   final int flex;
   final bool active;
   final _KeyKind kind;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -667,24 +674,26 @@ class _Key extends StatelessWidget {
           borderRadius: BorderRadius.circular(_kKeyboardKeyRadius),
           onTap: onTap,
           child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: kind == _KeyKind.normal ? 12 : 10.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: kind == _KeyKind.normal
-                        ? 'RsTerminalMono'
-                        : null,
-                    color: foreground,
+            child: icon != null
+                ? Icon(icon, size: 15, color: foreground)
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: kind == _KeyKind.normal ? 12 : 10.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: kind == _KeyKind.normal
+                              ? 'RsTerminalMono'
+                              : null,
+                          color: foreground,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
           ),
         ),
       ),
