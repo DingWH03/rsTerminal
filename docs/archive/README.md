@@ -4,5 +4,6 @@
 
 - [v1.2-review.md](v1.2-review.md)：第一轮、第二轮、第三轮（v1.2.x）检视与交付摘要，含旧编号去向。
 - [v1.3-review.md](v1.3-review.md)：v1.3.2 / v1.3.4 / v1.3.5 检视、验收与发布阶段摘要。
+- [v1.3.10-terminal-compat.md](v1.3.10-terminal-compat.md)：v1.3.10 终端核心兼容性检视（`ISSUE-039`–`ISSUE-047`）逐项记录、修复摘要、回归测试与保留大项。
 
 > 原始逐条进展日志、文件行号证据与旧轮次建议顺序已从活跃文档移除；需要审计时可在 Git 历史中检索整理前的 `docs/iteration-plan.md`、`docs/iteration-history.md`、`docs/feature-roadmap.md`。归档只保留决策、编号去向、版本结果与遗留限制，不再持续更新。

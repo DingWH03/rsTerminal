@@ -9,8 +9,12 @@
 ### 1.1 多协议终端
 - 本地 PTY、SSH、串口（Serial）与 BLE UART 会话统一接入（1.2.x）。
 - Windows 本地 PowerShell/pwsh 支持提示符级 OSC 7 / OSC 133 集成（`-NoExit -Command` 加载临时脚本，不改 profile）；cmd.exe 通过 `PROMPT` best-effort 注入工作目录与提示符标记（1.3.10）。
-- 本地与 SSH 会话支持 bash/zsh/fish 的 OSC 7/OSC 133 集成；zsh 启动脚本仅临时使用内部 shim 并在用户配置执行前后恢复原有 `ZDOTDIR`，不向子进程泄漏临时路径，兼容自定义 `ZDOTDIR`；fish 通过启动后的 `-C "source …"` 注入事件钩子，不改变用户配置目录（1.3.10）。
+- 本地与 SSH 会话支持 bash/zsh/fish 与 POSIX sh/dash/ksh 的 OSC 7/OSC 133 集成；zsh 启动脚本仅临时使用内部 shim 并在用户配置执行前后恢复原有 `ZDOTDIR`，不向子进程泄漏临时路径，兼容自定义 `ZDOTDIR`；fish 通过启动后的 `-C "source …"` 注入事件钩子，不改变用户配置目录（1.3.10）。
 - 终端兼容 vim 启动探测：忽略私有 DCS 序列、仅响应 XTGETTCAP `DCS +` 查询并正确返回次级设备属性，避免进入 vim 时出现多余字符；被忽略 DCS 不进入事件分发，支持 OSC 133 `P;Cwd=` 与 XTGETTCAP 动态 `lines`/`cols` 查询（1.3.10）。
+- 终端协议与兼容增强：支持组合字符/Emoji 字素簇的输入、显示、选择复制与搜索；支持 CSI 冒号子参数（真彩色、下划线样式/颜色）、隐藏、上划线、双/波浪/点/虚线下划线、DECSTR 软重置、DECRQSS/DECRQM 查询、DECSCUSR 光标形状、REP/CHT/CBT/HPA/TBC/IRM/LNM、1048 保存光标、DECALN、标题栈与 8 位 C1 控制（1.3.10）。
+- 终端鼠标与键盘：区分鼠标点击/拖动/移动模式与 X10/UTF-8/SGR/urxvt/像素坐标编码，支持悬停、中键、右键、焦点上报、应用捕获时右键转发与 Shift+右键终端菜单、Shift 覆盖本地选择/拖动；新增 modifyOtherKeys、Kitty 键盘协议、应用小键盘、F13–F24（1.3.10）。
+- 终端通知与搜索：支持 OSC 9/777/99 通知提示、OSC 22 指针形状、纯文本 URL 识别点击、正则搜索与真实单元格像素尺寸查询；OSC 133 命令运行状态按 `C`/`D` 语义更新（1.3.10）。
+- Shell 集成扩展：新增 POSIX sh/dash/ksh 提示符集成（`$ENV` 启动，保留用户原 `$ENV`）；bash/zsh/fish/PowerShell/cmd 补齐提示符结束标记，PowerShell 在 PSReadLine 可用时上报命令开始；不修改用户配置文件（1.3.10）。
 - 会话标题、活动命令/终端标题识别与稳定会话身份分层（1.3.5）：
   - 第一行始终显示会话身份；SSH 命名连接显示 `名称(IP)`，未命名 SSH 显示 `用户名@主机`，主机来自连接配置。
   - 第二行连接状态优先；空闲显示工作路径，忙碌显示前台命令或活动标题。
