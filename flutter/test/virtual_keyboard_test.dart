@@ -78,33 +78,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('special keyboard exposes function and arrow keys', (
-    tester,
-  ) async {
-    final specials = <LogicalKeyboardKey>[];
-    var hidden = false;
-    await tester.binding.setSurfaceSize(const Size(320, 500));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      _KeyboardHarness(
-        mode: 'special',
-        onText: (_, _) {},
-        onSpecialKey: (key, _) => specials.add(key),
-        onHide: () => hidden = true,
-      ),
-    );
-    expect(find.text('F12'), findsOneWidget);
-    expect(
-      tester.getSize(find.byType(VirtualKeyboardPanel)).height,
-      lessThanOrEqualTo(150),
-    );
-    await tester.tap(find.text('F1'));
-    await tester.tap(find.text('←'));
-    await tester.tap(find.byTooltip('Hide keyboard'));
-    expect(specials, [LogicalKeyboardKey.f1, LogicalKeyboardKey.arrowLeft]);
-    expect(hidden, isTrue);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'special keyboard compacts function and arrow keys into three rows',
+    (tester) async {
+      final specials = <(LogicalKeyboardKey, TerminalModifiers)>[];
+      var hidden = false;
+      await tester.binding.setSurfaceSize(const Size(320, 500));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _KeyboardHarness(
+          mode: 'special',
+          onText: (_, _) {},
+          onSpecialKey: (key, modifiers) => specials.add((key, modifiers)),
+          onHide: () => hidden = true,
+        ),
+      );
+      expect(find.text('F1'), findsOneWidget);
+      expect(find.text('F12'), findsOneWidget);
+      expect(find.text('Space'), findsNothing);
+      expect(find.text('↵'), findsNothing);
+      expect(
+        tester.getSize(find.byType(VirtualKeyboardPanel)).height,
+        lessThanOrEqualTo(100),
+      );
+
+      final f1 = tester.getRect(find.byKey(_vk('F1')));
+      final esc = tester.getRect(find.byKey(_vk('Esc')));
+      final tab = tester.getRect(find.byKey(_vk('Tab')));
+      final ctrl = tester.getRect(find.byKey(_vk('Ctrl')));
+      final up = tester.getRect(find.byKey(_vk('↑')));
+      final down = tester.getRect(find.byKey(_vk('↓')));
+      final left = tester.getRect(find.byKey(_vk('←')));
+      final right = tester.getRect(find.byKey(_vk('→')));
+      expect(f1.top, lessThan(esc.top), reason: 'F keys move into the top row');
+      expect(
+        ctrl.top,
+        greaterThan(f1.top),
+        reason: 'Ctrl is not in the top row',
+      );
+      expect(esc.left, closeTo(tab.left, .5));
+      expect(tab.top, greaterThan(esc.top));
+      expect(up.top, lessThan(down.top));
+      expect(up.center.dx, closeTo(down.center.dx, .5));
+      expect(left.center.dx, lessThan(down.center.dx));
+      expect(right.center.dx, greaterThan(down.center.dx));
+
+      await tester.tap(find.text('F1'));
+      await tester.tap(find.byKey(_vk('←')));
+      await tester.tap(find.byKey(_vk('Ctrl')));
+      await tester.tap(find.text('F1'));
+      await tester.tap(find.byTooltip('Hide keyboard'));
+      expect(specials.map((e) => e.$1).toList(), [
+        LogicalKeyboardKey.f1,
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.f1,
+      ]);
+      expect(specials.last.$2.ctrl, isTrue);
+      expect(hidden, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('function strip toggles in full layout', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 600));

@@ -187,21 +187,24 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
               ],
             ),
           ),
-          const Spacer(),
-          _ToolbarChip(
-            label: 'Ctrl',
-            active: _ctrl,
-            onTap: () => setState(() => widget.modifiers.ctrl = !_ctrl),
-          ),
-          const SizedBox(width: 3),
-          _ToolbarChip(
-            label: 'Alt',
-            active: _alt,
-            onTap: () => setState(() => widget.modifiers.alt = !_alt),
-          ),
-          const SizedBox(width: 3),
-          _ToolbarChip(label: '⇧', active: _shift, onTap: _toggleShift),
-          if (_mode == _Mode.full) ...[
+          if (_mode == _Mode.special) ...[
+            const SizedBox(width: 4),
+            Expanded(child: _buildSpecialFunctionStrip()),
+          ] else ...[
+            const Spacer(),
+            _ToolbarChip(
+              label: 'Ctrl',
+              active: _ctrl,
+              onTap: () => setState(() => widget.modifiers.ctrl = !_ctrl),
+            ),
+            const SizedBox(width: 3),
+            _ToolbarChip(
+              label: 'Alt',
+              active: _alt,
+              onTap: () => setState(() => widget.modifiers.alt = !_alt),
+            ),
+            const SizedBox(width: 3),
+            _ToolbarChip(label: '⇧', active: _shift, onTap: _toggleShift),
             const SizedBox(width: 3),
             _ToolbarChip(
               label: 'Fn',
@@ -233,6 +236,55 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildSpecialFunctionStrip() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = _kKeyboardRowGap;
+        const minKeyWidth = 32.0;
+        final neededWidth =
+            _functionKeys.length * minKeyWidth +
+            (_functionKeys.length - 1) * gap;
+        if (constraints.maxWidth >= neededWidth) {
+          return Row(
+            children: [
+              for (var i = 0; i < _functionKeys.length; i++) ...[
+                if (i > 0) const SizedBox(width: gap),
+                Expanded(
+                  child: _Key(
+                    key: ValueKey('virtual-key-F${i + 1}'),
+                    label: 'F${i + 1}',
+                    onTap: () => _fkey(i + 1),
+                    kind: _KeyKind.function,
+                  ),
+                ),
+              ],
+            ],
+          );
+        }
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < _functionKeys.length; i++) ...[
+                if (i > 0) const SizedBox(width: gap),
+                SizedBox(
+                  width: minKeyWidth,
+                  height: _kKeyboardKeyHeight,
+                  child: _Key(
+                    key: ValueKey('virtual-key-F${i + 1}'),
+                    label: 'F${i + 1}',
+                    onTap: () => _fkey(i + 1),
+                    kind: _KeyKind.function,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -360,37 +412,53 @@ class _VirtualKeyboardPanelState extends State<VirtualKeyboardPanel> {
     return [
       _row([
         _key('Esc', () => _specialKey(LogicalKeyboardKey.escape)),
-        _key('Tab', () => _specialKey(LogicalKeyboardKey.tab)),
-        _key('⌫', () => _specialKey(LogicalKeyboardKey.backspace)),
         _key('Ins', () => _specialKey(LogicalKeyboardKey.insert)),
         _key('Del', () => _specialKey(LogicalKeyboardKey.delete)),
         _key('Hom', () => _specialKey(LogicalKeyboardKey.home)),
         _key('End', () => _specialKey(LogicalKeyboardKey.end)),
         _key('PU', () => _specialKey(LogicalKeyboardKey.pageUp)),
+        _key(
+          '↑',
+          () => _specialKey(LogicalKeyboardKey.arrowUp),
+          kind: _KeyKind.function,
+        ),
         _key('PD', () => _specialKey(LogicalKeyboardKey.pageDown)),
       ]),
       const SizedBox(height: _kKeyboardRowGap),
       _row([
-        for (var number = 1; number <= 6; number++)
-          _key('F$number', () => _fkey(number)),
-      ]),
-      const SizedBox(height: _kKeyboardRowGap),
-      _row([
-        for (var number = 7; number <= 12; number++)
-          _key('F$number', () => _fkey(number)),
-      ]),
-      const SizedBox(height: _kKeyboardRowGap),
-      _row([
-        _key('←', () => _specialKey(LogicalKeyboardKey.arrowLeft), flex: 11),
-        _key('↑', () => _specialKey(LogicalKeyboardKey.arrowUp), flex: 11),
-        _key('↓', () => _specialKey(LogicalKeyboardKey.arrowDown), flex: 11),
-        _key('→', () => _specialKey(LogicalKeyboardKey.arrowRight), flex: 11),
-        _key('Space', () => _text(' '), flex: 30),
+        _key('Tab', () => _specialKey(LogicalKeyboardKey.tab)),
         _key(
-          '↵',
-          () => _specialKey(LogicalKeyboardKey.enter),
-          flex: 16,
-          kind: _KeyKind.accent,
+          'Ctrl',
+          () => setState(() => widget.modifiers.ctrl = !_ctrl),
+          active: _ctrl,
+          kind: _KeyKind.function,
+        ),
+        _key(
+          'Alt',
+          () => setState(() => widget.modifiers.alt = !_alt),
+          active: _alt,
+          kind: _KeyKind.function,
+        ),
+        _key('⇧', _toggleShift, active: _shift, kind: _KeyKind.function),
+        _key(
+          '⌫',
+          () => _specialKey(LogicalKeyboardKey.backspace),
+          kind: _KeyKind.function,
+        ),
+        _key(
+          '←',
+          () => _specialKey(LogicalKeyboardKey.arrowLeft),
+          kind: _KeyKind.function,
+        ),
+        _key(
+          '↓',
+          () => _specialKey(LogicalKeyboardKey.arrowDown),
+          kind: _KeyKind.function,
+        ),
+        _key(
+          '→',
+          () => _specialKey(LogicalKeyboardKey.arrowRight),
+          kind: _KeyKind.function,
         ),
       ]),
     ];
