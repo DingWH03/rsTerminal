@@ -7,6 +7,8 @@
 - 修复 SSH 密码错误（或认证/连接失败）时会话一直停留在“连接中”的问题：连接失败状态现在会主动唤醒运行时 tick，及时同步为错误/断开状态并显示失败原因；串口与 BLE 传输的状态/错误事件也统一走唤醒路径。
 - 修复本地与 SSH 会话的 zsh 集成会覆盖并泄漏临时 `ZDOTDIR` 的问题：启动脚本现在在用户配置执行前后恢复原有 `ZDOTDIR`（未设置时保持未设置），不再让安装器或子进程把环境变量写入临时文件，并继续遵循用户自定义的 `ZDOTDIR`。
 - 新增 fish shell 的 OSC 7 / OSC 133 集成：本地与 SSH 会话通过 `fish -l -C "source …"` 在用户配置加载后注入钩子，不改变 `XDG_CONFIG_HOME` / 用户配置目录；同时将 shell 集成收敛为按 shell 分模块的启动计划，统一本地与 SSH 的检测、脚本生成和临时文件清理。
+- 扩展 Windows 本地终端集成：PowerShell/pwsh 通过 `-NoExit -Command` 加载临时提示符钩子，支持 OSC 7/OSC 133；cmd.exe 通过 `PROMPT` 注入工作目录与提示符起始标记（cmd 无原生命令钩子，仅做 best-effort）；不修改用户 profile。
+- 终端协议普适增强：被忽略的 DCS 不再进入事件分发，OSC 133 属性支持 `Cwd=` 更新工作目录，XTGETTCAP 增加动态 `lines`/`cols` 能力回复。
 - 修复在 bash/zsh 中启动 vim 时终端错误回复私有 DCS 探测导致屏幕出现多余字符的问题：仅响应 XTGETTCAP `DCS +` 能力查询，并正确回应 `CSI > c` 次级设备属性查询。
 
 ## 1.3.9

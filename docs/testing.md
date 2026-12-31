@@ -86,6 +86,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-LIFECYCLE-01` | `shutdown_drain_returns_bounded_for_stuck_tasks` | `rsterm-connection::ssh` 单元测试 | SFTP/后台任务卡住时关闭清理使用 abort + 超时上限，不会无限等待 JoinSet |
 | `ENGINE-SHELL-01` | `local_zsh_does_not_leak_temporary_zdotdir_to_children` | `rsterm-connection::local` 单元测试 | 本地 zsh 集成加载用户 `.zshrc` 并让子进程看到未设置的自定义 `ZDOTDIR` 原值；不泄漏临时 shim `ZDOTDIR`，同时保留用户自定义 `ZDOTDIR` 与对应启动文件 |
 | `ENGINE-SHELL-02` | `local_fish_loads_config_and_emits_integration` / `fish_plan_uploads_hooks_and_launches_with_init_command` / `local_fish_plan_uses_init_command_and_cleanup_path` | `rsterm-connection::local`、`shell_integration` 单元测试 | fish 配置加载后通过 `-C "source …"` 注入事件钩子，发出 OSC 133/OSC 7，不修改 `XDG_CONFIG_HOME`/配置目录；本地与 SSH 启动计划正确且本地临时脚本按会话清理（无 fish 环境时行为测试自动跳过） |
+| `ENGINE-SHELL-03` | `windows_local_plans_cover_powershell_and_cmd` / `local_bash_loads_config_and_emits_integration` | `rsterm-connection::shell_integration`、`local` 单元测试 | Windows 本地 PowerShell 启动计划使用 `-NoExit -Command` 加载临时 `.ps1` 钩子，cmd 计划注入 `PROMPT` OSC 7/133 标记且保留原提示符后缀；bash 本地真实 PTY 加载 `.bashrc` 并发出 OSC 7/133 |
 | `ENGINE-DIAG-01` | `diagnostics_log_path_and_tail_follow_override_and_redact` | `diagnostics.rs` | `RSTERM_LOG_DIR` 覆盖下 Engine 返回解析日志路径；尾部按 maxLines/maxBytes 截断并脱敏密码/PEM；缺失日志返回 None |
 | `ENGINE-LOCK-01` | `poisoned_state_lock_recovers_and_keeps_persisting` | `lock.rs` | 人为 panic 使 Catalog 与 Runtime 两把锁都中毒后，保存连接、bootstrap、会话读取与文件管理器打开仍可恢复执行，落盘数据在重开数据库后存在 |
 | `ENGINE-LOCK-02` | `catalog_mutation_does_not_wait_for_runtime_lock` | `lock.rs` | 持住 Runtime 锁模拟长 tick 时，Catalog 连接保存仍在不等待 Runtime 锁的情况下完成并落盘，验证两锁域独立 |
@@ -99,7 +100,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-TERMINAL-INPUT-01` | `input_routing_bypasses_state_lock` | `terminal.rs` | 全局状态锁被持有时 `send_bytes` 仍通过独立输入路由投递到连接发送端，不阻塞在 `tick()` 上 |
 | `ENGINE-TERMINAL-16` | `scroll_queues_when_session_lock_is_busy` | `terminal.rs` | 会话锁被占用时 `scroll` 立即返回并把偏移排队，下一次 tick 应用并更新帧；不阻塞调用线程 |
 | `ENGINE-TERMINAL-17` | `mouse_and_wheel_input_use_lock_free_route` | `terminal.rs` | 鼠标/滚轮使用缓存的 SGR/追踪协议标志经输入路由发送，持有会话锁时仍立即返回并发出正确字节 |
-| `ENGINE-TERMINAL-18` | `vim_startup_ignores_private_dcs_and_answers_secondary_da` | `rsterm-terminal` 单元测试 | vim 启动时的私有 DCS 探测不返回伪造 XTGETTCAP 响应，`CSI > c` 返回 `CSI >` 次级设备属性，DSR 光标查询正常响应且不显示多余字符 |
+| `ENGINE-TERMINAL-18` | `vim_startup_ignores_private_dcs_and_answers_secondary_da` / `ignored_dcs_payload_is_not_dispatched` / `osc133_property_initial_prompt_bumps_mark` | `rsterm-terminal` 单元测试 | vim 启动时的私有 DCS 探测不返回伪造 XTGETTCAP 响应且被忽略 DCS 不进入分发；`CSI > c` 返回 `CSI >` 次级设备属性，DSR 光标查询正常响应；OSC 133 `P;Cwd=` 同步工作目录 |
 | `ENGINE-TERMINAL-07` | `bounded_drain_schedules_immediate_wake_for_backlog` | `terminal.rs` | 超过单 tick 字节预算的输出按顺序保留，首次 tick 只处理预算内数据并立即触发后续唤醒；排空后不再重复唤醒 |
 | `ENGINE-TERMINAL-08` | `session_locks_are_independent` | `terminal.rs` | 持有一个终端的会话锁时，另一个终端的帧投影仍可立即完成，不等待无关会话锁 |
 | `ENGINE-TERMINAL-09` | `parallel_tick_advances_multiple_dirty_terminals` | `terminal.rs` | 多个脏终端由并行 tick 推进，返回的 `changed_ids` 仍保持稳定会话顺序 |
