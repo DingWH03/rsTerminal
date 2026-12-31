@@ -551,6 +551,54 @@ void main() {
     },
   );
 
+  testWidgets('workspace quick start renders as one unified action panel', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    Widget app(double width) => AppScope(
+      controller: controller,
+      child: MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: width, height: 700, child: const HomePage()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(820));
+    await tester.pump();
+    final panel = find.byKey(const ValueKey('quick-start-panel'));
+    expect(panel, findsOneWidget);
+    for (final key in [
+      'home_local_terminal',
+      'home_file_manager',
+      'home_new_connection',
+    ]) {
+      expect(
+        find.descendant(of: panel, matching: find.text(l10n.t(key))),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.descendant(of: panel, matching: find.byType(VerticalDivider)),
+      findsNWidgets(2),
+    );
+
+    await tester.pumpWidget(app(600));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('quick-start-panel')), findsOneWidget);
+    expect(
+      find.descendant(of: panel, matching: find.byType(Divider)),
+      findsNWidgets(2),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('active sessions keep stable identity on the first line', (
     tester,
   ) async {

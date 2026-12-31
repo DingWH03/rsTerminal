@@ -604,27 +604,24 @@ class _QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final items = <_QuickActionData>[
       _QuickActionData(
         icon: AppIcons.sessionsActive,
         title: l10n.t('home_local_terminal'),
         subtitle: l10n.t('home_local_terminal_desc'),
-        color: colors.success,
         onTap: () => controller.openLocalTerminal(),
       ),
       _QuickActionData(
         icon: AppIcons.filesActive,
         title: l10n.t('home_file_manager'),
         subtitle: l10n.t('home_file_manager_desc'),
-        color: colors.info,
         onTap: () => controller.openFileManager(null),
       ),
       _QuickActionData(
         icon: AppIcons.connectionsActive,
         title: l10n.t('home_new_connection'),
         subtitle: l10n.t('home_new_connection_desc'),
-        color: colors.accent,
         onTap: () => editConnection(context, null),
       ),
       if (controller.sessions.isNotEmpty)
@@ -632,7 +629,6 @@ class _QuickActions extends StatelessWidget {
           icon: Icons.layers_outlined,
           title: l10n.t('sidebar_tab_active'),
           subtitle: l10n.t('home_active_desc'),
-          color: colors.warning,
           onTap: () {
             final id = controller.activeSessionId;
             if (id != null) {
@@ -641,29 +637,41 @@ class _QuickActions extends StatelessWidget {
           },
         ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final maxColumns = width >= 780
-            ? 4
-            : width >= 500
-            ? 2
-            : 1;
-        final columns = math.min(items.length, maxColumns);
-        const spacing = 10.0;
-        final tileWidth = (width - spacing * (columns - 1)) / columns;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final item in items)
-              SizedBox(
-                width: tileWidth,
-                child: _QuickAction(data: item),
+    final divider = scheme.outlineVariant.withValues(alpha: .45);
+    return Material(
+      key: const ValueKey('quick-start-panel'),
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        side: BorderSide(color: divider),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 620) {
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0)
+                      VerticalDivider(width: 1, thickness: 1, color: divider),
+                    Expanded(child: _QuickAction(data: items[i])),
+                  ],
+                ],
               ),
-          ],
-        );
-      },
+            );
+          }
+          return Column(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) Divider(height: 1, thickness: 1, color: divider),
+                _QuickAction(data: items[i]),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -673,14 +681,12 @@ class _QuickActionData {
     required this.icon,
     required this.title,
     required this.subtitle,
-    required this.color,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
-  final Color color;
   final VoidCallback onTap;
 }
 
@@ -692,54 +698,61 @@ class _QuickAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 104,
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .45)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: data.onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: data.color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(data.icon, size: 18, color: data.color),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 58),
+      child: InkWell(
+        hoverColor: scheme.onSurface.withValues(alpha: .04),
+        onTap: data.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: .11),
+                  borderRadius: BorderRadius.circular(7),
                 ),
-                const Spacer(),
-                Text(
-                  data.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Icon(data.icon, size: 16, color: scheme.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      data.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      data.subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.25,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  data.subtitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.25,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 15,
+                color: scheme.onSurfaceVariant.withValues(alpha: .5),
+              ),
+            ],
           ),
         ),
       ),
