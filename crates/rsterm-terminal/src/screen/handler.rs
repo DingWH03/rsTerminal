@@ -526,8 +526,12 @@ impl TermHandler for Screen {
                 }
             }
             b'c' => {
-                // DA - device attributes
-                if def(0, 0) == 0 {
+                // DA - device attributes. `CSI > c` is secondary DA and must
+                // answer in the `CSI > ... c` form (vim queries it on start).
+                if intermediates.contains(&b'>') {
+                    self.outgoing
+                        .push(TermEvent::Response(b"\x1b[>0;276;0c".to_vec()));
+                } else if def(0, 0) == 0 {
                     self.outgoing
                         .push(TermEvent::Response(b"\x1b[?1;2c".to_vec()));
                 }

@@ -4,17 +4,15 @@ use super::*;
 
 impl Screen {
     /// XTGETTCAP — ncurses/vim query termcap/terminfo via DCS.
+    ///
+    /// Only xterm's `DCS + q ... ST` form is a capability query. Other DCS
+    /// payloads (for example vim 8.2's `DCS zz ST` probe) must be ignored
+    /// instead of receiving a bogus XTGETTCAP response that leaks into input.
     pub(super) fn handle_xtgettcap(&mut self, data: &str) {
-        let mut query = data;
-        if let Some(rest) = query.strip_prefix('+') {
-            query = rest;
-        }
-        if let Some(rest) = query.strip_prefix('$') {
-            query = rest;
-        }
-        if let Some(rest) = query.strip_prefix('q') {
-            query = rest;
-        }
+        let Some(query) = data.strip_prefix('+') else {
+            return;
+        };
+        let query = query.strip_prefix('q').unwrap_or(query);
         if query.is_empty() {
             self.outgoing
                 .push(TermEvent::Response(b"\x1bP0+r0\x1b\\".to_vec()));

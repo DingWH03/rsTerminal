@@ -213,6 +213,41 @@ fn xtgettcap_co_reply_then_smcup() {
 }
 
 #[test]
+fn vim_startup_ignores_private_dcs_and_answers_secondary_da() {
+    let mut term = Terminal::new(24, 80);
+    // Relevant subset of vim 8.2 startup output captured from a remote PTY.
+    term.write(
+        b"\x1b[?1049h\x1b[>4;2m\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h\x1b[1;24r          \x1b[?12h\x1b[?12l\x1b[27m\x1b[m\x1b[H\x1b[2J\x1b[?25l          \x1b[2;1H~\x1b[6n\x1bPzz\x1b\\\x1b[0%m\x1b[6n          \x1b[>c\x1b]10;?\x07\x1b]11;?\x07",
+    );
+    let responses: Vec<String> = term
+        .drain_pending()
+        .into_iter()
+        .filter_map(|event| match event {
+            TermEvent::Response(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !responses
+            .iter()
+            .any(|response| response.starts_with("\x1bP0+r")),
+        "private DCS probe must not receive an XTGETTCAP reply: {responses:?}"
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|response| response.starts_with("\x1b[>")),
+        "secondary DA query must receive a secondary DA reply: {responses:?}"
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|response| response.starts_with("\x1b[2;2R")),
+        "cursor position query must be answered: {responses:?}"
+    );
+}
+
+#[test]
 fn osc_titles_and_vscode_shell_integration() {
     let mut term = Terminal::new(4, 20);
     term.write(b"\x1b]0;app-title\x07");
