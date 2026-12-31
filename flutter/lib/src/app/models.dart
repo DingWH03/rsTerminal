@@ -406,7 +406,7 @@ ProfileData newProfile() {
     enableSgrMouse: true,
     autoWrap: true,
     wordSeparators: r''' /\()"'-:,.;<>~!@#$%^&*|+=[]{}~?│''',
-    keyboardMode: 'full',
+    keyboardMode: 'special',
     isDefault: false,
   );
 }

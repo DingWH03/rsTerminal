@@ -10,7 +10,9 @@ import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/app/shell.dart';
+import 'package:rsterm/src/features/files/file_entry_tile.dart';
 import 'package:rsterm/src/features/files/sidebar_files_view.dart';
+import 'package:rsterm/src/features/home/home_page.dart';
 import 'package:rsterm/src/features/monitor/monitor_view.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 import 'package:rsterm/src/shared/scroll_behavior.dart';
@@ -434,8 +436,169 @@ void main() {
     expect(find.text('/tmp/demo'), findsOneWidget);
     expect(find.text('README.md'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(
+      tester.getSize(find.byType(FileEntryTile)).height,
+      38,
+      reason: 'sidebar file rows stay compact',
+    );
+    expect(find.byTooltip(l10n.t('fm_more_actions')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'embedded home shows workbench shortcuts, session and top connections',
+    (tester) async {
+      ConnectionData connection(
+        String id,
+        String name, {
+        bool favorite = false,
+        String? lastConnected,
+      }) => ConnectionData(
+        id: id,
+        name: name,
+        connType: 'ssh',
+        favorite: favorite,
+        lastConnected: lastConnected,
+        sshHost: '10.0.0.1',
+        sshPort: 22,
+        portForwards: const [],
+        hasSshPassword: false,
+        envVars: const [],
+      );
+      final connections = [
+        connection(
+          'c0',
+          'Fav Server',
+          favorite: true,
+          lastConnected: '2026-01-01',
+        ),
+        connection('c1', 'Recent 1', lastConnected: '2026-12-05'),
+        connection('c2', 'Recent 2', lastConnected: '2026-12-04'),
+        connection('c3', 'Recent 3', lastConnected: '2026-12-03'),
+        connection('c4', 'Old 4', lastConnected: '2026-12-02'),
+        connection('c5', 'Old 5', lastConnected: '2026-12-01'),
+      ];
+      final bridge = _SidebarBridge(_bootstrap(connections: connections));
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: bridge.data,
+        l10n: l10n,
+        runtimeTicker: false,
+      )..sessions = [_localSession()];
+      addTearDown(controller.dispose);
+      var openConnections = 0;
+      var openCommands = 0;
+      var openFiles = 0;
+      var openMonitor = 0;
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 260,
+                height: 600,
+                child: HomePage(
+                  embedded: true,
+                  onOpenConnections: () => openConnections++,
+                  onOpenCommands: () => openCommands++,
+                  onOpenFiles: () => openFiles++,
+                  onOpenMonitor: () => openMonitor++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text(l10n.t('home_quick_start')), findsOneWidget);
+      expect(find.text(l10n.t('home_local_terminal')), findsOneWidget);
+      expect(find.text(l10n.t('home_file_manager')), findsOneWidget);
+      expect(find.text(l10n.t('home_new_connection')), findsOneWidget);
+      expect(find.text(l10n.t('sidebar_tab_commands')), findsOneWidget);
+      expect(find.text(l10n.t('home_current_session')), findsOneWidget);
+      expect(
+        find.text(_localSession().displayNumberedIdentity(l10n)),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.t('home_recent_connections')), findsOneWidget);
+      expect(find.text('Fav Server'), findsOneWidget);
+      expect(find.text('Recent 1'), findsOneWidget);
+      expect(find.text('Recent 2'), findsOneWidget);
+      expect(find.text('Recent 3'), findsOneWidget);
+      expect(find.text('Old 4'), findsNothing);
+      expect(find.text('Old 5'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('sidebar-home-settings')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.t('settings')), findsOneWidget);
+      expect(
+        tester
+            .getBottomLeft(find.byKey(const ValueKey('sidebar-home-settings')))
+            .dy,
+        closeTo(596, 1),
+      );
+
+      await tester.tap(find.text(l10n.t('home_view_all')));
+      await tester.tap(find.text(l10n.t('sidebar_tab_commands')));
+      await tester.tap(find.byTooltip(l10n.t('sidebar_tab_files')));
+      await tester.tap(find.byTooltip(l10n.t('sidebar_tab_monitor')));
+      await tester.pump();
+      expect(openConnections, 1);
+      expect(openCommands, 1);
+      expect(openFiles, 1);
+      expect(openMonitor, 1);
+    },
+  );
+
+  testWidgets('workspace quick start renders as one unified action panel', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    Widget app(double width) => AppScope(
+      controller: controller,
+      child: MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: width, height: 700, child: const HomePage()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(820));
+    await tester.pump();
+    final panel = find.byKey(const ValueKey('quick-start-panel'));
+    expect(panel, findsOneWidget);
+    for (final key in [
+      'home_local_terminal',
+      'home_file_manager',
+      'home_new_connection',
+    ]) {
+      expect(
+        find.descendant(of: panel, matching: find.text(l10n.t(key))),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.descendant(of: panel, matching: find.byType(VerticalDivider)),
+      findsNWidgets(2),
+    );
+
+    await tester.pumpWidget(app(600));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('quick-start-panel')), findsOneWidget);
+    expect(
+      find.descendant(of: panel, matching: find.byType(Divider)),
+      findsNWidgets(2),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('active sessions keep stable identity on the first line', (
     tester,
   ) async {
@@ -771,9 +934,10 @@ void main() {
     await tester.pump();
     expect(bridge.navigatedPath, '/tmp/other');
 
-    await tester.tap(find.byTooltip(l10n.t('fm_copy_path')));
-    await tester.pump();
-    await tester.pump();
+    await tester.tap(find.byTooltip(l10n.t('fm_more_actions')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text(l10n.t('fm_copy_path')));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(clipboardText, '/tmp/demo');
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(milliseconds: 400));

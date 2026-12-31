@@ -35,7 +35,11 @@ one page. Plain terminal text can be colored automatically to make command
 output and logs easier to read; only new output is colored after enabling.
 You can turn this off under Settings → Terminal → Terminal behavior if you
 prefer plain text. The same section also has separate switches to confirm
-before copying (OSC 52 clipboard requests) and before pasting multiple lines. Resize the window or sidebar to reflow the terminal.
+before copying (OSC 52 clipboard requests) and before pasting multiple lines. On
+touch devices the on-screen keyboard opens in the compact Function Keys
+layout by default; switching to the full on-screen keyboard suppresses the
+system IME, so switch back to Function Keys when you need the system IME again.
+Resize the window or sidebar to reflow the terminal.
 
 ## Connections
 
@@ -82,11 +86,12 @@ that session closes (not when the drag ends or the file page is switched or
 destroyed). Closing the source session while the target is still copying
 (direct stream or temporary copy) interrupts the copy, so wait for it to
 finish first. In pointer mode use right-click for file menus and drag rows to
-drag files; in touch mode swipe to scroll and long-press for the bottom action
+drag files or folders; in touch mode swipe to scroll and long-press for the bottom action
 sheet. The sidebar file panel menu supports open, rename, delete, copy path and
-properties; double-click its path bar to edit the path and use the adjacent
-button to copy the current path. Paths and names are validated against
-traversal; remote file operations require an SSH/SFTP connection.
+properties; double-click its path bar to edit the path, and use the more menu
+to copy the current path or open the full file manager. Paths and names are
+validated against traversal; remote file operations require an SSH/SFTP
+connection.
 
 ## Built-in text editor
 

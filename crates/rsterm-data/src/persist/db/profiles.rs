@@ -235,7 +235,7 @@ fn keyboard_to_str(k: KeyboardMode) -> &'static str {
 
 fn keyboard_from_str(s: &str) -> KeyboardMode {
     match s {
-        "special" => KeyboardMode::Special,
-        _ => KeyboardMode::Full,
+        "full" => KeyboardMode::Full,
+        _ => KeyboardMode::Special,
     }
 }

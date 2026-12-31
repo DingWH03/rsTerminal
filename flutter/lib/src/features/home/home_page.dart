@@ -9,13 +9,26 @@ import '../../app/models.dart';
 import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import '../connections/connection_editor.dart';
+import '../settings/settings_page.dart';
 
 class HomePage extends StatelessWidget {
-  const HomePage({super.key, this.embedded = false});
+  const HomePage({
+    super.key,
+    this.embedded = false,
+    this.onOpenConnections,
+    this.onOpenCommands,
+    this.onOpenFiles,
+    this.onOpenMonitor,
+  });
 
   final bool embedded;
+  final VoidCallback? onOpenConnections;
+  final VoidCallback? onOpenCommands;
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenMonitor;
 
   @override
   Widget build(BuildContext context) {
@@ -32,89 +45,438 @@ class HomePage extends StatelessWidget {
             .toLowerCase()
             .compareTo(b.displayName(l10n, controller.users).toLowerCase());
       });
-    if (embedded) return _EmbeddedHome(connections: connections);
+    if (embedded) {
+      return _EmbeddedHome(
+        connections: connections,
+        onOpenConnections: onOpenConnections,
+        onOpenCommands: onOpenCommands,
+        onOpenFiles: onOpenFiles,
+        onOpenMonitor: onOpenMonitor,
+      );
+    }
     return _WorkspaceHome(controller: controller, connections: connections);
   }
 }
 
 class _EmbeddedHome extends StatelessWidget {
-  const _EmbeddedHome({required this.connections});
+  const _EmbeddedHome({
+    required this.connections,
+    this.onOpenConnections,
+    this.onOpenCommands,
+    this.onOpenFiles,
+    this.onOpenMonitor,
+  });
 
   final List<ConnectionData> connections;
+  final VoidCallback? onOpenConnections;
+  final VoidCallback? onOpenCommands;
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenMonitor;
 
   @override
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 10),
+    final colors = AppColors.of(context);
+    final session = controller.focusedSession;
+    final recent = connections.take(4).toList(growable: false);
+    final quickActions = <_HomeQuickActionData>[
+      _HomeQuickActionData(
+        icon: AppIcons.sessionsActive,
+        title: l10n.t('home_local_terminal'),
+        color: colors.success,
+        onTap: () => controller.openLocalTerminal(),
+      ),
+      _HomeQuickActionData(
+        icon: AppIcons.filesActive,
+        title: l10n.t('home_file_manager'),
+        color: colors.info,
+        onTap: () => controller.openFileManager(null),
+      ),
+      _HomeQuickActionData(
+        icon: AppIcons.connectionsActive,
+        title: l10n.t('home_new_connection'),
+        color: colors.accent,
+        onTap: () => editConnection(context, null),
+      ),
+      _HomeQuickActionData(
+        icon: AppIcons.commandsActive,
+        title: l10n.t('sidebar_tab_commands'),
+        color: colors.warning,
+        onTap: onOpenCommands,
+      ),
+    ];
+    return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 2, 3),
-          child: Row(
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
             children: [
-              Expanded(
-                child: Text(
-                  l10n.t('home_saved_connections'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+              SidebarSectionHeader(title: l10n.t('home_quick_start')),
+              const SizedBox(height: 2),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const spacing = 4.0;
+                  final tileWidth = (constraints.maxWidth - spacing) / 2;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      for (final action in quickActions)
+                        SizedBox(
+                          width: tileWidth,
+                          child: _HomeQuickActionTile(data: action),
+                        ),
+                    ],
+                  );
+                },
               ),
-              SizedBox(
-                width: 26,
-                height: 26,
-                child: IconButton(
-                  tooltip: l10n.t('new_connection'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 26,
-                    height: 26,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(26, 26),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add, size: 16),
+              if (session != null) ...[
+                const SizedBox(height: 8),
+                SidebarSectionHeader(title: l10n.t('home_current_session')),
+                const SizedBox(height: 2),
+                _CurrentSessionCard(
+                  session: session,
+                  controller: controller,
+                  onOpenFiles: onOpenFiles,
+                  onOpenMonitor: onOpenMonitor,
                 ),
+              ],
+              const SizedBox(height: 8),
+              SidebarSectionHeader(
+                title: l10n.t('home_recent_connections'),
+                trailing: connections.isEmpty
+                    ? null
+                    : _HomeViewAllLink(
+                        label: l10n.t('home_view_all'),
+                        onTap: onOpenConnections,
+                      ),
               ),
+              const SizedBox(height: 2),
+              if (connections.isEmpty)
+                SizedBox(
+                  height: 140,
+                  child: EmptyState(
+                    dense: true,
+                    icon: AppIcons.connections,
+                    title: l10n.t('home_no_connections'),
+                  ),
+                )
+              else
+                for (final c in recent)
+                  _ConnectionCard(connection: c, compact: true),
             ],
           ),
         ),
-        if (connections.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-            child: Column(
+        _HomeSettingsButton(
+          onTap: () {
+            final scaffold = Scaffold.maybeOf(context);
+            if (scaffold != null && scaffold.isDrawerOpen) {
+              scaffold.closeDrawer();
+            }
+            unawaited(openSettings(context));
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _HomeSettingsButton extends StatelessWidget {
+  const _HomeSettingsButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = AppScope.l10n(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .45)),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 4),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('sidebar-home-settings'),
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          hoverColor: scheme.onSurface.withValues(alpha: .05),
+          onTap: onTap,
+          child: SizedBox(
+            height: 30,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.settings_outlined,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    l10n.t('settings'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeQuickActionData {
+  const _HomeQuickActionData({
+    required this.icon,
+    required this.title,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final Color color;
+  final VoidCallback? onTap;
+}
+
+class _HomeQuickActionTile extends StatelessWidget {
+  const _HomeQuickActionTile({required this.data});
+
+  final _HomeQuickActionData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = data.onTap != null;
+    return Material(
+      color: scheme.surfaceContainerHigh.withValues(alpha: .38),
+      borderRadius: BorderRadius.circular(AppRadii.control),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        hoverColor: scheme.onSurface.withValues(alpha: .05),
+        onTap: data.onTap,
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
               children: [
                 Icon(
-                  AppIcons.connections,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
+                  data.icon,
+                  size: 16,
+                  color: enabled
+                      ? data.color
+                      : scheme.onSurfaceVariant.withValues(alpha: .55),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  l10n.t('home_no_connections'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: scheme.onSurfaceVariant,
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    data.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: enabled
+                          ? scheme.onSurface
+                          : scheme.onSurfaceVariant.withValues(alpha: .65),
+                    ),
                   ),
                 ),
               ],
             ),
-          )
-        else
-          for (final c in connections.take(8))
-            _ConnectionCard(connection: c, compact: true),
-      ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeViewAllLink extends StatelessWidget {
+  const _HomeViewAllLink({required this.label, this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = onTap == null
+        ? scheme.onSurfaceVariant.withValues(alpha: .5)
+        : scheme.primary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 14, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CurrentSessionCard extends StatelessWidget {
+  const _CurrentSessionCard({
+    required this.session,
+    required this.controller,
+    this.onOpenFiles,
+    this.onOpenMonitor,
+  });
+
+  final SessionInfo session;
+  final AppController controller;
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onOpenMonitor;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    final colors = AppColors.of(context);
+    final disconnected =
+        session.state == 'error' ||
+        session.state == 'lost' ||
+        session.state == 'closed';
+    final statusColor = session.state == 'connected'
+        ? colors.success
+        : disconnected
+        ? scheme.error
+        : colors.warning;
+    final isFiles = session.kind == 'files';
+    final accent = isFiles
+        ? colors.info
+        : connectionColor(context, session.connType);
+    final icon = isFiles
+        ? Icons.folder_outlined
+        : connectionIcon(session.connType);
+    final subtitle = session.state == 'connected'
+        ? session.sessionSubtitle()
+        : l10n.t(session.state == 'connecting' ? 'connecting' : 'disconnected');
+    final showTerminalActions = session.kind == 'terminal';
+    return Material(
+      color: scheme.secondaryContainer.withValues(alpha: .32),
+      borderRadius: BorderRadius.circular(AppRadii.control),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        hoverColor: scheme.onSurface.withValues(alpha: .05),
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        onTap: () {
+          controller.focusSession(session.id);
+          Scaffold.maybeOf(context)?.closeDrawer();
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
+          child: Row(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: .14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(icon, size: 14, color: accent),
+                  ),
+                  Positioned(
+                    right: -1,
+                    bottom: -1,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: statusColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: scheme.surfaceContainerLow,
+                          width: 1.3,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      session.displayNumberedIdentity(l10n),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.15,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        height: 1.15,
+                        color: disconnected
+                            ? scheme.error
+                            : scheme.onSurfaceVariant,
+                        fontWeight: disconnected
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (showTerminalActions && onOpenFiles != null)
+                AppCompactIconButton(
+                  tooltip: l10n.t('sidebar_tab_files'),
+                  icon: Icons.folder_outlined,
+                  size: 24,
+                  iconSize: 14,
+                  onPressed: onOpenFiles!,
+                ),
+              if (showTerminalActions && onOpenMonitor != null)
+                AppCompactIconButton(
+                  tooltip: l10n.t('sidebar_tab_monitor'),
+                  icon: Icons.monitor_heart_outlined,
+                  size: 24,
+                  iconSize: 14,
+                  onPressed: onOpenMonitor!,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -242,27 +604,24 @@ class _QuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final items = <_QuickActionData>[
       _QuickActionData(
         icon: AppIcons.sessionsActive,
         title: l10n.t('home_local_terminal'),
         subtitle: l10n.t('home_local_terminal_desc'),
-        color: colors.success,
         onTap: () => controller.openLocalTerminal(),
       ),
       _QuickActionData(
         icon: AppIcons.filesActive,
         title: l10n.t('home_file_manager'),
         subtitle: l10n.t('home_file_manager_desc'),
-        color: colors.info,
         onTap: () => controller.openFileManager(null),
       ),
       _QuickActionData(
         icon: AppIcons.connectionsActive,
         title: l10n.t('home_new_connection'),
         subtitle: l10n.t('home_new_connection_desc'),
-        color: colors.accent,
         onTap: () => editConnection(context, null),
       ),
       if (controller.sessions.isNotEmpty)
@@ -270,7 +629,6 @@ class _QuickActions extends StatelessWidget {
           icon: Icons.layers_outlined,
           title: l10n.t('sidebar_tab_active'),
           subtitle: l10n.t('home_active_desc'),
-          color: colors.warning,
           onTap: () {
             final id = controller.activeSessionId;
             if (id != null) {
@@ -279,29 +637,41 @@ class _QuickActions extends StatelessWidget {
           },
         ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final maxColumns = width >= 780
-            ? 4
-            : width >= 500
-            ? 2
-            : 1;
-        final columns = math.min(items.length, maxColumns);
-        const spacing = 10.0;
-        final tileWidth = (width - spacing * (columns - 1)) / columns;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final item in items)
-              SizedBox(
-                width: tileWidth,
-                child: _QuickAction(data: item),
+    final divider = scheme.outlineVariant.withValues(alpha: .45);
+    return Material(
+      key: const ValueKey('quick-start-panel'),
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        side: BorderSide(color: divider),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 620) {
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0)
+                      VerticalDivider(width: 1, thickness: 1, color: divider),
+                    Expanded(child: _QuickAction(data: items[i])),
+                  ],
+                ],
               ),
-          ],
-        );
-      },
+            );
+          }
+          return Column(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) Divider(height: 1, thickness: 1, color: divider),
+                _QuickAction(data: items[i]),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -311,14 +681,12 @@ class _QuickActionData {
     required this.icon,
     required this.title,
     required this.subtitle,
-    required this.color,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
-  final Color color;
   final VoidCallback onTap;
 }
 
@@ -330,54 +698,61 @@ class _QuickAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 104,
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .45)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: data.onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: data.color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(data.icon, size: 18, color: data.color),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 58),
+      child: InkWell(
+        hoverColor: scheme.onSurface.withValues(alpha: .04),
+        onTap: data.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: .11),
+                  borderRadius: BorderRadius.circular(7),
                 ),
-                const Spacer(),
-                Text(
-                  data.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Icon(data.icon, size: 16, color: scheme.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      data.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      data.subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.25,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  data.subtitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.25,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 15,
+                color: scheme.onSurfaceVariant.withValues(alpha: .5),
+              ),
+            ],
           ),
         ),
       ),
@@ -518,7 +893,9 @@ class _ConnectionCard extends StatelessWidget {
     final title = connection.displayName(l10n, controller.users);
     final scheme = Theme.of(context).colorScheme;
     final color = connectionColor(context, connection.connType);
-    final radius = BorderRadius.circular(compact ? 8 : 12);
+    final radius = BorderRadius.circular(
+      compact ? AppRadii.control : AppRadii.card,
+    );
     List<AnchoredMenuEntry> buildEntries() => [
       AnchoredMenuItem(
         label: l10n.t('connect'),
@@ -561,10 +938,11 @@ class _ConnectionCard extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: compact ? 2 : 0),
       child: Material(
-        color: scheme.surfaceContainerHigh,
+        color: compact ? Colors.transparent : scheme.surfaceContainerHigh,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          hoverColor: scheme.onSurface.withValues(alpha: .05),
           onTap: () => _connectAndClose(context),
           onSecondaryTapDown: (details) => unawaited(
             showAnchoredMenuActionsAt(
@@ -575,23 +953,24 @@ class _ConnectionCard extends StatelessWidget {
             ),
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 6 : 10,
-              vertical: compact ? 5 : 8,
-            ),
+            padding: compact
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
               children: [
                 Container(
-                  width: compact ? 26 : 34,
-                  height: compact ? 26 : 34,
+                  width: compact ? 24 : 34,
+                  height: compact ? 24 : 34,
                   decoration: BoxDecoration(
                     color: color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(compact ? 7 : 9),
+                    borderRadius: BorderRadius.circular(
+                      compact ? 6 : AppRadii.control,
+                    ),
                   ),
                   child: Icon(
                     connectionIcon(connection.connType),
                     color: color,
-                    size: compact ? 15 : 18,
+                    size: compact ? 14 : 18,
                   ),
                 ),
                 SizedBox(width: compact ? 6 : 9),
@@ -609,7 +988,7 @@ class _ConnectionCard extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: compact ? 12.5 : 13,
+                                fontSize: compact ? 12 : 13,
                               ),
                             ),
                           ),
@@ -629,7 +1008,7 @@ class _ConnectionCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: compact ? 10.5 : 11.5,
+                          fontSize: compact ? 10 : 11.5,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
@@ -651,7 +1030,10 @@ class _ConnectionCard extends StatelessWidget {
                     menuWidth: 180,
                     entries: buildEntries(),
                     child: Center(
-                      child: Icon(Icons.more_vert, size: compact ? 16 : 18),
+                      child: Icon(
+                        compact ? Icons.more_horiz : Icons.more_vert,
+                        size: compact ? 16 : 18,
+                      ),
                     ),
                   ),
                 ),

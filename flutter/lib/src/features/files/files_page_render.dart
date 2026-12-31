@@ -386,27 +386,11 @@ extension _FilesPageRender on _FilesPageState {
         return KeyedSubtree(
           key: ValueKey('${pane.pane}:list:$rel'),
           child: e.isDir
-              ? _folderDropRegion(
-                  pane,
-                  ui,
-                  rel,
-                  _folderRowWithDropHighlight(tile, pane, rel, ui),
-                )
+              ? _folderDropRegion(pane, ui, rel, draggable)
               : draggable,
         );
       },
     );
-  }
-
-  Widget _folderRowWithDropHighlight(
-    Widget tile,
-    FilePaneData pane,
-    String rel,
-    _PaneUi ui,
-  ) {
-    // FileEntryTile already renders drop hover through its property; this
-    // wrapper keeps the drop target lifecycle simple.
-    return tile;
   }
 
   Widget _entriesDetails(

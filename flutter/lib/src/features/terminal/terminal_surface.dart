@@ -159,6 +159,7 @@ class TerminalSurface extends StatefulWidget {
     this.searchMatches = const [],
     this.searchCurrentIndex = 0,
     this.modifiers,
+    this.suppressSystemIme = false,
   });
 
   final String sessionId;
@@ -173,6 +174,10 @@ class TerminalSurface extends StatefulWidget {
   final List<TextSearchMatchData> searchMatches;
   final int searchCurrentIndex;
   final TerminalModifierState? modifiers;
+
+  /// Keeps the platform IME closed while the compact full on-screen keyboard
+  /// replaces it (mobile/touch layouts).
+  final bool suppressSystemIme;
 
   @override
   State<TerminalSurface> createState() => _TerminalSurfaceState();
@@ -266,6 +271,14 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       controller.terminalPulse.addListener(_handleTerminalPulse);
     }
     if (_frame == null) _poll();
+  }
+
+  @override
+  void didUpdateWidget(covariant TerminalSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.suppressSystemIme && !oldWidget.suppressSystemIme) {
+      _hideIme();
+    }
   }
 
   void _applyClipboard(TerminalFrame frame) {
@@ -367,7 +380,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   bool get _hardwareIme => _input.platform.hardwareIme;
 
   void _showIme() {
-    if (!_supportsIme || !mounted) return;
+    if (widget.suppressSystemIme || !_supportsIme || !mounted) return;
     if (!_focus.hasFocus) _focus.requestFocus();
     _ensureImeConnection()?.show();
     _updateImeWindowRect();

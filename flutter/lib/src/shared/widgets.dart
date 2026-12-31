@@ -13,6 +13,8 @@ class SectionCard extends StatelessWidget {
     this.subtitle,
     this.trailing,
     this.padding = const EdgeInsets.all(12),
+    this.radius = AppRadii.plate,
+    this.titleSize = 12.5,
     this.child,
   });
 
@@ -20,6 +22,8 @@ class SectionCard extends StatelessWidget {
   final String? subtitle;
   final Widget? trailing;
   final EdgeInsetsGeometry padding;
+  final double radius;
+  final double titleSize;
   final Widget? child;
 
   @override
@@ -29,6 +33,8 @@ class SectionCard extends StatelessWidget {
       subtitle: subtitle,
       trailing: trailing,
       padding: padding,
+      radius: radius,
+      titleSize: titleSize,
       child: child,
     );
   }
