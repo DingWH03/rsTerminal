@@ -35,7 +35,10 @@ one page. Plain terminal text can be colored automatically to make command
 output and logs easier to read; only new output is colored after enabling.
 You can turn this off under Settings → Terminal → Terminal behavior if you
 prefer plain text. The same section also has separate switches to confirm
-before copying (OSC 52 clipboard requests) and before pasting multiple lines. Resize the window or sidebar to reflow the terminal.
+before copying (OSC 52 clipboard requests) and before pasting multiple lines. On
+touch devices the compact full on-screen keyboard suppresses the system IME;
+switch to Function Keys in the keyboard toolbar when you need the system IME.
+Resize the window or sidebar to reflow the terminal.
 
 ## Connections
 
