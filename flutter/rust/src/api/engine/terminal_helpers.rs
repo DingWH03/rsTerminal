@@ -102,6 +102,18 @@ pub(super) fn build_frame_cached(
                 text: cluster.text,
             })
             .collect(),
+        images: frame
+            .images
+            .into_iter()
+            .map(|image| TerminalImageData {
+                id: image.id,
+                row: image.row,
+                col: image.col,
+                cols: image.cols,
+                rows: image.rows,
+                png: image.png,
+            })
+            .collect(),
     }
 }
 

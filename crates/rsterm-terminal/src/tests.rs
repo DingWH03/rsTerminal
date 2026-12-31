@@ -2130,3 +2130,89 @@ fn window_pixel_size_queries_use_updated_cell_metrics() {
     assert_eq!(replies[0], b"\x1b[4;180;180t");
     assert_eq!(replies[1], b"\x1b[6;18;9t");
 }
+
+fn tiny_png_b64() -> String {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, 2, 2);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ])
+        .unwrap();
+        w.finish().unwrap();
+    }
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::new();
+    for chunk in out.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        b64.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        b64.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        b64.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        b64.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    b64
+}
+
+#[test]
+fn sixel_graphics_places_decoded_png() {
+    let mut term = Terminal::new(10, 40);
+    term.set_zsh_quirks(false);
+    // 2x2 red image via sixel: raster 2x2, color 1 = 100% red, two `~` columns.
+    term.write(b"\x1bPq\"1;1;2;2#1;2;100;0;0#1~~\x1b\\");
+    let images = term.screen.screen_images();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].col, 0);
+    assert_eq!(images[0].row, 0);
+    assert!(images[0].png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    // PNG IHDR carries the 2x2 dimensions.
+    assert_eq!(&images[0].png[16..20], &[0, 0, 0, 2]);
+    assert_eq!(&images[0].png[20..24], &[0, 0, 0, 2]);
+}
+
+#[test]
+fn iterm2_and_kitty_graphics_place_and_delete_images() {
+    let b64 = tiny_png_b64();
+    let mut term = Terminal::new(10, 40);
+    term.set_zsh_quirks(false);
+    term.write(format!("\x1b]1337;File=inline=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    term.write(b"\x1b[3;5H");
+    let kitty = format!("\x1b_Ga=T,f=100,i=7,c=2,r=1;{b64}\x1b\\");
+    term.write(kitty.as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 2);
+    let placed = &term.screen.screen_images()[1];
+    assert_eq!(
+        (placed.col, placed.row, placed.cols, placed.rows),
+        (4, 2, 2, 1)
+    );
+    let reply = term.drain_pending();
+    assert!(matches!(&reply[0], TermEvent::Response(b) if b.starts_with(b"\x1b_Gi=7;OK")));
+    term.write(b"\x1b_Ga=d,i=7\x1b\\");
+    assert_eq!(term.screen.screen_images().len(), 1);
+}
+
+#[test]
+fn bidi_visual_cursor_column_for_rtl_row() {
+    let mut term = Terminal::new(2, 12);
+    term.set_zsh_quirks(false);
+    term.write("שלום".as_bytes());
+    assert_eq!(term.screen.cursor_x, 4);
+    term.write(b"\x1b[2G");
+    assert_eq!(term.screen.cursor_x, 1);
+    let visual = term.screen.visual_cursor_col();
+    assert_eq!(visual, 3);
+}

@@ -138,10 +138,12 @@ impl TermHandler for Screen {
                 // RIS — reset to initial state, preserving grapheme epoch so
                 // frame row caches cannot mix old cluster ids with new ones.
                 let epoch = self.grapheme_epoch.wrapping_add(1);
+                let next_image_id = self.next_image_id;
                 let rows = self.rows;
                 let cols = self.cols;
                 *self = Self::new(rows, cols);
                 self.grapheme_epoch = epoch;
+                self.next_image_id = next_image_id;
             }
             _ => {}
         }
@@ -163,6 +165,10 @@ impl TermHandler for Screen {
 
     fn dcs_dispatch(&mut self, data: &str) {
         self.flush_pending_cr(false);
+        if let Some(payload) = data.strip_prefix('q') {
+            self.handle_sixel(payload);
+            return;
+        }
         if let Some(reply) = data.strip_prefix('$') {
             let response = self.decrqss_reply(reply);
             self.outgoing
@@ -175,6 +181,11 @@ impl TermHandler for Screen {
     fn osc_dispatch(&mut self, data: &str) {
         self.flush_pending_cr(false);
         self.handle_osc(data);
+    }
+
+    fn apc_dispatch(&mut self, data: &str) {
+        self.flush_pending_cr(false);
+        self.handle_apc(data);
     }
 }
 

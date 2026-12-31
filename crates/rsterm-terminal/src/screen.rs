@@ -34,6 +34,8 @@ const DEFAULT_PALETTE_RGB: [(u8, u8, u8); 16] = [
 ];
 
 mod auto_color;
+mod bidi;
+mod graphics;
 mod handler;
 mod layout;
 mod osc;
@@ -53,6 +55,21 @@ pub enum Color {
     Default,
     Indexed(u8),
     Rgb(u8, u8, u8),
+}
+
+/// A decoded terminal image (Sixel / Kitty graphics / iTerm2 inline image)
+/// anchored to a live screen cell. PNG bytes are cached until the placement
+/// scrolls off screen or is cleared.
+#[derive(Clone, Debug)]
+pub struct ScreenImage {
+    pub id: u32,
+    /// Kitty graphics image id when placed through the Kitty protocol.
+    pub kitty_id: Option<u32>,
+    pub row: usize,
+    pub col: usize,
+    pub cols: usize,
+    pub rows: usize,
+    pub png: Vec<u8>,
 }
 
 pub struct Screen {
@@ -233,6 +250,12 @@ pub struct Screen {
     /// Latest text received via OSC 52 from the running application.
     pub clipboard_text: String,
 
+    /// Screen-anchored graphics from Sixel / Kitty / iTerm2 protocols.
+    screen_images: Vec<ScreenImage>,
+    next_image_id: u32,
+    kitty_images: HashMap<u32, Vec<u8>>,
+    kitty_chunks: HashMap<u32, String>,
+
     /// OSC 8 hyperlink URI table; cell.hyperlink indexes this table (0 = none).
     hyperlinks: Vec<String>,
     hyperlink_ids: HashMap<String, u32>,
@@ -278,6 +301,7 @@ struct MainScreenState {
     saved_origin_mode: bool,
     saved_auto_wrap: bool,
     saved_pending_wrap: bool,
+    screen_images: Vec<ScreenImage>,
     scroll_top: usize,
     scroll_bottom: usize,
     origin_mode: bool,
@@ -445,6 +469,10 @@ impl Screen {
             bell_seq: 0,
             clipboard_seq: 0,
             clipboard_text: String::new(),
+            screen_images: Vec::new(),
+            next_image_id: 1,
+            kitty_images: HashMap::new(),
+            kitty_chunks: HashMap::new(),
             hyperlinks: Vec::new(),
             hyperlink_ids: HashMap::new(),
             active_hyperlink: 0,
@@ -1215,6 +1243,7 @@ impl Screen {
             saved_origin_mode: self.saved_origin_mode,
             saved_auto_wrap: self.saved_auto_wrap,
             saved_pending_wrap: self.saved_pending_wrap,
+            screen_images: std::mem::take(&mut self.screen_images),
             scroll_top: self.scroll_top,
             scroll_bottom: self.scroll_bottom,
             origin_mode: self.origin_mode,
@@ -1250,6 +1279,7 @@ impl Screen {
         self.dirty_auto_rows.resize(self.rows, false);
         self.wrapped = main.wrapped;
         self.current_attrs = main.current_attrs;
+        self.screen_images = main.screen_images;
         self.active_hyperlink = 0;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
@@ -1592,6 +1622,7 @@ impl Screen {
         let alt_saved_origin_mode = self.saved_origin_mode;
         let alt_saved_auto_wrap = self.saved_auto_wrap;
         let alt_saved_pending_wrap = self.saved_pending_wrap;
+        let alt_screen_images = std::mem::take(&mut self.screen_images);
         let alt_scroll_top = self.scroll_top;
         let alt_scroll_bottom = self.scroll_bottom;
         let alt_origin_mode = self.origin_mode;
@@ -1608,6 +1639,7 @@ impl Screen {
         self.saved_origin_mode = main.saved_origin_mode;
         self.saved_auto_wrap = main.saved_auto_wrap;
         self.saved_pending_wrap = main.saved_pending_wrap;
+        self.screen_images = main.screen_images;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
         self.origin_mode = main.origin_mode;
@@ -1629,6 +1661,9 @@ impl Screen {
         main.saved_origin_mode = self.saved_origin_mode;
         main.saved_auto_wrap = self.saved_auto_wrap;
         main.saved_pending_wrap = self.saved_pending_wrap;
+        main.screen_images = std::mem::take(&mut self.screen_images);
+        main.screen_images
+            .retain(|image| image.row < rows && image.col < cols);
         main.scroll_top = 0;
         main.scroll_bottom = rows.saturating_sub(1);
         main.origin_mode = false;
@@ -1645,6 +1680,7 @@ impl Screen {
         self.saved_origin_mode = alt_saved_origin_mode;
         self.saved_auto_wrap = alt_saved_auto_wrap;
         self.saved_pending_wrap = alt_saved_pending_wrap;
+        self.screen_images = alt_screen_images;
         self.scroll_top = alt_scroll_top;
         self.scroll_bottom = alt_scroll_bottom;
         self.origin_mode = alt_origin_mode;
@@ -1765,6 +1801,7 @@ impl Screen {
 
         self.rows = rows;
         self.cols = cols;
+        self.clamp_images_to_screen(rows, cols);
 
         self.cursor_y = self.cursor_y.min(rows.saturating_sub(1));
         self.cursor_x = self.cursor_x.min(cols.saturating_sub(1));
@@ -2194,6 +2231,16 @@ impl Screen {
 
     fn scroll_up(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
+        if n > 0 && !self.screen_images.is_empty() {
+            self.screen_images.retain_mut(|image| {
+                if image.row < n {
+                    false
+                } else {
+                    image.row -= n;
+                    true
+                }
+            });
+        }
         let start = self.scroll_top;
         let use_scrollback = !self.in_alternate_screen();
 
@@ -2232,6 +2279,12 @@ impl Screen {
 
     fn scroll_down(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
+        if n > 0 && !self.screen_images.is_empty() {
+            self.screen_images.retain_mut(|image| {
+                image.row = image.row.saturating_add(n);
+                image.row < self.rows
+            });
+        }
         for _ in 0..n {
             let _removed = self.cells.remove(self.scroll_bottom);
             let _w = self.wrapped.remove(self.scroll_bottom);
@@ -2486,6 +2539,10 @@ impl Screen {
         let id = self.hyperlinks.len() as u32;
         self.hyperlink_ids.insert(uri.to_string(), id);
         self.active_hyperlink = id;
+    }
+
+    pub fn screen_images(&self) -> &[ScreenImage] {
+        &self.screen_images
     }
 
     /// Resolve a cell hyperlink id back to its URI.

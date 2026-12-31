@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/app/terminal_frame_wire.dart';
 
@@ -33,6 +35,16 @@ void main() {
       'links': [
         {'row': 0, 'col': 0, 'length': 1, 'url': 'https://example.com'},
       ],
+      'images': [
+        {
+          'id': 3,
+          'row': 1,
+          'col': 2,
+          'cols': 4,
+          'rows': 2,
+          'png': base64Encode([1, 2, 3, 4]),
+        },
+      ],
     });
     expect(frame.sessionId, 's1');
     expect(frame.revision, BigInt.from(42));
@@ -46,6 +58,9 @@ void main() {
     expect(frame.cells[1].fg, 0xff111213);
     expect(frame.cells[1].flags, 0x180);
     expect(frame.links.single.url, 'https://example.com');
+    expect(frame.images.single.id, 3);
+    expect(frame.images.single.cols, 4);
+    expect(frame.images.single.png, [1, 2, 3, 4]);
   });
 
   test('handles missing/short columns and legacy object cells', () {

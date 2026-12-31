@@ -30,6 +30,8 @@ enum State {
     DcsPassthrough,
     DcsEsc,
     DcsIgnore,
+    ApcString,
+    ApcEsc,
     SosPmApcString,
 }
 
@@ -43,6 +45,8 @@ pub struct Parser {
     current_has_sub: bool,
     osc_buf: Vec<u8>,
     osc_overflow: bool,
+    apc_buf: Vec<u8>,
+    apc_overflow: bool,
     dcs_buf: Vec<u8>,
     dcs_overflow: bool,
     dcs_ignored: bool,
@@ -53,6 +57,7 @@ pub struct Parser {
 /// Upper bounds for terminal sequence state. Oversized sequences are consumed
 /// and dropped instead of growing memory or dispatching truncated data.
 const MAX_OSC_BYTES: usize = 1024 * 1024;
+const MAX_APC_BYTES: usize = 1024 * 1024;
 const MAX_DCS_BYTES: usize = 1024 * 1024;
 const MAX_SEQUENCE_PARAMS: usize = 64;
 const MAX_SEQUENCE_INTERMEDIATES: usize = 16;
@@ -76,6 +81,8 @@ impl Parser {
             current_has_sub: false,
             osc_buf: Vec::new(),
             osc_overflow: false,
+            apc_buf: Vec::new(),
+            apc_overflow: false,
             dcs_buf: Vec::new(),
             dcs_overflow: false,
             dcs_ignored: false,
@@ -229,6 +236,8 @@ impl Parser {
             State::DcsPassthrough => self.dcs_passthrough(byte, handler),
             State::DcsEsc => self.dcs_esc(byte, handler),
             State::DcsIgnore => self.dcs_ignore(byte, handler),
+            State::ApcString => self.apc_string(byte, handler),
+            State::ApcEsc => self.apc_esc(byte, handler),
             State::SosPmApcString => self.sos_pm_apc_string(byte, handler),
         }
     }
@@ -289,7 +298,12 @@ impl Parser {
                 self.sequence_overflow = false;
                 self.state = State::DcsEntry;
             }
-            0x98 | 0x9E | 0x9F => self.state = State::SosPmApcString,
+            0x9F => {
+                self.apc_buf.clear();
+                self.apc_overflow = false;
+                self.state = State::ApcString;
+            }
+            0x98 | 0x9E => self.state = State::SosPmApcString,
             0x9B => {
                 self.reset_csi();
                 self.intermediates.clear();
@@ -369,8 +383,13 @@ impl Parser {
                 self.osc_overflow = false;
                 self.sequence_overflow = false;
             }
-            0x5E..=0x5F => {
+            0x5E => {
                 self.state = State::SosPmApcString;
+            }
+            0x5F => {
+                self.apc_buf.clear();
+                self.apc_overflow = false;
+                self.state = State::ApcString;
             }
             0x60..=0x7E => {
                 if !self.sequence_overflow {
@@ -601,6 +620,15 @@ impl Parser {
                 self.push_intermediate(byte);
                 self.state = State::DcsParam;
             }
+            0x71 => {
+                // DCS q: sixel graphics payload enters passthrough with the
+                // leading final byte retained in the dispatch data.
+                self.dcs_buf.clear();
+                self.dcs_buf.push(b'q');
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
+                self.state = State::DcsPassthrough;
+            }
             0x40..=0x7E => {
                 self.dcs_ignored = true;
                 self.state = State::DcsIgnore;
@@ -631,6 +659,15 @@ impl Parser {
             }
             0x3A | 0x3C..=0x3F => {
                 self.push_intermediate(byte);
+            }
+            0x71 => {
+                // DCS q: sixel graphics payload enters passthrough with the
+                // leading final byte retained in the dispatch data.
+                self.dcs_buf.clear();
+                self.dcs_buf.push(b'q');
+                self.dcs_overflow = false;
+                self.sequence_overflow = false;
+                self.state = State::DcsPassthrough;
             }
             0x40..=0x7E => {
                 self.dcs_ignored = true;
@@ -717,6 +754,58 @@ impl Parser {
         }
     }
 
+    fn finish_apc(&mut self, handler: &mut dyn TermHandler) {
+        if !self.apc_overflow {
+            let s = String::from_utf8_lossy(&self.apc_buf).to_string();
+            handler.apc_dispatch(&s);
+        }
+        self.apc_buf.clear();
+        self.apc_overflow = false;
+        self.sequence_overflow = false;
+        self.state = State::Ground;
+    }
+
+    fn apc_string(&mut self, byte: u8, handler: &mut dyn TermHandler) {
+        match byte {
+            0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
+            0x07 => handler.execute(byte),
+            0x1B => self.state = State::ApcEsc,
+            0x18 | 0x1A => {
+                handler.execute(byte);
+                self.apc_buf.clear();
+                self.apc_overflow = false;
+                self.state = State::Ground;
+            }
+            0x9C if std::str::from_utf8(&self.apc_buf).is_ok() => {
+                if !self.apc_overflow {
+                    let s = String::from_utf8_lossy(&self.apc_buf).to_string();
+                    handler.apc_dispatch(&s);
+                }
+                self.apc_buf.clear();
+                self.apc_overflow = false;
+                self.state = State::Ground;
+            }
+            _ => {
+                if self.apc_buf.len() < MAX_APC_BYTES {
+                    self.apc_buf.push(byte);
+                } else {
+                    self.apc_overflow = true;
+                }
+            }
+        }
+    }
+
+    fn apc_esc(&mut self, byte: u8, handler: &mut dyn TermHandler) {
+        if byte == b'\\' {
+            self.finish_apc(handler);
+        } else {
+            self.apc_buf.clear();
+            self.apc_overflow = false;
+            self.state = State::Escape;
+            self.escape(byte, handler);
+        }
+    }
+
     fn sos_pm_apc_string(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         match byte {
             0x00..=0x17 | 0x19 | 0x1C..=0x1F => handler.execute(byte),
@@ -752,6 +841,7 @@ pub trait TermHandler {
     }
     fn osc_dispatch(&mut self, data: &str);
     fn dcs_dispatch(&mut self, _data: &str) {}
+    fn apc_dispatch(&mut self, _data: &str) {}
 }
 #[cfg(test)]
 mod tests {

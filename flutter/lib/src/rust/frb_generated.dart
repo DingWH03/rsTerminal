@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 490972522;
+  int get rustContentHash => 1342900095;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -995,6 +995,8 @@ abstract class RustLibApi extends BaseApi {
   Future<TerminalClusterData> crateApiTypesTerminalClusterDataDefault();
 
   Future<TerminalFrame> crateApiTypesTerminalFrameDefault();
+
+  Future<TerminalImageData> crateApiTypesTerminalImageDataDefault();
 
   Future<TerminalLinkData> crateApiTypesTerminalLinkDataDefault();
 
@@ -7841,7 +7843,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "terminal_frame_default", argNames: []);
 
   @override
-  Future<TerminalLinkData> crateApiTypesTerminalLinkDataDefault() {
+  Future<TerminalImageData> crateApiTypesTerminalImageDataDefault() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -7850,6 +7852,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 179,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_terminal_image_data,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTypesTerminalImageDataDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesTerminalImageDataDefaultConstMeta =>
+      const TaskConstMeta(
+        debugName: "terminal_image_data_default",
+        argNames: [],
+      );
+
+  @override
+  Future<TerminalLinkData> crateApiTypesTerminalLinkDataDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 180,
             port: port_,
           );
         },
@@ -7880,7 +7912,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 180,
+            funcId: 181,
             port: port_,
           );
         },
@@ -7910,7 +7942,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 181,
+            funcId: 182,
             port: port_,
           );
         },
@@ -7940,7 +7972,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 182,
+            funcId: 183,
             port: port_,
           );
         },
@@ -7970,7 +8002,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 183,
+            funcId: 184,
             port: port_,
           );
         },
@@ -8000,7 +8032,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 184,
+            funcId: 185,
             port: port_,
           );
         },
@@ -8030,7 +8062,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 185,
+            funcId: 186,
             port: port_,
           );
         },
@@ -8057,7 +8089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 186,
+            funcId: 187,
             port: port_,
           );
         },
@@ -8087,7 +8119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 187,
+            funcId: 188,
             port: port_,
           );
         },
@@ -8117,7 +8149,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 188,
+            funcId: 189,
             port: port_,
           );
         },
@@ -8144,7 +8176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 189,
+            funcId: 190,
             port: port_,
           );
         },
@@ -8171,7 +8203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 190,
+            funcId: 191,
             port: port_,
           );
         },
@@ -8201,7 +8233,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 191,
+            funcId: 192,
             port: port_,
           );
         },
@@ -8232,7 +8264,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 192,
+            funcId: 193,
             port: port_,
           );
         },
@@ -8259,7 +8291,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 193,
+            funcId: 194,
             port: port_,
           );
         },
@@ -9054,6 +9086,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TerminalImageData> dco_decode_list_terminal_image_data(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_terminal_image_data).toList();
+  }
+
+  @protected
   List<TerminalLinkData> dco_decode_list_terminal_link_data(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_terminal_link_data).toList();
@@ -9544,8 +9582,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TerminalFrame dco_decode_terminal_frame(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 36)
-      throw Exception('unexpected arr length: expect 36 but see ${arr.length}');
+    if (arr.length != 37)
+      throw Exception('unexpected arr length: expect 37 but see ${arr.length}');
     return TerminalFrame(
       sessionId: dco_decode_String(arr[0]),
       revision: dco_decode_u_64(arr[1]),
@@ -9583,6 +9621,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cells: dco_decode_list_terminal_cell_data(arr[33]),
       links: dco_decode_list_terminal_link_data(arr[34]),
       clusters: dco_decode_list_terminal_cluster_data(arr[35]),
+      images: dco_decode_list_terminal_image_data(arr[36]),
+    );
+  }
+
+  @protected
+  TerminalImageData dco_decode_terminal_image_data(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return TerminalImageData(
+      id: dco_decode_u_32(arr[0]),
+      row: dco_decode_u_32(arr[1]),
+      col: dco_decode_u_32(arr[2]),
+      cols: dco_decode_u_32(arr[3]),
+      rows: dco_decode_u_32(arr[4]),
+      png: dco_decode_list_prim_u_8_strict(arr[5]),
     );
   }
 
@@ -10940,6 +10995,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TerminalImageData> sse_decode_list_terminal_image_data(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TerminalImageData>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_terminal_image_data(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<TerminalLinkData> sse_decode_list_terminal_link_data(
     SseDeserializer deserializer,
   ) {
@@ -11694,6 +11763,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cells = sse_decode_list_terminal_cell_data(deserializer);
     var var_links = sse_decode_list_terminal_link_data(deserializer);
     var var_clusters = sse_decode_list_terminal_cluster_data(deserializer);
+    var var_images = sse_decode_list_terminal_image_data(deserializer);
     return TerminalFrame(
       sessionId: var_sessionId,
       revision: var_revision,
@@ -11731,6 +11801,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cells: var_cells,
       links: var_links,
       clusters: var_clusters,
+      images: var_images,
+    );
+  }
+
+  @protected
+  TerminalImageData sse_decode_terminal_image_data(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_u_32(deserializer);
+    var var_row = sse_decode_u_32(deserializer);
+    var var_col = sse_decode_u_32(deserializer);
+    var var_cols = sse_decode_u_32(deserializer);
+    var var_rows = sse_decode_u_32(deserializer);
+    var var_png = sse_decode_list_prim_u_8_strict(deserializer);
+    return TerminalImageData(
+      id: var_id,
+      row: var_row,
+      col: var_col,
+      cols: var_cols,
+      rows: var_rows,
+      png: var_png,
     );
   }
 
@@ -12982,6 +13074,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_terminal_image_data(
+    List<TerminalImageData> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_terminal_image_data(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_terminal_link_data(
     List<TerminalLinkData> self,
     SseSerializer serializer,
@@ -13557,6 +13661,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_terminal_cell_data(self.cells, serializer);
     sse_encode_list_terminal_link_data(self.links, serializer);
     sse_encode_list_terminal_cluster_data(self.clusters, serializer);
+    sse_encode_list_terminal_image_data(self.images, serializer);
+  }
+
+  @protected
+  void sse_encode_terminal_image_data(
+    TerminalImageData self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.id, serializer);
+    sse_encode_u_32(self.row, serializer);
+    sse_encode_u_32(self.col, serializer);
+    sse_encode_u_32(self.cols, serializer);
+    sse_encode_u_32(self.rows, serializer);
+    sse_encode_list_prim_u_8_strict(self.png, serializer);
   }
 
   @protected

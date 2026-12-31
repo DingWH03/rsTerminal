@@ -165,6 +165,7 @@ TerminalFrame _frame({
     }),
     links: const [],
     clusters: const [],
+    images: const [],
   );
 }
 

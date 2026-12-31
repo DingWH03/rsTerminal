@@ -354,6 +354,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   }) {
     _applyClipboard(frame);
     _applyNotification(frame);
+    _syncTerminalImages(frame);
     _retryTimer?.cancel();
     _retryTimer = null;
     final profile = _profile();
@@ -383,6 +384,56 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       _updateImeWindowRect();
       _scheduleImeWindowRectUpdate();
     }
+  }
+
+  void _syncTerminalImages(TerminalFrame frame) {
+    final ids = frame.images.map((image) => image.id).toSet();
+    final removed = _terminalImages.keys
+        .where((id) => !ids.contains(id))
+        .toList(growable: false);
+    if (removed.isNotEmpty) {
+      setState(() {
+        for (final id in removed) {
+          _terminalImages.remove(id)?.dispose();
+        }
+      });
+    }
+    _loadingImages.removeWhere((id) => !ids.contains(id));
+    for (final image in frame.images) {
+      if (_terminalImages.containsKey(image.id) ||
+          _loadingImages.contains(image.id)) {
+        continue;
+      }
+      _loadingImages.add(image.id);
+      unawaited(_decodeTerminalImage(image));
+    }
+  }
+
+  Future<void> _decodeTerminalImage(TerminalImageData data) async {
+    ui.Image? decoded;
+    try {
+      final codec = await ui.instantiateImageCodec(data.png);
+      final frame = await codec.getNextFrame();
+      decoded = frame.image;
+      codec.dispose();
+    } catch (_) {
+      decoded = null;
+    }
+    _loadingImages.remove(data.id);
+    if (!mounted) {
+      decoded?.dispose();
+      return;
+    }
+    final stillPresent =
+        _frame?.images.any((image) => image.id == data.id) ?? false;
+    if (!stillPresent || decoded == null) {
+      decoded?.dispose();
+      return;
+    }
+    setState(() {
+      _terminalImages[data.id]?.dispose();
+      _terminalImages[data.id] = decoded!;
+    });
   }
 
   void _applyNotification(TerminalFrame frame) {

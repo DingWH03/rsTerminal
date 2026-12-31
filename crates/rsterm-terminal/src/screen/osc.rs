@@ -84,8 +84,9 @@ impl Screen {
             "112" => self.cursor_override = None,
             "133" => self.handle_osc133(rest),
             "633" => self.handle_osc633(rest),
+            "1337" => self.handle_osc1337(rest),
             _ => {
-                // Other families (iTerm2 1337, fonts 50, etc.) are ignored.
+                // Other OSC families (fonts 50, pointer/other extensions) are ignored.
             }
         }
     }
@@ -245,7 +246,7 @@ fn format_xterm_rgb((r, g, b): (u8, u8, u8)) -> String {
     format!("rgb:{r:04x}/{g:04x}/{b:04x}")
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buffer = 0u32;
     let mut bits = 0u32;

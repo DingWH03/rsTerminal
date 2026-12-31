@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -2299,6 +2299,9 @@ class TerminalFrame {
   /// Non-trivial grapheme clusters referenced by cells.
   final List<TerminalClusterData> clusters;
 
+  /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+  final List<TerminalImageData> images;
+
   const TerminalFrame({
     required this.sessionId,
     required this.revision,
@@ -2336,6 +2339,7 @@ class TerminalFrame {
     required this.cells,
     required this.links,
     required this.clusters,
+    required this.images,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -2378,7 +2382,8 @@ class TerminalFrame {
       cursorColor.hashCode ^
       cells.hashCode ^
       links.hashCode ^
-      clusters.hashCode;
+      clusters.hashCode ^
+      images.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2420,7 +2425,51 @@ class TerminalFrame {
           cursorColor == other.cursorColor &&
           cells == other.cells &&
           links == other.links &&
-          clusters == other.clusters;
+          clusters == other.clusters &&
+          images == other.images;
+}
+
+/// One visible terminal graphics image (PNG bytes plus cell placement).
+class TerminalImageData {
+  final int id;
+  final int row;
+  final int col;
+  final int cols;
+  final int rows;
+  final Uint8List png;
+
+  const TerminalImageData({
+    required this.id,
+    required this.row,
+    required this.col,
+    required this.cols,
+    required this.rows,
+    required this.png,
+  });
+
+  static Future<TerminalImageData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalImageDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      row.hashCode ^
+      col.hashCode ^
+      cols.hashCode ^
+      rows.hashCode ^
+      png.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalImageData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          row == other.row &&
+          col == other.col &&
+          cols == other.cols &&
+          rows == other.rows &&
+          png == other.png;
 }
 
 /// One visible OSC 8 hyperlink span in a terminal frame.

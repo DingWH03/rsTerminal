@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 490972522;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1342900095;
 
 // Section: executor
 
@@ -9204,6 +9204,38 @@ fn wire__crate__api__types__terminal_frame_default_impl(
         },
     )
 }
+fn wire__crate__api__types__terminal_image_data_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "terminal_image_data_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::types::TerminalImageData::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__terminal_link_data_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -10671,6 +10703,20 @@ impl SseDecode for Vec<crate::api::types::TerminalClusterData> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::TerminalImageData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::TerminalImageData>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::TerminalLinkData> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11448,6 +11494,7 @@ impl SseDecode for crate::api::types::TerminalFrame {
         let mut var_links = <Vec<crate::api::types::TerminalLinkData>>::sse_decode(deserializer);
         let mut var_clusters =
             <Vec<crate::api::types::TerminalClusterData>>::sse_decode(deserializer);
+        let mut var_images = <Vec<crate::api::types::TerminalImageData>>::sse_decode(deserializer);
         return crate::api::types::TerminalFrame {
             session_id: var_sessionId,
             revision: var_revision,
@@ -11485,6 +11532,27 @@ impl SseDecode for crate::api::types::TerminalFrame {
             cells: var_cells,
             links: var_links,
             clusters: var_clusters,
+            images: var_images,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::TerminalImageData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <u32>::sse_decode(deserializer);
+        let mut var_row = <u32>::sse_decode(deserializer);
+        let mut var_col = <u32>::sse_decode(deserializer);
+        let mut var_cols = <u32>::sse_decode(deserializer);
+        let mut var_rows = <u32>::sse_decode(deserializer);
+        let mut var_png = <Vec<u8>>::sse_decode(deserializer);
+        return crate::api::types::TerminalImageData {
+            id: var_id,
+            row: var_row,
+            col: var_col,
+            cols: var_cols,
+            rows: var_rows,
+            png: var_png,
         };
     }
 }
@@ -12640,77 +12708,83 @@ fn pde_ffi_dispatcher_primary_impl(
         178 => {
             wire__crate__api__types__terminal_frame_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        179 => wire__crate__api__types__terminal_link_data_default_impl(
+        179 => wire__crate__api__types__terminal_image_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__types__text_edit_apply_result_data_default_impl(
+        180 => wire__crate__api__types__terminal_link_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        181 => wire__crate__api__types__text_edit_event_data_default_impl(
+        181 => wire__crate__api__types__text_edit_apply_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        182 => wire__crate__api__types__text_edit_operation_data_default_impl(
+        182 => wire__crate__api__types__text_edit_event_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        183 => wire__crate__api__types__text_highlight_data_default_impl(
+        183 => wire__crate__api__types__text_edit_operation_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        184 => wire__crate__api__types__text_highlight_span_data_default_impl(
+        184 => wire__crate__api__types__text_highlight_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        185 => {
+        185 => wire__crate__api__types__text_highlight_span_data_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        186 => {
             wire__crate__api__types__text_page_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        186 => wire__crate__api__types__text_search_match_data_default_impl(
+        187 => wire__crate__api__types__text_search_match_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        187 => wire__crate__api__types__text_search_result_data_default_impl(
+        188 => wire__crate__api__types__text_search_result_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        188 => {
+        189 => {
             wire__crate__api__types__theme_colors_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        189 => {
+        190 => {
             wire__crate__api__types__transfer_data_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        190 => wire__crate__api__types__transfer_file_data_default_impl(
+        191 => wire__crate__api__types__transfer_file_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        191 => wire__crate__api__types__transfer_task_data_default_impl(
+        192 => wire__crate__api__types__transfer_task_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        192 => wire__crate__api__engine__unlock_database_impl(port, ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__engine__unlock_database_impl(port, ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__types__user_data_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13918,6 +13992,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TerminalFrame {
             self.cells.into_into_dart().into_dart(),
             self.links.into_into_dart().into_dart(),
             self.clusters.into_into_dart().into_dart(),
+            self.images.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13930,6 +14005,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TerminalFrame>
     for crate::api::types::TerminalFrame
 {
     fn into_into_dart(self) -> crate::api::types::TerminalFrame {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::TerminalImageData {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.row.into_into_dart().into_dart(),
+            self.col.into_into_dart().into_dart(),
+            self.cols.into_into_dart().into_dart(),
+            self.rows.into_into_dart().into_dart(),
+            self.png.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::TerminalImageData
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TerminalImageData>
+    for crate::api::types::TerminalImageData
+{
+    fn into_into_dart(self) -> crate::api::types::TerminalImageData {
         self
     }
 }
@@ -14949,6 +15049,16 @@ impl SseEncode for Vec<crate::api::types::TerminalClusterData> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::TerminalImageData> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::TerminalImageData>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::TerminalLinkData> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -15480,6 +15590,19 @@ impl SseEncode for crate::api::types::TerminalFrame {
         <Vec<crate::api::types::TerminalCellData>>::sse_encode(self.cells, serializer);
         <Vec<crate::api::types::TerminalLinkData>>::sse_encode(self.links, serializer);
         <Vec<crate::api::types::TerminalClusterData>>::sse_encode(self.clusters, serializer);
+        <Vec<crate::api::types::TerminalImageData>>::sse_encode(self.images, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::TerminalImageData {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.id, serializer);
+        <u32>::sse_encode(self.row, serializer);
+        <u32>::sse_encode(self.col, serializer);
+        <u32>::sse_encode(self.cols, serializer);
+        <u32>::sse_encode(self.rows, serializer);
+        <Vec<u8>>::sse_encode(self.png, serializer);
     }
 }
 

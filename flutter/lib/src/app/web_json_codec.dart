@@ -717,6 +717,31 @@ Map<String, dynamic> encodeTerminalClusterData(TerminalClusterData value) => {
   'text': value.text,
 };
 
+TerminalImageData decodeTerminalImageData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalImageData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    col: ((m['col'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    rows: ((m['rows'] as num?)?.toInt() ?? 0),
+    png: Uint8List.fromList(
+      (m['png'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+  );
+}
+
+Map<String, dynamic> encodeTerminalImageData(TerminalImageData value) => {
+  'id': value.id,
+  'row': value.row,
+  'col': value.col,
+  'cols': value.cols,
+  'rows': value.rows,
+  'png': value.png.toList(growable: false),
+};
+
 ImportedThemeData decodeImportedThemeData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return ImportedThemeData(
@@ -796,6 +821,9 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
     clusters: ((m['clusters'] as List?) ?? const [])
         .map((e) => decodeTerminalClusterData(e))
         .toList(growable: false),
+    images: ((m['images'] as List?) ?? const [])
+        .map((e) => decodeTerminalImageData(e))
+        .toList(growable: false),
   );
 }
 
@@ -841,6 +869,9 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
       .toList(growable: false),
   'clusters': value.clusters
       .map((e) => encodeTerminalClusterData(e))
+      .toList(growable: false),
+  'images': value.images
+      .map((e) => encodeTerminalImageData(e))
       .toList(growable: false),
 };
 

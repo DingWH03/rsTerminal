@@ -394,6 +394,18 @@ pub struct TerminalClusterData {
     pub text: String,
 }
 
+/// One visible terminal graphics image (PNG bytes plus cell placement).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalImageData {
+    pub id: u32,
+    pub row: u32,
+    pub col: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub png: Vec<u8>,
+}
+
 /// Parsed terminal theme file result.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -463,6 +475,8 @@ pub struct TerminalFrame {
     pub links: Vec<TerminalLinkData>,
     /// Non-trivial grapheme clusters referenced by cells.
     pub clusters: Vec<TerminalClusterData>,
+    /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+    pub images: Vec<TerminalImageData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

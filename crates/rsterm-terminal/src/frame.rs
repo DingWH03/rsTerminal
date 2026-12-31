@@ -65,6 +65,16 @@ pub struct FrameCluster {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameImage {
+    pub id: u32,
+    pub row: u32,
+    pub col: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub png: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameLink {
     pub row: u32,
     pub col: u32,
@@ -113,6 +123,7 @@ pub struct TerminalFrameData {
     pub cells: Vec<FrameCell>,
     pub links: Vec<FrameLink>,
     pub clusters: Vec<FrameCluster>,
+    pub images: Vec<FrameImage>,
 }
 
 #[derive(Clone)]
@@ -492,18 +503,43 @@ pub fn build_frame_cached(
         .into_iter()
         .map(|(id, text)| FrameCluster { id, text })
         .collect();
+    let scrollback_rows = if in_alt { 0 } else { screen.scrollback_lines() };
+    let images: Vec<FrameImage> = screen
+        .screen_images()
+        .iter()
+        .filter_map(|image| {
+            let virtual_row = scrollback_rows + image.row;
+            let display_row = virtual_row as isize - start as isize;
+            if display_row < 0 || display_row >= rows as isize {
+                return None;
+            }
+            Some(FrameImage {
+                id: image.id,
+                row: display_row as u32,
+                col: image.col as u32,
+                cols: image.cols as u32,
+                rows: image.rows as u32,
+                png: image.png.clone(),
+            })
+        })
+        .collect();
     if cache_enabled {
         cache.rows = next_rows;
     }
     let cursor_row = screen.cursor_viewport_row(rows, offset);
+    let cursor_col = if screen.cursor_x < cols {
+        screen.visual_cursor_col().min(cols.saturating_sub(1))
+    } else {
+        screen.cursor_x
+    };
     TerminalFrameData {
         session_id: view.session_id.to_string(),
         revision,
         rows: rows as u32,
         cols: cols as u32,
         cursor_row: cursor_row.map(|r| r as i32).unwrap_or(-1),
-        cursor_col: if screen.cursor_x < cols {
-            screen.cursor_x as i32
+        cursor_col: if cursor_col < cols {
+            cursor_col as i32
         } else {
             -1
         },
@@ -539,6 +575,7 @@ pub fn build_frame_cached(
         cells,
         links,
         clusters,
+        images,
     }
 }
 
@@ -887,6 +924,92 @@ mod tests {
             .expect("plain URL detected");
         assert_eq!(url.col, 6);
         assert_eq!(url.length, "https://example.com/path".len() as u32);
+    }
+
+    #[test]
+    fn frame_projects_images_and_visual_cursor() {
+        let mut term = crate::Terminal::new(4, 10);
+        term.set_zsh_quirks(false);
+        let mut png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png, 1, 1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(&[255, 0, 0, 255]).unwrap();
+            writer.finish().unwrap();
+        }
+        let b64 = {
+            const TABLE: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::new();
+            for chunk in png.chunks(3) {
+                let n = (u32::from(chunk[0]) << 16)
+                    | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+                    | u32::from(*chunk.get(2).unwrap_or(&0));
+                out.push(TABLE[((n >> 18) & 63) as usize] as char);
+                out.push(TABLE[((n >> 12) & 63) as usize] as char);
+                out.push(if chunk.len() > 1 {
+                    TABLE[((n >> 6) & 63) as usize] as char
+                } else {
+                    '='
+                });
+                out.push(if chunk.len() > 2 {
+                    TABLE[(n & 63) as usize] as char
+                } else {
+                    '='
+                });
+            }
+            out
+        };
+        term.write(
+            format!("\x1b[2;3H\x1b]1337;File=inline=1;width=2px;height=2px:{b64}\x07").as_bytes(),
+        );
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (30, 30, 30),
+            palette: [(0, 0, 0); 16],
+        };
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 4,
+                cols: 10,
+                scroll_offset: 0,
+            },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut FrameRowCache::new(),
+        );
+        assert_eq!(frame.images.len(), 1);
+        assert_eq!(frame.images[0].row, 1);
+        assert_eq!(frame.images[0].col, 2);
+        assert_eq!(frame.images[0].cols, 1);
+        assert_eq!(frame.images[0].rows, 1);
+
+        term.write(b"\x1b[2;1H");
+        term.write("שלום".as_bytes());
+        term.write(b"\x1b[2G");
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 4,
+                cols: 10,
+                scroll_offset: 0,
+            },
+            &theme,
+            false,
+            2,
+            false,
+            0,
+            &mut FrameRowCache::new(),
+        );
+        assert_eq!(frame.cursor_col, 3);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -221,6 +222,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastCellPixelWidth = 0;
   int _lastCellPixelHeight = 0;
   BigInt? _lastNotificationSeq;
+  final Map<int, ui.Image> _terminalImages = {};
+  final Set<int> _loadingImages = {};
   bool _showHandles = false;
   bool _bellFlash = false;
   double _zoom = 1.0;
@@ -367,6 +370,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   @override
   void dispose() {
+    for (final image in _terminalImages.values) {
+      image.dispose();
+    }
+    _terminalImages.clear();
     _removeSelectionToolbar();
     widget.surfaceController._unbindSurface(this);
     _appController?.terminalPulse.removeListener(_handleTerminalPulse);
@@ -634,6 +641,9 @@ class _TerminalSurfaceState extends State<TerminalSurface>
                               rectangularSelection: _rectSelecting,
                               searchMatches: widget.searchMatches,
                               searchCurrentIndex: widget.searchCurrentIndex,
+                              images: Map<int, ui.Image>.unmodifiable(
+                                _terminalImages,
+                              ),
                             ),
                           ),
                         ),

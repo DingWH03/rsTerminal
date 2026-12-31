@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../rust/api/types.dart';
@@ -194,6 +195,32 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
     clusters: ((m['clusters'] as List?) ?? const [])
         .map((e) => decodeTerminalClusterData(e))
         .toList(growable: false),
+    images: ((m['images'] as List?) ?? const [])
+        .map((e) => decodeTerminalImageData(e))
+        .toList(growable: false),
+  );
+}
+
+TerminalImageData decodeTerminalImageData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  final pngRaw = m['png'];
+  final Uint8List png;
+  if (pngRaw is String) {
+    png = base64Decode(pngRaw);
+  } else {
+    png = Uint8List.fromList(
+      ((pngRaw as List?) ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    );
+  }
+  return TerminalImageData(
+    id: ((m['id'] as num?)?.toInt() ?? 0),
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    col: ((m['col'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    rows: ((m['rows'] as num?)?.toInt() ?? 0),
+    png: png,
   );
 }
 

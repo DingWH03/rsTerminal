@@ -99,6 +99,41 @@ impl Serialize for CompactCells<'_> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct WireImageOwned {
+    id: u32,
+    row: u32,
+    col: u32,
+    cols: u32,
+    rows: u32,
+    png: String,
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct WireFrame<'a> {
     session_id: &'a str,
     revision: u64,
@@ -136,6 +171,7 @@ struct WireFrame<'a> {
     cells: CompactCells<'a>,
     links: &'a [TerminalLinkData],
     clusters: &'a [TerminalClusterData],
+    images: Vec<WireImageOwned>,
 }
 
 pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFrame {
@@ -176,6 +212,18 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
         cells: CompactCells(&frame.cells),
         links: &frame.links,
         clusters: &frame.clusters,
+        images: frame
+            .images
+            .iter()
+            .map(|image| WireImageOwned {
+                id: image.id,
+                row: image.row,
+                col: image.col,
+                cols: image.cols,
+                rows: image.rows,
+                png: encode_base64(&image.png),
+            })
+            .collect(),
     };
     let json = serde_json::to_string(&wire).expect("terminal frame is serializable");
     let raw = RawValue::from_string(json).expect("encoded terminal frame is valid JSON");

@@ -280,6 +280,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TerminalClusterData> dco_decode_list_terminal_cluster_data(dynamic raw);
 
   @protected
+  List<TerminalImageData> dco_decode_list_terminal_image_data(dynamic raw);
+
+  @protected
   List<TerminalLinkData> dco_decode_list_terminal_link_data(dynamic raw);
 
   @protected
@@ -408,6 +411,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame dco_decode_terminal_frame(dynamic raw);
+
+  @protected
+  TerminalImageData dco_decode_terminal_image_data(dynamic raw);
 
   @protected
   TerminalLinkData dco_decode_terminal_link_data(dynamic raw);
@@ -790,6 +796,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TerminalImageData> sse_decode_list_terminal_image_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TerminalLinkData> sse_decode_list_terminal_link_data(
     SseDeserializer deserializer,
   );
@@ -946,6 +957,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_terminal_frame(SseDeserializer deserializer);
+
+  @protected
+  TerminalImageData sse_decode_terminal_image_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TerminalLinkData sse_decode_terminal_link_data(SseDeserializer deserializer);
@@ -1442,6 +1458,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_terminal_image_data(
+    List<TerminalImageData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_terminal_link_data(
     List<TerminalLinkData> self,
     SseSerializer serializer,
@@ -1638,6 +1660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_terminal_frame(TerminalFrame self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_terminal_image_data(
+    TerminalImageData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_terminal_link_data(
