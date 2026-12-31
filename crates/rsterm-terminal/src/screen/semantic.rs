@@ -35,7 +35,17 @@ impl Screen {
             }
             "P" => {
                 // Property bag (WezTerm/Kitty): e.g. `P;k=i` initial prompt.
-                let is_initial = parts.clone().any(|p| p == "k=i" || p.starts_with("k=i"));
+                let mut is_initial = false;
+                for property in parts {
+                    if property == "k=i" || property.starts_with("k=i") {
+                        is_initial = true;
+                    }
+                    if let Some(cwd) = property.strip_prefix("Cwd=")
+                        && !cwd.is_empty()
+                    {
+                        self.cwd = Some(parse_osc7_cwd(cwd).unwrap_or_else(|| cwd.to_string()));
+                    }
+                }
                 self.semantic.last_kind = Some(Osc133Kind::PromptProperty);
                 if is_initial {
                     self.semantic.command_running = false;
@@ -236,9 +246,10 @@ mod osc133_tests {
     #[test]
     fn osc133_property_initial_prompt_bumps_mark() {
         let mut screen = Screen::new(2, 40);
-        screen.osc_dispatch("133;P;k=i");
+        screen.osc_dispatch("133;P;k=i;Cwd=/tmp/rsterm");
         assert_eq!(screen.semantic.mark_seq, 1);
         assert_eq!(screen.semantic.last_kind, Some(Osc133Kind::PromptProperty));
+        assert_eq!(screen.cwd.as_deref(), Some("/tmp/rsterm"));
     }
 
     #[test]

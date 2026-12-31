@@ -42,6 +42,7 @@ pub struct Parser {
     osc_overflow: bool,
     dcs_buf: Vec<u8>,
     dcs_overflow: bool,
+    dcs_ignored: bool,
     sequence_overflow: bool,
     utf8_pending: Vec<u8>,
 }
@@ -71,6 +72,7 @@ impl Parser {
             osc_overflow: false,
             dcs_buf: Vec::new(),
             dcs_overflow: false,
+            dcs_ignored: false,
             sequence_overflow: false,
             utf8_pending: Vec::new(),
         }
@@ -140,7 +142,7 @@ impl Parser {
     }
 
     fn finish_dcs(&mut self, handler: &mut dyn TermHandler) {
-        if !self.sequence_overflow && !self.dcs_overflow {
+        if !self.dcs_ignored && !self.sequence_overflow && !self.dcs_overflow {
             let prefix: String = self.intermediates.iter().map(|&b| b as char).collect();
             let body = String::from_utf8_lossy(&self.dcs_buf).to_string();
             let data = format!("{prefix}{body}");
@@ -151,6 +153,7 @@ impl Parser {
         self.params.clear();
         self.current_param = 0;
         self.dcs_overflow = false;
+        self.dcs_ignored = false;
         self.sequence_overflow = false;
         self.state = State::Ground;
     }
@@ -162,6 +165,7 @@ impl Parser {
                 self.reset_csi();
                 self.dcs_buf.clear();
                 self.dcs_overflow = false;
+                self.dcs_ignored = false;
                 handler.execute(byte);
                 self.state = State::Ground;
             }
@@ -169,6 +173,7 @@ impl Parser {
                 self.reset_csi();
                 self.dcs_buf.clear();
                 self.dcs_overflow = false;
+                self.dcs_ignored = false;
                 self.state = State::Escape;
             }
             _ => {}
@@ -255,6 +260,7 @@ impl Parser {
                 self.current_param = 0;
                 self.dcs_buf.clear();
                 self.dcs_overflow = false;
+                self.dcs_ignored = false;
                 self.sequence_overflow = false;
                 self.state = State::DcsEntry;
             }
@@ -484,7 +490,10 @@ impl Parser {
                 self.push_intermediate(byte);
                 self.state = State::DcsIntermediate;
             }
-            0x3A => self.state = State::DcsIgnore,
+            0x3A => {
+                self.dcs_ignored = true;
+                self.state = State::DcsIgnore;
+            }
             0x30..=0x39 => {
                 self.current_param = (byte - 0x30) as i64;
                 self.state = State::DcsParam;
@@ -493,6 +502,7 @@ impl Parser {
                 self.state = if self.push_param() {
                     State::DcsParam
                 } else {
+                    self.dcs_ignored = true;
                     State::DcsIgnore
                 };
             }
@@ -501,6 +511,7 @@ impl Parser {
                 self.state = State::DcsParam;
             }
             0x40..=0x7E => {
+                self.dcs_ignored = true;
                 self.state = State::DcsIgnore;
             }
             0x7F => {}
@@ -523,6 +534,7 @@ impl Parser {
             }
             0x3B => {
                 if !self.push_param() {
+                    self.dcs_ignored = true;
                     self.state = State::DcsIgnore;
                 }
             }
@@ -530,6 +542,7 @@ impl Parser {
                 self.push_intermediate(byte);
             }
             0x40..=0x7E => {
+                self.dcs_ignored = true;
                 self.state = State::DcsIgnore;
             }
             0x7F => {}
@@ -669,6 +682,25 @@ mod tests {
         fn dcs_dispatch(&mut self, _data: &str) {
             self.dcs_calls += 1;
         }
+    }
+
+    #[test]
+    fn ignored_dcs_payload_is_not_dispatched() {
+        struct Capture(Vec<String>);
+        impl crate::parser::TermHandler for Capture {
+            fn print(&mut self, _: char) {}
+            fn execute(&mut self, _: u8) {}
+            fn esc_dispatch(&mut self, _: &[u8], _: u8) {}
+            fn csi_dispatch(&mut self, _: &[i64], _: &[u8], _: u8) {}
+            fn osc_dispatch(&mut self, _: &str) {}
+            fn dcs_dispatch(&mut self, data: &str) {
+                self.0.push(data.to_string());
+            }
+        }
+        let mut parser = Parser::new();
+        let mut capture = Capture(Vec::new());
+        parser.process(b"\x1bPzz\x1b\\\x1bP+q436f\x1b\\", &mut capture);
+        assert_eq!(capture.0, vec!["+436f".to_string()]);
     }
 
     #[test]

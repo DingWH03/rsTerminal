@@ -24,11 +24,11 @@ impl Screen {
         let mut replied = false;
         for cap_token in query.split(';').filter(|s| !s.is_empty()) {
             let cap = xt_hex_decode(cap_token).unwrap_or_else(|| cap_token.to_string());
-            if let Some(value) = xt_cap_value(&cap) {
+            if let Some(value) = self.xt_cap_value(&cap) {
                 reply.push_str("1+r");
                 reply.push_str(&xt_hex_encode(&cap));
                 reply.push('=');
-                reply.push_str(&xt_hex_encode(value));
+                reply.push_str(&xt_hex_encode(&value));
             } else {
                 reply.push_str("0+r");
                 reply.push_str(&xt_hex_encode(&cap));
@@ -59,14 +59,17 @@ fn xt_hex_decode(s: &str) -> Option<String> {
     Some(out)
 }
 
-fn xt_cap_value(cap: &str) -> Option<&'static str> {
-    match cap {
-        "Co" | "colors" => Some("256"),
-        "RGB" | "Tc" => Some("1"),
-        "TN" | "name" => Some("xterm-256color"),
-        "am" | "xn" | "km" | "cc" | "mi" | "da" | "hs" => Some("1"),
-        "cols" => None, // use window size report instead
-        _ => None,
+impl Screen {
+    fn xt_cap_value(&self, cap: &str) -> Option<String> {
+        match cap {
+            "Co" | "colors" => Some("256".to_string()),
+            "RGB" | "Tc" => Some("1".to_string()),
+            "TN" | "name" => Some("xterm-256color".to_string()),
+            "am" | "xn" | "km" | "cc" | "mi" | "da" | "hs" => Some("1".to_string()),
+            "cols" => Some(self.cols.to_string()),
+            "lines" => Some(self.rows.to_string()),
+            _ => None,
+        }
     }
 }
 
