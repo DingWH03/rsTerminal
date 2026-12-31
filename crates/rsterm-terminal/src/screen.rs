@@ -57,6 +57,15 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
+#[derive(Debug, Default, Clone)]
+struct KittyChunk {
+    data: String,
+    action: String,
+    quiet: u32,
+    columns: Option<usize>,
+    rows: Option<usize>,
+}
+
 /// A decoded terminal image (Sixel / Kitty graphics / iTerm2 inline image)
 /// anchored to a live screen cell. PNG bytes are cached until the placement
 /// scrolls off screen or is cleared.
@@ -254,7 +263,7 @@ pub struct Screen {
     screen_images: Vec<ScreenImage>,
     next_image_id: u32,
     kitty_images: HashMap<u32, Vec<u8>>,
-    kitty_chunks: HashMap<u32, String>,
+    kitty_chunks: HashMap<u32, KittyChunk>,
 
     /// OSC 8 hyperlink URI table; cell.hyperlink indexes this table (0 = none).
     hyperlinks: Vec<String>,
@@ -2232,14 +2241,7 @@ impl Screen {
     fn scroll_up(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         if n > 0 && !self.screen_images.is_empty() {
-            self.screen_images.retain_mut(|image| {
-                if image.row < n {
-                    false
-                } else {
-                    image.row -= n;
-                    true
-                }
-            });
+            self.scroll_images_up_in_region(n);
         }
         let start = self.scroll_top;
         let use_scrollback = !self.in_alternate_screen();
@@ -2280,10 +2282,7 @@ impl Screen {
     fn scroll_down(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
         if n > 0 && !self.screen_images.is_empty() {
-            self.screen_images.retain_mut(|image| {
-                image.row = image.row.saturating_add(n);
-                image.row < self.rows
-            });
+            self.scroll_images_down_in_region(n);
         }
         for _ in 0..n {
             let _removed = self.cells.remove(self.scroll_bottom);

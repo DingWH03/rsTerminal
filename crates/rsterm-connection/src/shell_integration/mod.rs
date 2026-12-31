@@ -94,7 +94,9 @@ pub struct RemoteLaunch {
 fn next_temp_seq() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
-    NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+    let counter = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let random = uuid::Uuid::new_v4().as_u128() as u64;
+    random ^ counter.rotate_left(17)
 }
 
 /// Build and materialize the local integration plan for `shell_path`.
@@ -117,7 +119,7 @@ pub fn prepare_local(
             posix::prepare_local(seq, shell_path, original_env_file)
         }
         ShellKind::Tcsh if cfg!(unix) => tcsh::prepare_local(seq, home),
-        ShellKind::Xonsh if cfg!(unix) => xonsh::prepare_local(seq),
+        ShellKind::Xonsh if cfg!(unix) => xonsh::prepare_local(seq, shell_path),
         ShellKind::Nu if cfg!(unix) => nu::prepare_local(seq, user_nu_config),
         ShellKind::PowerShell => powershell::prepare_local(seq),
         ShellKind::Cmd => cmd::prepare_local(),
@@ -132,10 +134,15 @@ pub fn prepare_local(
 /// Launch command for a remote Windows OpenSSH server. Uses PowerShell with
 /// an encoded startup script when available, otherwise a best-effort cmd PROMPT.
 pub fn remote_windows_command(powershell: Option<&str>) -> String {
-    if let Some(executable) = powershell {
+    if let Some(executable) = powershell
+        && !executable.is_empty()
+        && executable
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+    {
         return powershell::remote_command(executable);
     }
-    "cmd.exe /k prompt $E]7;$P$E\\$E]133;A$E\\$P$G$E]133;B$E\\".to_string()
+    "cmd.exe /k prompt $E]7;file:///$P$E\\$E]133;A$E\\$P$G$E]133;B$E\\".to_string()
 }
 
 pub fn prepare_remote(shell_path: &str, token: &str) -> Option<RemoteLaunch> {
@@ -190,23 +197,28 @@ pub(super) fn fish_quote(value: &str) -> String {
 }
 
 pub(super) fn write_private_file(path: &Path, content: &str) -> std::io::Result<()> {
-    std::fs::write(path, content)?;
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options.open(path)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all().ok();
     Ok(())
 }
 
 pub(super) fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(path)?;
+    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
-    Ok(())
+    builder.create(path)
 }
 
 #[cfg(test)]
@@ -296,7 +308,7 @@ mod tests {
             .iter()
             .find(|(key, _)| *key == "PROMPT")
             .expect("cmd prompt");
-        assert!(prompt.contains("$E]7;$P$E\\"));
+        assert!(prompt.contains("$E]7;file:///$P$E\\"));
         assert!(prompt.contains("$E]133;A$E\\"));
         assert!(prompt.contains("$E]133;B$E\\"));
         for path in ps.cleanup_paths {

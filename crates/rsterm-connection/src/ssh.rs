@@ -1007,12 +1007,21 @@ async fn exec_capture(handle: &Handle<SshClient>, cmd: &str) -> Option<String> {
         return None;
     }
     let mut out = Vec::new();
+    let mut exit_status = None;
     loop {
         match timeout(Duration::from_secs(3), ch.wait()).await {
             Ok(Some(ChannelMsg::Data { data })) => out.extend_from_slice(&data),
+            Ok(Some(ChannelMsg::ExitStatus {
+                exit_status: status,
+            })) => {
+                exit_status = Some(status);
+            }
             Ok(Some(ChannelMsg::Eof)) | Ok(Some(ChannelMsg::Close)) | Ok(None) | Err(_) => break,
-            Ok(Some(ChannelMsg::ExitStatus { .. })) | Ok(Some(_)) => {}
+            Ok(Some(_)) => {}
         }
+    }
+    if exit_status.is_some_and(|status| status != 0) {
+        return None;
     }
     let text = String::from_utf8_lossy(&out).trim().to_string();
     (!text.is_empty()).then_some(text)
@@ -1035,11 +1044,20 @@ fn fish_version_supports_init_command(version: &str) -> bool {
 }
 
 async fn remote_fish_supports_init_command(handle: &Handle<SshClient>, shell_path: &str) -> bool {
-    let quoted = format!("'{}'", shell_path);
-    let cmd = format!("/bin/sh -c \"{} --version\"", quoted);
+    if shell_path.chars().any(|ch| ch.is_control()) || shell_path.contains('\0') {
+        return false;
+    }
+    let command = format!(
+        "{} --version",
+        crate::shell_integration::posix_quote(shell_path)
+    );
+    let cmd = format!(
+        "/bin/sh -c {}",
+        crate::shell_integration::posix_quote(&command)
+    );
     match exec_capture(handle, &cmd).await {
         Some(output) => fish_version_supports_init_command(&output),
-        None => true,
+        None => false,
     }
 }
 
@@ -1048,15 +1066,18 @@ async fn detect_remote_windows_command(handle: &Handle<SshClient>) -> Option<Str
     if !comspec.to_ascii_lowercase().contains("cmd.exe") {
         return None;
     }
-    let powershell = if exec_capture(handle, "cmd.exe /c where powershell.exe")
-        .await
-        .is_some()
-    {
+    let has = |output: Option<String>, executable: &str| {
+        output.is_some_and(|text| text.to_ascii_lowercase().contains(executable))
+    };
+    let powershell = if has(
+        exec_capture(handle, "cmd.exe /c where powershell.exe").await,
+        "powershell.exe",
+    ) {
         Some("powershell.exe")
-    } else if exec_capture(handle, "cmd.exe /c where pwsh.exe")
-        .await
-        .is_some()
-    {
+    } else if has(
+        exec_capture(handle, "cmd.exe /c where pwsh.exe").await,
+        "pwsh.exe",
+    ) {
         Some("pwsh.exe")
     } else {
         None
