@@ -193,6 +193,7 @@ pub fn connect_ssh_session(
     let host_clone = host.clone();
     let from_tx = from_conn_tx.clone();
     let ssh_repaint = repaint.clone();
+    let error_repaint = repaint.clone();
 
     let thread = std::thread::spawn(move || {
         // A small multi-thread runtime keeps the shared PTY read loop
@@ -231,7 +232,7 @@ pub fn connect_ssh_session(
             jump_hosts,
             forwards,
         )) {
-            let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
+            emit_conn_state(&from_conn_tx, &error_repaint, ConnectionState::Error(msg));
         }
     });
 
