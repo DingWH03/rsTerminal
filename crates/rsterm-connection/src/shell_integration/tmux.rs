@@ -6,14 +6,24 @@
 //! execs the real shell. No persistent files or changes to user dotfiles are
 //! required.
 
-use super::{base64_encode, fish_quote, posix_quote};
+use super::{fish_quote, posix_quote};
 
-pub(super) fn default_command(inner_script: &str) -> String {
-    let b64 = base64_encode(inner_script.as_bytes());
-    let decode = "base64 -d 2>/dev/null || base64 -D";
-    format!(
-        "/bin/sh -c 'b64() {{ {decode}; }}; umask 077; f=/tmp/rsterm-tmux-$$.sh; printf %s {b64} | b64 > \"$f\"; exec /bin/sh \"$f\"'"
-    )
+pub(super) fn double_quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '"' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
+/// Wrap an inner shell script so it runs through /bin/sh regardless of the
+/// default shell tmux uses to parse `default-command`.
+pub(super) fn shell_command(inner_script: &str) -> String {
+    format!("/bin/sh -c {}", posix_quote(inner_script))
 }
 
 pub(super) fn posix_function(command: &str) -> String {
