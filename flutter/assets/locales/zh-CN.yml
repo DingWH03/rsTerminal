@@ -204,6 +204,9 @@ home_file_manager_desc: "浏览本地与远程文件"
 home_new_connection_desc: "创建保存连接或临时连接"
 home_active_desc: "返回当前活动会话"
 home_no_connections_hint: "创建保存的连接，或使用“连接”直接打开临时会话。"
+home_current_session: "当前会话"
+home_recent_connections: "最近与收藏"
+home_view_all: "查看全部"
 new_connection: "新建连接"
 
 # ---- 侧边栏 ----

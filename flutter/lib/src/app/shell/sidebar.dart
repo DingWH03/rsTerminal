@@ -45,7 +45,13 @@ class _Sidebar extends StatelessWidget {
   ) {
     switch (tab) {
       case SidebarTab.home:
-        return HomePage(embedded: true);
+        return HomePage(
+          embedded: true,
+          onOpenConnections: () => onTabChanged(SidebarTab.connections),
+          onOpenCommands: () => onTabChanged(SidebarTab.commands),
+          onOpenFiles: () => onTabChanged(SidebarTab.files),
+          onOpenMonitor: () => onTabChanged(SidebarTab.monitor),
+        );
       case SidebarTab.active:
         return ActiveSessionsView(onSessionSelected: onSessionSelected);
       case SidebarTab.connections:

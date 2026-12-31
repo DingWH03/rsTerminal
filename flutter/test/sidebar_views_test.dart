@@ -12,6 +12,7 @@ import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/files/file_entry_tile.dart';
 import 'package:rsterm/src/features/files/sidebar_files_view.dart';
+import 'package:rsterm/src/features/home/home_page.dart';
 import 'package:rsterm/src/features/monitor/monitor_view.dart';
 import 'package:rsterm/src/rust/api/types.dart';
 import 'package:rsterm/src/shared/scroll_behavior.dart';
@@ -443,6 +444,102 @@ void main() {
     expect(find.byTooltip(l10n.t('fm_more_actions')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets(
+    'embedded home shows workbench shortcuts, session and top connections',
+    (tester) async {
+      ConnectionData connection(
+        String id,
+        String name, {
+        bool favorite = false,
+        String? lastConnected,
+      }) => ConnectionData(
+        id: id,
+        name: name,
+        connType: 'ssh',
+        favorite: favorite,
+        lastConnected: lastConnected,
+        sshHost: '10.0.0.1',
+        sshPort: 22,
+        portForwards: const [],
+        hasSshPassword: false,
+        envVars: const [],
+      );
+      final connections = [
+        connection(
+          'c0',
+          'Fav Server',
+          favorite: true,
+          lastConnected: '2026-01-01',
+        ),
+        connection('c1', 'Recent 1', lastConnected: '2026-12-05'),
+        connection('c2', 'Recent 2', lastConnected: '2026-12-04'),
+        connection('c3', 'Recent 3', lastConnected: '2026-12-03'),
+        connection('c4', 'Old 4', lastConnected: '2026-12-02'),
+        connection('c5', 'Old 5', lastConnected: '2026-12-01'),
+      ];
+      final bridge = _SidebarBridge(_bootstrap(connections: connections));
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: bridge.data,
+        l10n: l10n,
+        runtimeTicker: false,
+      )..sessions = [_localSession()];
+      addTearDown(controller.dispose);
+      var openConnections = 0;
+      var openCommands = 0;
+      var openFiles = 0;
+      var openMonitor = 0;
+      await tester.pumpWidget(
+        AppScope(
+          controller: controller,
+          child: MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 260,
+                height: 600,
+                child: HomePage(
+                  embedded: true,
+                  onOpenConnections: () => openConnections++,
+                  onOpenCommands: () => openCommands++,
+                  onOpenFiles: () => openFiles++,
+                  onOpenMonitor: () => openMonitor++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text(l10n.t('home_quick_start')), findsOneWidget);
+      expect(find.text(l10n.t('home_local_terminal')), findsOneWidget);
+      expect(find.text(l10n.t('home_file_manager')), findsOneWidget);
+      expect(find.text(l10n.t('home_new_connection')), findsOneWidget);
+      expect(find.text(l10n.t('sidebar_tab_commands')), findsOneWidget);
+      expect(find.text(l10n.t('home_current_session')), findsOneWidget);
+      expect(
+        find.text(_localSession().displayNumberedIdentity(l10n)),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.t('home_recent_connections')), findsOneWidget);
+      expect(find.text('Fav Server'), findsOneWidget);
+      expect(find.text('Recent 1'), findsOneWidget);
+      expect(find.text('Recent 2'), findsOneWidget);
+      expect(find.text('Recent 3'), findsOneWidget);
+      expect(find.text('Old 4'), findsNothing);
+      expect(find.text('Old 5'), findsNothing);
+
+      await tester.tap(find.text(l10n.t('home_view_all')));
+      await tester.tap(find.text(l10n.t('sidebar_tab_commands')));
+      await tester.tap(find.byTooltip(l10n.t('sidebar_tab_files')));
+      await tester.tap(find.byTooltip(l10n.t('sidebar_tab_monitor')));
+      await tester.pump();
+      expect(openConnections, 1);
+      expect(openCommands, 1);
+      expect(openFiles, 1);
+      expect(openMonitor, 1);
+    },
+  );
+
   testWidgets('active sessions keep stable identity on the first line', (
     tester,
   ) async {
