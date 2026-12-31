@@ -197,10 +197,10 @@ class _MonitorViewState extends State<MonitorView> {
         controller: _scrollController,
         child: ListView(
           controller: _scrollController,
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(3, 0, 3, 4),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
               child: Row(
                 children: [
                   Icon(
@@ -238,23 +238,27 @@ class _MonitorViewState extends State<MonitorView> {
               ),
             ),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+              radius: AppRadii.control,
+              titleSize: 12,
               title: l10n.t('sidebar_monitor_cpu'),
               trailing: _CurrentValue(
                 value: latest?.load1.toStringAsFixed(2) ?? '—',
                 color: colors.info,
               ),
               child: SizedBox(
-                height: 44,
+                height: 38,
                 child: _Sparkline(
                   values: history.map((p) => p.load1).toList(growable: false),
                   color: colors.info,
                 ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+              radius: AppRadii.control,
+              titleSize: 12,
               title: l10n.t('sidebar_monitor_mem'),
               trailing: _CurrentValue(
                 value: latest == null
@@ -263,7 +267,7 @@ class _MonitorViewState extends State<MonitorView> {
                 color: colors.success,
               ),
               child: SizedBox(
-                height: 44,
+                height: 38,
                 child: _Sparkline(
                   values: history
                       .map((p) => p.memUsedRatio)
@@ -273,9 +277,11 @@ class _MonitorViewState extends State<MonitorView> {
                 ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+              radius: AppRadii.control,
+              titleSize: 12,
               title: l10n.t('sidebar_monitor_net'),
               trailing: _NetworkValue(
                 rxBps: latestRxBps,
@@ -284,7 +290,7 @@ class _MonitorViewState extends State<MonitorView> {
                 txColor: colors.warning,
               ),
               child: SizedBox(
-                height: 44,
+                height: 38,
                 child: _Sparkline(
                   values: history
                       .map((p) => p.netRxBps)
@@ -297,9 +303,11 @@ class _MonitorViewState extends State<MonitorView> {
                 ),
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             SectionCard(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+              padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+              radius: AppRadii.control,
+              titleSize: 12,
               title: l10n.t('sidebar_monitor_disk'),
               trailing: disks.isEmpty
                   ? null

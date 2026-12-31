@@ -31,6 +31,26 @@ void main() {
     expect(tester.getSize(find.byType(FileEntryTile)).height, 44);
   });
 
+  testWidgets('compact file tile uses the dense sidebar row height', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: FileEntryTile(
+            name: 'main.rs',
+            isDir: false,
+            modifiedLabel: '12-19 22:31',
+            modifiedTooltip: '2026-12-19 22:31:00',
+            sizeLabel: '4.2 KB',
+            compact: true,
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(FileEntryTile)).height, 38);
+  });
+
   testWidgets('touch tap is immediate and long press fires', (tester) async {
     var taps = 0;
     var longPresses = 0;

@@ -9,6 +9,7 @@ import '../../app/models.dart';
 import '../../app/app_icons.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import '../connections/connection_editor.dart';
 
@@ -46,69 +47,27 @@ class _EmbeddedHome extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
-    final scheme = Theme.of(context).colorScheme;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 10),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 2, 3),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.t('home_saved_connections'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 26,
-                height: 26,
-                child: IconButton(
-                  tooltip: l10n.t('new_connection'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 26,
-                    height: 26,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(26, 26),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  onPressed: () => editConnection(context, null),
-                  icon: const Icon(Icons.add, size: 16),
-                ),
-              ),
-            ],
+        SidebarSectionHeader(
+          title: l10n.t('home_saved_connections'),
+          padding: const EdgeInsets.only(bottom: 2),
+          trailing: AppCompactIconButton(
+            tooltip: l10n.t('new_connection'),
+            icon: Icons.add,
+            size: 26,
+            iconSize: 15,
+            onPressed: () => editConnection(context, null),
           ),
         ),
         if (connections.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-            child: Column(
-              children: [
-                Icon(
-                  AppIcons.connections,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  l10n.t('home_no_connections'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          SizedBox(
+            height: 160,
+            child: EmptyState(
+              dense: true,
+              icon: AppIcons.connections,
+              title: l10n.t('home_no_connections'),
             ),
           )
         else
@@ -518,7 +477,9 @@ class _ConnectionCard extends StatelessWidget {
     final title = connection.displayName(l10n, controller.users);
     final scheme = Theme.of(context).colorScheme;
     final color = connectionColor(context, connection.connType);
-    final radius = BorderRadius.circular(compact ? 8 : 12);
+    final radius = BorderRadius.circular(
+      compact ? AppRadii.control : AppRadii.card,
+    );
     List<AnchoredMenuEntry> buildEntries() => [
       AnchoredMenuItem(
         label: l10n.t('connect'),
@@ -561,10 +522,11 @@ class _ConnectionCard extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(bottom: compact ? 2 : 0),
       child: Material(
-        color: scheme.surfaceContainerHigh,
+        color: compact ? Colors.transparent : scheme.surfaceContainerHigh,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          hoverColor: scheme.onSurface.withValues(alpha: .05),
           onTap: () => _connectAndClose(context),
           onSecondaryTapDown: (details) => unawaited(
             showAnchoredMenuActionsAt(
@@ -575,23 +537,24 @@ class _ConnectionCard extends StatelessWidget {
             ),
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 6 : 10,
-              vertical: compact ? 5 : 8,
-            ),
+            padding: compact
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
               children: [
                 Container(
-                  width: compact ? 26 : 34,
-                  height: compact ? 26 : 34,
+                  width: compact ? 24 : 34,
+                  height: compact ? 24 : 34,
                   decoration: BoxDecoration(
                     color: color.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(compact ? 7 : 9),
+                    borderRadius: BorderRadius.circular(
+                      compact ? 6 : AppRadii.control,
+                    ),
                   ),
                   child: Icon(
                     connectionIcon(connection.connType),
                     color: color,
-                    size: compact ? 15 : 18,
+                    size: compact ? 14 : 18,
                   ),
                 ),
                 SizedBox(width: compact ? 6 : 9),
@@ -609,7 +572,7 @@ class _ConnectionCard extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: compact ? 12.5 : 13,
+                                fontSize: compact ? 12 : 13,
                               ),
                             ),
                           ),
@@ -629,7 +592,7 @@ class _ConnectionCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: compact ? 10.5 : 11.5,
+                          fontSize: compact ? 10 : 11.5,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
@@ -651,7 +614,10 @@ class _ConnectionCard extends StatelessWidget {
                     menuWidth: 180,
                     entries: buildEntries(),
                     child: Center(
-                      child: Icon(Icons.more_vert, size: compact ? 16 : 18),
+                      child: Icon(
+                        compact ? Icons.more_horiz : Icons.more_vert,
+                        size: compact ? 16 : 18,
+                      ),
                     ),
                   ),
                 ),

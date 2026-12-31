@@ -8,6 +8,7 @@ import '../../app/app_icons.dart';
 import '../../app/models.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 
 Future<void> editCommand(BuildContext context, CommandData? existing) async {
@@ -33,43 +34,15 @@ class CommandsView extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(6, 4, 4, 2),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  l10n.t('sidebar_tab_commands'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 26,
-                height: 26,
-                child: IconButton(
-                  tooltip: l10n.t('cmd_manage_new'),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 26,
-                    height: 26,
-                  ),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(26, 26),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  onPressed: () => editCommand(context, null),
-                  icon: const Icon(Icons.add, size: 16),
-                ),
-              ),
-            ],
+        SidebarSectionHeader(
+          title: l10n.t('sidebar_tab_commands'),
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
+          trailing: AppCompactIconButton(
+            tooltip: l10n.t('cmd_manage_new'),
+            icon: Icons.add,
+            size: 26,
+            iconSize: 15,
+            onPressed: () => editCommand(context, null),
           ),
         ),
         Expanded(
@@ -96,7 +69,7 @@ class CommandsView extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
                   itemCount: itemCount,
                   itemBuilder: (context, index) {
                     if (index >= commands.length) {
@@ -137,10 +110,18 @@ class CommandsView extends StatelessWidget {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: Material(
-                        color: scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(8),
+                        color: scheme.surfaceContainerHigh.withValues(
+                          alpha: .42,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadii.control),
+                          side: BorderSide(
+                            color: scheme.outlineVariant.withValues(alpha: .45),
+                          ),
+                        ),
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
+                          hoverColor: scheme.onSurface.withValues(alpha: .05),
                           onTap: () async {
                             await controller.runCommand(cmd);
                             if (context.mounted) {
@@ -158,7 +139,7 @@ class CommandsView extends StatelessWidget {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
-                              vertical: 5,
+                              vertical: 4,
                             ),
                             child: Row(
                               children: [
@@ -180,7 +161,7 @@ class CommandsView extends StatelessWidget {
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
-                                          fontSize: 12.5,
+                                          fontSize: 12,
                                         ),
                                       ),
                                       Text(
@@ -198,14 +179,14 @@ class CommandsView extends StatelessWidget {
                                   ),
                                 ),
                                 SizedBox(
-                                  width: 28,
-                                  height: 28,
+                                  width: 26,
+                                  height: 26,
                                   child: AnchoredMenuButton(
                                     tooltip: l10n.t('edit'),
                                     menuWidth: 170,
                                     entries: buildEntries(),
                                     child: const Center(
-                                      child: Icon(Icons.more_vert, size: 16),
+                                      child: Icon(Icons.more_horiz, size: 16),
                                     ),
                                   ),
                                 ),
@@ -239,12 +220,16 @@ class _InstallKeyCommandTile extends StatelessWidget {
         message: command,
         child: Material(
           color: scheme.primaryContainer.withValues(alpha: .55),
-          borderRadius: BorderRadius.circular(8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadii.control),
+            side: BorderSide(color: scheme.primary.withValues(alpha: .28)),
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
+            hoverColor: scheme.onSurface.withValues(alpha: .05),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
                 children: [
                   Icon(Icons.key_outlined, color: scheme.primary, size: 16),
@@ -260,7 +245,7 @@ class _InstallKeyCommandTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
+                            fontSize: 12,
                           ),
                         ),
                         Text(

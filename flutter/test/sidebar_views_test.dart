@@ -10,6 +10,7 @@ import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/app/shell.dart';
+import 'package:rsterm/src/features/files/file_entry_tile.dart';
 import 'package:rsterm/src/features/files/sidebar_files_view.dart';
 import 'package:rsterm/src/features/monitor/monitor_view.dart';
 import 'package:rsterm/src/rust/api/types.dart';
@@ -434,6 +435,12 @@ void main() {
     expect(find.text('/tmp/demo'), findsOneWidget);
     expect(find.text('README.md'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(
+      tester.getSize(find.byType(FileEntryTile)).height,
+      38,
+      reason: 'sidebar file rows stay compact',
+    );
+    expect(find.byTooltip(l10n.t('fm_more_actions')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('active sessions keep stable identity on the first line', (
@@ -771,9 +778,10 @@ void main() {
     await tester.pump();
     expect(bridge.navigatedPath, '/tmp/other');
 
-    await tester.tap(find.byTooltip(l10n.t('fm_copy_path')));
-    await tester.pump();
-    await tester.pump();
+    await tester.tap(find.byTooltip(l10n.t('fm_more_actions')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text(l10n.t('fm_copy_path')));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(clipboardText, '/tmp/demo');
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(milliseconds: 400));
