@@ -59,10 +59,8 @@ fn apply_pty_resize(master: &dyn MasterPty, rows: u16, cols: u16, shell_pid: Opt
     }
 }
 
-#[cfg(unix)]
 struct IntegrationTempCleanup(Vec<std::path::PathBuf>);
 
-#[cfg(unix)]
 impl Drop for IntegrationTempCleanup {
     fn drop(&mut self) {
         for path in self.0.drain(..) {
@@ -75,13 +73,12 @@ impl Drop for IntegrationTempCleanup {
     }
 }
 
-#[cfg(unix)]
 fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> IntegrationTempCleanup {
     let kind = crate::shell_integration::ShellKind::detect(shell);
     if kind == crate::shell_integration::ShellKind::Other {
         // Android's /system/bin/sh (mksh) is interactive as soon as it has a
         // controlling TTY; avoid passing the GNU login flag there.
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(unix, not(target_os = "android")))]
         cmd.arg("-l");
         return IntegrationTempCleanup(Vec::new());
     }
@@ -105,7 +102,7 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> Integrati
         }
         return IntegrationTempCleanup(plan.cleanup_paths);
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(unix, not(target_os = "android")))]
     cmd.arg("-l");
     IntegrationTempCleanup(Vec::new())
 }
@@ -214,14 +211,11 @@ pub fn connect_local(
         }
     }
 
-    // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
-    #[cfg(unix)]
     let integration_cleanup = prepare_shell_integration(&mut cmd, &shell);
 
     let child = match pair.slave.spawn_command(cmd) {
         Ok(child) => child,
         Err(e) => {
-            #[cfg(unix)]
             drop(integration_cleanup);
             return Err(format!("Failed to spawn command: {e}"));
         }
@@ -242,10 +236,8 @@ pub fn connect_local(
 
     let reader_from_tx = from_conn_tx.clone();
     let reader_repaint = repaint.clone();
-    #[cfg(unix)]
     let reader_integration_cleanup = integration_cleanup;
     let reader_thread = std::thread::spawn(move || {
-        #[cfg(unix)]
         let _integration_cleanup = reader_integration_cleanup;
         let mut buf = [0u8; 32 * 1024];
         loop {
@@ -498,6 +490,59 @@ mod tests {
             "fish output: {text}"
         );
         assert!(text.contains("RS_END_ok"), "fish output: {text}");
+        assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_bash_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("bash")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-bash-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".bashrc"), "echo RS_BASH_CONFIG_LOADED\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("bash".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn bash");
+        handle.send(b"printf 'RS_BASH_DONE_%s\n' ok\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_BASH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_BASH_CONFIG_LOADED"),
+            "bash output: {text}"
+        );
+        assert!(text.contains("RS_BASH_DONE_ok"), "bash output: {text}");
         assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
         assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
         handle.send(b"exit\n".to_vec());

@@ -4,7 +4,9 @@
 //! PTYs and SSH sessions share the same detection and bootstrap strategy.
 
 mod bash;
+mod cmd;
 mod fish;
+mod powershell;
 mod zsh;
 
 use std::path::{Path, PathBuf};
@@ -15,23 +17,30 @@ pub enum ShellKind {
     Bash,
     Zsh,
     Fish,
+    PowerShell,
+    Cmd,
     Other,
 }
 
 impl ShellKind {
     pub fn detect(shell: &str) -> Self {
-        let base = Path::new(shell)
-            .file_name()
-            .and_then(|s| s.to_str())
+        let base = shell
+            .rsplit(['/', '\\'])
+            .next()
             .unwrap_or(shell)
             .trim_start_matches('-')
             .to_ascii_lowercase();
+        let base = base.strip_suffix(".exe").unwrap_or(&base);
         if base == "bash" || base.ends_with("-bash") {
             Self::Bash
         } else if base == "zsh" || base.ends_with("-zsh") {
             Self::Zsh
         } else if base == "fish" || base.ends_with("-fish") {
             Self::Fish
+        } else if base == "powershell" || base == "pwsh" {
+            Self::PowerShell
+        } else if base == "cmd" {
+            Self::Cmd
         } else {
             Self::Other
         }
@@ -78,10 +87,12 @@ pub fn prepare_local(
 ) -> Option<LocalLaunch> {
     let seq = next_temp_seq();
     match ShellKind::detect(shell_path) {
-        ShellKind::Bash => bash::prepare_local(seq),
-        ShellKind::Zsh => zsh::prepare_local(seq, original_zdotdir, home),
-        ShellKind::Fish => fish::prepare_local(seq),
-        ShellKind::Other => None,
+        ShellKind::Bash if cfg!(unix) => bash::prepare_local(seq),
+        ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(seq, original_zdotdir, home),
+        ShellKind::Fish if cfg!(unix) => fish::prepare_local(seq),
+        ShellKind::PowerShell => powershell::prepare_local(seq),
+        ShellKind::Cmd => cmd::prepare_local(),
+        _ => None,
     }
 }
 
@@ -94,12 +105,18 @@ pub fn prepare_remote(shell_path: &str, token: &str) -> Option<RemoteLaunch> {
         ShellKind::Bash => Some(bash::prepare_remote(shell_path, token)),
         ShellKind::Zsh => Some(zsh::prepare_remote(shell_path, token)),
         ShellKind::Fish => Some(fish::prepare_remote(shell_path, token)),
-        ShellKind::Other => None,
+        // Remote Windows OpenSSH shell integration is not injected until a
+        // reliable cross-shell detection/bootstrap path is available.
+        _ => None,
     }
 }
 
 pub(super) fn posix_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub(super) fn powershell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
 }
 
 pub(super) fn fish_quote(value: &str) -> String {
@@ -137,6 +154,15 @@ mod tests {
         assert_eq!(ShellKind::detect("/usr/bin/fish"), ShellKind::Fish);
         assert_eq!(ShellKind::detect("fish"), ShellKind::Fish);
         assert_eq!(ShellKind::detect("-fish"), ShellKind::Fish);
+        assert_eq!(
+            ShellKind::detect(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+            ShellKind::PowerShell
+        );
+        assert_eq!(ShellKind::detect("pwsh.exe"), ShellKind::PowerShell);
+        assert_eq!(
+            ShellKind::detect(r"C:\Windows\System32\cmd.exe"),
+            ShellKind::Cmd
+        );
         assert_eq!(ShellKind::detect("/bin/sh"), ShellKind::Other);
     }
 
@@ -183,6 +209,25 @@ mod tests {
         assert!(plan.shell_exec.contains("-l -C"));
         assert!(plan.shell_exec.contains("source"));
         assert!(!plan.files[0].content.contains("ZDOTDIR"));
+    }
+
+    #[test]
+    fn windows_local_plans_cover_powershell_and_cmd() {
+        let ps = prepare_local("powershell.exe", None, "").expect("powershell plan");
+        assert!(ps.args.iter().any(|arg| arg == "-NoExit"));
+        assert!(ps.args.iter().any(|arg| arg.contains(".ps1")));
+        assert_eq!(ps.cleanup_paths.len(), 1);
+        let cmd = prepare_local("cmd.exe", None, "").expect("cmd plan");
+        let (_, prompt) = cmd
+            .env
+            .iter()
+            .find(|(key, _)| *key == "PROMPT")
+            .expect("cmd prompt");
+        assert!(prompt.contains("$E]7;$P$E\\"));
+        assert!(prompt.contains("$E]133;A$E\\"));
+        for path in ps.cleanup_paths {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]
