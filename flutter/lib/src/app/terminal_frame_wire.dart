@@ -204,9 +204,13 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
 TerminalImageData decodeTerminalImageData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   final pngRaw = m['png'];
-  final Uint8List png;
+  Uint8List png;
   if (pngRaw is String) {
-    png = base64Decode(pngRaw);
+    try {
+      png = base64Decode(pngRaw);
+    } catch (_) {
+      png = Uint8List(0);
+    }
   } else {
     png = Uint8List.fromList(
       ((pngRaw as List?) ?? const [])

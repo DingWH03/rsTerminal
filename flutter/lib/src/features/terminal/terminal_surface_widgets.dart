@@ -346,8 +346,10 @@ class _TerminalPainter extends CustomPainter {
     _paintDecorations(canvas, x, y, expectedWidth, fg, flags, underlineColor);
   }
 
-  void _paintImages(Canvas canvas) {
+  void _paintImages(Canvas canvas, Size size) {
     if (frame.images.isEmpty || images.isEmpty) return;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     for (final image in frame.images) {
       final decoded = images[image.id];
       if (decoded == null) continue;
@@ -369,6 +371,132 @@ class _TerminalPainter extends CustomPainter {
         Paint()..filterQuality = FilterQuality.medium,
       );
     }
+    canvas.restore();
+  }
+
+  static bool _isRtlCode(int code) =>
+      (code >= 0x0590 && code <= 0x08ff) ||
+      (code >= 0xfb1d && code <= 0xfdff) ||
+      (code >= 0xfe70 && code <= 0xfeff) ||
+      (code >= 0x10800 && code <= 0x10fff) ||
+      (code >= 0x1e800 && code <= 0x1efff);
+
+  static bool _containsRtl(String text) {
+    for (final rune in text.runes) {
+      if (_isRtlCode(rune)) return true;
+    }
+    return false;
+  }
+
+  bool _rowHasRtl(int rowIndex) {
+    for (var col = 0; col < frame.cols; col++) {
+      final index = rowIndex + col;
+      final code = frame.cellCodeAt(index);
+      final grapheme = frame.cellGraphemeAt(index);
+      final text = frame.clusterText(grapheme);
+      if (text != null) {
+        if (_containsRtl(text)) return true;
+      } else if (_isRtlCode(code)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  TextDecoration? _decorationFor(int flags) {
+    final decorations = <TextDecoration>[];
+    if (flags & 4 != 0) decorations.add(TextDecoration.underline);
+    if (flags & 0x40 != 0) decorations.add(TextDecoration.lineThrough);
+    if (flags & 0x400 != 0) decorations.add(TextDecoration.overline);
+    if (decorations.isEmpty) return null;
+    return TextDecoration.combine(decorations);
+  }
+
+  TextDecorationStyle _decorationStyleFor(int flags) {
+    final style = (flags >> 11) & 7;
+    return switch (style) {
+      1 => TextDecorationStyle.double,
+      2 => TextDecorationStyle.solid,
+      3 => TextDecorationStyle.dotted,
+      4 => TextDecorationStyle.dashed,
+      _ => TextDecorationStyle.solid,
+    };
+  }
+
+  /// Shape/paint a row containing RTL text as one TextPainter paragraph so
+  /// BiDi reordering and shaping work across mixed styles and scripts.
+  void _paintRtlRow(Canvas canvas, int rowIndex, double y) {
+    final cellCount = frame.cells.length;
+    final spans = <InlineSpan>[];
+    final buffer = StringBuffer();
+    var runFg = -1;
+    var runFlags = -1;
+    var runUnderline = -1;
+    var hasContent = false;
+    void flush() {
+      if (buffer.isEmpty) return;
+      final base = _style(runFg, runFlags);
+      final decoration = _decorationFor(runFlags);
+      final color = runUnderline == 0 ? Color(runFg) : Color(runUnderline);
+      final style = decoration == null
+          ? base
+          : base.copyWith(
+              decoration: decoration,
+              decorationColor: color,
+              decorationStyle: _decorationStyleFor(runFlags),
+            );
+      spans.add(TextSpan(text: buffer.toString(), style: style));
+      buffer.clear();
+    }
+
+    for (var col = 0; col < frame.cols;) {
+      final index = rowIndex + col;
+      if (index < 0 || index >= cellCount) break;
+      final flags = frame.cellFlagsAt(index);
+      if (flags & 0x80 != 0) {
+        col++;
+        continue;
+      }
+      final nextIndex = rowIndex + col + 1;
+      final wide =
+          col + 1 < frame.cols &&
+          nextIndex < cellCount &&
+          (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
+      final span = wide ? 2 : 1;
+      final fg = frame.cellFgAt(index);
+      final styleFlags = flags & 0x3E7F;
+      final underline = frame.cellUnderlineColorAt(index);
+      if (fg != runFg || styleFlags != runFlags || underline != runUnderline) {
+        flush();
+        runFg = fg;
+        runFlags = styleFlags;
+        runUnderline = underline;
+      }
+      final rawCode = frame.cellCodeAt(index);
+      final code = rawCode == 0 ? 32 : rawCode;
+      final grapheme = frame.cellGraphemeAt(index);
+      String text;
+      if (flags & 0x200 != 0) {
+        text = ' '; // conceal preserves cell width
+      } else {
+        text = frame.clusterText(grapheme) ?? String.fromCharCode(code);
+      }
+      if (code != 32 || grapheme != 0) hasContent = true;
+      buffer.write(text);
+      col += span;
+    }
+    flush();
+    if (!hasContent || spans.isEmpty) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        children: spans,
+        style: _style(runFg < 0 ? frame.cellFgAt(rowIndex) : runFg, 0),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    );
+    tp.layout();
+    tp.paint(canvas, Offset(0, y + (metrics.height - tp.height) / 2));
   }
 
   @override
@@ -377,12 +505,8 @@ class _TerminalPainter extends CustomPainter {
     final bgPaint = Paint()..color = argb(theme.bg);
     canvas.drawRect(Offset.zero & size, bgPaint);
 
-    _paintImages(canvas);
-    _paintSearchMatches(canvas);
-    _paintSelection(canvas);
-
     final cellCount = frame.cells.length;
-    final regular = <String, TextPainter>{};
+    // Pass 1: cell background runs.
     for (var row = 0; row < frame.rows; row++) {
       final y = row * metrics.height;
       final rowIndex = row * frame.cols;
@@ -414,8 +538,22 @@ class _TerminalPainter extends CustomPainter {
           );
         }
       }
+    }
 
-      col = 0;
+    _paintImages(canvas, size);
+    _paintSearchMatches(canvas);
+    _paintSelection(canvas);
+
+    final regular = <String, TextPainter>{};
+    // Pass 2: glyphs and decorations.
+    for (var row = 0; row < frame.rows; row++) {
+      final y = row * metrics.height;
+      final rowIndex = row * frame.cols;
+      if (_rowHasRtl(rowIndex)) {
+        _paintRtlRow(canvas, rowIndex, y);
+        continue;
+      }
+      var col = 0;
       while (col < frame.cols) {
         final index = rowIndex + col;
         if (index < 0 || index >= cellCount) break;
@@ -456,8 +594,6 @@ class _TerminalPainter extends CustomPainter {
           }
           final isBlank = cc == 32 && cg == 0;
           if (isBlank && cur > start) {
-            // Keep single interior spaces inside shaped runs; stop at the
-            // trailing blank padding instead of painting spaces across a row.
             final ni = rowIndex + cur + 1;
             if (ni >= cellCount || (ni % frame.cols) == 0) break;
             final nf = frame.cellFlagsAt(ni);
@@ -496,8 +632,7 @@ class _TerminalPainter extends CustomPainter {
         }
         final text = buffer.toString();
         final style = _style(fg, styleFlags);
-        final key =
-            '$fg|$styleFlags|${metrics.fontSize}|${metrics.fontFamily}';
+        final key = '$fg|$styleFlags|${metrics.fontSize}|${metrics.fontFamily}';
         final tp = regular.putIfAbsent(key, () {
           return TextPainter(
             text: TextSpan(text: '', style: style),
@@ -507,8 +642,6 @@ class _TerminalPainter extends CustomPainter {
         tp.text = TextSpan(text: text, style: style);
         tp.layout();
         if ((tp.width - expected).abs() > 0.5) {
-          // Fallback per cell when fallback fonts or cell width scaling make
-          // the shaped run diverge from the grid width.
           var c = start;
           while (c < cur) {
             final ci = rowIndex + c;

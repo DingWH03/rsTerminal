@@ -777,13 +777,7 @@ impl Parser {
                 self.state = State::Ground;
             }
             0x9C if std::str::from_utf8(&self.apc_buf).is_ok() => {
-                if !self.apc_overflow {
-                    let s = String::from_utf8_lossy(&self.apc_buf).to_string();
-                    handler.apc_dispatch(&s);
-                }
-                self.apc_buf.clear();
-                self.apc_overflow = false;
-                self.state = State::Ground;
+                self.finish_apc(handler);
             }
             _ => {
                 if self.apc_buf.len() < MAX_APC_BYTES {
@@ -950,6 +944,37 @@ mod tests {
         assert_eq!(handler.osc_calls, 0);
         parser.process(b"ok", &mut handler);
         assert_eq!(handler.printed, "ok");
+    }
+
+    #[test]
+    fn apc_buffer_is_bounded_and_recovers_after_overflow_or_abort() {
+        struct ApcCapture(usize, String);
+        impl crate::parser::TermHandler for ApcCapture {
+            fn print(&mut self, _: char) {}
+            fn execute(&mut self, _: u8) {}
+            fn esc_dispatch(&mut self, _: &[u8], _: u8) {}
+            fn csi_dispatch(&mut self, _: &[i64], _: &[u8], _: u8) {}
+            fn osc_dispatch(&mut self, _: &str) {}
+            fn apc_dispatch(&mut self, data: &str) {
+                self.0 += 1;
+                self.1 = data.to_string();
+            }
+        }
+        let mut parser = Parser::new();
+        let mut cap = ApcCapture(0, String::new());
+        parser.process(b"\x1b_Gok\x1b\\", &mut cap);
+        assert_eq!(cap.1, "Gok");
+        parser.process(b"\x1b_Gcancel\x18next", &mut cap);
+        assert_eq!(cap.0, 1);
+        parser.process(b"\x1b_G", &mut cap);
+        let chunk = vec![b'a'; 64 * 1024];
+        for _ in 0..(MAX_APC_BYTES / chunk.len() + 1) {
+            parser.process(&chunk, &mut cap);
+        }
+        assert!(parser.apc_buf.len() <= MAX_APC_BYTES);
+        parser.process(b"\x1b\\after", &mut cap);
+        assert_eq!(cap.0, 1);
+        assert_eq!(parser.state, State::Ground);
     }
 
     #[test]

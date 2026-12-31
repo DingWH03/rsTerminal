@@ -292,6 +292,16 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     if (widget.suppressSystemIme && !oldWidget.suppressSystemIme) {
       _hideIme();
     }
+    if (oldWidget.sessionId != widget.sessionId) {
+      for (final image in _terminalImages.values) {
+        image.dispose();
+      }
+      _terminalImages.clear();
+      _loadingImages.clear();
+      _frame = null;
+      _lastRevision = null;
+      _lastNotificationSeq = null;
+    }
   }
 
   void _applyClipboard(TerminalFrame frame) {
