@@ -12,6 +12,7 @@ import '../../shared/anchored_menu.dart';
 import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import '../connections/connection_editor.dart';
+import '../settings/settings_page.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({
@@ -105,62 +106,133 @@ class _EmbeddedHome extends StatelessWidget {
         onTap: onOpenCommands,
       ),
     ];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+    return Column(
       children: [
-        SidebarSectionHeader(title: l10n.t('home_quick_start')),
-        const SizedBox(height: 2),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            const spacing = 4.0;
-            final tileWidth = (constraints.maxWidth - spacing) / 2;
-            return Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: [
-                for (final action in quickActions)
-                  SizedBox(
-                    width: tileWidth,
-                    child: _HomeQuickActionTile(data: action),
-                  ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+            children: [
+              SidebarSectionHeader(title: l10n.t('home_quick_start')),
+              const SizedBox(height: 2),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  const spacing = 4.0;
+                  final tileWidth = (constraints.maxWidth - spacing) / 2;
+                  return Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      for (final action in quickActions)
+                        SizedBox(
+                          width: tileWidth,
+                          child: _HomeQuickActionTile(data: action),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              if (session != null) ...[
+                const SizedBox(height: 8),
+                SidebarSectionHeader(title: l10n.t('home_current_session')),
+                const SizedBox(height: 2),
+                _CurrentSessionCard(
+                  session: session,
+                  controller: controller,
+                  onOpenFiles: onOpenFiles,
+                  onOpenMonitor: onOpenMonitor,
+                ),
               ],
-            );
+              const SizedBox(height: 8),
+              SidebarSectionHeader(
+                title: l10n.t('home_recent_connections'),
+                trailing: connections.isEmpty
+                    ? null
+                    : _HomeViewAllLink(
+                        label: l10n.t('home_view_all'),
+                        onTap: onOpenConnections,
+                      ),
+              ),
+              const SizedBox(height: 2),
+              if (connections.isEmpty)
+                SizedBox(
+                  height: 140,
+                  child: EmptyState(
+                    dense: true,
+                    icon: AppIcons.connections,
+                    title: l10n.t('home_no_connections'),
+                  ),
+                )
+              else
+                for (final c in recent)
+                  _ConnectionCard(connection: c, compact: true),
+            ],
+          ),
+        ),
+        _HomeSettingsButton(
+          onTap: () {
+            final scaffold = Scaffold.maybeOf(context);
+            if (scaffold != null && scaffold.isDrawerOpen) {
+              scaffold.closeDrawer();
+            }
+            unawaited(openSettings(context));
           },
         ),
-        if (session != null) ...[
-          const SizedBox(height: 8),
-          SidebarSectionHeader(title: l10n.t('home_current_session')),
-          const SizedBox(height: 2),
-          _CurrentSessionCard(
-            session: session,
-            controller: controller,
-            onOpenFiles: onOpenFiles,
-            onOpenMonitor: onOpenMonitor,
-          ),
-        ],
-        const SizedBox(height: 8),
-        SidebarSectionHeader(
-          title: l10n.t('home_recent_connections'),
-          trailing: connections.isEmpty
-              ? null
-              : _HomeViewAllLink(
-                  label: l10n.t('home_view_all'),
-                  onTap: onOpenConnections,
-                ),
-        ),
-        const SizedBox(height: 2),
-        if (connections.isEmpty)
-          SizedBox(
-            height: 140,
-            child: EmptyState(
-              dense: true,
-              icon: AppIcons.connections,
-              title: l10n.t('home_no_connections'),
-            ),
-          )
-        else
-          for (final c in recent) _ConnectionCard(connection: c, compact: true),
       ],
+    );
+  }
+}
+
+class _HomeSettingsButton extends StatelessWidget {
+  const _HomeSettingsButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l10n = AppScope.l10n(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .45)),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 4),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('sidebar-home-settings'),
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          hoverColor: scheme.onSurface.withValues(alpha: .05),
+          onTap: onTap,
+          child: SizedBox(
+            height: 30,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.settings_outlined,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    l10n.t('settings'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -527,6 +527,17 @@ void main() {
       expect(find.text('Recent 3'), findsOneWidget);
       expect(find.text('Old 4'), findsNothing);
       expect(find.text('Old 5'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('sidebar-home-settings')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.t('settings')), findsOneWidget);
+      expect(
+        tester
+            .getBottomLeft(find.byKey(const ValueKey('sidebar-home-settings')))
+            .dy,
+        closeTo(596, 1),
+      );
 
       await tester.tap(find.text(l10n.t('home_view_all')));
       await tester.tap(find.text(l10n.t('sidebar_tab_commands')));
