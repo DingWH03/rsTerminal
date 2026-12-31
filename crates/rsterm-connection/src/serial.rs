@@ -4,7 +4,10 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use crate::SerialConnectParams;
-use crate::{ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data};
+use crate::{
+    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data,
+    emit_conn_state,
+};
 
 pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, String> {
     let port_name = params.port.clone();
@@ -23,13 +26,13 @@ pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, 
         port.try_clone().map_err(|e| e.to_string())?,
     );
 
-    let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Connected));
+    let repaint = RepaintNotifier::default();
+    emit_conn_state(&from_conn_tx, &repaint, ConnectionState::Connected);
 
     let alive = Arc::new(AtomicBool::new(true));
     let reader_alive = alive.clone();
     let writer_alive = alive.clone();
 
-    let repaint = RepaintNotifier::default();
     let reader_from_tx = from_conn_tx.clone();
     let reader_repaint = repaint.clone();
     let reader_thread = std::thread::spawn(move || {
@@ -47,15 +50,20 @@ pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, 
                 }
                 Err(e) => {
                     reader_alive.store(false, Ordering::Relaxed);
-                    let _ = reader_from_tx
-                        .send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(
+                        &reader_from_tx,
+                        &reader_repaint,
+                        ConnectionState::Error(e.to_string()),
+                    );
                     return;
                 }
             }
         }
     });
 
+    let writer_repaint = repaint.clone();
     let writer_thread = std::thread::spawn(move || {
+        let repaint = writer_repaint;
         loop {
             match to_conn_rx.recv() {
                 Ok(ConnOut::Data(data)) | Ok(ConnOut::PortData { port: 0, data }) => {
@@ -66,7 +74,7 @@ pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, 
                 Ok(ConnOut::Resize(_, _)) | Ok(ConnOut::Winch) => {}
                 Ok(ConnOut::Close) => {
                     writer_alive.store(false, Ordering::Relaxed);
-                    let _ = from_conn_tx.send(ConnIn::StateChanged(ConnectionState::Closed));
+                    emit_conn_state(&from_conn_tx, &repaint, ConnectionState::Closed);
                     return;
                 }
                 Err(_) => {

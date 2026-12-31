@@ -377,8 +377,33 @@ pub struct TerminalCellData {
     pub bg: u32,
     /// bit 0 bold, 1 italic, 2 underline, 3 blink, 4 reverse,
     /// 5 dim, 6 strikethrough, 7 wide continuation, 8 default foreground
-    /// (eligible for auto syntax coloring).
+    /// (eligible for auto syntax coloring), 9 conceal, 10 overline,
+    /// 11..=13 underline style (0 single, 1 double, 2 curly, 3 dotted, 4 dashed).
     pub flags: u32,
+    /// Index into [`TerminalFrame::clusters`] (0 = single scalar `code`).
+    pub grapheme: u32,
+    /// 0xAARRGGBB underline color (0 = follow foreground color).
+    pub underline_color: u32,
+}
+
+/// One non-trivial grapheme cluster referenced by terminal cells.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalClusterData {
+    pub id: u32,
+    pub text: String,
+}
+
+/// One visible terminal graphics image (PNG bytes plus cell placement).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalImageData {
+    pub id: u32,
+    pub row: u32,
+    pub col: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub png: Vec<u8>,
 }
 
 /// Parsed terminal theme file result.
@@ -417,7 +442,23 @@ pub struct TerminalFrame {
     pub alternate_screen: bool,
     pub bracketed_paste: bool,
     pub mouse_reporting: bool,
+    pub mouse_report_clicks: bool,
+    pub mouse_report_drag: bool,
+    pub mouse_report_motion: bool,
+    /// 0=x10, 1=utf8 (1005), 2=sgr (1006), 3=urxvt (1015), 4=sgr pixels (1016).
+    pub mouse_encoding: u32,
+    pub focus_reporting: bool,
     pub app_cursor_keys: bool,
+    pub app_keypad: bool,
+    pub modify_other_keys: u32,
+    pub kitty_keyboard: u32,
+    /// DECSCUSR cursor shape/style (0 = profile default, 1..=6).
+    pub cursor_style: u32,
+    /// OSC 22 pointer shape request.
+    pub pointer_shape: String,
+    pub notification_seq: u64,
+    pub notification_title: String,
+    pub notification_body: String,
     pub title: String,
     pub cwd: Option<String>,
     /// Monotonic BEL counter; the Flutter shell plays a bell when it changes.
@@ -430,8 +471,12 @@ pub struct TerminalFrame {
     pub cursor_color: Option<u32>,
     /// Row-major, `rows * cols` cells.
     pub cells: Vec<TerminalCellData>,
-    /// Visible OSC 8 hyperlink spans.
+    /// Visible OSC 8/plain-URL link spans.
     pub links: Vec<TerminalLinkData>,
+    /// Non-trivial grapheme clusters referenced by cells.
+    pub clusters: Vec<TerminalClusterData>,
+    /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+    pub images: Vec<TerminalImageData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

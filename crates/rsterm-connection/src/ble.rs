@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::BleConnectParams;
 use crate::{
     ConnIn, ConnOut, ConnectionHandle, ConnectionPort, ConnectionPortKind, ConnectionState,
-    RepaintNotifier, emit_conn_port_data, emit_conn_ports_changed,
+    RepaintNotifier, emit_conn_port_data, emit_conn_ports_changed, emit_conn_state,
 };
 
 // ---------------------------------------------------------------------------
@@ -536,9 +536,11 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
         {
             Ok(rt) => rt,
             Err(error) => {
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(format!(
-                    "Failed to start BLE runtime: {error}"
-                ))));
+                emit_conn_state(
+                    &from_tx,
+                    &repaint_reader,
+                    ConnectionState::Error(format!("Failed to start BLE runtime: {error}")),
+                );
                 return;
             }
         };
@@ -548,14 +550,14 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
             // Android BLE init is handled by Platform trait init.
             #[cfg(target_os = "android")]
             if let Err(e) = rsterm_platform::get().ensure_btleplug_ready() {
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e)));
+                emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e));
                 return;
             }
 
             let manager = match Manager::new().await {
                 Ok(m) => m,
                 Err(e) => {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                     return;
                 }
             };
@@ -563,7 +565,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
             let adapters = match manager.adapters().await {
                 Ok(a) => a,
                 Err(e) => {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                     return;
                 }
             };
@@ -571,17 +573,17 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
             let adapter = match adapters.into_iter().next() {
                 Some(a) => a,
                 None => {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(
                         "No BLE adapter found".to_string(),
-                    )));
+                    ));
                     return;
                 }
             };
 
-            let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Connecting));
+            emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Connecting);
 
             if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                 return;
             }
 
@@ -591,7 +593,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                 Ok(p) => p,
                 Err(e) => {
                     let _ = adapter.stop_scan().await;
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                     return;
                 }
             };
@@ -601,22 +603,22 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
             let peripheral = match find_peripheral_by_name(&peripherals, &device_name).await {
                 Some(p) => p,
                 None => {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(format!(
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(format!(
                         "BLE device '{device_name}' not found. Ensure it is powered on and advertising."
-                    ))));
+                    )));
                     return;
                 }
             };
 
             if let Err(e) = peripheral.connect().await {
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(format!(
+                emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(format!(
                     "Failed to connect to '{device_name}': {e}"
-                ))));
+                )));
                 return;
             }
 
             if let Err(e) = peripheral.discover_services().await {
-                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                 let _ = peripheral.disconnect().await;
                 return;
             }
@@ -629,7 +631,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                                A compatible device must expose Notify/Indicate + Write characteristics,\n\
                                or the rsTerminal BLE MUX profile."
                         .to_string();
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(msg)));
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(msg));
                     let _ = peripheral.disconnect().await;
                     return;
                 }
@@ -655,7 +657,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
             let mut notifications = match peripheral.notifications().await {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(e.to_string())));
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(e.to_string()));
                     let _ = peripheral.disconnect().await;
                     return;
                 }
@@ -663,17 +665,17 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
 
             for port in &discovery.ports {
                 if let Err(e) = peripheral.subscribe(&port.tx).await {
-                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(format!(
+                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(format!(
                         "Failed to subscribe to BLE port {} notifications: {e}",
                         port.info.port,
-                    ))));
+                    )));
                     let _ = peripheral.disconnect().await;
                     return;
                 }
             }
 
             emit_conn_ports_changed(&from_tx, &repaint_reader, advertised_ports(&discovery.ports));
-            let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Connected));
+            emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Connected);
 
             let (internal_write_tx, mut internal_write_rx) =
                 tokio::sync::mpsc::channel::<ConnOut>(256);
@@ -696,9 +698,9 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                 tokio::select! {
                     notification = notifications.next() => {
                         let Some(notification) = notification else {
-                            let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Lost(
+                            emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Lost(
                                 "BLE notification stream ended".to_string(),
-                            )));
+                            ));
                             let _ = peripheral.disconnect().await;
                             return;
                         };
@@ -734,9 +736,9 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                             Some(ConnOut::Data(data)) => {
                                 let port = find_port(&ports, 0);
                                 let Some(port0) = port else {
-                                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(
+                                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(
                                         "BLE port 0 is not available".to_string(),
-                                    )));
+                                    ));
                                     continue;
                                 };
 
@@ -750,7 +752,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                                 };
 
                                 if let Err(e) = result {
-                                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Lost(e)));
+                                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Lost(e));
                                     let _ = peripheral.disconnect().await;
                                     return;
                                 }
@@ -760,18 +762,18 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                                 let result = match protocol {
                                     BleProtocol::MultiCharacteristic => {
                                         let Some(uart_port) = find_port(&ports, port) else {
-                                            let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(format!(
+                                            emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(format!(
                                                 "BLE port {port} is not available"
-                                            ))));
+                                            )));
                                             continue;
                                         };
                                         write_raw_port(&peripheral, uart_port, &data, max_payload_len).await
                                     }
                                     BleProtocol::MuxFrames => {
                                         let Some(mux_port) = find_port(&ports, 0) else {
-                                            let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Error(
+                                            emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Error(
                                                 "BLE MUX write port is not available".to_string(),
-                                            )));
+                                            ));
                                             continue;
                                         };
                                         write_mux_port(&peripheral, mux_port, port, &data, max_payload_len).await
@@ -779,7 +781,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
                                 };
 
                                 if let Err(e) = result {
-                                    let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Lost(e)));
+                                    emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Lost(e));
                                     let _ = peripheral.disconnect().await;
                                     return;
                                 }
@@ -787,7 +789,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
 
                             Some(ConnOut::Close) | None => {
                                 close_ble_connection(&peripheral, &ports).await;
-                                let _ = from_tx.send(ConnIn::StateChanged(ConnectionState::Closed));
+                                emit_conn_state(&from_tx, &repaint_reader, ConnectionState::Closed);
                                 return;
                             }
 

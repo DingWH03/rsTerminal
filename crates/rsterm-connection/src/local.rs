@@ -59,53 +59,69 @@ fn apply_pty_resize(master: &dyn MasterPty, rows: u16, cols: u16, shell_pid: Opt
     }
 }
 
-#[cfg(unix)]
-fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
-    use std::sync::atomic::{AtomicU64, Ordering};
+struct IntegrationTempCleanup(Vec<std::path::PathBuf>);
 
-    static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
+impl Drop for IntegrationTempCleanup {
+    fn drop(&mut self) {
+        for path in self.0.drain(..) {
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
 
-    let Some(script) = crate::shell_integration::script_for_shell(shell) else {
+fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> IntegrationTempCleanup {
+    let kind = crate::shell_integration::ShellKind::detect(shell);
+    if kind == crate::shell_integration::ShellKind::Other {
         // Android's /system/bin/sh (mksh) is interactive as soon as it has a
         // controlling TTY; avoid passing the GNU login flag there.
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(unix, not(target_os = "android")))]
         cmd.arg("-l");
-        return;
-    };
-    let base = std::path::Path::new(shell)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(shell)
-        .to_ascii_lowercase();
-    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-    if base == "bash" || base.ends_with("-bash") {
-        let path =
-            std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-        let content = crate::shell_integration::bash_rcfile(script);
-        if std::fs::write(&path, content).is_ok() {
-            cmd.arg("--rcfile");
-            cmd.arg(path.to_string_lossy().as_ref());
-            cmd.arg("-i");
-            return;
+        return IntegrationTempCleanup(Vec::new());
+    }
+    let original_zdotdir = cmd
+        .get_env("ZDOTDIR")
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty());
+    let home = cmd
+        .get_env("HOME")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("HOME").ok())
+        .unwrap_or_default();
+    let original_env_file = cmd
+        .get_env("ENV")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("ENV").ok())
+        .filter(|value| !value.is_empty());
+    let xdg_config_home = cmd
+        .get_env("XDG_CONFIG_HOME")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("XDG_CONFIG_HOME").ok())
+        .filter(|value| !value.is_empty());
+    let nu_config = xdg_config_home
+        .map(|base| format!("{base}/nushell/config.nu"))
+        .or_else(|| (!home.is_empty()).then(|| format!("{home}/.config/nushell/config.nu")));
+    if let Some(plan) = crate::shell_integration::prepare_local(
+        shell,
+        original_zdotdir.as_deref(),
+        &home,
+        original_env_file.as_deref(),
+        nu_config.as_deref(),
+    ) {
+        for arg in plan.args {
+            cmd.arg(arg);
         }
-        cmd.arg("-l");
-        return;
+        for (key, value) in plan.env {
+            cmd.env(key, value);
+        }
+        return IntegrationTempCleanup(plan.cleanup_paths);
     }
-    // zsh: point ZDOTDIR at a temporary directory that sources the user's
-    // normal startup files and then installs precmd/preexec hooks.
-    let dir = std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join(".zshenv"), crate::shell_integration::zsh_env_rc());
-        let _ = std::fs::write(
-            dir.join(".zprofile"),
-            crate::shell_integration::zsh_profile_rc(),
-        );
-        let _ = std::fs::write(dir.join(".zshrc"), crate::shell_integration::zsh_rc(script));
-        cmd.env("ZDOTDIR", dir.to_string_lossy().as_ref());
-        cmd.arg("-l");
-        return;
-    }
+    #[cfg(all(unix, not(target_os = "android")))]
     cmd.arg("-l");
+    IntegrationTempCleanup(Vec::new())
 }
 
 #[cfg(unix)]
@@ -143,9 +159,6 @@ pub fn connect_local(
     let _ = pair.master.resize(pty_size(rows, cols));
 
     let mut cmd = CommandBuilder::new(&shell);
-    // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
-    #[cfg(unix)]
-    prepare_shell_integration(&mut cmd, &shell);
 
     // Inherit system environment variables, excluding server/credential secrets
     // that a local shell subprocess should never be able to read back.
@@ -215,10 +228,15 @@ pub fn connect_local(
         }
     }
 
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Failed to spawn command: {e}"))?;
+    let integration_cleanup = prepare_shell_integration(&mut cmd, &shell);
+
+    let child = match pair.slave.spawn_command(cmd) {
+        Ok(child) => child,
+        Err(e) => {
+            drop(integration_cleanup);
+            return Err(format!("Failed to spawn command: {e}"));
+        }
+    };
 
     let shell_pid = child.process_id();
 
@@ -235,7 +253,9 @@ pub fn connect_local(
 
     let reader_from_tx = from_conn_tx.clone();
     let reader_repaint = repaint.clone();
+    let reader_integration_cleanup = integration_cleanup;
     let reader_thread = std::thread::spawn(move || {
+        let _integration_cleanup = reader_integration_cleanup;
         let mut buf = [0u8; 32 * 1024];
         loop {
             match reader.read(&mut buf) {
@@ -339,6 +359,501 @@ mod tests {
         assert!(!is_pty_read_eof(&std::io::Error::from_raw_os_error(
             libc::EPIPE
         )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_zsh_does_not_leak_temporary_zdotdir_to_children() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("zsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-zdotdir-shim-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let custom = root.join("custom");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(home.join(".zshrc"), "echo RS_HOME_ZSHRC\n").unwrap();
+        std::fs::write(custom.join(".zprofile"), "echo RS_CUSTOM_ZPROFILE\n").unwrap();
+        std::fs::write(custom.join(".zshrc"), "echo RS_CUSTOM_ZSHRC\n").unwrap();
+
+        let default_original = std::env::var("ZDOTDIR")
+            .ok()
+            .filter(|value| !value.is_empty());
+        for (zdotdir, expected_header, expected_rc, unexpected_rc) in [
+            (
+                None,
+                if default_original.is_some() {
+                    format!(
+                        "ZDOTDIR={}",
+                        default_original.as_deref().unwrap_or_default()
+                    )
+                } else {
+                    "RS_ZDOTDIR_UNSET".to_string()
+                },
+                "RS_HOME_ZSHRC",
+                "RS_CUSTOM_ZSHRC",
+            ),
+            (
+                Some(custom.to_string_lossy().into_owned()),
+                format!("ZDOTDIR={}", custom.to_string_lossy()),
+                "RS_CUSTOM_ZSHRC",
+                "RS_HOME_ZSHRC",
+            ),
+        ] {
+            let mut env_vars = std::collections::HashMap::new();
+            env_vars.insert("HOME".to_string(), home.to_string_lossy().into_owned());
+            if let Some(value) = zdotdir {
+                env_vars.insert("ZDOTDIR".to_string(), value);
+            }
+            let params = LocalConnectParams {
+                shell: Some("zsh".into()),
+                working_dir: Some(root.to_string_lossy().into_owned()),
+                env_vars,
+            };
+            let mut handle = connect_local(&params, 24, 100).expect("spawn zsh");
+            handle.send(
+                b"env | grep '^ZDOTDIR=' || echo RS_ZDOTDIR_UNSET; echo RS_END_$((1+1))\n".to_vec(),
+            );
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut output = Vec::new();
+            while Instant::now() < deadline {
+                for event in handle.drain() {
+                    if let ConnIn::Data(data) = event {
+                        output.extend_from_slice(&data);
+                    }
+                }
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("RS_END_2") {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let text = String::from_utf8_lossy(&output).into_owned();
+            assert!(text.contains("RS_END_2"), "zsh output: {text}");
+            assert!(text.contains(expected_rc), "missing {expected_rc}: {text}");
+            assert!(!text.contains(unexpected_rc), "unexpected rc: {text}");
+            assert!(
+                text.contains(&expected_header),
+                "expected child ZDOTDIR {expected_header}: {text}"
+            );
+            assert!(
+                text.contains("133;B"),
+                "missing prompt-end OSC 133 B: {text}"
+            );
+            assert!(!text.contains("rsterm-zsh-"), "leaked shim path: {text}");
+            handle.send(b"exit\n".to_vec());
+            drop(handle);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_tcsh_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("tcsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-tcsh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".tcshrc"), "echo RS_TCSH_CONFIG_LOADED\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("tcsh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn tcsh");
+        std::thread::sleep(Duration::from_millis(200));
+        handle.send(b"printf 'RS_TCSH_DONE_%s\\n' ok\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_TCSH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_TCSH_CONFIG_LOADED"),
+            "tcsh output: {text}"
+        );
+        assert!(text.contains("RS_TCSH_DONE_ok"), "tcsh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_xonsh_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("xonsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-xonsh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let config_dir = root.join(".config");
+        std::fs::create_dir_all(config_dir.join("xonsh")).unwrap();
+        std::fs::write(
+            config_dir.join("xonsh/rc.xsh"),
+            "print('RS_XONSH_CONFIG_LOADED')\n",
+        )
+        .unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        env_vars.insert(
+            "XDG_CONFIG_HOME".to_string(),
+            config_dir.to_string_lossy().into_owned(),
+        );
+        let params = LocalConnectParams {
+            shell: Some("xonsh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn xonsh");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
+        let mut sent = false;
+        let mut answered_cpr = false;
+        let mut answered_before = false;
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if !answered_before && text.contains("133;A") {
+                if text.contains("\x1b[6n") {
+                    handle.send(b"\x1b[1;1R".to_vec());
+                    answered_cpr = true;
+                }
+                answered_before = true;
+            }
+            if answered_cpr && !sent {
+                handle.send(b"echo RS_XONSH_DONE_ok\n".to_vec());
+                sent = true;
+            } else if !sent && text.contains("\x1b[6n") {
+                handle.send(b"\x1b[1;1R".to_vec());
+                answered_cpr = true;
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_XONSH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_XONSH_CONFIG_LOADED"),
+            "xonsh output: {text}"
+        );
+        assert!(text.contains("RS_XONSH_DONE_ok"), "xonsh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
+        assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_fish_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("fish")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-fish-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let config_dir = home.join(".config");
+        std::fs::create_dir_all(config_dir.join("fish")).unwrap();
+        std::fs::write(
+            config_dir.join("fish/config.fish"),
+            "echo RS_FISH_CONFIG_LOADED\n",
+        )
+        .unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), home.to_string_lossy().into_owned());
+        env_vars.insert(
+            "XDG_CONFIG_HOME".to_string(),
+            config_dir.to_string_lossy().into_owned(),
+        );
+        let params = LocalConnectParams {
+            shell: Some("fish".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn fish");
+        handle.send(b"printf 'RS_END_%s\\n' ok; echo RS_PROBE_LINE\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_END_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_FISH_CONFIG_LOADED"),
+            "fish output: {text}"
+        );
+        assert!(text.contains("RS_END_ok"), "fish output: {text}");
+        assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        assert!(
+            text.contains("133;B"),
+            "missing prompt-end OSC 133 B: {text}"
+        );
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_bash_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("bash")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-bash-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".bashrc"), "echo RS_BASH_CONFIG_LOADED\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("bash".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn bash");
+        handle.send(b"printf 'RS_BASH_DONE_%s\n' ok\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_BASH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_BASH_CONFIG_LOADED"),
+            "bash output: {text}"
+        );
+        assert!(text.contains("RS_BASH_DONE_ok"), "bash output: {text}");
+        assert!(text.contains("\x1b]133;"), "missing OSC 133: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        assert!(
+            text.contains("133;B"),
+            "missing prompt-end OSC 133 B: {text}"
+        );
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn local_posix_sh_loads_env_and_emits_prompt_markers() {
+        use std::time::{Duration, Instant};
+        if !std::path::Path::new("/bin/sh").exists() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-sh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let user_env = root.join("user-env.sh");
+        std::fs::write(&user_env, "echo RS_SH_USER_ENV\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        env_vars.insert("ENV".to_string(), user_env.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("/bin/sh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn sh");
+        handle.send(
+            b"printf 'RS_SH_DONE_%s\n' ok
+"
+            .to_vec(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_SH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(text.contains("RS_SH_USER_ENV"), "sh output: {text}");
+        assert!(text.contains("RS_SH_DONE_ok"), "sh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(
+            b"exit
+"
+            .to_vec(),
+        );
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn local_tmux_pane_inherits_shell_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("tmux")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        for shell in ["bash", "fish", "zsh", "/bin/sh"] {
+            if std::process::Command::new(shell)
+                .arg("--version")
+                .output()
+                .is_err()
+            {
+                continue;
+            }
+            let root = std::env::temp_dir().join(format!(
+                "rsterm-tmux-integration-test-{}-{}",
+                shell.replace('/', "_"),
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let log = root.join("pane.log");
+            let label = shell.replace('/', "_");
+            let socket = format!("rsterm-tmux-{}-{}", label, std::process::id());
+            let mut env_vars = std::collections::HashMap::new();
+            env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+            env_vars.insert("TERM".to_string(), "xterm-256color".to_string());
+            let params = LocalConnectParams {
+                shell: Some(shell.into()),
+                working_dir: Some(root.to_string_lossy().into_owned()),
+                env_vars,
+            };
+            let mut handle = connect_local(&params, 24, 100).expect("spawn shell");
+            std::thread::sleep(Duration::from_millis(300));
+            let cmd = format!(
+                "tmux -L {socket} new-session -d -s t\nsleep 0.3\ntmux -L {socket} pipe-pane -o -t t 'cat > {}'\nsleep 0.2\ntmux -L {socket} send-keys -t t 'printf RS_TMUX_ok' Enter\nsleep 0.5\ntmux -L {socket} kill-server\n",
+                log.display()
+            );
+            handle.send(cmd.into_bytes());
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut pane = String::new();
+            while Instant::now() < deadline {
+                for event in handle.drain() {
+                    let _ = event;
+                }
+                if let Ok(text) = std::fs::read_to_string(&log) {
+                    pane = text;
+                    if pane.contains("RS_TMUX_ok") && pane.contains("133;A") {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = std::process::Command::new("tmux")
+                .args(["-L", &socket, "kill-server"])
+                .status();
+            assert!(
+                pane.contains("RS_TMUX_ok"),
+                "{shell} tmux pane output: {pane:?}"
+            );
+            assert!(
+                pane.contains("133;A"),
+                "{shell} tmux pane missing OSC 133 A: {pane:?}"
+            );
+            assert!(
+                pane.contains("133;B"),
+                "{shell} tmux pane missing OSC 133 B: {pane:?}"
+            );
+            assert!(
+                pane.contains("]7;file://"),
+                "{shell} tmux pane missing OSC 7: {pane:?}"
+            );
+            handle.send(b"exit\n".to_vec());
+            drop(handle);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[cfg(unix)]

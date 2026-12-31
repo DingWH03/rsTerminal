@@ -465,6 +465,14 @@ class Bridge extends BridgeContract {
   @override
   Future<void> resize(String id, int rows, int cols) async =>
       _fire('resize', {'id': id, 'rows': rows, 'cols': cols});
+
+  @override
+  Future<void> setTerminalCellPixels(String id, int width, int height) async =>
+      _fire('setTerminalCellPixels', {
+        'id': id,
+        'width': width,
+        'height': height,
+      });
   @override
   int scroll(String id, int offset) {
     _fire('scroll', {'id': id, 'offset': offset});
@@ -481,14 +489,16 @@ class Bridge extends BridgeContract {
     int startLine,
     int startCol,
     int endLine,
-    int endCol,
-  ) async {
+    int endCol, {
+    bool rectangular = false,
+  }) async {
     final result = await _rpc('selectionText', {
       'id': id,
       'startLine': startLine,
       'startCol': startCol,
       'endLine': endLine,
       'endCol': endCol,
+      'rectangular': rectangular,
     });
     return result as String? ?? '';
   }
@@ -497,12 +507,14 @@ class Bridge extends BridgeContract {
   Future<List<TextSearchMatchData>> terminalSearch(
     String id,
     String query,
-    bool caseSensitive,
-  ) async =>
+    bool caseSensitive, {
+    bool regex = false,
+  }) async =>
       ((await _rpc('terminalSearch', {
             'id': id,
             'query': query,
             'caseSensitive': caseSensitive,
+            'regex': regex,
           })) as List?)
           ?.map((e) => decodeTextSearchMatchData(e))
           .toList(growable: false) ??
@@ -516,6 +528,8 @@ class Bridge extends BridgeContract {
     int row,
     bool release,
     bool motion,
+    int pixelX,
+    int pixelY,
   ) => _fire('sendMouse', {
     'id': id,
     'button': button,
@@ -523,6 +537,8 @@ class Bridge extends BridgeContract {
     'row': row,
     'release': release,
     'motion': motion,
+    'pixelX': pixelX,
+    'pixelY': pixelY,
   });
 
   @override
@@ -663,8 +679,7 @@ class Bridge extends BridgeContract {
     }),
   );
   @override
-  Future<FileManagerFrame?> filesFrame(String id) async =>
-      _filesFramesData[id];
+  Future<FileManagerFrame?> filesFrame(String id) async => _filesFramesData[id];
   @override
   Future<int> filesRevision(String id) async => _filesRevisions[id] ?? 0;
   @override
@@ -775,9 +790,8 @@ class Bridge extends BridgeContract {
           .map((e) => decodeFileSearchResultData(e))
           .toList(growable: false);
   @override
-  Future<OpResult> filesSearchCancel(String id) async => decodeOpResult(
-    await _rpc('filesSearchCancel', {'id': id}),
-  );
+  Future<OpResult> filesSearchCancel(String id) async =>
+      decodeOpResult(await _rpc('filesSearchCancel', {'id': id}));
   @override
   Future<List<FileEntryData>> filesListChildren(
     String id,

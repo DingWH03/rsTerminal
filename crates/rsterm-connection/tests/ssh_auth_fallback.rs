@@ -1,10 +1,13 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
+use rsterm_connection::ssh::connect_ssh_session;
 use rsterm_connection::ssh_auth::{
     ResolvedSshAuth, SshAuthMethod, SshAuthState, authenticate_handle,
 };
 use rsterm_connection::ssh_keys;
+use rsterm_connection::{ConnIn, ConnectionState, SshConnectParams};
 use russh::keys::Algorithm;
 use russh::server::{Auth, Handler, Msg, Server as _, Session};
 
@@ -50,6 +53,7 @@ impl Handler for TestHandler {
         if user == "test" && password == "secret" {
             Ok(Auth::Accept)
         } else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
             Ok(Auth::reject())
         }
     }
@@ -177,5 +181,62 @@ async fn wrong_key_passphrase_still_falls_back_to_password() {
     let _ = handle
         .disconnect(russh::Disconnect::ByApplication, "", "en")
         .await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn wrong_password_emits_error_state_and_wakes_runtime() {
+    let (addr, server) = spawn_server(ServerMode::PasswordOnly).await;
+    let params = SshConnectParams {
+        session_tag: "wrong-password".into(),
+        host: "127.0.0.1".into(),
+        port: addr.port(),
+        env_vars: Default::default(),
+        jump_hosts: Vec::new(),
+        forwards: Vec::new(),
+    };
+    let auth = ResolvedSshAuth {
+        username: "test".into(),
+        password: Some("wrong-secret".into()),
+        private_key_pem: None,
+        key_passphrase: None,
+        allow_default_keys: false,
+        allow_env_passwords: false,
+    };
+    let mut handle = connect_ssh_session(&params, auth, 24, 80)
+        .expect("spawn SSH session")
+        .handle;
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_thread = Arc::clone(&wakes);
+    handle.repaint.set_wake(move || {
+        wakes_thread.fetch_add(1, Ordering::SeqCst);
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut error = None;
+    while Instant::now() < deadline {
+        for event in handle.drain() {
+            if let ConnIn::StateChanged(ConnectionState::Error(message)) = event {
+                error = Some(message);
+            }
+        }
+        if error.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        error.is_some(),
+        "wrong password must report ConnectionState::Error"
+    );
+    assert!(
+        matches!(handle.state, ConnectionState::Error(_)),
+        "handle state should leave Connecting after failure"
+    );
+    assert!(
+        wakes.load(Ordering::SeqCst) > 0,
+        "connection failure must wake the runtime tick loop"
+    );
+    drop(handle);
     server.abort();
 }
