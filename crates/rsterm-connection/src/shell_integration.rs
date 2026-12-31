@@ -71,16 +71,89 @@ pub fn bash_rcfile(integration: &str) -> String {
     format!("{BASH_STARTUP}{integration}")
 }
 
-pub fn zsh_env_rc() -> &'static str {
-    "[ -f \"$HOME/.zshenv\" ] && . \"$HOME/.zshenv\"\n"
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-pub fn zsh_profile_rc() -> &'static str {
-    "[ -f \"$HOME/.zprofile\" ] && . \"$HOME/.zprofile\"\n"
+/// Shim `.zshenv` that sources the user's real `.zshenv`, preserves any
+/// `ZDOTDIR` override, then keeps the shim directory only as a non-exported
+/// shell variable for the next zsh startup file. Child processes never inherit
+/// the temporary shim path.
+pub fn zsh_env_rc(shim_dir: &str) -> String {
+    let shim = shell_quote(shim_dir);
+    format!(
+        r#"# rsTerminal zsh integration shim (preserve user ZDOTDIR for children)
+__rs_user_zdotdir="${{_RSTERM_USER_ZDOTDIR:-$HOME}}"
+__rs_zdotdir_set="${{_RSTERM_ZDOTDIR_WAS_SET:-0}}"
+unset _RSTERM_USER_ZDOTDIR _RSTERM_ZDOTDIR_WAS_SET
+if [[ "$__rs_zdotdir_set" == 1 ]]; then
+  ZDOTDIR="$__rs_user_zdotdir"
+  export ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+[[ -f "$__rs_user_zdotdir/.zshenv" ]] && . "$__rs_user_zdotdir/.zshenv"
+if [[ -n "${{ZDOTDIR:-}}" ]]; then
+  __rs_user_zdotdir="$ZDOTDIR"
+  __rs_zdotdir_set=1
+else
+  __rs_user_zdotdir="$HOME"
+  __rs_zdotdir_set=0
+fi
+unset ZDOTDIR
+ZDOTDIR={shim}
+"#
+    )
+}
+
+pub fn zsh_profile_rc(shim_dir: &str) -> String {
+    let shim = shell_quote(shim_dir);
+    format!(
+        r#"if [[ "${{__rs_zdotdir_set:-0}}" == 1 ]]; then
+  ZDOTDIR="${{__rs_user_zdotdir:-$HOME}}"
+  export ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+[[ -f "${{__rs_user_zdotdir:-$HOME}}/.zprofile" ]] && . "${{__rs_user_zdotdir:-$HOME}}/.zprofile"
+if [[ -n "${{ZDOTDIR:-}}" ]]; then
+  __rs_user_zdotdir="$ZDOTDIR"
+  __rs_zdotdir_set=1
+else
+  __rs_user_zdotdir="$HOME"
+  __rs_zdotdir_set=0
+fi
+unset ZDOTDIR
+ZDOTDIR={shim}
+"#
+    )
 }
 
 pub fn zsh_rc(integration: &str) -> String {
-    format!("[ -f \"$HOME/.zshrc\" ] && . \"$HOME/.zshrc\"\n{integration}")
+    format!(
+        r#"if [[ "${{__rs_zdotdir_set:-0}}" == 1 ]]; then
+  ZDOTDIR="${{__rs_user_zdotdir:-$HOME}}"
+  export ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+[[ -f "${{__rs_user_zdotdir:-$HOME}}/.zshrc" ]] && . "${{__rs_user_zdotdir:-$HOME}}/.zshrc"
+if [[ -n "${{ZDOTDIR:-}}" ]]; then
+  __rs_user_zdotdir="$ZDOTDIR"
+  __rs_zdotdir_set=1
+else
+  __rs_user_zdotdir="$HOME"
+  __rs_zdotdir_set=0
+fi
+if [[ "$__rs_zdotdir_set" == 1 ]]; then
+  ZDOTDIR="$__rs_user_zdotdir"
+  export ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+unset __rs_user_zdotdir __rs_zdotdir_set
+{integration}"#
+    )
 }
 
 /// Integration script for a shell basename (`bash`, `zsh`, `/bin/bash`, ...).
@@ -113,6 +186,14 @@ mod tests {
         let rc = bash_rcfile(BASH_INTEGRATION);
         assert!(rc.contains("$HOME/.bash_profile"));
         assert!(rc.contains("__rs_osc133_ps0"));
-        assert!(zsh_rc(ZSH_INTEGRATION).contains("__rs_osc133_precmd"));
+        let zsh_shim = zsh_env_rc("/tmp/rsterm-shim");
+        assert!(zsh_shim.contains("ZDOTDIR='/tmp/rsterm-shim'"));
+        assert!(zsh_shim.contains("unset _RSTERM_USER_ZDOTDIR"));
+        let zsh_profile = zsh_profile_rc("/tmp/rsterm-shim");
+        assert!(zsh_profile.contains(".zprofile"));
+        let rc = zsh_rc(ZSH_INTEGRATION);
+        assert!(rc.contains(".zshrc"));
+        assert!(rc.contains("unset __rs_user_zdotdir __rs_zdotdir_set"));
+        assert!(rc.contains("__rs_osc133_precmd"));
     }
 }

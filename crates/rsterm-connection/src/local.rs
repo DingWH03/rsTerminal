@@ -91,20 +91,45 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) {
         cmd.arg("-l");
         return;
     }
-    // zsh: point ZDOTDIR at a temporary directory that sources the user's
-    // normal startup files and then installs precmd/preexec hooks.
+    // zsh: use a temporary ZDOTDIR only while zsh loads our startup shims.
+    // The shims restore the user's real ZDOTDIR before user files run and again
+    // before returning to the prompt, so child processes (installers, editors)
+    // never see the temporary path.
     let dir = std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join(".zshenv"), crate::shell_integration::zsh_env_rc());
-        let _ = std::fs::write(
+    let dir_text = dir.to_string_lossy().into_owned();
+    let wrote_shims = std::fs::create_dir_all(&dir).is_ok()
+        && std::fs::write(
+            dir.join(".zshenv"),
+            crate::shell_integration::zsh_env_rc(&dir_text),
+        )
+        .is_ok()
+        && std::fs::write(
             dir.join(".zprofile"),
-            crate::shell_integration::zsh_profile_rc(),
+            crate::shell_integration::zsh_profile_rc(&dir_text),
+        )
+        .is_ok()
+        && std::fs::write(dir.join(".zshrc"), crate::shell_integration::zsh_rc(script)).is_ok();
+    if wrote_shims {
+        let original_zdotdir = cmd
+            .get_env("ZDOTDIR")
+            .map(|value| value.to_string_lossy().into_owned())
+            .filter(|value| !value.is_empty());
+        let home = cmd
+            .get_env("HOME")
+            .map(|value| value.to_string_lossy().into_owned())
+            .or_else(|| std::env::var("HOME").ok())
+            .unwrap_or_default();
+        let user_zdotdir = original_zdotdir.clone().unwrap_or(home);
+        cmd.env("_RSTERM_USER_ZDOTDIR", &user_zdotdir);
+        cmd.env(
+            "_RSTERM_ZDOTDIR_WAS_SET",
+            if original_zdotdir.is_some() { "1" } else { "0" },
         );
-        let _ = std::fs::write(dir.join(".zshrc"), crate::shell_integration::zsh_rc(script));
-        cmd.env("ZDOTDIR", dir.to_string_lossy().as_ref());
+        cmd.env("ZDOTDIR", &dir_text);
         cmd.arg("-l");
         return;
     }
+    let _ = std::fs::remove_dir_all(&dir);
     cmd.arg("-l");
 }
 
@@ -143,9 +168,6 @@ pub fn connect_local(
     let _ = pair.master.resize(pty_size(rows, cols));
 
     let mut cmd = CommandBuilder::new(&shell);
-    // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
-    #[cfg(unix)]
-    prepare_shell_integration(&mut cmd, &shell);
 
     // Inherit system environment variables, excluding server/credential secrets
     // that a local shell subprocess should never be able to read back.
@@ -214,6 +236,10 @@ pub fn connect_local(
             }
         }
     }
+
+    // Login/interactive shell (Unix). Windows uses ConPTY + cmd/powershell without -l.
+    #[cfg(unix)]
+    prepare_shell_integration(&mut cmd, &shell);
 
     let child = pair
         .slave
@@ -339,6 +365,96 @@ mod tests {
         assert!(!is_pty_read_eof(&std::io::Error::from_raw_os_error(
             libc::EPIPE
         )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_zsh_does_not_leak_temporary_zdotdir_to_children() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("zsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-zdotdir-shim-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let custom = root.join("custom");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(home.join(".zshrc"), "echo RS_HOME_ZSHRC\n").unwrap();
+        std::fs::write(custom.join(".zprofile"), "echo RS_CUSTOM_ZPROFILE\n").unwrap();
+        std::fs::write(custom.join(".zshrc"), "echo RS_CUSTOM_ZSHRC\n").unwrap();
+
+        let default_original = std::env::var("ZDOTDIR")
+            .ok()
+            .filter(|value| !value.is_empty());
+        for (zdotdir, expected_header, expected_rc, unexpected_rc) in [
+            (
+                None,
+                if default_original.is_some() {
+                    format!(
+                        "ZDOTDIR={}",
+                        default_original.as_deref().unwrap_or_default()
+                    )
+                } else {
+                    "RS_ZDOTDIR_UNSET".to_string()
+                },
+                "RS_HOME_ZSHRC",
+                "RS_CUSTOM_ZSHRC",
+            ),
+            (
+                Some(custom.to_string_lossy().into_owned()),
+                format!("ZDOTDIR={}", custom.to_string_lossy()),
+                "RS_CUSTOM_ZSHRC",
+                "RS_HOME_ZSHRC",
+            ),
+        ] {
+            let mut env_vars = std::collections::HashMap::new();
+            env_vars.insert("HOME".to_string(), home.to_string_lossy().into_owned());
+            if let Some(value) = zdotdir {
+                env_vars.insert("ZDOTDIR".to_string(), value);
+            }
+            let params = LocalConnectParams {
+                shell: Some("zsh".into()),
+                working_dir: Some(root.to_string_lossy().into_owned()),
+                env_vars,
+            };
+            let mut handle = connect_local(&params, 24, 100).expect("spawn zsh");
+            handle.send(
+                b"env | grep '^ZDOTDIR=' || echo RS_ZDOTDIR_UNSET; echo RS_END_$((1+1))\n".to_vec(),
+            );
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut output = Vec::new();
+            while Instant::now() < deadline {
+                for event in handle.drain() {
+                    if let ConnIn::Data(data) = event {
+                        output.extend_from_slice(&data);
+                    }
+                }
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("RS_END_2") {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let text = String::from_utf8_lossy(&output).into_owned();
+            assert!(text.contains("RS_END_2"), "zsh output: {text}");
+            assert!(text.contains(expected_rc), "missing {expected_rc}: {text}");
+            assert!(!text.contains(unexpected_rc), "unexpected rc: {text}");
+            assert!(
+                text.contains(&expected_header),
+                "expected child ZDOTDIR {expected_header}: {text}"
+            );
+            assert!(!text.contains("rsterm-zsh-"), "leaked shim path: {text}");
+            handle.send(b"exit\n".to_vec());
+            drop(handle);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

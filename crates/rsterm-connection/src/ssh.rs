@@ -605,14 +605,8 @@ async fn run_ssh_session(
                 log::warn!("shell integration mkdir failed: {e}");
             } else {
                 let files = [
-                    (
-                        ".zshenv",
-                        crate::shell_integration::zsh_env_rc().to_string(),
-                    ),
-                    (
-                        ".zprofile",
-                        crate::shell_integration::zsh_profile_rc().to_string(),
-                    ),
+                    (".zshenv", crate::shell_integration::zsh_env_rc(&dir)),
+                    (".zprofile", crate::shell_integration::zsh_profile_rc(&dir)),
                     (
                         ".zshrc",
                         crate::shell_integration::zsh_rc(crate::shell_integration::ZSH_INTEGRATION),
@@ -633,7 +627,11 @@ async fn run_ssh_session(
                 if ok {
                     cleanup_dir = Some(dir.clone());
                     shell_exec = Some(format!(
-                        "export ZDOTDIR={}; exec {} -l",
+                        "__rs_user_zdotdir=\"${{ZDOTDIR:-$HOME}}\"; \
+                         if [ -n \"${{ZDOTDIR+x}}\" ]; then __rs_zdotdir_set=1; else __rs_zdotdir_set=0; fi; \
+                         export _RSTERM_USER_ZDOTDIR=\"$__rs_user_zdotdir\" _RSTERM_ZDOTDIR_WAS_SET=\"$__rs_zdotdir_set\"; \
+                         unset __rs_user_zdotdir __rs_zdotdir_set; \
+                         export ZDOTDIR={}; exec {} -l",
                         shell_quote(&dir),
                         shell_quote(&shell_path)
                     ));
