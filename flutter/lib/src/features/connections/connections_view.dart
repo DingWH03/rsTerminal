@@ -81,12 +81,13 @@ class _ConnectionsViewState extends State<ConnectionsView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
           child: Row(
             children: [
               Expanded(
                 child: AppSearchField(
                   hintText: l10n.t('search'),
+                  height: 30,
                   onChanged: (v) => setState(() => _query = v),
                 ),
               ),
@@ -94,12 +95,16 @@ class _ConnectionsViewState extends State<ConnectionsView> {
               AppCompactIconButton(
                 tooltip: l10n.t('ssh_config_import_tooltip'),
                 icon: Icons.file_download_outlined,
+                size: 26,
+                iconSize: 15,
                 onPressed: () => _importSshConfig(context),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               AppCompactIconButton(
                 tooltip: l10n.t('new_connection'),
                 icon: Icons.add,
+                size: 26,
+                iconSize: 15,
                 filled: true,
                 onPressed: () => editConnection(context, null),
               ),
@@ -107,7 +112,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 3),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Wrap(
@@ -139,7 +144,7 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                   title: l10n.t('home_no_connections'),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final c = filtered[index];
@@ -186,6 +191,14 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                       ),
                     ];
                     return AppEntityTile(
+                      flat: true,
+                      titleSize: 12,
+                      subtitleSize: 10.5,
+                      margin: const EdgeInsets.only(bottom: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
                       onTap: () => _connectAndClose(context, c.id),
                       onSecondaryTapDown: (details) => unawaited(
                         showAnchoredMenuActionsAt(
@@ -198,6 +211,9 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                       leading: AppIconBadge(
                         icon: connectionIcon(c.connType),
                         color: color,
+                        size: 24,
+                        iconSize: 14,
+                        radius: 6,
                       ),
                       title: title,
                       subtitle: connectionSubtitle(c),
@@ -214,14 +230,14 @@ class _ConnectionsViewState extends State<ConnectionsView> {
                               ),
                             ),
                           SizedBox(
-                            width: 28,
-                            height: 28,
+                            width: 26,
+                            height: 26,
                             child: AnchoredMenuButton(
                               tooltip: l10n.t('edit'),
                               menuWidth: 180,
                               entries: buildEntries(),
                               child: const Center(
-                                child: Icon(Icons.more_vert, size: 16),
+                                child: Icon(Icons.more_horiz, size: 16),
                               ),
                             ),
                           ),

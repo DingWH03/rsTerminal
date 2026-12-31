@@ -282,7 +282,7 @@ impl Default for TerminalProfile {
             enable_sgr_mouse: true,
             auto_wrap: true,
             word_separators: " /\\()\"'-:,.;<>~!@#$%^&*|+=[]{}~?│".to_string(),
-            keyboard_mode: KeyboardMode::Full,
+            keyboard_mode: KeyboardMode::Special,
             is_default: true,
         }
     }
@@ -675,6 +675,14 @@ impl SecretRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_profile_uses_function_key_layout() {
+        assert_eq!(
+            TerminalProfile::default().keyboard_mode,
+            KeyboardMode::Special
+        );
+    }
 
     #[test]
     fn sensitive_persisted_types_redact_debug_output() {

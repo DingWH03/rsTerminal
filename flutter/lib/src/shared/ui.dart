@@ -204,6 +204,8 @@ class AppSection extends StatelessWidget {
     this.icon,
     this.trailing,
     this.padding = const EdgeInsets.all(12),
+    this.radius = AppRadii.plate,
+    this.titleSize = 12.5,
     this.child,
   });
 
@@ -212,6 +214,8 @@ class AppSection extends StatelessWidget {
   final IconData? icon;
   final Widget? trailing;
   final EdgeInsetsGeometry padding;
+  final double radius;
+  final double titleSize;
   final Widget? child;
 
   @override
@@ -223,7 +227,7 @@ class AppSection extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(AppRadii.plate),
+        borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: scheme.outlineVariant.withValues(alpha: .62)),
       ),
       child: Padding(
@@ -250,7 +254,7 @@ class AppSection extends StatelessWidget {
                           Text(
                             title!,
                             style: theme.textTheme.titleSmall?.copyWith(
-                              fontSize: 12.5,
+                              fontSize: titleSize,
                               fontWeight: FontWeight.w600,
                               height: 1.2,
                             ),
@@ -602,6 +606,68 @@ class _AppDisclosureSectionState extends State<AppDisclosureSection> {
   }
 }
 
+/// Unified compact header for sidebar list sections.
+class SidebarSectionHeader extends StatelessWidget {
+  const SidebarSectionHeader({
+    super.key,
+    required this.title,
+    this.count,
+    this.trailing,
+    this.padding = EdgeInsets.zero,
+  });
+
+  final String title;
+  final int? count;
+  final Widget? trailing;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: padding,
+      child: SizedBox(
+        height: 26,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (count != null && count! > 0) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: .7),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontFamily: 'RsTerminalMono',
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact search input shared by connection and command lists.
 class AppSearchField extends StatelessWidget {
   const AppSearchField({
@@ -677,17 +743,17 @@ class AppFilterChip extends StatelessWidget {
     return Material(
       color: selected
           ? scheme.secondaryContainer
-          : scheme.surfaceContainerHigh.withValues(alpha: .7),
-      borderRadius: BorderRadius.circular(AppRadii.small),
+          : scheme.surfaceContainerHigh.withValues(alpha: .55),
+      borderRadius: BorderRadius.circular(AppRadii.control),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               color: selected
                   ? scheme.onSecondaryContainer
@@ -713,6 +779,9 @@ class AppEntityTile extends StatelessWidget {
     this.onTap,
     this.onSecondaryTapDown,
     this.selected = false,
+    this.flat = false,
+    this.titleSize = 12.5,
+    this.subtitleSize = 10.5,
     this.margin = const EdgeInsets.only(bottom: 4),
     this.padding = const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
   });
@@ -726,6 +795,9 @@ class AppEntityTile extends StatelessWidget {
   final VoidCallback? onTap;
   final GestureTapDownCallback? onSecondaryTapDown;
   final bool selected;
+  final bool flat;
+  final double titleSize;
+  final double subtitleSize;
   final EdgeInsetsGeometry margin;
   final EdgeInsetsGeometry padding;
 
@@ -736,13 +808,16 @@ class AppEntityTile extends StatelessWidget {
       padding: margin,
       child: Material(
         color: selected
-            ? scheme.secondaryContainer.withValues(alpha: .7)
+            ? scheme.secondaryContainer.withValues(alpha: .55)
+            : flat
+            ? Colors.transparent
             : scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(AppRadii.control),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           onSecondaryTapDown: onSecondaryTapDown,
+          hoverColor: scheme.onSurface.withValues(alpha: .05),
           child: Padding(
             padding: padding,
             child: Row(
@@ -758,8 +833,8 @@ class AppEntityTile extends StatelessWidget {
                             title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
+                            style: TextStyle(
+                              fontSize: titleSize,
                               fontWeight: FontWeight.w600,
                               height: 1.2,
                             ),
@@ -777,7 +852,7 @@ class AppEntityTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 10.5,
+                              fontSize: subtitleSize,
                               color: scheme.onSurfaceVariant,
                             ),
                           ),

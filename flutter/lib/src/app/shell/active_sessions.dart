@@ -90,7 +90,7 @@ class ActiveSessionsView extends StatelessWidget {
     }
     final touchMode = appIsAndroid || controller.prefs.inputMode == 'touch';
     return ReorderableListView.builder(
-      padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
       buildDefaultDragHandles: false,
       itemCount: controller.sessions.length,
       onReorderItem: (oldIndex, newIndex) {
@@ -107,7 +107,7 @@ class ActiveSessionsView extends StatelessWidget {
             color: Colors.transparent,
             elevation: 6 * t,
             shadowColor: Colors.black.withValues(alpha: .28),
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(AppRadii.control),
             child: Transform.scale(scale: 1 + .015 * t, child: child),
           );
         },
@@ -147,14 +147,15 @@ class ActiveSessionsView extends StatelessWidget {
           index: index,
           delayed: touchMode,
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 1),
+            padding: const EdgeInsets.only(bottom: 2),
             child: Material(
               color: active
                   ? scheme.secondaryContainer.withValues(alpha: .55)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(AppRadii.control),
               child: InkWell(
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(AppRadii.control),
+                hoverColor: scheme.onSurface.withValues(alpha: .05),
                 onTap: () {
                   onSessionSelected?.call();
                   controller.focusSession(s.id);

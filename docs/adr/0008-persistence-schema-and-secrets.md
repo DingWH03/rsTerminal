@@ -11,7 +11,7 @@ rsTerminal 将连接、用户、SSH 密钥、终端配置、命令与偏好持�
 ## 决策
 
 1. **版本化 schema 迁移**：
-   - `schema.rs` 维护递增 `SCHEMA_VERSION`（当前 7），每次 `migrate` 按 `user_version` 逐级执行迁移；破坏性结构重建（v4）和增量 `ALTER TABLE`（v7 添加 `proxy_jump`、`port_forwards`）均提供测试。
+   - `schema.rs` 维护递增 `SCHEMA_VERSION`（当前 8），每次 `migrate` 按 `user_version` 逐级执行迁移；破坏性结构重建（v4）、增量 `ALTER TABLE`（v7 添加 `proxy_jump`、`port_forwards`）与默认值迁移（v8 将旧默认 Profile 的键盘模式切为功能键、非默认 Profile 保留）均提供测试。
    - 旧数据库中的遗留连接/配置/密钥可读；默认值填充（如 `port_forwards='[]'`、env_vars 默认值）。
 2. **配置文件兼容**：
    - `prefs.json` 使用 `serde(default)`/默认值函数；读取旧格式失败时尝试 legacy `settings.json` 迁移，再回退默认值。

@@ -64,7 +64,12 @@ class FileActivityFooter extends StatelessWidget {
         color: scheme.surfaceContainerLow,
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
-      padding: EdgeInsets.fromLTRB(8, hasActivity ? 5 : 3, 4, 3),
+      padding: EdgeInsets.fromLTRB(
+        8,
+        hasActivity ? 4 : 2,
+        6,
+        hasActivity ? 4 : 2,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -92,8 +97,14 @@ class FileActivityFooter extends StatelessWidget {
     final summary = t.active
         ? '$title · ${l10n.t(preparing ? 'fm_transfer_preparing' : 'fm_pending_files', {'count': pending})}'
         : (t.statusMessage ?? title);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 3),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.fromLTRB(6, 5, 4, 5),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: .42),
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .45)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -333,39 +344,42 @@ class FileActivityFooter extends StatelessWidget {
     return Tooltip(
       message: label,
       waitDuration: const Duration(milliseconds: 400),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 40,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(
-                value: ratio,
-                minHeight: 4,
-                backgroundColor: scheme.surfaceContainerHighest,
-                color: ratio >= 0.9
-                    ? scheme.error
-                    : ratio >= 0.75
-                    ? AppColors.of(context).warning
-                    : scheme.primary,
+      child: SizedBox(
+        height: 18,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 34,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 3,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  color: ratio >= 0.9
+                      ? scheme.error
+                      : ratio >= 0.75
+                      ? AppColors.of(context).warning
+                      : scheme.primary,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10,
-                height: 1.1,
-                color: scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  height: 1.0,
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

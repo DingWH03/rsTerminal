@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 pub fn schema_version(conn: &Connection) -> rusqlite::Result<i32> {
     conn.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -141,6 +141,12 @@ fn migrate_steps(conn: &Connection) -> rusqlite::Result<()> {
     let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 7 {
         migrate_v7(conn)?;
+        conn.pragma_update(None, "user_version", 7)?;
+    }
+
+    let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < SCHEMA_VERSION {
+        migrate_v8(conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     Ok(())
@@ -179,7 +185,7 @@ fn migrate_v4(conn: &Connection) -> rusqlite::Result<()> {
             enable_sgr_mouse INTEGER NOT NULL DEFAULT 1,
             auto_wrap INTEGER NOT NULL DEFAULT 1,
             word_separators TEXT NOT NULL DEFAULT '',
-            keyboard_mode TEXT NOT NULL DEFAULT 'full',
+            keyboard_mode TEXT NOT NULL DEFAULT 'special',
             is_default INTEGER NOT NULL DEFAULT 0
         );
         "#,
@@ -352,6 +358,14 @@ fn migrate_v7(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn migrate_v8(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE terminal_profiles SET keyboard_mode = 'special' WHERE is_default = 1 AND keyboard_mode = 'full'",
+        [],
+    )?;
+    Ok(())
+}
+
 fn migrate_v6(conn: &Connection) -> rusqlite::Result<()> {
     if !column_exists(conn, "ssh_keys", "encrypted")? {
         conn.execute(
@@ -419,6 +433,35 @@ mod tests {
         assert!(column_exists(&conn, "ssh_keys", "id").unwrap());
         assert!(column_exists(&conn, "ssh_keys", "encrypted").unwrap());
         assert!(column_exists(&conn, "auth_users", "ssh_key_id").unwrap());
+    }
+
+    #[test]
+    fn migrate_v8_switches_default_profile_to_function_keys() {
+        let conn = open_migrated();
+        let default_profile = TerminalProfile {
+            keyboard_mode: rsterm_config::KeyboardMode::Full,
+            is_default: true,
+            ..Default::default()
+        };
+        let custom_profile = TerminalProfile {
+            keyboard_mode: rsterm_config::KeyboardMode::Full,
+            is_default: false,
+            ..Default::default()
+        };
+        profiles::upsert(&conn, &default_profile).unwrap();
+        profiles::upsert(&conn, &custom_profile).unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        migrate(&conn).unwrap();
+        let loaded_default = profiles::get(&conn, &default_profile.id).unwrap().unwrap();
+        let loaded_custom = profiles::get(&conn, &custom_profile.id).unwrap().unwrap();
+        assert_eq!(
+            loaded_default.keyboard_mode,
+            rsterm_config::KeyboardMode::Special
+        );
+        assert_eq!(
+            loaded_custom.keyboard_mode,
+            rsterm_config::KeyboardMode::Full
+        );
     }
 
     #[test]

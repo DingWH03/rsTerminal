@@ -121,6 +121,7 @@ class FileEntryTile extends StatelessWidget {
     this.permissions,
     this.ownerGroup,
     this.reserveChevronGutter = true,
+    this.compact = false,
     this.depth = 0,
     this.expanded = false,
     this.showChevron = false,
@@ -144,6 +145,9 @@ class FileEntryTile extends StatelessWidget {
   final String? permissions;
   final String? ownerGroup;
   final bool reserveChevronGutter;
+
+  /// Dense two-line row used by the compact sidebar file panel.
+  final bool compact;
   final int depth;
   final bool expanded;
   final bool showChevron;
@@ -173,7 +177,9 @@ class FileEntryTile extends StatelessWidget {
       hoverColor: dropHover || selected
           ? bg
           : scheme.onSurface.withValues(alpha: .06),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(
+        compact ? AppRadii.control : AppRadii.small,
+      ),
       border: dropHover
           ? Border.all(color: scheme.primary.withValues(alpha: .6))
           : null,
@@ -181,20 +187,20 @@ class FileEntryTile extends StatelessWidget {
       onLongPress: onLongPress,
       onSecondaryTapDown: onSecondaryTapDown,
       child: SizedBox(
-        height: 44,
+        height: compact ? 38 : 44,
         child: Padding(
           padding: EdgeInsets.only(
             left: 2 + depth * 14.0,
-            right: 6,
-            top: 3,
-            bottom: 3,
+            right: compact ? 4 : 6,
+            top: compact ? 2 : 3,
+            bottom: compact ? 2 : 3,
           ),
           child: Row(
             children: [
               if (showChevron)
                 SizedBox(
                   width: 15,
-                  height: 36,
+                  height: compact ? 32 : 36,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
@@ -202,7 +208,7 @@ class FileEntryTile extends StatelessWidget {
                       expanded
                           ? Icons.expand_more_rounded
                           : Icons.chevron_right_rounded,
-                      size: 16,
+                      size: compact ? 15 : 16,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
@@ -211,10 +217,10 @@ class FileEntryTile extends StatelessWidget {
                 const SizedBox(width: 15),
               Icon(
                 isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                size: 17,
+                size: compact ? 16 : 17,
                 color: iconColor,
               ),
-              const SizedBox(width: 5),
+              SizedBox(width: compact ? 4 : 5),
               Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -227,8 +233,8 @@ class FileEntryTile extends StatelessWidget {
                             name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
+                            style: TextStyle(
+                              fontSize: compact ? 12 : 12.5,
                               fontWeight: FontWeight.w500,
                               height: 1.15,
                             ),
@@ -253,7 +259,7 @@ class FileEntryTile extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.right,
                               style: TextStyle(
-                                fontSize: 10.2,
+                                fontSize: compact ? 9.8 : 10.2,
                                 height: 1.1,
                                 color: scheme.onSurfaceVariant.withValues(
                                   alpha: .78,
@@ -291,7 +297,7 @@ class FileEntryTile extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 10.2,
+                                fontSize: compact ? 10 : 10.2,
                                 height: 1.1,
                                 color: scheme.onSurfaceVariant,
                                 fontFeatures: const [
@@ -307,7 +313,7 @@ class FileEntryTile extends StatelessWidget {
                             sizeLabel,
                             maxLines: 1,
                             style: TextStyle(
-                              fontSize: 10.2,
+                              fontSize: compact ? 10 : 10.2,
                               height: 1.1,
                               color: scheme.onSurfaceVariant,
                               fontFeatures: const [

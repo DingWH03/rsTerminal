@@ -7,9 +7,11 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
 import '../../app/app_log.dart';
+import '../../app/app_tokens.dart';
 import '../../app/standalone_editor_page.dart';
 import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
+import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
 import 'file_activity_footer.dart';
 import 'file_drag.dart';
@@ -646,6 +648,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
                 border: Border.all(
                   color: scheme.primary.withValues(alpha: .55),
                 ),
+                borderRadius: BorderRadius.circular(AppRadii.control),
               )
             : null,
         child: child,
@@ -723,7 +726,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       thumbVisibility: true,
       child: ListView.builder(
         controller: _listV,
-        padding: const EdgeInsets.fromLTRB(2, 2, 2, 8),
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
         itemCount: data.entries.length,
         itemBuilder: (context, index) {
           final e = data.entries[index];
@@ -731,6 +734,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
             name: e.name,
             isDir: e.isDir,
             isSymlink: e.isSymlink,
+            compact: true,
             modifiedLabel: formatFileTime(e.modified, l10n.isZh),
             modifiedTooltip: formatFileFullTime(e.modified),
             sizeLabel: e.isDir ? '—' : formatBytes(e.size),
@@ -821,124 +825,158 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
   ) {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
+    final scheme = Theme.of(context).colorScheme;
     if (_editingPath) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 2),
-        child: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _pathController,
-                focusNode: _pathFocus,
-                autofocus: true,
-                style: const TextStyle(
-                  fontFamily: 'RsTerminalMono',
-                  fontSize: 11.5,
-                ),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 7,
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+        child: SizedBox(
+          height: 30,
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _pathController,
+                  focusNode: _pathFocus,
+                  autofocus: true,
+                  style: const TextStyle(
+                    fontFamily: 'RsTerminalMono',
+                    fontSize: 11.5,
                   ),
-                  prefixIcon: Icon(Icons.folder_outlined, size: 15),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: scheme.surfaceContainerHigh.withValues(
+                      alpha: .45,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    prefixIcon: const Icon(Icons.folder_outlined, size: 14),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 26,
+                      minHeight: 26,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadii.control),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadii.control),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadii.control),
+                      borderSide: BorderSide(color: scheme.primary, width: 1.2),
+                    ),
+                  ),
+                  onSubmitted: sessionId == null
+                      ? null
+                      : (_) => unawaited(_submitPath(sessionId)),
+                  onTapOutside: (_) => _cancelPathEdit(),
                 ),
-                onSubmitted: sessionId == null
-                    ? null
-                    : (_) => unawaited(_submitPath(sessionId)),
-                onTapOutside: (_) => _cancelPathEdit(),
               ),
-            ),
-            SizedBox(
-              width: 30,
-              height: 30,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 30,
-                  height: 30,
-                ),
+              const SizedBox(width: 4),
+              AppCompactIconButton(
                 tooltip: l10n.t('cancel'),
+                icon: Icons.close,
+                size: 26,
+                iconSize: 15,
                 onPressed: _cancelPathEdit,
-                icon: const Icon(Icons.close, size: 16),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 4, 2, 2),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 30,
-            height: 30,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+      padding: const EdgeInsets.fromLTRB(4, 3, 4, 3),
+      child: SizedBox(
+        height: 26,
+        child: Row(
+          children: [
+            AppCompactIconButton(
               tooltip: l10n.t('parent_folder'),
+              icon: Icons.arrow_upward,
+              size: 26,
+              iconSize: 16,
               onPressed: () async {
                 if (sessionId != null) {
                   await controller.bridge.terminalFilesUp(sessionId);
                   unawaited(_poll());
                 }
               },
-              icon: const Icon(Icons.arrow_upward, size: 16),
             ),
-          ),
-          Expanded(
-            child: Tooltip(
-              message: l10n.t('shortcut_files_edit_path'),
-              waitDuration: const Duration(milliseconds: 500),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: sessionId == null ? null : _startPathEdit,
-                child: Text(
-                  data.cwd ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'RsTerminalMono',
-                    fontSize: 11.5,
+            const SizedBox(width: 4),
+            Expanded(
+              child: Material(
+                color: scheme.surfaceContainerHigh.withValues(alpha: .45),
+                borderRadius: BorderRadius.circular(AppRadii.control),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadii.control),
+                  hoverColor: scheme.onSurface.withValues(alpha: .05),
+                  onDoubleTap: sessionId == null ? null : _startPathEdit,
+                  child: Tooltip(
+                    message: l10n.t('shortcut_files_edit_path'),
+                    waitDuration: const Duration(milliseconds: 500),
+                    child: Container(
+                      height: 26,
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        data.cwd ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'RsTerminalMono',
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          SizedBox(
-            width: 30,
-            height: 30,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              tooltip: l10n.t('fm_copy_path'),
-              onPressed: (data.cwd ?? '').isEmpty
-                  ? null
-                  : () => unawaited(_copyPath(data.cwd ?? '')),
-              icon: const Icon(Icons.copy_all_outlined, size: 15),
+            const SizedBox(width: 4),
+            AnchoredMenuButton(
+              tooltip: l10n.t('fm_more_actions'),
+              menuWidth: 180,
+              entries: [
+                AnchoredMenuItem(
+                  label: l10n.t('fm_copy_path'),
+                  icon: Icons.copy_all_outlined,
+                  enabled: (data.cwd ?? '').isNotEmpty,
+                  onSelected: () => unawaited(_copyPath(data.cwd ?? '')),
+                ),
+                AnchoredMenuItem(
+                  label: l10n.t('home_file_manager'),
+                  icon: Icons.open_in_new,
+                  onSelected: () async {
+                    final newSessionId = await controller.openFileManager(
+                      session.savedConnectionId,
+                      initialPath: data.cwd,
+                    );
+                    if (newSessionId != null && context.mounted) {
+                      Scaffold.maybeOf(context)?.closeDrawer();
+                    }
+                  },
+                ),
+              ],
+              child: SizedBox(
+                width: 26,
+                height: 26,
+                child: Center(
+                  child: Icon(
+                    Icons.more_horiz,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
-          ),
-          SizedBox(
-            width: 30,
-            height: 30,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              tooltip: l10n.t('home_file_manager'),
-              onPressed: () async {
-                final newSessionId = await controller.openFileManager(
-                  session.savedConnectionId,
-                  initialPath: data.cwd,
-                );
-                if (newSessionId != null && context.mounted) {
-                  Scaffold.maybeOf(context)?.closeDrawer();
-                }
-              },
-              icon: const Icon(Icons.open_in_new, size: 16),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -984,7 +1022,6 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
       child: Column(
         children: [
           _buildPathBar(context, session, sessionId, data),
-          const Divider(height: 1),
           Expanded(
             child: data.loading && data.entries.isEmpty
                 ? const Center(child: CircularProgressIndicator())

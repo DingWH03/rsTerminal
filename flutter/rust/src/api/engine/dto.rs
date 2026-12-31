@@ -381,10 +381,10 @@ pub(super) fn profile_from_data(d: &ProfileData) -> TerminalProfile {
         enable_sgr_mouse: d.enable_sgr_mouse,
         auto_wrap: d.auto_wrap,
         word_separators: d.word_separators.clone(),
-        keyboard_mode: if d.keyboard_mode == "special" {
-            KeyboardMode::Special
-        } else {
+        keyboard_mode: if d.keyboard_mode == "full" {
             KeyboardMode::Full
+        } else {
+            KeyboardMode::Special
         },
         is_default: d.is_default,
     }

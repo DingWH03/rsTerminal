@@ -142,8 +142,13 @@ BootstrapData _bootstrap({
   bool confirmCopy = true,
   bool confirmPaste = true,
   bool statusBar = true,
+  String inputMode = 'pointer',
+  String keyboardMode = 'special',
 }) {
-  final profile = newProfile().copyWith(isDefault: true);
+  final profile = newProfile().copyWith(
+    isDefault: true,
+    keyboardMode: keyboardMode,
+  );
   return BootstrapData(
     appVersion: 'test',
     configDir: '/tmp',
@@ -159,7 +164,7 @@ BootstrapData _bootstrap({
     prefs: PrefsData(
       language: 'en',
       uiTheme: 'dark',
-      inputMode: 'pointer',
+      inputMode: inputMode,
       monitorRemoteFiles: true,
       checkUpdates: true,
       updateCheckPrompted: true,
@@ -767,4 +772,114 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'full virtual keyboard suppresses system IME until special layout',
+    (tester) async {
+      final bridge = _TerminalBridge(_frame());
+      final controller =
+          AppController(
+              bridge: bridge,
+              bootstrap: _bootstrap(inputMode: 'touch', keyboardMode: 'full'),
+              l10n: l10n,
+              runtimeTicker: false,
+            )
+            ..sessions = [
+              const SessionInfo(
+                id: 's1',
+                number: 1,
+                kind: 'terminal',
+                label: 'Local',
+                name: 'Local',
+                connType: 'local',
+                state: 'connected',
+                unread: 0,
+                ports: [],
+                activePort: 0,
+                title: 'Local',
+              ),
+            ];
+      addTearDown(controller.dispose);
+      await tester.binding.setSurfaceSize(const Size(400, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness: Brightness.dark),
+          home: AppScope(
+            controller: controller,
+            child: const Scaffold(
+              body: SizedBox(
+                width: 400,
+                height: 520,
+                child: TerminalPage(sessionId: 's1'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<TerminalSurface>(find.byType(TerminalSurface))
+            .suppressSystemIme,
+        isFalse,
+      );
+      controller.toggleVirtualKeyboard();
+      await tester.pump();
+      expect(
+        tester
+            .widget<TerminalSurface>(find.byType(TerminalSurface))
+            .suppressSystemIme,
+        isTrue,
+      );
+
+      final input = tester.testTextInput;
+      final showsBefore = input.log
+          .where((call) => call.method == 'TextInput.show')
+          .length;
+      await tester.tapAt(tester.getCenter(find.byType(TerminalSurface)));
+      await tester.pump(const Duration(milliseconds: 120));
+      final showsAfter = input.log
+          .where((call) => call.method == 'TextInput.show')
+          .length;
+      expect(
+        showsAfter,
+        showsBefore,
+        reason: 'full on-screen keyboard must not open the system IME',
+      );
+
+      // Suppressing the system IME must not block hardware keyboard input:
+      // printable keys and special keys are still encoded directly.
+      bridge.sentBytes.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      expect(bridge.sentBytes.last, [0x61]);
+      bridge.sentBytes.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.backspace);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(bridge.sentBytes.last, [0x7f]);
+
+      await tester.tap(find.byTooltip(l10n.t('settings_keyboard_special')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester
+            .widget<TerminalSurface>(find.byType(TerminalSurface))
+            .suppressSystemIme,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip(l10n.t('settings_keyboard_full')));
+      await tester.pump();
+      expect(
+        tester
+            .widget<TerminalSurface>(find.byType(TerminalSurface))
+            .suppressSystemIme,
+        isTrue,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }
