@@ -96,11 +96,20 @@ fn prepare_shell_integration(cmd: &mut CommandBuilder, shell: &str) -> Integrati
         .map(|value| value.to_string_lossy().into_owned())
         .or_else(|| std::env::var("ENV").ok())
         .filter(|value| !value.is_empty());
+    let xdg_config_home = cmd
+        .get_env("XDG_CONFIG_HOME")
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| std::env::var("XDG_CONFIG_HOME").ok())
+        .filter(|value| !value.is_empty());
+    let nu_config = xdg_config_home
+        .map(|base| format!("{base}/nushell/config.nu"))
+        .or_else(|| (!home.is_empty()).then(|| format!("{home}/.config/nushell/config.nu")));
     if let Some(plan) = crate::shell_integration::prepare_local(
         shell,
         original_zdotdir.as_deref(),
         &home,
         original_env_file.as_deref(),
+        nu_config.as_deref(),
     ) {
         for arg in plan.args {
             cmd.arg(arg);
@@ -448,6 +457,144 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn local_tcsh_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("tcsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-tcsh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".tcshrc"), "echo RS_TCSH_CONFIG_LOADED\n").unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        let params = LocalConnectParams {
+            shell: Some("tcsh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn tcsh");
+        std::thread::sleep(Duration::from_millis(200));
+        handle.send(b"printf 'RS_TCSH_DONE_%s\\n' ok\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = Vec::new();
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_TCSH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_TCSH_CONFIG_LOADED"),
+            "tcsh output: {text}"
+        );
+        assert!(text.contains("RS_TCSH_DONE_ok"), "tcsh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_xonsh_loads_config_and_emits_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("xonsh")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-xonsh-integration-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let config_dir = root.join(".config");
+        std::fs::create_dir_all(config_dir.join("xonsh")).unwrap();
+        std::fs::write(
+            config_dir.join("xonsh/rc.xsh"),
+            "print('RS_XONSH_CONFIG_LOADED')\n",
+        )
+        .unwrap();
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        env_vars.insert(
+            "XDG_CONFIG_HOME".to_string(),
+            config_dir.to_string_lossy().into_owned(),
+        );
+        let params = LocalConnectParams {
+            shell: Some("xonsh".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn xonsh");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
+        let mut sent = false;
+        let mut answered_cpr = false;
+        let mut answered_before = false;
+        while Instant::now() < deadline {
+            for event in handle.drain() {
+                if let ConnIn::Data(data) = event {
+                    output.extend_from_slice(&data);
+                }
+            }
+            let text = String::from_utf8_lossy(&output);
+            if !answered_before && text.contains("133;A") {
+                if text.contains("\x1b[6n") {
+                    handle.send(b"\x1b[1;1R".to_vec());
+                    answered_cpr = true;
+                }
+                answered_before = true;
+            }
+            if answered_cpr && !sent {
+                handle.send(b"echo RS_XONSH_DONE_ok\n".to_vec());
+                sent = true;
+            } else if !sent && text.contains("\x1b[6n") {
+                handle.send(b"\x1b[1;1R".to_vec());
+                answered_cpr = true;
+            }
+            let text = String::from_utf8_lossy(&output);
+            if text.contains("RS_XONSH_DONE_ok") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let text = String::from_utf8_lossy(&output).into_owned();
+        assert!(
+            text.contains("RS_XONSH_CONFIG_LOADED"),
+            "xonsh output: {text}"
+        );
+        assert!(text.contains("RS_XONSH_DONE_ok"), "xonsh output: {text}");
+        assert!(text.contains("133;A"), "missing OSC 133 A: {text}");
+        assert!(text.contains("133;B"), "missing OSC 133 B: {text}");
+        assert!(text.contains("133;C"), "missing OSC 133 C: {text}");
+        assert!(text.contains("133;D;"), "missing OSC 133 D: {text}");
+        assert!(text.contains("]7;file://"), "missing OSC 7: {text}");
+        handle.send(b"exit\n".to_vec());
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn local_fish_loads_config_and_emits_integration() {
         use std::time::{Duration, Instant};
         if std::process::Command::new("fish")
@@ -625,6 +772,88 @@ mod tests {
         );
         drop(handle);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn local_tmux_pane_inherits_shell_integration() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("tmux")
+            .arg("-V")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        for shell in ["bash", "fish", "zsh", "/bin/sh"] {
+            if std::process::Command::new(shell)
+                .arg("--version")
+                .output()
+                .is_err()
+            {
+                continue;
+            }
+            let root = std::env::temp_dir().join(format!(
+                "rsterm-tmux-integration-test-{}-{}",
+                shell.replace('/', "_"),
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let log = root.join("pane.log");
+            let label = shell.replace('/', "_");
+            let socket = format!("rsterm-tmux-{}-{}", label, std::process::id());
+            let mut env_vars = std::collections::HashMap::new();
+            env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+            env_vars.insert("TERM".to_string(), "xterm-256color".to_string());
+            let params = LocalConnectParams {
+                shell: Some(shell.into()),
+                working_dir: Some(root.to_string_lossy().into_owned()),
+                env_vars,
+            };
+            let mut handle = connect_local(&params, 24, 100).expect("spawn shell");
+            std::thread::sleep(Duration::from_millis(300));
+            let cmd = format!(
+                "tmux -L {socket} new-session -d -s t\nsleep 0.3\ntmux -L {socket} pipe-pane -o -t t 'cat > {}'\nsleep 0.2\ntmux -L {socket} send-keys -t t 'printf RS_TMUX_ok' Enter\nsleep 0.5\ntmux -L {socket} kill-server\n",
+                log.display()
+            );
+            handle.send(cmd.into_bytes());
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut pane = String::new();
+            while Instant::now() < deadline {
+                for event in handle.drain() {
+                    let _ = event;
+                }
+                if let Ok(text) = std::fs::read_to_string(&log) {
+                    pane = text;
+                    if pane.contains("RS_TMUX_ok") && pane.contains("133;A") {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = std::process::Command::new("tmux")
+                .args(["-L", &socket, "kill-server"])
+                .status();
+            assert!(
+                pane.contains("RS_TMUX_ok"),
+                "{shell} tmux pane output: {pane:?}"
+            );
+            assert!(
+                pane.contains("133;A"),
+                "{shell} tmux pane missing OSC 133 A: {pane:?}"
+            );
+            assert!(
+                pane.contains("133;B"),
+                "{shell} tmux pane missing OSC 133 B: {pane:?}"
+            );
+            assert!(
+                pane.contains("]7;file://"),
+                "{shell} tmux pane missing OSC 7: {pane:?}"
+            );
+            handle.send(b"exit\n".to_vec());
+            drop(handle);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[cfg(unix)]

@@ -4,7 +4,9 @@
 //! the startup file sources the user's original `$ENV` file and wraps `PS1`
 //! with prompt-only OSC 7 / OSC 133 A+B (and D with `$?`) markers.
 
-use super::{LocalLaunch, RemoteFile, RemoteLaunch, posix_quote, write_private_file};
+use super::{
+    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, posix_quote, tmux, write_private_file,
+};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal POSIX sh integration (OSC 7 + OSC 133, prompt hooks only)
 if [ "${_RSTERM_USER_ENV_SET:-0}" = "1" ] && [ -n "${_RSTERM_USER_ENV:-}" ] && [ -r "${_RSTERM_USER_ENV}" ]; then
@@ -28,11 +30,32 @@ else
   unset ENV
 fi
 unset _RSTERM_USER_ENV _RSTERM_USER_ENV_SET
+if [ -n "${__RSTERM_TMP_ENV:-}" ]; then
+  rm -f -- "$__RSTERM_TMP_ENV"
+  unset __RSTERM_TMP_ENV
+fi
 "#;
 
-pub(super) fn prepare_local(seq: u64, original_env_file: Option<&str>) -> Option<LocalLaunch> {
+fn pane_inner_script(shell_path: &str) -> String {
+    let b64 = base64_encode(INTEGRATION.as_bytes());
+    format!(
+        "rm -f -- \"$0\"\numask 077\nf=/tmp/rsterm-tmux-$$.rc\nprintf %s {b64} | base64 -d > \"$f\" 2>/dev/null || printf %s {b64} | base64 -D > \"$f\"\nif [ -n \"${{ENV+x}}\" ]; then __rs_u=\"$ENV\"; __rs_s=1; else __rs_u=\"\"; __rs_s=0; fi\nexport _RSTERM_USER_ENV=\"$__rs_u\" _RSTERM_USER_ENV_SET=\"$__rs_s\"\nunset __rs_u __rs_s\nENV=\"$f\"\nexport ENV __RSTERM_TMP_ENV=\"$f\"\nexec {} -l\n",
+        posix_quote(shell_path)
+    )
+}
+
+fn integration_content(shell_path: &str) -> String {
+    let command = tmux::default_command(&pane_inner_script(shell_path));
+    format!("{}{}", INTEGRATION, tmux::posix_function(&command))
+}
+
+pub(super) fn prepare_local(
+    seq: u64,
+    shell_path: &str,
+    original_env_file: Option<&str>,
+) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-sh-{}-{seq}.rc", std::process::id()));
-    write_private_file(&path, INTEGRATION).ok()?;
+    write_private_file(&path, &integration_content(shell_path)).ok()?;
     let path_text = path.to_string_lossy().into_owned();
     let was_set = original_env_file.is_some();
     Some(LocalLaunch {
@@ -68,7 +91,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
         dir,
         files: vec![RemoteFile {
             path,
-            content: INTEGRATION.to_string(),
+            content: integration_content(shell_path),
         }],
         shell_exec,
     }

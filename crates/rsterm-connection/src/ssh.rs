@@ -580,32 +580,39 @@ async fn run_ssh_session(
     let mut cleanup_files: Vec<String> = Vec::new();
     let mut cleanup_dir: Option<String> = None;
     let mut shell_exec: Option<String> = None;
-    if let Some((_kind, shell_path)) = detect_remote_shell(&handle).await
-        && let Some(ref sftp) = sftp_session
-    {
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        if let Some(plan) = crate::shell_integration::prepare_remote(&shell_path, &token) {
-            if let Err(e) = sftp.create_dir(&plan.dir).await {
-                log::warn!("shell integration mkdir failed: {e}");
-            } else {
-                cleanup_dir = Some(plan.dir.clone());
-                let mut ok = true;
-                for file in &plan.files {
-                    if let Err(e) =
-                        sftp_mux::write_remote_bytes(sftp, &file.path, file.content.as_bytes())
-                            .await
-                    {
-                        log::warn!("shell integration upload failed: {e}");
-                        ok = false;
-                        break;
+    if let Some((kind, shell_path)) = detect_remote_shell(&handle).await {
+        let supports_integration = if kind == crate::shell_integration::ShellKind::Fish {
+            remote_fish_supports_init_command(&handle, &shell_path).await
+        } else {
+            true
+        };
+        if supports_integration && let Some(ref sftp) = sftp_session {
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            if let Some(plan) = crate::shell_integration::prepare_remote(&shell_path, &token) {
+                if let Err(e) = sftp.create_dir(&plan.dir).await {
+                    log::warn!("shell integration mkdir failed: {e}");
+                } else {
+                    cleanup_dir = Some(plan.dir.clone());
+                    let mut ok = true;
+                    for file in &plan.files {
+                        if let Err(e) =
+                            sftp_mux::write_remote_bytes(sftp, &file.path, file.content.as_bytes())
+                                .await
+                        {
+                            log::warn!("shell integration upload failed: {e}");
+                            ok = false;
+                            break;
+                        }
+                        cleanup_files.push(file.path.clone());
                     }
-                    cleanup_files.push(file.path.clone());
-                }
-                if ok {
-                    shell_exec = Some(plan.shell_exec);
+                    if ok {
+                        shell_exec = Some(plan.shell_exec);
+                    }
                 }
             }
         }
+    } else if let Some(command) = detect_remote_windows_command(&handle).await {
+        shell_exec = Some(command);
     }
 
     let mut channel = timeout(Duration::from_secs(15), handle.channel_open_session())
@@ -987,6 +994,76 @@ async fn detect_remote_shell(
     }
 }
 
+async fn exec_capture(handle: &Handle<SshClient>, cmd: &str) -> Option<String> {
+    let mut ch = timeout(Duration::from_secs(5), handle.channel_open_session())
+        .await
+        .ok()?
+        .ok()?;
+    timeout(Duration::from_secs(5), ch.exec(true, cmd))
+        .await
+        .ok()?
+        .ok()?;
+    if wait_channel_success(&mut ch, "remote probe").await.is_err() {
+        return None;
+    }
+    let mut out = Vec::new();
+    loop {
+        match timeout(Duration::from_secs(3), ch.wait()).await {
+            Ok(Some(ChannelMsg::Data { data })) => out.extend_from_slice(&data),
+            Ok(Some(ChannelMsg::Eof)) | Ok(Some(ChannelMsg::Close)) | Ok(None) | Err(_) => break,
+            Ok(Some(ChannelMsg::ExitStatus { .. })) | Ok(Some(_)) => {}
+        }
+    }
+    let text = String::from_utf8_lossy(&out).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+fn fish_version_supports_init_command(version: &str) -> bool {
+    let Some(token) = version
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    else {
+        return true;
+    };
+    let mut parts = token.split('.');
+    let major = parts.next().and_then(|v| v.parse::<u32>().ok());
+    let minor = parts.next().and_then(|v| v.parse::<u32>().ok());
+    match (major, minor) {
+        (Some(major), Some(minor)) => major > 2 || (major == 2 && minor >= 6),
+        _ => true,
+    }
+}
+
+async fn remote_fish_supports_init_command(handle: &Handle<SshClient>, shell_path: &str) -> bool {
+    let quoted = format!("'{}'", shell_path);
+    let cmd = format!("/bin/sh -c \"{} --version\"", quoted);
+    match exec_capture(handle, &cmd).await {
+        Some(output) => fish_version_supports_init_command(&output),
+        None => true,
+    }
+}
+
+async fn detect_remote_windows_command(handle: &Handle<SshClient>) -> Option<String> {
+    let comspec = exec_capture(handle, "cmd.exe /c echo %COMSPEC%").await?;
+    if !comspec.to_ascii_lowercase().contains("cmd.exe") {
+        return None;
+    }
+    let powershell = if exec_capture(handle, "cmd.exe /c where powershell.exe")
+        .await
+        .is_some()
+    {
+        Some("powershell.exe")
+    } else if exec_capture(handle, "cmd.exe /c where pwsh.exe")
+        .await
+        .is_some()
+    {
+        Some("pwsh.exe")
+    } else {
+        None
+    };
+    Some(crate::shell_integration::remote_windows_command(powershell))
+}
+
 async fn start_status_agent(
     handle: &Handle<SshClient>,
     _shared_sftp: Option<&russh_sftp::client::SftpSession>,
@@ -1105,5 +1182,21 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "shutdown must not wait for stuck background tasks"
         );
+    }
+
+    #[test]
+    fn fish_version_fallback_threshold() {
+        assert!(super::fish_version_supports_init_command(
+            "fish, version 3.7.0"
+        ));
+        assert!(super::fish_version_supports_init_command(
+            "fish, version 2.6.0"
+        ));
+        assert!(!super::fish_version_supports_init_command(
+            "fish, version 2.5.0"
+        ));
+        assert!(!super::fish_version_supports_init_command(
+            "fish, version 1.23.1"
+        ));
     }
 }

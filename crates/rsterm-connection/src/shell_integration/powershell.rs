@@ -6,7 +6,7 @@
 //! binding PSReadLine keys, so command-start is inferred from history changes
 //! when the next prompt is rendered.
 
-use super::{LocalLaunch, powershell_quote, write_private_file};
+use super::{LocalLaunch, base64_encode, powershell_quote, write_private_file};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal PowerShell integration (OSC 7 + OSC 133)
 if (-not (Test-Path variable:global:__rs_original_prompt)) {
@@ -52,6 +52,15 @@ if (-not $global:__rs_preexec_installed) {
 }
 "#;
 
+pub(super) fn remote_command(executable: &str) -> String {
+    let utf16: Vec<u8> = INTEGRATION
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let encoded = base64_encode(&utf16);
+    format!("{executable} -NoLogo -NoExit -ExecutionPolicy Bypass -EncodedCommand {encoded}")
+}
+
 pub(super) fn prepare_local(seq: u64) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!(
         "rsterm-powershell-{}-{seq}.ps1",
@@ -86,5 +95,8 @@ mod tests {
         assert!(INTEGRATION.contains("]133;B"));
         assert!(INTEGRATION.contains("]7;$__rs_path"));
         assert!(!INTEGRATION.contains("profile.ps1"));
+        let command = remote_command("powershell.exe");
+        assert!(command.starts_with("powershell.exe -NoLogo -NoExit"));
+        assert!(command.contains("-EncodedCommand "));
     }
 }

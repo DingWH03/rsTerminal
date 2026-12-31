@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use super::{
-    LocalLaunch, RemoteFile, RemoteLaunch, create_private_dir, posix_quote, write_private_file,
+    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, create_private_dir, posix_quote, tmux,
+    write_private_file,
 };
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal zsh integration (OSC 7 + OSC 133)
@@ -31,10 +32,18 @@ case "${PROMPT:-}" in
   *"133;B"*) ;;
   *) PROMPT="${PROMPT:-}"$'%{\e]133;B\e\\%}' ;;
 esac
+if [[ -n "${__RSTERM_TMP_ZSH_DIR:-}" ]]; then
+  rm -rf -- "$__RSTERM_TMP_ZSH_DIR"
+  unset __RSTERM_TMP_ZSH_DIR
+fi
 "#;
 
 fn zsh_env_rc(shim_dir: &str) -> String {
-    let shim = posix_quote(shim_dir);
+    zsh_env_rc_expr(&posix_quote(shim_dir))
+}
+
+fn zsh_env_rc_expr(shim_expr: &str) -> String {
+    let shim = shim_expr;
     format!(
         r#"# rsTerminal zsh integration shim (preserve user ZDOTDIR for children)
 __rs_user_zdotdir="${{_RSTERM_USER_ZDOTDIR:-$HOME}}"
@@ -61,7 +70,11 @@ ZDOTDIR={shim}
 }
 
 fn zsh_profile_rc(shim_dir: &str) -> String {
-    let shim = posix_quote(shim_dir);
+    zsh_profile_rc_expr(&posix_quote(shim_dir))
+}
+
+fn zsh_profile_rc_expr(shim_expr: &str) -> String {
+    let shim = shim_expr;
     format!(
         r#"if [[ "${{__rs_zdotdir_set:-0}}" == 1 ]]; then
   ZDOTDIR="${{__rs_user_zdotdir:-$HOME}}"
@@ -83,7 +96,7 @@ ZDOTDIR={shim}
     )
 }
 
-fn zsh_rc() -> String {
+fn zsh_rc_base() -> String {
     format!(
         r#"if [[ "${{__rs_zdotdir_set:-0}}" == 1 ]]; then
   ZDOTDIR="${{__rs_user_zdotdir:-$HOME}}"
@@ -110,6 +123,26 @@ unset __rs_user_zdotdir __rs_zdotdir_set
     )
 }
 
+fn pane_inner_script(shell_path: &str) -> String {
+    let env = base64_encode(zsh_env_rc_expr("\"$__RSTERM_TMP_ZSH_DIR\"").as_bytes());
+    let profile = base64_encode(zsh_profile_rc_expr("\"$__RSTERM_TMP_ZSH_DIR\"").as_bytes());
+    let rc = base64_encode(zsh_rc_base().as_bytes());
+    format!(
+        "rm -f -- \"$0\"\numask 077\nd=/tmp/rsterm-tmux-$$.zsh\nmkdir -p \"$d\"\nprintf %s {env} | base64 -d > \"$d/.zshenv\" 2>/dev/null || printf %s {env} | base64 -D > \"$d/.zshenv\"\nprintf %s {profile} | base64 -d > \"$d/.zprofile\" 2>/dev/null || printf %s {profile} | base64 -D > \"$d/.zprofile\"\nprintf %s {rc} | base64 -d > \"$d/.zshrc\" 2>/dev/null || printf %s {rc} | base64 -D > \"$d/.zshrc\"\nif [ -n \"${{ZDOTDIR+x}}\" ]; then __rs_u=\"$ZDOTDIR\"; __rs_s=1; else __rs_u=\"$HOME\"; __rs_s=0; fi\nexport _RSTERM_USER_ZDOTDIR=\"$__rs_u\" _RSTERM_ZDOTDIR_WAS_SET=\"$__rs_s\"\nunset __rs_u __rs_s\nZDOTDIR=\"$d\"\nexport ZDOTDIR __RSTERM_TMP_ZSH_DIR=\"$d\"\nexec {} -l\n",
+        posix_quote(shell_path)
+    )
+}
+
+#[cfg(test)]
+fn zsh_rc() -> String {
+    zsh_rc_for("zsh")
+}
+
+fn zsh_rc_for(shell_path: &str) -> String {
+    let command = tmux::default_command(&pane_inner_script(shell_path));
+    format!("{}{}", zsh_rc_base(), tmux::posix_function(&command))
+}
+
 fn location_env(original_zdotdir: Option<&str>, home: &str) -> Vec<(&'static str, String)> {
     let original = original_zdotdir.filter(|value| !value.is_empty());
     let user_zdotdir = original.unwrap_or(home).to_string();
@@ -122,6 +155,7 @@ fn location_env(original_zdotdir: Option<&str>, home: &str) -> Vec<(&'static str
 
 pub(super) fn prepare_local(
     seq: u64,
+    shell_path: &str,
     original_zdotdir: Option<&str>,
     home: &str,
 ) -> Option<LocalLaunch> {
@@ -131,7 +165,7 @@ pub(super) fn prepare_local(
     let files = [
         (".zshenv", zsh_env_rc(&dir_text)),
         (".zprofile", zsh_profile_rc(&dir_text)),
-        (".zshrc", zsh_rc()),
+        (".zshrc", zsh_rc_for(shell_path)),
     ];
     if create_private_dir(&dir).is_err() {
         return None;
@@ -164,7 +198,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
         },
         RemoteFile {
             path: format!("{dir}/.zshrc"),
-            content: zsh_rc(),
+            content: zsh_rc_for(shell_path),
         },
     ];
     let shell_exec = format!(

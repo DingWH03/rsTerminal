@@ -6,8 +6,12 @@
 mod bash;
 mod cmd;
 mod fish;
+mod nu;
 mod posix;
 mod powershell;
+mod tcsh;
+mod tmux;
+mod xonsh;
 mod zsh;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +26,9 @@ pub enum ShellKind {
     Cmd,
     /// POSIX sh / dash / ksh family (prompt-only integration).
     Posix,
+    Tcsh,
+    Xonsh,
+    Nu,
     Other,
 }
 
@@ -49,6 +56,12 @@ impl ShellKind {
             "sh" | "dash" | "ash" | "ksh" | "ksh93" | "mksh" | "mirbsdksh"
         ) {
             Self::Posix
+        } else if base == "tcsh" || base == "csh" {
+            Self::Tcsh
+        } else if base == "xonsh" {
+            Self::Xonsh
+        } else if base == "nu" || base == "nushell" {
+            Self::Nu
         } else {
             Self::Other
         }
@@ -93,15 +106,19 @@ pub fn prepare_local(
     original_zdotdir: Option<&str>,
     home: &str,
     original_env_file: Option<&str>,
+    user_nu_config: Option<&str>,
 ) -> Option<LocalLaunch> {
     let seq = next_temp_seq();
     match ShellKind::detect(shell_path) {
-        ShellKind::Bash if cfg!(unix) => bash::prepare_local(seq),
-        ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(seq, original_zdotdir, home),
-        ShellKind::Fish if cfg!(unix) => fish::prepare_local(seq),
+        ShellKind::Bash if cfg!(unix) => bash::prepare_local(seq, shell_path),
+        ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(seq, shell_path, original_zdotdir, home),
+        ShellKind::Fish if cfg!(unix) => fish::prepare_local(seq, shell_path),
         ShellKind::Posix if cfg!(all(unix, not(target_os = "android"))) => {
-            posix::prepare_local(seq, original_env_file)
+            posix::prepare_local(seq, shell_path, original_env_file)
         }
+        ShellKind::Tcsh if cfg!(unix) => tcsh::prepare_local(seq, home),
+        ShellKind::Xonsh if cfg!(unix) => xonsh::prepare_local(seq),
+        ShellKind::Nu if cfg!(unix) => nu::prepare_local(seq, user_nu_config),
         ShellKind::PowerShell => powershell::prepare_local(seq),
         ShellKind::Cmd => cmd::prepare_local(),
         _ => None,
@@ -112,16 +129,52 @@ pub fn prepare_local(
 ///
 /// Returns `None` for unsupported shells so the caller can start the remote
 /// login shell without custom integration.
+/// Launch command for a remote Windows OpenSSH server. Uses PowerShell with
+/// an encoded startup script when available, otherwise a best-effort cmd PROMPT.
+pub fn remote_windows_command(powershell: Option<&str>) -> String {
+    if let Some(executable) = powershell {
+        return powershell::remote_command(executable);
+    }
+    "cmd.exe /k prompt $E]7;$P$E\\$E]133;A$E\\$P$G$E]133;B$E\\".to_string()
+}
+
 pub fn prepare_remote(shell_path: &str, token: &str) -> Option<RemoteLaunch> {
     match ShellKind::detect(shell_path) {
         ShellKind::Bash => Some(bash::prepare_remote(shell_path, token)),
         ShellKind::Zsh => Some(zsh::prepare_remote(shell_path, token)),
         ShellKind::Fish => Some(fish::prepare_remote(shell_path, token)),
         ShellKind::Posix => Some(posix::prepare_remote(shell_path, token)),
+        ShellKind::Tcsh => Some(tcsh::prepare_remote(shell_path, token)),
+        ShellKind::Xonsh => Some(xonsh::prepare_remote(shell_path, token)),
+        ShellKind::Nu => Some(nu::prepare_remote(shell_path, token)),
         // Remote Windows OpenSSH shell integration is not injected until a
         // reliable cross-shell detection/bootstrap path is available.
         _ => None,
     }
+}
+
+pub(super) fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 pub(super) fn posix_quote(value: &str) -> String {
@@ -179,7 +232,11 @@ mod tests {
         assert_eq!(ShellKind::detect("/bin/sh"), ShellKind::Posix);
         assert_eq!(ShellKind::detect("/usr/bin/dash"), ShellKind::Posix);
         assert_eq!(ShellKind::detect("/bin/ksh"), ShellKind::Posix);
-        assert_eq!(ShellKind::detect("/bin/tcsh"), ShellKind::Other);
+        assert_eq!(ShellKind::detect("/bin/tcsh"), ShellKind::Tcsh);
+        assert_eq!(ShellKind::detect("/bin/csh"), ShellKind::Tcsh);
+        assert_eq!(ShellKind::detect("/usr/bin/xonsh"), ShellKind::Xonsh);
+        assert_eq!(ShellKind::detect("/usr/bin/nu"), ShellKind::Nu);
+        assert_eq!(ShellKind::detect("/usr/bin/tclsh"), ShellKind::Other);
     }
 
     #[test]
@@ -229,11 +286,11 @@ mod tests {
 
     #[test]
     fn windows_local_plans_cover_powershell_and_cmd() {
-        let ps = prepare_local("powershell.exe", None, "", None).expect("powershell plan");
+        let ps = prepare_local("powershell.exe", None, "", None, None).expect("powershell plan");
         assert!(ps.args.iter().any(|arg| arg == "-NoExit"));
         assert!(ps.args.iter().any(|arg| arg.contains(".ps1")));
         assert_eq!(ps.cleanup_paths.len(), 1);
-        let cmd = prepare_local("cmd.exe", None, "", None).expect("cmd plan");
+        let cmd = prepare_local("cmd.exe", None, "", None, None).expect("cmd plan");
         let (_, prompt) = cmd
             .env
             .iter()
@@ -249,7 +306,7 @@ mod tests {
 
     #[test]
     fn local_fish_plan_uses_init_command_and_cleanup_path() {
-        let plan = prepare_local("/usr/bin/fish", None, "/tmp", None).expect("fish local");
+        let plan = prepare_local("/usr/bin/fish", None, "/tmp", None, None).expect("fish local");
         assert!(plan.env.is_empty());
         assert!(plan.args.iter().any(|arg| arg == "-C"));
         assert!(plan.args.iter().any(|arg| arg.contains("source ")));
@@ -258,6 +315,17 @@ mod tests {
             let _ = std::fs::remove_file(path);
             let _ = std::fs::remove_dir_all(path);
         }
+    }
+
+    #[test]
+    fn remote_windows_command_uses_powershell_or_cmd_prompt() {
+        let ps = remote_windows_command(Some("powershell.exe"));
+        assert!(ps.starts_with("powershell.exe "));
+        assert!(ps.contains("-EncodedCommand "));
+        let cmd = remote_windows_command(None);
+        assert!(cmd.starts_with("cmd.exe /k prompt "));
+        assert!(cmd.contains("133;A"));
+        assert!(cmd.contains("133;B"));
     }
 
     #[test]
@@ -274,7 +342,7 @@ mod tests {
         assert!(content.contains("_RSTERM_USER_ENV"));
         assert!(plan.shell_exec.contains("ENV="));
         assert!(plan.shell_exec.contains("/bin/dash"));
-        let local = prepare_local("/usr/bin/dash", None, "/tmp", Some("/tmp/user-env"))
+        let local = prepare_local("/usr/bin/dash", None, "/tmp", Some("/tmp/user-env"), None)
             .expect("posix local");
         assert!(local.env.iter().any(|(k, _)| *k == "ENV"));
         assert!(

@@ -1,6 +1,8 @@
 //! Bash startup integration for OSC 7 and OSC 133.
 
-use super::{LocalLaunch, RemoteFile, RemoteLaunch, posix_quote, write_private_file};
+use super::{
+    LocalLaunch, RemoteFile, RemoteLaunch, base64_encode, posix_quote, tmux, write_private_file,
+};
 
 pub(super) const INTEGRATION: &str = r#"# rsTerminal bash integration (OSC 7 + OSC 133)
 __rs_osc133_prompt() {
@@ -38,6 +40,10 @@ case "${PS1:-}" in
   *"133;B"*) ;;
   *) PS1="${PS1-}\[\e]133;B\e\\\]" ;;
 esac
+if [ -n "${__RSTERM_TMP_RC:-}" ]; then
+  rm -f -- "$__RSTERM_TMP_RC"
+  unset __RSTERM_TMP_RC
+fi
 "#;
 
 /// Startup files sourced before the integration hooks for an interactive,
@@ -48,13 +54,40 @@ if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"; elif [ -f "$HOME/
 [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 "#;
 
-pub(super) fn rcfile_content() -> String {
+fn base_rcfile_content() -> String {
     format!("{STARTUP}{INTEGRATION}")
 }
 
-pub(super) fn prepare_local(seq: u64) -> Option<LocalLaunch> {
+fn pane_inner_script(shell_path: &str) -> String {
+    let b64 = base64_encode(base_rcfile_content().as_bytes());
+    format!(
+        "rm -f -- \"$0\"\numask 077\nf=/tmp/rsterm-tmux-$$.rc\nprintf %s {b64} | base64 -d > \"$f\" 2>/dev/null || printf %s {b64} | base64 -D > \"$f\"\nexport __RSTERM_TMP_RC=\"$f\"\nexec {} --rcfile \"$f\" -i\n",
+        posix_quote(shell_path)
+    )
+}
+
+#[cfg(test)]
+pub(super) fn rcfile_content() -> String {
+    let command = tmux::default_command(&pane_inner_script("bash"));
+    format!(
+        "{}{}",
+        base_rcfile_content(),
+        tmux::posix_function(&command)
+    )
+}
+
+fn rcfile_content_for(shell_path: &str) -> String {
+    let command = tmux::default_command(&pane_inner_script(shell_path));
+    format!(
+        "{}{}",
+        base_rcfile_content(),
+        tmux::posix_function(&command)
+    )
+}
+
+pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-    let content = rcfile_content();
+    let content = rcfile_content_for(shell_path);
     write_private_file(&path, &content).ok()?;
     Some(LocalLaunch {
         args: vec![
@@ -79,7 +112,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
         dir,
         files: vec![RemoteFile {
             path,
-            content: rcfile_content(),
+            content: rcfile_content_for(shell_path),
         }],
         shell_exec,
     }
