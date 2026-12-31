@@ -14,6 +14,8 @@
 - 完善鼠标与键盘交互：区分点击/拖动/移动跟踪模式与多种鼠标坐标编码，支持悬停、中键与右键上报、焦点上报、Shift 覆盖本地选择；应用捕获鼠标时右键交给应用，Shift+右键弹出终端区域右键菜单；新增 modifyOtherKeys、Kitty 键盘协议、应用小键盘和 F13–F24 支持。
 - 改进桌面通知、链接与搜索：支持终端通知、自定义指针形状、纯文本 URL 点击、UTF-8 8 位控制字符、正则搜索与 Alt+拖动矩形选区；窗口像素尺寸查询使用实际单元格尺寸；终端文本选择与搜索按完整字素簇处理。
 - 扩展 Shell 与提示符集成：新增 POSIX sh/dash/ksh 提示符集成（通过 `$ENV`，恢复用户原 `$ENV`），bash/zsh/fish/PowerShell/cmd 补齐提示符结束标记与更准确的命令开始/结束语义，PowerShell 在 PSReadLine 可用时通过回车键钩子上报命令开始；不修改用户配置文件。
+- 扩展 Shell 支持：新增 csh/tcsh、xonsh 与 nushell 集成；bash/zsh/fish/sh/xonsh 中启动 tmux 时自动为新窗格注入同一套提示符集成；旧版 fish 自动回退为普通登录 shell；远端 Windows OpenSSH 自动检测 PowerShell/pwsh 或 cmd 并注入本地同等提示符钩子；仍不修改用户持久配置。
+- 支持终端图形与双向文字：解析并渲染 Sixel、Kitty graphics（PNG 直传/显示/删除）与 iTerm2 内联图片，限制图像尺寸与数量避免异常内存占用；终端文本按段落进行 Unicode BiDi 重排、RTL 光标视觉定位与连续非 ASCII 文本书形对齐，非 ASCII 文本与 Emoji 按整段字形内容绘制。
 
 ## 1.3.9
 

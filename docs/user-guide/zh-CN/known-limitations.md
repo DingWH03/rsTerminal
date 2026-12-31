@@ -27,8 +27,8 @@
 
 ## 终端、编辑器与传输
 
-- **终端图像协议**（Sixel / Kitty graphics / iTerm2 inline images）暂不支持。
-- **Shell 集成**目前针对 POSIX bash/zsh；fish 与 PowerShell 的 OSC 133/7 集成在计划中。
+- **终端图形与 BiDi 文本**：支持 Sixel、Kitty PNG 内联图形与 iTerm2 内联图片，但有尺寸和数量上限；图像锚定在当前屏幕行，不保留在滚动缓冲中。支持 BiDi/RTL 显示、光标视觉位置与非 ASCII 字形整形，但选区仍按终端逻辑网格列计算。
+- **Shell 集成**：本地与 SSH 支持 bash/zsh/fish/POSIX sh-dash-ksh、tcsh/csh、xonsh 与 nushell（best-effort）；旧版 fish 会回退为普通登录 shell；bash/zsh/fish/POSIX sh/xonsh 支持 tmux 新窗格自动注入。远端 Windows OpenSSH 使用 PowerShell/pwsh 或 cmd best-effort。nushell、远端 Windows OpenSSH 与其他 shell 下的 tmux 仍需真机验证。
 - **编辑器**：大文件采用分页/虚拟化，但极端大小与部分格式/编码边界仍可能受内存或性能限制；200 MiB 跨端正式基准尚未纳入固定 CI。
 - **文件管理器**：压缩包浏览/解压、图片/PDF 预览与批量重命名尚未提供；SFTP 续传/覆盖边界与跨平台路径规则仍在加固。Windows 从远端拖出普通文件时优先按需流式直写；无法直写或非 Windows 平台会准备本地临时副本。临时副本的生命周期绑定来源会话，切换或销毁文件页面不会删除它；但目标程序尚未复制完成时，关闭来源会话会中断直写流或临时副本复制，请在目标复制完成后再关闭来源会话。
 - **BLE / 串口**：行为受操作系统驱动、权限与硬件支持影响，部分扫描器/适配器在特定环境不可用。

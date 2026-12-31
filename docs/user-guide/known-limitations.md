@@ -70,6 +70,17 @@ promise of a specific release date.
   available in every environment.
 - **SSH**: some ProxyJump/port-forwarding runtime failures may only surface in
   logs/session warnings; full UI warning surfacing is in progress.
+- **Terminal graphics and BiDi text**: Sixel, Kitty PNG inline graphics and
+  iTerm2 inline images are supported with bounded size/count; images are
+  anchored to the live screen and are not preserved in scrollback. BiDi/RTL
+  display, cursor positioning and non-ASCII shaping are supported, while
+  selection columns remain terminal logical grid columns.
+- **Shell integration**: bash/zsh/fish/POSIX sh-dash-ksh, tcsh/csh, xonsh and
+  nushell (best-effort) are supported locally or over SSH; older fish falls
+  back to a plain login shell. tmux pane injection covers bash/zsh/fish/POSIX
+  sh/xonsh. Remote Windows OpenSSH uses PowerShell/pwsh or cmd best-effort.
+  Nushell, remote Windows OpenSSH and tmux inside less common shells still need
+  real-host verification.
 
 ## Updates and diagnostics
 
