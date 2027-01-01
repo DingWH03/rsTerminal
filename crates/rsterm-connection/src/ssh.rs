@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use russh::client::{self, ChannelOpenHandle, Handle, Msg};
 use russh::{Channel, ChannelMsg, Disconnect};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc as tokio_mpsc;
 use tokio::time::timeout;
 
 use crate::sftp_endpoint::{
@@ -14,8 +14,9 @@ use crate::sftp_endpoint::{
 };
 use crate::sftp_mux;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
-    PortForwardSpec, RepaintNotifier, SshConnectParams, emit_conn_data, emit_conn_state,
+    ConnOut, ConnSender, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
+    PortForwardSpec, RepaintNotifier, SshConnectParams, conn_event_channel, emit_conn_data,
+    emit_conn_state,
     ssh_auth::{ResolvedSshAuth, SshAuthOutcome, SshAuthState, authenticate_handle},
 };
 use rsterm_remote::agent_script_lf;
@@ -179,7 +180,7 @@ pub fn connect_ssh_session(
     let forwards = params.forwards.clone();
 
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
 
     let metrics = SessionMetrics::new();
     let metrics_thread = metrics.clone();
@@ -397,7 +398,7 @@ async fn run_ssh_session(
     env_vars: &HashMap<String, String>,
     session_tag: &str,
     to_conn_rx: mpsc::Receiver<ConnOut>,
-    from_tx: mpsc::Sender<ConnIn>,
+    from_tx: ConnSender,
     repaint: RepaintNotifier,
     metrics: SessionMetrics,
     sftp_rx: mpsc::Receiver<SftpRequest>,
@@ -407,19 +408,19 @@ async fn run_ssh_session(
     forwards: Vec<PortForwardSpec>,
 ) -> Result<(), String> {
     // Bridge sync SFTP requests into the async runtime.
-    let (sftp_async_tx, mut sftp_async_rx) = unbounded_channel::<SftpRequest>();
+    let (sftp_async_tx, mut sftp_async_rx) = tokio_mpsc::channel::<SftpRequest>(64);
     std::thread::spawn(move || {
         while let Ok(msg) = sftp_rx.recv() {
-            if sftp_async_tx.send(msg).is_err() {
+            if sftp_async_tx.blocking_send(msg).is_err() {
                 break;
             }
         }
     });
 
-    let (out_async_tx, mut out_async_rx) = unbounded_channel::<ConnOut>();
+    let (out_async_tx, mut out_async_rx) = tokio_mpsc::channel::<ConnOut>(256);
     std::thread::spawn(move || {
         while let Ok(msg) = to_conn_rx.recv() {
-            if out_async_tx.send(msg).is_err() {
+            if out_async_tx.blocking_send(msg).is_err() {
                 break;
             }
         }
@@ -975,7 +976,7 @@ fn ingest_agent_bytes(
 /// banner/MOTD bytes so they are not lost.
 async fn wait_shell_start(
     channel: &mut Channel<client::Msg>,
-    from_tx: &mpsc::Sender<ConnIn>,
+    from_tx: &ConnSender,
     repaint: &RepaintNotifier,
 ) -> Result<(), String> {
     loop {

@@ -256,6 +256,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _targetSessionId = null;
     _selecting = false;
     _clearDragState();
+    _releaseInactivePreviewFrames();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
     if (mounted) setState(() {});
     widget.onClosed();
@@ -321,6 +322,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _targetSessionId = null;
     _selecting = false;
     _clearDragState();
+    _releaseInactivePreviewFrames();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
   }
 
@@ -335,6 +337,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       _stopRefreshTimer();
       widget.controller.setTaskSwitcherOpen(false);
       _clearDragState();
+      _releaseInactivePreviewFrames();
       setState(() {
         _active = false;
         _phase = _SwitcherPhase.idle;
@@ -408,6 +411,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     for (final session in controller.sessions) {
       _cardKeys.putIfAbsent(session.id, GlobalKey.new);
       _previewKeys.putIfAbsent(session.id, GlobalKey.new);
+      if (!_active) continue;
       if (session.kind == 'terminal') {
         if (!_terminalFrames.containsKey(session.id)) {
           unawaited(
@@ -423,11 +427,17 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     }
   }
 
+  void _releaseInactivePreviewFrames() {
+    _terminalFrames.clear();
+    _terminalRevisions.clear();
+    _fileFrames.clear();
+  }
+
   Future<void> _loadTerminalPreview(String id, int revision) async {
     if (!_loadingTerminalFrames.add(id)) return;
     try {
       final frame = await widget.controller.bridge.terminalFrameAsync(id);
-      if (!mounted || frame == null) return;
+      if (!mounted || frame == null || !_active) return;
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _terminalFrames[id] = frame;
       _terminalRevisions[id] = revision;
@@ -442,7 +452,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     if (!_loadingFileFrames.add(id)) return;
     try {
       final frame = await widget.controller.bridge.filesFrame(id);
-      if (!mounted || frame == null) return;
+      if (!mounted || frame == null || !_active) return;
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _fileFrames[id] = frame;
       if (_active && _phase == _SwitcherPhase.open) setState(() {});

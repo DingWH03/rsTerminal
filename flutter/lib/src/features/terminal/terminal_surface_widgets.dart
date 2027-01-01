@@ -182,21 +182,36 @@ class _CellMetrics {
 }
 
 class _TerminalGlyphCache {
-  static final Map<String, TextPainter> _entries = {};
-  static const int _maxEntries = 4096;
+  static const int _maxEntries = 1024;
+  static const int _maxWeight = 1 << 20;
+  static final WeightedLruCache<String, TextPainter> _entries =
+      WeightedLruCache<String, TextPainter>(
+        maxWeight: _maxWeight,
+        maxEntries: _maxEntries,
+        weightOf: (key, painter) =>
+            64 + key.length * 4 + painter.width.round().clamp(0, 4096),
+      );
 
   static TextPainter get(String key, TextStyle style, String text) {
-    final cached = _entries[key];
+    final cached = _entries.get(key);
     if (cached != null) return cached;
-    if (_entries.length >= _maxEntries) _entries.clear();
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
     )..layout();
-    _entries[key] = tp;
+    _entries.put(key, tp);
     return tp;
   }
+
+  static void clear() => _entries.clear();
+  static int get cachedEntries => _entries.length;
+  static int get cachedWeight => _entries.totalWeight;
 }
+
+/// Test/diagnostic hooks for the bounded terminal glyph layout cache.
+int debugTerminalGlyphCacheEntries() => _TerminalGlyphCache.cachedEntries;
+int debugTerminalGlyphCacheWeight() => _TerminalGlyphCache.cachedWeight;
+void debugTerminalGlyphCacheClear() => _TerminalGlyphCache.clear();
 
 class _TerminalPainter extends CustomPainter {
   _TerminalPainter({

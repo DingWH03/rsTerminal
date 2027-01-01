@@ -747,16 +747,25 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     // The standalone /editor tab only needs text-edit events and docs; skip
     // terminal frames and file-manager monitors to save bandwidth on web.
     if !editor_only {
-        for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
-            let Some(frame) = cache.frames.get(&session.id) else {
+        let terminal_session_ids: Vec<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "terminal")
+            .map(|s| s.id.clone())
+            .collect();
+        for session_id in &terminal_session_ids {
+            // Touch before reading so the currently polled frames are the most
+            // recent candidates when the byte cache needs to evict old ones.
+            cache.touch_frame(session_id);
+            let Some(frame) = cache.frames.get(session_id) else {
                 continue;
             };
-            let previous = cursor.frame_revs.get(&session.id).copied();
+            let previous = cursor.frame_revs.get(session_id).copied();
             if previous != Some(frame.revision) {
-                cursor.frame_revs.insert(session.id.clone(), frame.revision);
-                changed_ids.push(session.id.clone());
+                cursor.frame_revs.insert(session_id.clone(), frame.revision);
+                changed_ids.push(session_id.clone());
                 frame_values.insert(
-                    session.id.clone(),
+                    session_id.clone(),
                     crate::wire::SharedRaw(std::sync::Arc::clone(&frame.value)),
                 );
             }

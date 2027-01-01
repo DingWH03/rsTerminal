@@ -21,6 +21,7 @@ import 'terminal_bidi.dart';
 import 'terminal_fonts.dart';
 import 'terminal_glyph_layout.dart';
 import 'terminal_image_budget.dart';
+import 'terminal_lru_cache.dart';
 import 'terminal_input.dart';
 import 'virtual_keyboard.dart';
 
@@ -566,6 +567,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _fontPath = profile.terminalFont;
       TerminalFonts.ensure(profile.terminalFont).then((family) {
         if (mounted && family != _fontFamily) {
+          _TerminalGlyphCache.clear();
           setState(() => _fontFamily = family);
           _scheduleImeWindowRectUpdate();
         }

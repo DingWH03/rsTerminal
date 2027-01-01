@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::ConnIn;
 use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -6,8 +8,8 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize};
 
 use crate::LocalConnectParams;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data,
-    emit_conn_state, pty_burst, winchg,
+    ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, conn_event_channel,
+    emit_conn_data, emit_conn_state, pty_burst, winchg,
 };
 
 fn pty_size(rows: u16, cols: u16) -> PtySize {
@@ -147,7 +149,7 @@ pub fn connect_local(
     cols: u16,
 ) -> Result<ConnectionHandle, String> {
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
     let resize_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<(u16, u16)>));
     let writer_resize_slot = std::sync::Arc::clone(&resize_slot);
 

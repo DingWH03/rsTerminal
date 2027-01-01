@@ -191,39 +191,38 @@ impl RepaintNotifier {
     }
 }
 
-pub fn emit_conn_data(
-    from: &std::sync::mpsc::Sender<ConnIn>,
-    repaint: &RepaintNotifier,
-    data: Vec<u8>,
-) {
+/// Bounded connection event sender. Blocking sends create natural backpressure
+/// for PTY/SSH/serial/BLE readers when the UI/tick consumer falls behind.
+pub type ConnSender = std::sync::mpsc::SyncSender<ConnIn>;
+
+/// Maximum queued connection events; combined with drain budgets this keeps
+/// unconsumed terminal output bounded without dropping bytes.
+pub const CONN_OUTPUT_QUEUE_CAPACITY: usize = 64;
+
+pub fn conn_event_channel() -> (ConnSender, std::sync::mpsc::Receiver<ConnIn>) {
+    std::sync::mpsc::sync_channel(CONN_OUTPUT_QUEUE_CAPACITY)
+}
+
+pub fn emit_conn_data(from: &ConnSender, repaint: &RepaintNotifier, data: Vec<u8>) {
     if from.send(ConnIn::Data(data)).is_ok() {
         repaint.request_repaint();
     }
 }
 
-pub fn emit_conn_port_data(
-    from: &std::sync::mpsc::Sender<ConnIn>,
-    repaint: &RepaintNotifier,
-    port: u8,
-    data: Vec<u8>,
-) {
+pub fn emit_conn_port_data(from: &ConnSender, repaint: &RepaintNotifier, port: u8, data: Vec<u8>) {
     if from.send(ConnIn::PortData { port, data }).is_ok() {
         repaint.request_repaint();
     }
 }
 
-pub fn emit_conn_state(
-    from: &std::sync::mpsc::Sender<ConnIn>,
-    repaint: &RepaintNotifier,
-    state: ConnectionState,
-) {
+pub fn emit_conn_state(from: &ConnSender, repaint: &RepaintNotifier, state: ConnectionState) {
     if from.send(ConnIn::StateChanged(state)).is_ok() {
         repaint.request_repaint();
     }
 }
 
 pub fn emit_conn_ports_changed(
-    from: &std::sync::mpsc::Sender<ConnIn>,
+    from: &ConnSender,
     repaint: &RepaintNotifier,
     ports: Vec<ConnectionPort>,
 ) {
@@ -461,6 +460,55 @@ mod tests {
         assert!(!truncated);
         assert_eq!(second.len(), 1);
         assert!(matches!(handle.state, ConnectionState::Lost(_)));
+    }
+
+    #[test]
+    fn bounded_connection_queue_applies_backpressure_without_dropping() {
+        let (out_tx, _out_rx) = std::sync::mpsc::channel();
+        let (in_tx, in_rx) = conn_event_channel();
+        let mut handle = ConnectionHandle::new(
+            out_tx,
+            in_rx,
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| {}),
+            RepaintNotifier::default(),
+        );
+        for index in 0..CONN_OUTPUT_QUEUE_CAPACITY {
+            in_tx
+                .send(ConnIn::Data(vec![index as u8]))
+                .expect("fill queue");
+        }
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let producer = std::thread::spawn(move || {
+            let result = in_tx.send(ConnIn::Data(vec![99]));
+            let _ = done_tx.send(result.is_ok());
+        });
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(
+            matches!(
+                done_rx.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ),
+            "producer should block while queue is full"
+        );
+        let (first, _) = handle.drain_limited(1, 1);
+        assert_eq!(first.len(), 1);
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("producer resumes")
+        );
+        producer.join().unwrap();
+        let mut seen = vec![0u8];
+        while !handle.pending_in.is_empty() || handle.receiver.try_recv().is_ok() {
+            let (mut events, _) = handle.drain_limited(usize::MAX, usize::MAX);
+            for event in events.drain(..) {
+                if let ConnIn::Data(data) = event {
+                    seen.extend(data);
+                }
+            }
+        }
+        assert_eq!(seen.last().copied(), Some(99));
     }
 
     #[test]

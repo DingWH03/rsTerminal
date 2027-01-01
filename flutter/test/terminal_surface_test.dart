@@ -1172,6 +1172,47 @@ void main() {
   );
 
   testWidgets(
+    'terminal glyph layout cache stays bounded and clears on unmount',
+    (tester) async {
+      debugTerminalGlyphCacheClear();
+      addTearDown(debugTerminalGlyphCacheClear);
+      final bridge = _TerminalBridge(_frame());
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 640,
+                  height: 240,
+                  child: TerminalSurface(
+                    sessionId: 's1',
+                    surfaceController: TerminalSurfaceController(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(debugTerminalGlyphCacheWeight(), lessThanOrEqualTo(1 << 20));
+      expect(debugTerminalGlyphCacheEntries(), lessThanOrEqualTo(1024));
+      debugTerminalGlyphCacheClear();
+      expect(debugTerminalGlyphCacheEntries(), 0);
+    },
+  );
+
+  testWidgets(
     'terminal fetches content-addressed images once and caches them',
     (tester) async {
       TerminalImagePixelBudget.configure(

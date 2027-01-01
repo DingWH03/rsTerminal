@@ -19,6 +19,10 @@ pub(crate) struct CachedTerminalFrame {
     /// Pre-serialized compact JSON frame, shared across clients without
     /// cloning the cell arrays or re-encoding on each poll.
     pub(crate) value: Arc<RawValue>,
+    /// Size of the encoded JSON value for cache accounting.
+    pub(crate) bytes: usize,
+    /// Monotonic access tick for LRU frame eviction.
+    pub(crate) last_used: u64,
 }
 
 /// Serialize an `Arc<RawValue>` without requiring serde's `rc` feature.
@@ -231,9 +235,13 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
     };
     let json = serde_json::to_string(&wire).expect("terminal frame is serializable");
     let raw = RawValue::from_string(json).expect("encoded terminal frame is valid JSON");
+    let value: Arc<RawValue> = Arc::from(raw);
+    let bytes = value.get().len();
     CachedTerminalFrame {
         revision: frame.revision,
-        value: Arc::from(raw),
+        value,
+        bytes,
+        last_used: 0,
     }
 }
 
