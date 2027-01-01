@@ -2,7 +2,7 @@
 
 本文档按**大特性 → 子特性**记录 rsTerminal 已交付的用户能力，并标注首次引入版本。已完成项只在这里保留功能摘要；过程记录、详细验收证据与历史检视见 [archive/README.md](archive/README.md)，未完成计划见 [roadmap.md](roadmap.md)。
 
-> 版本速览：`1.2.x` 及更早为基础能力，`1.3.0`–`1.3.11` 为历史版本线；`1.3.12` 为当前版本。
+> 版本速览：`1.2.x` 及更早为基础能力，`1.3.0`–`1.3.12` 为历史版本线；`1.3.13` 为当前版本。
 
 ## 1. 终端与会话
 
@@ -117,6 +117,9 @@
 ## 8. 构建、发布与工程质量
 
 - Rust 工作区 + Flutter 多端构建；FRB 绑定与 Web JSON codec 生成检查；版本号唯一来源 `VERSION`（1.3.x）。
+- Linux 主窗口与独立编辑器使用不同应用 ID/`StartupWMClass`，避免 COSMIC 等桌面 Dock 将主窗口识别为编辑器（1.3.13）。
+- 滚动条交互优化：终端自定义滚动条与全局 Material 滚动条在触摸拖动或鼠标悬停/拖动时略微加粗，触摸端可拖动滑块；触摸模式终端选词手柄与文本编辑器选择手柄尺寸/热区加大（1.3.13）。
+- SFTP 后台任务显式绑定 SFTP worker Tokio runtime，修复在同步 worker 线程调用 `JoinSet::spawn` 触发 panic 导致独立文件管理面板显示“SFTP list request disconnected”的问题（1.3.13）。
 - 质量门禁：Rust fmt/clippy/check/test/doc、Flutter analyze/test、Web 构建、cargo deny、第三方声明与许可证打包校验（1.3.x）。
 - Release 流水线：稳定 tag/master 祖先/版本/CHANGELOG 校验、Android release 签名 fail-closed、GPG 可选告警、draft Release 与资产校验（1.3.4）。
 - Linux/Windows/Web 产物运行时冒烟（仅 Release）与发布资产白名单校验（1.3.4–1.3.6）。
@@ -141,3 +144,4 @@
 | 1.3.10 | 终端核心兼容性补齐：SSH 失败状态唤醒、fish/POSIX/csh/xonsh/nu 与 tmux/远端 Windows 集成、图形协议与 BiDi 初版、鼠标键盘与搜索增强 |
 | 1.3.11 | BiDi 视觉/逻辑坐标统一映射、内容寻址图像存储与滚动缓冲/重排生命周期、帧图像引用异步获取、tmux 持久化运行时 helper、内存诊断页与跨域缓存统计 |
 | 1.3.12 | 极短行洪泛裁剪与自动着色队列优化；终端/文件/编辑器/Web 全链路性能热点治理：会话元数据去抖、帧缓存跨滚动复用、长折行增量处理、目录筛选预编译、SFTP 缓存与任务收敛、编辑器原地编辑/分段虚拟文本、Web 锁外编码共享投影、传输进度轻量更新；文档版本/链接/locale 自动检查与架构专题拆分 |
+| 1.3.13 | Linux 主窗口与独立编辑器区分应用 ID/StartupWMClass，修复 COSMIC 等桌面 Dock 将主窗口误识别为编辑器；修复 SFTP worker runtime 调度 panic 导致 Android 独立文件面板显示 SFTP list request disconnected；滚动条悬停/拖动加粗与触摸滚动条拖动；触摸选词手柄加大 |

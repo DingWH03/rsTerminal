@@ -5,6 +5,8 @@ part of 'terminal_surface.dart';
 /// Pointer, keyboard, selection and zoom gesture handlers.
 extension _TerminalSurfaceGestures on _TerminalSurfaceState {
   Widget _handle({
+    required Key key,
+    required Key knobKey,
     required double left,
     required double top,
     required ValueChanged<Offset> onDrag,
@@ -12,23 +14,25 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     return Positioned(
       left: left,
       top: top,
-      width: 30,
-      height: 30,
+      width: _kTerminalSelectionHandleHitSize,
+      height: _kTerminalSelectionHandleHitSize,
       child: GestureDetector(
+        key: key,
         behavior: HitTestBehavior.opaque,
         onPanStart: (_) => _hideIme(),
         onPanUpdate: (details) => onDrag(details.globalPosition),
         onPanEnd: (_) => _updateSelectionText(),
         child: Center(
           child: Container(
-            width: 15,
-            height: 15,
+            key: knobKey,
+            width: _kTerminalSelectionHandleKnobSize,
+            height: _kTerminalSelectionHandleKnobSize,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primary,
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 1.5),
+              border: Border.all(color: Colors.white, width: 2),
               boxShadow: const [
-                BoxShadow(color: Colors.black26, blurRadius: 3),
+                BoxShadow(color: Colors.black26, blurRadius: 4),
               ],
             ),
           ),

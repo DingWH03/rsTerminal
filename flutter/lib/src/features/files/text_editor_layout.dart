@@ -12,6 +12,12 @@ extension _TextEditorLayout on _TextEditorDocumentState {
     final fontSize = controller.prefs.editorFontSize.clamp(8.0, 32.0);
     final lineHeight = fontSize * 1.4;
     final wrap = controller.prefs.editorWordWrap;
+    final touchSelection =
+        NativePlatform.instance.isAndroid ||
+        controller.prefs.inputMode == 'touch';
+    final selectionControls = touchSelection
+        ? appTouchTextSelectionControls
+        : null;
     _wrapEnabled = wrap;
     final textStyle = TextStyle(
       fontFamily: 'RsTerminalMono',
@@ -141,6 +147,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
             enableSuggestions: false,
             smartDashesType: SmartDashesType.disabled,
             smartQuotesType: SmartQuotesType.disabled,
+            selectionControls: selectionControls,
             cursorColor: scheme.primary,
             cursorWidth: 1.5,
             style: textStyle,
@@ -236,6 +243,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
           enableSuggestions: false,
           smartDashesType: SmartDashesType.disabled,
           smartQuotesType: SmartQuotesType.disabled,
+          selectionControls: selectionControls,
           cursorColor: scheme.primary,
           cursorWidth: 1.5,
           style: textStyle,

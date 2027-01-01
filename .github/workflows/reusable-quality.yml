@@ -49,6 +49,9 @@ jobs:
       - name: Check headless engine boundary
         run: ./scripts/check-engine-boundary.sh
 
+      - name: Check Linux desktop entry identities
+        run: ./scripts/check-linux-desktop-entries.sh
+
       - name: cargo deny
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:

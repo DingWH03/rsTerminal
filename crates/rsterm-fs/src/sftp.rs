@@ -516,6 +516,13 @@ impl Drop for SftpClient {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn spawn_sftp_task<F>(rt: &tokio::runtime::Runtime, tasks: &mut tokio::task::JoinSet<()>, future: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tasks.spawn_on(future, rt.handle());
+}
+
 fn sftp_worker(
     host: &str,
     port: u16,
@@ -583,7 +590,11 @@ fn sftp_worker(
         }
         let sftp = Arc::clone(&sftp);
         let streams = Arc::clone(&read_streams);
-        tasks.spawn(async move {
+        // `sftp_worker` is a synchronous thread, not a Tokio runtime context:
+        // JoinSet::spawn would panic here, while spawn_on uses the worker
+        // runtime explicitly. A panic drops the reply sender and surfaces as
+        // "SFTP list request disconnected" in the file manager.
+        spawn_sftp_task(&rt, &mut tasks, async move {
             sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
         });
     }
@@ -821,6 +832,26 @@ mod tests {
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         drop(tx);
         assert_eq!(await_reply(rx).unwrap_err(), "SFTP operation stopped");
+    }
+
+    #[test]
+    fn sftp_tasks_can_be_spawned_from_sync_worker_without_runtime_context() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let mut tasks = tokio::task::JoinSet::new();
+        let (tx, rx) = mpsc::channel();
+        spawn_sftp_task(&rt, &mut tasks, async move {
+            let _ = tx.send(7u32);
+        });
+        rt.block_on(async {
+            while let Some(result) = tasks.join_next().await {
+                result.expect("task should not panic");
+            }
+        });
+        assert_eq!(rx.try_recv().expect("task output"), 7);
     }
 
     #[test]

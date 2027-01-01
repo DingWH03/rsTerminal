@@ -26,7 +26,7 @@ class _OverlayLabel extends StatelessWidget {
   }
 }
 
-class _Scrollbar extends StatelessWidget {
+class _Scrollbar extends StatefulWidget {
   const _Scrollbar({
     required this.offset,
     required this.maxOffset,
@@ -42,46 +42,94 @@ class _Scrollbar extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
+  State<_Scrollbar> createState() => _ScrollbarState();
+}
+
+class _ScrollbarState extends State<_Scrollbar> {
+  static const _thumbWidth = 5.0;
+  static const _activeThumbWidth = 7.0;
+  // Keep the thumb centered over the same right-edge gutter as it widens.
+  static const _thumbCenter = 4.5;
+
+  bool _hovering = false;
+  bool _dragging = false;
+  bool _pressing = false;
+
+  bool get _active => _hovering || _dragging || _pressing;
+
+  void _setHovering(bool value) {
+    if (_hovering == value) return;
+    setState(() => _hovering = value);
+  }
+
+  void _setDragging(bool value) {
+    if (_dragging == value) return;
+    setState(() => _dragging = value);
+  }
+
+  void _setPressing(bool value) {
+    if (_pressing == value) return;
+    setState(() => _pressing = value);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final h = constraints.maxHeight;
-        final total = maxOffset + rows;
-        final thumbH = math.max(24.0, h * rows / math.max(1, total));
-        final top = (h - thumbH) * (1 - offset / math.max(1, maxOffset));
+        final total = widget.maxOffset + widget.rows;
+        final thumbH = math.max(24.0, h * widget.rows / math.max(1, total));
+        final top =
+            (h - thumbH) * (1 - widget.offset / math.max(1, widget.maxOffset));
+        final thumbWidth = _active ? _activeThumbWidth : _thumbWidth;
+        final thumbRight = _thumbCenter - thumbWidth / 2;
         void move(double y) {
-          final value = ((1 - y / math.max(1, h)) * maxOffset).round();
-          onChanged(value.clamp(0, maxOffset));
+          final value = ((1 - y / math.max(1, h)) * widget.maxOffset).round();
+          widget.onChanged(value.clamp(0, widget.maxOffset));
         }
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => move(d.localPosition.dy),
-          onVerticalDragUpdate: (d) => move(d.localPosition.dy),
-          child: Stack(
-            children: [
-              Positioned(
-                right: 3,
-                top: 0,
-                bottom: 0,
-                width: 3,
-                child: ColoredBox(
-                  color: Color(theme.scrollbarThumb).withValues(alpha: .16),
-                ),
-              ),
-              Positioned(
-                right: 2,
-                top: top,
-                width: 5,
-                height: thumbH,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(theme.scrollbarThumb),
-                    borderRadius: BorderRadius.circular(3),
+        return MouseRegion(
+          onEnter: (_) => _setHovering(true),
+          onExit: (_) => _setHovering(false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) {
+              _setPressing(true);
+              move(d.localPosition.dy);
+            },
+            onTapUp: (_) => _setPressing(false),
+            onTapCancel: () => _setPressing(false),
+            onVerticalDragStart: (_) => _setDragging(true),
+            onVerticalDragUpdate: (d) => move(d.localPosition.dy),
+            onVerticalDragEnd: (_) => _setDragging(false),
+            onVerticalDragCancel: () => _setDragging(false),
+            child: Stack(
+              children: [
+                Positioned(
+                  right: 3,
+                  top: 0,
+                  bottom: 0,
+                  width: 3,
+                  child: ColoredBox(
+                    color: Color(widget.theme.scrollbarThumb)
+                        .withValues(alpha: .16),
                   ),
                 ),
-              ),
-            ],
+                Positioned(
+                  right: thumbRight,
+                  top: top,
+                  width: thumbWidth,
+                  height: thumbH,
+                  child: DecoratedBox(
+                    key: const ValueKey('terminal-scrollbar-thumb'),
+                    decoration: BoxDecoration(
+                      color: Color(widget.theme.scrollbarThumb),
+                      borderRadius: BorderRadius.circular(thumbWidth / 2),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
