@@ -22,7 +22,7 @@ enum PendingOp {
     Home(mpsc::Receiver<Result<String, String>>),
     List {
         path: String,
-        rx: mpsc::Receiver<Result<Vec<FileEntry>, String>>,
+        rx: rsterm_fs::sftp::ListDirReceiver,
     },
     LocalList {
         path: String,

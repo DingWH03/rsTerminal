@@ -35,6 +35,8 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
     _highlightPollTimer = null;
     _highlightSyncTimer?.cancel();
     _highlightSyncTimer = null;
+    _searchHighlightSyncTimer?.cancel();
+    _searchHighlightSyncTimer = null;
     _highlightRequestQueued = false;
     _highlightPollFailures = 0;
     _highlightSpans = const [];
@@ -88,8 +90,8 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
       if (!mounted || epoch != _highlightEpoch || pageIndex != _pageIndex) {
         return;
       }
-      final fullText = _fullText;
-      if (fullText.isEmpty) {
+      final fullLength = _fullTextLength;
+      if (fullLength == 0) {
         final truncatedChanged = _highlightTruncated;
         _highlightTruncated = false;
         _highlightPollFailures = 0;
@@ -108,7 +110,7 @@ extension _TextEditorHighlight on _TextEditorDocumentState {
         end = start + _controller.text.length;
       } else {
         start = 0;
-        end = fullText.length;
+        end = fullLength;
       }
       if (end <= start) return;
       final res = await AppScope.of(context).bridge.filesTextHighlight(

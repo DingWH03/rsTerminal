@@ -323,9 +323,9 @@ extension AppControllerEditorExtension on AppController {
   void _scheduleEditorSnapshot([Duration? delay]) {
     if (_disposed || shuttingDown || !editorUiHost) return;
     _editorSyncTimer?.cancel();
-    final idleDelay = bridge.isRemote
-        ? const Duration(milliseconds: 1200)
-        : const Duration(milliseconds: 240);
+    // Event-driven notifications wake this loop immediately; keep only a
+    // low-frequency fallback so idle editor windows do not poll the engine.
+    const idleDelay = Duration(milliseconds: 1500);
     _editorSyncTimer = Timer(
       delay ??
           (editorOpenJobs.isNotEmpty

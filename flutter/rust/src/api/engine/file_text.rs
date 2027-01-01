@@ -7,8 +7,9 @@ pub(super) use rsterm_engine::text::{
     TEXT_PAGE_BYTES, TEXT_PROBE_BYTES, TextSearchOptions, apply_text_edit_in_place,
     build_text_search_cache, check_external_open_size, compile_text_search_regex, decode_text_file,
     local_file_meta, local_file_sig, looks_binary_bytes, read_local_text, read_remote_text,
-    remote_file_meta, scan_text_page_matches, sig_string, split_text_pages, text_line_metrics,
-    text_line_preview,
+    remote_file_meta, scan_text_page_matches, sig_string, split_text_pages, text_line_bounds,
+    text_line_columns, text_line_metrics, text_line_preview, text_line_preview_range,
+    text_metrics_with_longest_line, utf16_offset_to_byte, utf16_range_to_byte,
 };
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_text_edit(
@@ -106,20 +107,6 @@ pub(super) fn apply_text_edit(
     Ok(out)
 }
 
-pub(super) fn apply_text_edits(
-    text: &str,
-    edits: &[TextEditOperationData],
-) -> Result<String, String> {
-    if edits.is_empty() {
-        return Err("edit list is empty".into());
-    }
-    let mut out = text.to_owned();
-    for edit in edits {
-        apply_text_edit_in_place(&mut out, edit.start, edit.end, &edit.replacement)?;
-    }
-    Ok(out)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn text_search_window_from_cache(
     cache: &TextSearchCache,
@@ -132,15 +119,33 @@ pub(super) fn text_search_window_from_cache(
     let matches = if offset >= cache.matches.len() {
         Vec::new()
     } else {
+        let mut cached_page: Option<u32> = None;
+        let mut cached_line: Option<(usize, usize, String)> = None;
         cache.matches[offset..end]
             .iter()
             .filter_map(|m| {
                 let page = pages.get(m.page_index as usize)?;
+                if cached_page != Some(m.page_index) {
+                    cached_page = Some(m.page_index);
+                    cached_line = None;
+                }
+                let byte = m.byte_start as usize;
+                let preview = match &cached_line {
+                    Some((start, end, preview)) if byte >= *start && byte <= *end => {
+                        preview.clone()
+                    }
+                    _ => {
+                        let (start, end) = text_line_bounds(page, byte);
+                        let preview = text_line_preview_range(page, start, end);
+                        cached_line = Some((start, end, preview.clone()));
+                        preview
+                    }
+                };
                 Some(TextSearchMatchData {
                     page_index: m.page_index,
                     offset: m.offset,
                     length: m.length,
-                    preview: text_line_preview(page, m.byte_start as usize),
+                    preview,
                 })
             })
             .collect()

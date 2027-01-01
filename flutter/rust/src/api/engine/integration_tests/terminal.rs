@@ -1162,6 +1162,47 @@ fn published_frame_snapshot_read_bypasses_session_lock() {
 /// `ENGINE-TERMINAL-12`: row projection cache reuses unchanged rows when only
 /// one visible row changes.
 #[test]
+fn output_only_tick_does_not_rebuild_session_metadata() {
+    let dir = TempDir::new("terminal-metadata-tick");
+    let engine = test_engine(dir.path());
+    let input = install_terminal(&engine, "metadata-tick");
+    // Simulate the initial session-list publication from creating a session.
+    engine.runtime.lock().unwrap().sessions_dirty = true;
+    let initial = engine.tick();
+    assert!(initial.sessions_changed);
+    assert!(initial.closed_ids.is_empty());
+
+    inject_input(
+        &engine,
+        "metadata-tick",
+        &input,
+        ConnIn::Data(b"hello output\r\n".to_vec()),
+    );
+    let delta = engine.tick();
+    assert_eq!(delta.changed_ids, vec!["metadata-tick".to_string()]);
+    assert!(
+        !delta.sessions_changed,
+        "output-only tick must not rebuild/transfer session summaries"
+    );
+    assert!(delta.sessions.is_empty());
+
+    inject_input(
+        &engine,
+        "metadata-tick",
+        &input,
+        ConnIn::Data(b"\x1b]0;vim main.rs\x07".to_vec()),
+    );
+    let title_delta = engine.tick();
+    assert!(title_delta.sessions_changed);
+    assert!(
+        title_delta
+            .sessions
+            .iter()
+            .any(|info| info.activity.as_deref() == Some("vim main.rs"))
+    );
+}
+
+#[test]
 fn dirty_row_projection_reuses_unchanged_rows() {
     let dir = TempDir::new("terminal-row-cache");
     let engine = test_engine(dir.path());

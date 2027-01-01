@@ -7,7 +7,9 @@ extension _TextEditorSearch on _TextEditorDocumentState {
   void _scheduleSearchHighlightSync() {
     if (_highlightSyncScheduled) return;
     _highlightSyncScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _searchHighlightSyncTimer?.cancel();
+    _searchHighlightSyncTimer = Timer(const Duration(milliseconds: 140), () {
+      _searchHighlightSyncTimer = null;
       _highlightSyncScheduled = false;
       if (mounted) _applySearchHighlights();
     });
@@ -339,7 +341,7 @@ extension _TextEditorSearch on _TextEditorDocumentState {
       await _goToPage(match.pageIndex);
       if (!mounted) return;
     }
-    final length = _fullText.length;
+    final length = _fullTextLength;
     final start = match.offset.clamp(0, length);
     final end = (match.offset + match.length).clamp(start, length);
     setState(() => _matchIndex = index);

@@ -154,6 +154,7 @@ class _CellMetrics {
   final double height;
   final double fontSize;
   final String fontFamily;
+  static final Map<(String, double, double, double), _CellMetrics> _cache = {};
 
   static _CellMetrics measure(
     ProfileData profile,
@@ -161,6 +162,14 @@ class _CellMetrics {
     String fontFamily,
   ) {
     final fontSize = profile.fontSize * zoom;
+    final key = (
+      fontFamily,
+      fontSize,
+      profile.cellWidthScale,
+      profile.lineSpacing,
+    );
+    final cached = _cache[key];
+    if (cached != null) return cached;
     final style = TextStyle(
       fontFamily: fontFamily,
       fontFamilyFallback: appFontFamilyFallback,
@@ -178,7 +187,12 @@ class _CellMetrics {
     final height = math
         .max(fontSize, fontSize * profile.lineSpacing * 1.28)
         .roundToDouble();
-    return _CellMetrics(width, height, fontSize, fontFamily);
+    final metrics = _CellMetrics(width, height, fontSize, fontFamily);
+    if (_cache.length >= 32) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = metrics;
+    return metrics;
   }
 }
 

@@ -304,6 +304,7 @@ pub fn apply_local_pane_listing(
 ) {
     pane.cwd = path;
     pane.pending_local = None;
+    pane.pending_mtime_probe = None;
     pane.apply_listing(listing.entries);
     pane.error = None;
     pane.loading = false;
@@ -386,7 +387,33 @@ pub fn refresh_local_pane(pane: &mut FilePaneState) -> bool {
 
 pub fn maybe_auto_refresh_local_pane(pane: &mut FilePaneState) {
     if pane.loading {
+        pane.pending_mtime_probe = None;
         return;
+    }
+    if let Some((path, rx)) = pane.pending_mtime_probe.take() {
+        match rx.try_recv() {
+            Ok(current) => {
+                if path == pane.cwd {
+                    match (pane.dir_mtime, current) {
+                        (Some(previous), Some(next)) if previous != next => pane.loading = true,
+                        (Some(_), None) => pane.loading = true,
+                        (None, Some(next)) => {
+                            pane.dir_mtime = Some(next);
+                            pane.loading = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                pane.pending_mtime_probe = Some((path, rx));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+        if pane.loading {
+            return;
+        }
     }
     let now = Instant::now();
     if pane
@@ -396,16 +423,13 @@ pub fn maybe_auto_refresh_local_pane(pane: &mut FilePaneState) {
         return;
     }
     pane.last_poll = Some(now);
-    let current = std::fs::metadata(&pane.cwd).and_then(|m| m.modified()).ok();
-    match (pane.dir_mtime, current) {
-        (Some(previous), Some(next)) if previous != next => pane.loading = true,
-        (Some(_), None) => pane.loading = true,
-        (None, Some(next)) => {
-            pane.dir_mtime = Some(next);
-            pane.loading = true;
-        }
-        _ => {}
-    }
+    let cwd = pane.cwd.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mtime = std::fs::metadata(&cwd).and_then(|m| m.modified()).ok();
+        let _ = tx.send(mtime);
+    });
+    pane.pending_mtime_probe = Some((pane.cwd.clone(), rx));
 }
 
 pub fn pane_kind(pane: &str) -> Option<FileActivePane> {

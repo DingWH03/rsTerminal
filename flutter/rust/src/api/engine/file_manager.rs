@@ -147,6 +147,13 @@ impl Engine {
         entry.as_files().map(|fm| fm.revision).unwrap_or(0)
     }
 
+    pub fn files_transfer(&self, id: String) -> Option<TransferData> {
+        let slot = self.sessions.get(&id)?;
+        let entry = slot.lock();
+        let fm = entry.as_files()?;
+        Some(build_transfer_data(fm))
+    }
+
     /// Navigate one pane. Local directory enumeration/statvfs runs before
     /// taking the session lock so slow or network-backed mounts never block
     /// ticks or other engine operations.
@@ -266,10 +273,11 @@ impl Engine {
         } else {
             local_fs::list_dir(Path::new(&parent)).unwrap_or_default()
         };
+        let prefix_lower = prefix.to_lowercase();
         let mut out: Vec<(bool, String)> = entries
             .into_iter()
             .filter(|e| {
-                prefix.is_empty() || e.name.to_lowercase().starts_with(&prefix.to_lowercase())
+                prefix.is_empty() || e.name.to_lowercase().starts_with(prefix_lower.as_str())
             })
             .map(|e| {
                 let path = if remote {
@@ -350,14 +358,32 @@ impl Engine {
             (source, cancel)
         };
         let mut out = Vec::new();
+        let matcher = rsterm_session_core::NameMatcher::new(&filter);
         match source {
             SearchSource::Remote(client, cwd) => {
                 walk_remote_search(
-                    &client, &cwd, &cwd, &filter, recursive, &cancel, &mut out, 0,
+                    &client,
+                    &cwd,
+                    &cwd,
+                    &matcher,
+                    show_hidden,
+                    recursive,
+                    &cancel,
+                    &mut out,
+                    0,
                 );
             }
             SearchSource::Local(cwd) => {
-                walk_local_search(&cwd, &cwd, &filter, recursive, &cancel, &mut out, 0);
+                walk_local_search(
+                    &cwd,
+                    &cwd,
+                    &matcher,
+                    show_hidden,
+                    recursive,
+                    &cancel,
+                    &mut out,
+                    0,
+                );
             }
             SearchSource::None => {}
         }
@@ -502,15 +528,13 @@ impl PaneListSettings {
             PaneListSource::Remote(client) => client.list_dir(path)?,
             PaneListSource::Local => local_fs::list_dir(Path::new(path))?,
         };
-        let visible: Vec<_> = entries
+        let matcher = rsterm_session_core::NameMatcher::new(&self.filter);
+        let mut filtered: Vec<_> = entries
             .into_iter()
             .filter(|e| self.filter.show_hidden || !e.name.starts_with('.'))
-            .collect();
-        let mut filtered: Vec<_> = visible
-            .into_iter()
             .filter(|e| {
                 let base = e.name.rsplit(['/', '\\']).next().unwrap_or(e.name.as_str());
-                rsterm_session_core::name_matches(base, &self.filter)
+                matcher.is_match(base)
             })
             .collect();
         rsterm_session_core::sort_entries(&mut filtered, self.sort_key, self.sort_asc);

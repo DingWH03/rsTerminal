@@ -9,13 +9,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
-use rust_lib_rsterm::api::types::{
-    FileManagerFrame, MemoryDiagnosticsData, MonitorData, SessionFilesData, SessionInfo,
-    TextEditEventData,
-};
-use rust_lib_rsterm::server_support::terminal_frame_if_changed;
+use rust_lib_rsterm::api::types::{MemoryDiagnosticsData, SessionInfo, TextEditEventData};
 
 use crate::wire::{CachedTerminalFrame, encode_terminal_frame};
+use serde::Serialize;
+use serde_json::value::RawValue;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CacheGenerations {
@@ -33,6 +31,23 @@ pub(crate) struct CacheGenerations {
 pub(crate) struct WaitKey {
     editor_only: bool,
     generations: CacheGenerations,
+}
+
+#[derive(Serialize)]
+struct DataEnvelope<'a, T: Serialize> {
+    revision: u64,
+    data: &'a T,
+}
+
+#[derive(Serialize)]
+struct FrameEnvelope<'a, T: Serialize> {
+    revision: u64,
+    frame: &'a T,
+}
+
+fn encode_slow_envelope<T: Serialize>(value: &T) -> Option<Arc<RawValue>> {
+    let raw = serde_json::value::to_raw_value(value).ok()?;
+    Some(Arc::from(raw))
 }
 
 #[derive(Default)]
@@ -75,9 +90,10 @@ pub(crate) struct WebCache {
     pub(crate) frame_clock: u64,
     /// 0 means use DEFAULT_MAX_WEB_FRAME_BYTES; tests may override directly.
     pub(crate) max_frame_bytes: usize,
-    pub(crate) terminal_files: HashMap<String, (u64, SessionFilesData)>,
-    pub(crate) files_frames: HashMap<String, (u64, FileManagerFrame)>,
-    pub(crate) monitors: HashMap<String, (u64, MonitorData)>,
+    /// Pre-encoded `{revision, data}` envelopes shared by all web clients.
+    pub(crate) terminal_files: HashMap<String, (u64, Arc<RawValue>)>,
+    pub(crate) files_frames: HashMap<String, (u64, Arc<RawValue>)>,
+    pub(crate) monitors: HashMap<String, (u64, Arc<RawValue>)>,
     pub(crate) has_transfers: bool,
     pub(crate) text_events: Vec<(u64, TextEditEventData)>,
     pub(crate) next_event_seq: u64,
@@ -372,21 +388,31 @@ pub(crate) fn refresh_cache(
     let _apply = lock_guard(update_lock)?;
     let sessions = engine.sessions();
     let focused = engine.focused_session_id();
-    let mut cache = lock_cache(cache)?;
     let mut changed = false;
-    let sessions_changed = sessions_metadata_changed(&cache.sessions, &sessions);
-    let focused_changed = cache.focused != focused;
-    if sessions_changed || focused_changed {
-        cache.session_version = cache.session_version.wrapping_add(1);
-        cache.bump_sessions();
+    {
+        let mut cache = lock_cache(cache)?;
+        let sessions_changed = sessions_metadata_changed(&cache.sessions, &sessions);
+        let focused_changed = cache.focused != focused;
+        if sessions_changed || focused_changed {
+            cache.session_version = cache.session_version.wrapping_add(1);
+            cache.bump_sessions();
+            changed = true;
+        }
+        cache.focused = focused;
+        cache.sessions = sessions;
+        let terminal_ids: std::collections::HashSet<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "terminal")
+            .map(|s| s.id.clone())
+            .collect();
+        cache.retain_frames(&terminal_ids);
+    }
+    if refresh_terminal_frames_unlocked(engine, cache, poll_wake)? {
         changed = true;
     }
-    cache.focused = focused;
-    cache.sessions = sessions.clone();
-    if refresh_terminal_frames(engine, &mut cache) {
-        changed = true;
-    }
-    let slow = refresh_slow_caches(engine, &mut cache);
+    let slow = refresh_slow_caches_unlocked(engine, cache)?;
+    let mut cache = lock_cache(cache)?;
     if slow.terminal_files {
         cache.bump_terminal_files();
         changed = true;
@@ -407,6 +433,21 @@ pub(crate) fn refresh_cache(
 
 /// Update one cached terminal frame from the engine projection. Returns true
 /// when the frame's session revision changed and the cache was replaced.
+pub(crate) fn install_encoded_terminal_frame(
+    cache: &mut WebCache,
+    session_id: String,
+    revision: u64,
+    encoded: CachedTerminalFrame,
+) -> bool {
+    if cache.frame_revisions.get(&session_id) == Some(&revision) {
+        return false;
+    }
+    cache.frame_revisions.insert(session_id.clone(), revision);
+    cache.insert_cached_frame(session_id, encoded);
+    cache.bump_frames();
+    true
+}
+
 pub(crate) fn update_cached_terminal_frame(
     cache: &mut WebCache,
     frame: &rust_lib_rsterm::api::types::TerminalFrame,
@@ -425,24 +466,55 @@ pub(crate) fn update_cached_terminal_frame(
     changed
 }
 
-fn refresh_terminal_frames(engine: &Engine, cache: &mut WebCache) -> bool {
+/// Fetch and encode changed terminal frames outside the global cache lock,
+/// then install them with a short lock hold.
+pub(crate) fn refresh_terminal_frames_unlocked(
+    engine: &Engine,
+    cache: &Mutex<WebCache>,
+    poll_wake: &Condvar,
+) -> Result<bool, String> {
+    let (terminal_ids, since_map) = {
+        let cache = lock_cache(cache)?;
+        let ids: Vec<String> = cache
+            .sessions
+            .iter()
+            .filter(|session| session.kind == "terminal")
+            .map(|session| session.id.clone())
+            .collect();
+        let since = ids
+            .iter()
+            .map(|id| (id.clone(), cache.frame_revisions.get(id).copied()))
+            .collect::<Vec<_>>();
+        (ids, since)
+    };
+    let mut encoded = Vec::new();
+    for (id, since) in since_map {
+        if let Some(frame) =
+            rust_lib_rsterm::server_support::terminal_frame_if_changed(engine, &id, since)
+        {
+            encoded.push((
+                id,
+                frame.revision,
+                crate::wire::encode_terminal_frame(&frame),
+            ));
+        }
+    }
+    if encoded.is_empty() {
+        return Ok(false);
+    }
+    let mut cache = lock_cache(cache)?;
     let mut changed = false;
-    let terminal_ids: HashSet<String> = cache
-        .sessions
-        .iter()
-        .filter(|s| s.kind == "terminal")
-        .map(|s| s.id.clone())
-        .collect();
-    for id in &terminal_ids {
-        let since = cache.frame_revisions.get(id).copied();
-        if let Some(frame) = terminal_frame_if_changed(engine, id, since)
-            && update_cached_terminal_frame(cache, &frame)
+    for (id, revision, encoded_frame) in encoded {
+        if terminal_ids.contains(&id)
+            && install_encoded_terminal_frame(&mut cache, id, revision, encoded_frame)
         {
             changed = true;
         }
     }
-    cache.retain_frames(&terminal_ids);
-    changed
+    if changed {
+        poll_wake.notify_all();
+    }
+    Ok(changed)
 }
 
 /// Refresh only terminal frame projections after viewport/input mutations.
@@ -453,53 +525,129 @@ pub(crate) fn refresh_frame_cache(
     update_lock: &Mutex<()>,
 ) -> Result<(), String> {
     let _apply = lock_guard(update_lock)?;
-    let mut cache = lock_cache(cache)?;
-    if refresh_terminal_frames(engine, &mut cache) {
-        poll_wake.notify_all();
-    }
+    let _ = refresh_terminal_frames_unlocked(engine, cache, poll_wake)?;
     Ok(())
 }
 
 /// Refresh file listings, file-manager frames and monitor snapshots.
-/// Returns which projection domains changed.
-pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) -> SlowCacheChanges {
+/// Engine reads and JSON encoding happen outside the global cache lock; only
+/// the final cache installation takes a short lock.
+pub(crate) fn refresh_slow_caches_unlocked(
+    engine: &Engine,
+    cache: &Mutex<WebCache>,
+) -> Result<SlowCacheChanges, String> {
+    let (terminal_revs, files_revs, monitor_revs) = {
+        let cache = lock_cache(cache)?;
+        let terminal_ids: HashSet<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "terminal")
+            .map(|s| s.id.clone())
+            .collect();
+        let files_ids: HashSet<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "files")
+            .map(|s| s.id.clone())
+            .collect();
+        let all_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
+        let terminal_revs: Vec<(String, Option<u64>)> = terminal_ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    cache.terminal_files.get(id).map(|entry| entry.0),
+                )
+            })
+            .collect();
+        let files_revs: Vec<(String, Option<u64>)> = files_ids
+            .iter()
+            .map(|id| (id.clone(), cache.files_frames.get(id).map(|entry| entry.0)))
+            .collect();
+        let monitor_revs: Vec<(String, Option<u64>)> = all_ids
+            .iter()
+            .map(|id| (id.clone(), cache.monitors.get(id).map(|entry| entry.0)))
+            .collect();
+        (terminal_revs, files_revs, monitor_revs)
+    };
+    let mut terminal_files = Vec::new();
+    for (id, previous) in terminal_revs {
+        let revision = engine.terminal_files_revision(id.clone());
+        if previous == Some(revision) {
+            continue;
+        }
+        if let Some(data) = engine.terminal_files(id.clone())
+            && let Some(encoded) = encode_slow_envelope(&DataEnvelope {
+                revision,
+                data: &data,
+            })
+        {
+            terminal_files.push((id, revision, encoded));
+        }
+    }
+    let mut files_frames = Vec::new();
+    for (id, previous) in files_revs {
+        let revision = engine.files_revision(id.clone());
+        if previous == Some(revision) {
+            continue;
+        }
+        if let Some(frame) = engine.files_frame(id.clone())
+            && let Some(encoded) = encode_slow_envelope(&FrameEnvelope {
+                revision,
+                frame: &frame,
+            })
+        {
+            files_frames.push((id, revision, encoded));
+        }
+    }
+    let mut monitors = Vec::new();
+    for (id, previous) in monitor_revs {
+        let revision = engine.monitor_revision(id.clone());
+        if previous == Some(revision) {
+            continue;
+        }
+        let data = engine.monitor(id.clone());
+        if let Some(encoded) = encode_slow_envelope(&DataEnvelope {
+            revision,
+            data: &data,
+        }) {
+            monitors.push((id, revision, encoded));
+        }
+    }
     let mut changed = SlowCacheChanges::default();
-    let sessions = cache.sessions.clone();
-    let terminal_ids: HashSet<String> = sessions
+    let mut cache = lock_cache(cache)?;
+    let terminal_ids: HashSet<String> = cache
+        .sessions
         .iter()
         .filter(|s| s.kind == "terminal")
         .map(|s| s.id.clone())
         .collect();
-    let files_ids: HashSet<String> = sessions
+    let files_ids: HashSet<String> = cache
+        .sessions
         .iter()
         .filter(|s| s.kind == "files")
         .map(|s| s.id.clone())
         .collect();
-    let all_ids: HashSet<String> = sessions.iter().map(|s| s.id.clone()).collect();
-    for id in &terminal_ids {
-        let revision = engine.terminal_files_revision(id.clone());
-        if cache.terminal_files.get(id).map(|entry| entry.0) != Some(revision)
-            && let Some(data) = engine.terminal_files(id.clone())
+    let all_ids: HashSet<String> = cache.sessions.iter().map(|s| s.id.clone()).collect();
+    for (id, revision, encoded) in terminal_files {
+        if terminal_ids.contains(&id)
+            && cache.terminal_files.get(&id).map(|entry| entry.0) != Some(revision)
         {
-            cache.terminal_files.insert(id.clone(), (revision, data));
+            cache.terminal_files.insert(id, (revision, encoded));
             changed.terminal_files = true;
         }
     }
-    for id in &files_ids {
-        let revision = engine.files_revision(id.clone());
-        if cache.files_frames.get(id).map(|entry| entry.0) != Some(revision)
-            && let Some(frame) = engine.files_frame(id.clone())
+    for (id, revision, encoded) in files_frames {
+        if files_ids.contains(&id)
+            && cache.files_frames.get(&id).map(|entry| entry.0) != Some(revision)
         {
-            cache.files_frames.insert(id.clone(), (revision, frame));
+            cache.files_frames.insert(id, (revision, encoded));
             changed.files_frames = true;
         }
     }
-    for id in &all_ids {
-        let revision = engine.monitor_revision(id.clone());
-        if cache.monitors.get(id).map(|entry| entry.0) != Some(revision) {
-            cache
-                .monitors
-                .insert(id.clone(), (revision, engine.monitor(id.clone())));
+    for (id, revision, encoded) in monitors {
+        if all_ids.contains(&id) && cache.monitors.get(&id).map(|entry| entry.0) != Some(revision) {
+            cache.monitors.insert(id, (revision, encoded));
             changed.monitors = true;
         }
     }
@@ -508,7 +656,7 @@ pub(crate) fn refresh_slow_caches(engine: &Engine, cache: &mut WebCache) -> Slow
         .retain(|id, _| terminal_ids.contains(id));
     cache.files_frames.retain(|id, _| files_ids.contains(id));
     cache.monitors.retain(|id, _| all_ids.contains(id));
-    changed
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -599,6 +747,16 @@ mod tests {
         assert!(cache.frames.is_empty());
         assert!(cache.frame_revisions.is_empty());
         assert_eq!(cache.frames_bytes, 0);
+    }
+
+    #[test]
+    fn slow_projection_envelope_is_preencoded_with_revision() {
+        let raw = encode_slow_envelope(&DataEnvelope {
+            revision: 7,
+            data: &vec![1, 2, 3],
+        })
+        .expect("encode envelope");
+        assert_eq!(raw.get(), r#"{"revision":7,"data":[1,2,3]}"#);
     }
 
     #[test]

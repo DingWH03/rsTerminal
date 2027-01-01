@@ -67,14 +67,14 @@ impl Engine {
         let mut inner = handle.inner.lock_recover();
         let index = page_index as usize;
         let current_revision = inner.page_revisions.get(index).copied().unwrap_or(0);
-        let Some(page) = inner.pages.get(index) else {
+        if index >= inner.pages.len() {
             return TextEditApplyResultData {
                 ok: false,
                 revision: current_revision,
                 error: Some("page out of range".into()),
                 ..Default::default()
             };
-        };
+        }
         if expected_revision == 0 {
             return TextEditApplyResultData {
                 ok: false,
@@ -91,26 +91,117 @@ impl Engine {
                 ..Default::default()
             };
         }
-        let next = match apply_text_edits(page, &edits) {
-            Ok(next) => next,
-            Err(error) => {
-                return TextEditApplyResultData {
-                    ok: false,
-                    revision: current_revision,
-                    error: Some(error),
-                    ..Default::default()
-                };
+        let mut page = std::mem::take(&mut inner.pages[index]);
+        let (mut max_columns, mut max_line_start) =
+            if let Some(start) = inner.page_max_line_starts[index] {
+                (inner.page_max_columns[index], start)
+            } else {
+                let (_, max, start) = text_metrics_with_longest_line(&page);
+                inner.page_max_columns[index] = max;
+                inner.page_max_line_starts[index] = Some(start);
+                (max, start)
+            };
+        let mut newlines = inner.page_newlines[index];
+        let mut max_line_touched = false;
+        let mut content_changed = false;
+        let mut rollback: Vec<(usize, String, usize)> = Vec::new();
+        let mut failure: Option<String> = None;
+        for edit in &edits {
+            let Some(start) = utf16_offset_to_byte(&page, edit.start) else {
+                failure = Some("edit start is not on a UTF-16 boundary".into());
+                break;
+            };
+            let Some(end) = utf16_offset_to_byte(&page, edit.end) else {
+                failure = Some("edit end is not on a UTF-16 boundary".into());
+                break;
+            };
+            if start > end || end > page.len() {
+                failure = Some("edit range is out of bounds".into());
+                break;
             }
-        };
-        let (line_count, max_columns) = text_line_metrics(&next);
-        let newlines = line_count.saturating_sub(1);
-        let changed = inner.replace_page(index, next, newlines);
-        if changed {
-            inner.start_page_highlight(index, &handle.name);
+            if page[start..end] != edit.replacement {
+                content_changed = true;
+            }
+            let removed = page[start..end].to_string();
+            let removed_newlines = removed.bytes().filter(|b| *b == b'\n').count() as u32;
+            let inserted_newlines = edit.replacement.bytes().filter(|b| *b == b'\n').count() as u32;
+            newlines = newlines
+                .saturating_sub(removed_newlines)
+                .saturating_add(inserted_newlines);
+            let max_pos = max_line_start.min(page.len());
+            let max_line_start_cur = page[..max_pos]
+                .rfind('\n')
+                .map(|position| position + 1)
+                .unwrap_or(0);
+            let max_line_end_cur = page[max_pos..]
+                .find('\n')
+                .map(|offset| max_pos + offset)
+                .unwrap_or(page.len());
+            if !max_line_touched {
+                let touches = if start == end {
+                    start >= max_line_start_cur && start <= max_line_end_cur
+                } else {
+                    start < max_line_end_cur && end > max_line_start_cur
+                };
+                if touches {
+                    max_line_touched = true;
+                }
+            }
+            let removed_len = end - start;
+            let inserted_len = edit.replacement.len();
+            page.replace_range(start..end, &edit.replacement);
+            rollback.push((start, removed, inserted_len));
+            if !max_line_touched {
+                if end <= max_line_start_cur {
+                    let delta = inserted_len as isize - removed_len as isize;
+                    max_line_start = (max_line_start as isize + delta).max(0) as usize;
+                }
+                let anchor = start.min(page.len());
+                let line_start = page[..anchor]
+                    .rfind('\n')
+                    .map(|position| position + 1)
+                    .unwrap_or(0);
+                let line_end = page[anchor..]
+                    .find('\n')
+                    .map(|offset| anchor + offset)
+                    .unwrap_or(page.len());
+                let columns = text_line_columns(&page[line_start..line_end]);
+                if columns > max_columns {
+                    max_columns = columns;
+                    max_line_start = line_start;
+                }
+            }
         }
+        if let Some(error) = failure {
+            for (start, removed, inserted_len) in rollback.into_iter().rev() {
+                page.replace_range(start..start + inserted_len, &removed);
+            }
+            inner.pages[index] = page;
+            return TextEditApplyResultData {
+                ok: false,
+                revision: current_revision,
+                error: Some(error),
+                ..Default::default()
+            };
+        }
+        if max_line_touched {
+            let (lines, max, start) = text_metrics_with_longest_line(&page);
+            max_columns = max;
+            max_line_start = start;
+            newlines = lines.saturating_sub(1);
+        }
+        inner.pages[index] = page;
+        if content_changed {
+            inner.mark_page_edited(index, newlines, max_columns, max_line_start);
+            inner.start_page_highlight(index, &handle.name);
+        } else {
+            inner.page_max_columns[index] = max_columns;
+            inner.page_max_line_starts[index] = Some(max_line_start);
+        }
+        let line_count = newlines.saturating_add(1);
         TextEditApplyResultData {
             ok: true,
-            revision: if changed {
+            revision: if content_changed {
                 inner
                     .page_revisions
                     .get(index)
@@ -186,30 +277,30 @@ impl Engine {
             return Vec::new();
         };
         let limit = limit.clamp(1, 4000) as usize;
-        let range_start = range_start as usize;
-        let range_end = range_end as usize;
+        let Some((byte_start, byte_end, base_utf16)) =
+            utf16_range_to_byte(page, range_start, range_end)
+        else {
+            return Vec::new();
+        };
+        if byte_start >= byte_end {
+            return Vec::new();
+        }
         let mut spans = Vec::new();
         scan_text_page_matches(
-            page,
+            &page[byte_start..byte_end],
             &re,
             options.whole_word,
             |_byte_start, _byte_end, offset, length| {
                 if spans.len() >= limit {
                     return;
                 }
-                let match_end = offset.saturating_add(length);
-                if match_end <= range_start || offset >= range_end {
-                    return;
-                }
-                let start = offset.max(range_start);
-                let end = match_end.min(range_end);
-                if end > start {
-                    spans.push(TextHighlightSpanData {
-                        start: start as u32,
-                        end: end as u32,
-                        kind: "search".into(),
-                    });
-                }
+                let start = base_utf16 + offset;
+                let end = start.saturating_add(length);
+                spans.push(TextHighlightSpanData {
+                    start: start as u32,
+                    end: end as u32,
+                    kind: "search".into(),
+                });
             },
         );
         spans
@@ -317,32 +408,38 @@ impl Engine {
                 modified: current.1,
             };
         }
-        let (size, modified) = {
-            let mut inner = handle.inner.lock_recover();
-            let mut content = String::with_capacity(inner.size as usize);
+        let (content, revisions) = {
+            let inner = handle.inner.lock_recover();
+            let total = inner.pages.iter().map(String::len).sum::<usize>();
+            let mut content = String::with_capacity(total);
             for page in &inner.pages {
                 content.push_str(page);
             }
-            let result = if handle.remote {
-                let Some(client) = handle.client.as_ref() else {
-                    return save_error("no remote connection");
-                };
-                client
-                    .write_bytes(&handle.path, content.as_bytes())
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| remote_file_meta(client, &handle.path))
-            } else {
-                rsterm_fs::local::write_file_atomic(Path::new(&handle.path), content.as_bytes())
-                    .and_then(|()| local_file_meta(Path::new(&handle.path)))
+            (content, inner.page_revisions.clone())
+        };
+        let result = if handle.remote {
+            let Some(client) = handle.client.as_ref() else {
+                return save_error("no remote connection");
             };
-            match result {
-                Ok((size, modified)) => {
-                    inner.size = size;
-                    inner.modified = modified.clone();
-                    (size, modified)
+            client
+                .write_bytes(&handle.path, content.as_bytes())
+                .map_err(|e| e.to_string())
+                .and_then(|()| remote_file_meta(client, &handle.path))
+        } else {
+            rsterm_fs::local::write_file_atomic(Path::new(&handle.path), content.as_bytes())
+                .and_then(|()| local_file_meta(Path::new(&handle.path)))
+        };
+        let (size, modified) = match result {
+            Ok((size, modified)) => {
+                let mut inner = handle.inner.lock_recover();
+                if inner.page_revisions != revisions {
+                    return save_error("text changed while saving");
                 }
-                Err(e) => return save_error(&e),
+                inner.size = size;
+                inner.modified = modified.clone();
+                (size, modified)
             }
+            Err(e) => return save_error(&e),
         };
         {
             let monitors = self.monitors.lock_recover();

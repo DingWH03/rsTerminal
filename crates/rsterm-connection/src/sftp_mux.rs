@@ -96,6 +96,8 @@ async fn read_sftp_bytes(
 pub struct SftpReadStreamState {
     handles: HashMap<String, Arc<AsyncMutex<RemoteFile>>>,
     closing: HashSet<String>,
+    /// Remote uid/gid name tables loaded once per SFTP session.
+    remote_ids: Option<Arc<RemoteIds>>,
 }
 
 /// Persistent SFTP file handles backing Windows virtual-file drag streams.
@@ -171,6 +173,15 @@ async fn close_sftp_read_stream(streams: &SftpReadStreams, stream_id: &str) {
         }
         state.closing.insert(stream_id.to_string());
     }
+}
+
+async fn cached_remote_ids(sftp: &SftpSession, streams: &SftpReadStreams) -> Arc<RemoteIds> {
+    if let Some(ids) = streams.lock().await.remote_ids.clone() {
+        return ids;
+    }
+    let loaded = Arc::new(load_remote_ids(sftp).await);
+    let mut state = streams.lock().await;
+    Arc::clone(state.remote_ids.get_or_insert(loaded))
 }
 
 async fn load_remote_ids(sftp: &SftpSession) -> RemoteIds {
@@ -353,7 +364,7 @@ pub async fn write_remote_bytes(
 pub async fn apply_sftp_request(sftp: &SftpSession, streams: &SftpReadStreams, req: SftpRequest) {
     match req {
         SftpRequest::List { path, reply } => {
-            let _ = reply.send(list_remote(sftp, &path).await);
+            let _ = reply.send(list_remote(sftp, &path, streams).await);
         }
         SftpRequest::Upload {
             local,
@@ -420,7 +431,7 @@ pub async fn apply_sftp_request(sftp: &SftpSession, streams: &SftpReadStreams, r
             close_sftp_read_stream(streams, &stream_id).await;
         }
         SftpRequest::Stat { path, reply } => {
-            let _ = reply.send(remote_entry_info(sftp, &path).await);
+            let _ = reply.send(remote_entry_info(sftp, &path, streams).await);
         }
         SftpRequest::PathBytes { path, reply } => {
             let _ = reply.send(remote_path_bytes(sftp, &path).await);
@@ -456,7 +467,8 @@ pub async fn apply_sftp_request(sftp: &SftpSession, streams: &SftpReadStreams, r
             group,
             reply,
         } => {
-            let _ = reply.send(set_remote_metadata(sftp, &path, permissions, owner, group).await);
+            let _ = reply
+                .send(set_remote_metadata(sftp, &path, permissions, owner, group, streams).await);
         }
         SftpRequest::DiskUsage { path, reply } => {
             let _ = reply.send(remote_disk_usage(sftp, &path).await);
@@ -521,7 +533,11 @@ async fn remove_sftp_path(sftp: &SftpSession, path: &str, is_dir: bool) -> Resul
     Ok(())
 }
 
-async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>, String> {
+async fn list_remote(
+    sftp: &SftpSession,
+    path: &str,
+    streams: &SftpReadStreams,
+) -> Result<Vec<SftpDirEntry>, String> {
     let read_dir = sftp.read_dir(path).await.map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     let mut need_users = false;
@@ -553,10 +569,11 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
             }
         }
     }
-    let mut ids = RemoteIds::default();
-    if need_users || need_groups {
-        ids = load_remote_ids(sftp).await;
-    }
+    let ids: Arc<RemoteIds> = if need_users || need_groups {
+        cached_remote_ids(sftp, streams).await
+    } else {
+        Arc::new(RemoteIds::default())
+    };
     let mut entries = Vec::with_capacity(raw.len());
     for (name, meta, is_symlink) in raw {
         entries.push(SftpDirEntry {
@@ -570,7 +587,7 @@ async fn list_remote(sftp: &SftpSession, path: &str) -> Result<Vec<SftpDirEntry>
             group: group_from_meta(&meta, &ids),
         });
     }
-    entries.sort_by_key(|e| e.sort_key());
+    entries.sort_by_cached_key(|e| e.sort_key());
     Ok(entries)
 }
 
@@ -580,6 +597,7 @@ async fn set_remote_metadata(
     permissions: Option<u32>,
     owner: Option<String>,
     group: Option<String>,
+    streams: &SftpReadStreams,
 ) -> Result<(), String> {
     let owner = owner
         .map(|v| v.trim().to_string())
@@ -590,7 +608,7 @@ async fn set_remote_metadata(
     let mut uid = None;
     let mut gid = None;
     if owner.is_some() || group.is_some() {
-        let ids = load_remote_ids(sftp).await;
+        let ids = cached_remote_ids(sftp, streams).await;
         if let Some(name) = owner {
             let value = match name.parse::<u32>() {
                 Ok(v) => v,
@@ -1075,7 +1093,11 @@ async fn download_file(
     result
 }
 
-async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInfo, String> {
+async fn remote_entry_info(
+    sftp: &SftpSession,
+    path: &str,
+    streams: &SftpReadStreams,
+) -> Result<SftpStatInfo, String> {
     let stat = sftp.metadata(path).await.map_err(|e| e.to_string())?;
     let name = Path::new(path)
         .file_name()
@@ -1086,7 +1108,7 @@ async fn remote_entry_info(sftp: &SftpSession, path: &str) -> Result<SftpStatInf
     // the asynchronous PathBytes request.
     let size = if is_dir { 0 } else { stat.len() };
     let mode = stat.permissions.unwrap_or(0);
-    let ids = load_remote_ids(sftp).await;
+    let ids = cached_remote_ids(sftp, streams).await;
     Ok(SftpStatInfo {
         path: path.to_string(),
         name,

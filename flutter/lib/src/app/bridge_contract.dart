@@ -172,6 +172,7 @@ abstract class BridgeContract {
   Future<OpResult> openFileManager({String? connectionId, String? initialPath});
   Future<FileManagerFrame?> filesFrame(String id);
   Future<int> filesRevision(String id);
+  Future<TransferData?> filesTransfer(String id);
   Future<OpResult> filesNavigate(String id, String pane, String path);
   Future<OpResult> filesRefresh(String id);
   Future<FileOpenData> terminalFilesOpen(
