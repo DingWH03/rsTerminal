@@ -37,6 +37,9 @@ jobs:
       - name: Version consistency
         run: ./scripts/check-version.sh
 
+      - name: Check documentation metadata, links and locales
+        run: python3 scripts/check-docs.py
+
       - name: Check third-party notices
         run: ./scripts/check-third-party-notices.sh
 

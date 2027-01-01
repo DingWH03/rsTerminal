@@ -1,6 +1,6 @@
 # rsTerminal 开发规范
 
-架构与模块边界见 [architecture.md](architecture.md)；已实现能力见 [features.md](features.md)；路线与待办见 [roadmap.md](roadmap.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；测试分层、集成测试矩阵与运行规范见 [testing.md](testing.md)；文档索引见 [README.md](README.md)。
+架构与模块边界见 [architecture.md](architecture.md)（专题见 `docs/architecture/*.md`）；已实现能力见 [features.md](features.md)；路线与待办见 [roadmap.md](roadmap.md)；每轮迭代的评估、实现、验证、提交与打包完整流程见 [iteration-workflow.md](iteration-workflow.md)；测试分层、集成测试矩阵与运行规范见 [testing.md](testing.md)；文档索引见 [README.md](README.md)。
 
 本文约定分支模型、日常开发流程与 Commit 格式，并与 `.github/workflows` 中的 CI（Develop → RC → Master → Release）对齐。外部贡献者入口、环境准备与 DCO 见 [../CONTRIBUTING.md](../CONTRIBUTING.md)；发布签名与 Secret 配置见 [release-process.md](release-process.md)。
 
@@ -168,7 +168,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo check --workspace --all-targets
 cargo test --workspace
+python3 scripts/check-docs.py
 ```
+
+`scripts/check-docs.py` 校验当前 `VERSION` 与 `features.md`/`roadmap.md` 版本状态、全仓 Markdown 相对链接、架构专题链接以及 `en.yml`/`zh-CN.yml` 的 locale key/占位符一致性；CI 的 quality job 已纳入该步骤。
 
 本地开发应对齐上述标准；提交前建议完整跑一遍。Clippy 告警处理顺序：
 
@@ -194,7 +197,8 @@ cargo test --workspace
 
 - **先评估/拍板再实现**：用户只要求评估时只读分析，不改代码；用户拍板后才改代码。
 - **尊重用户测试节奏**：用户要求“先别提交/我慢慢测试”时保持未提交；用户要求先审阅文档时文档也保持未提交。
-- **实现与文档同步**：API/DTO 改动同步 FRB 与 Web codec；数据库改迁移；中英文 locale 同步；更新 `CHANGELOG.md`（条目必须在 `VERSION` 对应版本下）、`docs/architecture.md`，重大决策新增 `docs/adr/`。
+- **文档校验**：`python3 scripts/check-docs.py` 检查当前版本元数据、相对链接与中英文 locale key；架构专题在 `docs/architecture/*.md`。
+- **实现与文档同步**：API/DTO 改动同步 FRB 与 Web codec；数据库改迁移；中英文 locale 同步；更新 `CHANGELOG.md`（条目必须在 `VERSION` 对应版本下）、对应的 `docs/architecture/*.md` 专题，重大决策新增 `docs/adr/`。
 - **验证后才提交**：完成 Rust/Flutter/Web/版本检查门禁；不能验证的平台项如实说明。
 - **分特性提交**：Conventional Commits；不混无关改动；使用精确 `git add`，避免把用户未提交文档带入提交；不自行 push/tag。
 - **按需打包**：用户明确要求才打包；区分“仅打包 AppImage”和标准全量产物；文档-only 改动不重打。

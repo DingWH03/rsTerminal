@@ -18,6 +18,7 @@
 | 查看 Flutter UI 组件与交互规范 | [ui-guidelines.md](ui-guidelines.md) |
 | 部署 Web 服务、配置 HTTPS 反向代理/systemd/容器 | [web-deployment.md](web-deployment.md) |
 | 理解产品能力与主要场景 | [use-cases.md](use-cases.md) → [architecture.md](architecture.md) |
+| 查看当前系统架构 | [architecture.md](architecture.md) → 终端/连接/编辑器/Web/内存/运行时专题 |
 | 理解关键设计取舍 | [adr/README.md](adr/README.md) |
 | 查看性能目标与基准 | [performance.md](performance.md) |
 | 查看协议/IPC 接口索引 | [protocols.md](protocols.md) |
@@ -46,7 +47,13 @@
 
 ### 工程、架构与治理
 
-- [architecture.md](architecture.md)：系统分层、Rust/Flutter/Web/独立编辑器运行架构、模块边界、数据流、大文本编辑器与安全约束。
+- [architecture.md](architecture.md)：系统分层、核心数据流与架构专题索引。
+- [architecture/terminal.md](architecture/terminal.md)：终端核心、帧/行缓存、输入、自动着色、搜索、BiDi 与图形。
+- [architecture/connection.md](architecture/connection.md)：本地/SSH/SFTP/串口/BLE、Shell 集成、监视与文件/传输。
+- [architecture/editor.md](architecture/editor.md)：页式编辑器、虚拟窗口、搜索/高亮与独立编辑器 IPC。
+- [architecture/web.md](architecture/web.md)：Web 服务端认证/HTTP、投影缓存、长轮询与浏览器桥。
+- [architecture/memory.md](architecture/memory.md)：滚动历史、帧/图像/字体/Web/连接缓存预算与内存诊断。
+- [architecture/runtime.md](architecture/runtime.md)：Engine 锁域与调度、Flutter 应用结构、持久化/日志、构建测试与演进约束。
 - [security-model.md](security-model.md)：资产、信任边界、Web/IPC/SSH/存储安全约束与已知边界。
 - [protocols.md](protocols.md)：FRB、Web JSON-RPC、编辑器 IPC、SSH agent 协议索引与演进注意事项。
 - [performance.md](performance.md)：性能目标、已有基线、测量方法与待补基准。
@@ -65,13 +72,14 @@
 ## 文档维护规则
 
 1. **行为与文档同步**：功能、协议、默认值、配置文件或用户交互发生变化时，更新相关文档；用户可见变更必须同步 `CHANGELOG.md`。
-2. **功能与计划分离**：已完成能力压缩写入 `features.md`（大特性/子特性 + 引入版本）；未完成功能、活跃缺陷与工程任务只放在 `roadmap.md`；验收通过后从 roadmap 移除，不在这里保留长篇进度日志。
-3. **历史归档只读**：旧轮次过程、验收证据与制定决策保留在 `archive/`（按版本/主题压缩）或 Git 历史中，不作为当前事实源；当前事实看代码、`features.md`、`roadmap.md` 与 `architecture.md`。
+2. **功能与计划分离**：已完成能力压缩写入 `features.md`（大特性/子特性 + 引入版本）；未完成功能、活跃缺陷与工程任务只放在 `roadmap.md`；验收通过后从 roadmap 移除，不在这里保留长篇进度日志。`features.md` 顶部必须声明当前 `VERSION` 并在版本摘要表包含当前行；`roadmap.md` 不写固定日期快照。
+3. **历史归档只读**：旧轮次过程、验收证据与制定决策保留在 `archive/`（按版本/主题压缩）或 Git 历史中，不作为当前事实源；当前事实看代码、`features.md`、`roadmap.md` 与 `architecture/*.md`。
 4. **架构决策进入 ADR**：涉及跨模块边界、存储格式、安全默认值、并发/性能策略等难以回退的决策，新增 `docs/adr/NNNN-*.md`，并更新 `docs/adr/README.md` 索引。
-5. **用例与架构保持分层**：`use-cases.md` 写角色、业务场景和交互流程；`architecture.md` 写模块职责、数据流和实现约束；安全边界写 `security-model.md`；接口协议写 `protocols.md`；不要把实现细节堆进用例文档。
+5. **用例与架构保持分层**：`use-cases.md` 写角色、业务场景和交互流程；`architecture.md` 总览与 `architecture/*.md` 专题只写当前模块职责、数据流和实现约束，不写历史进度日志；安全边界写 `security-model.md`；接口协议写 `protocols.md`；不要把实现细节堆进用例文档。
 6. **迭代流程以规范为准**：评估、实现、验证、提交粒度、打包门禁和用户确认规则统一写在 `iteration-workflow.md`，其他文档只引用不重复。
 7. **图表使用 Mermaid**：流程图、时序图、状态图尽量使用 GitHub/GitLab 可直接渲染的 `mermaid` 代码块，避免依赖个人绘图工具。
 8. **不写死个人绝对路径与环境**：文档中的路径使用仓库相对路径；容器/缓存路径通过环境变量或脚本说明。
 9. **语言分工**：根目录公开入口/治理/用户手册以英文为主，用户手册核心章节维护中文镜像（`user-guide/zh-CN/`）；内部架构/功能/路线图/工程文档以中文为主。标识符、命令与文件名保持代码原样；中英文 locale 文案必须同步更新。
 10. **文档变更也需评审**：用户明确要求先审阅文档时，文档修改保持未提交状态，待确认后再提交。
-11. **问题与路线分流**：新缺陷/架构风险/工程治理任务登记到 `roadmap.md`（新编号用 `ISSUE-NNN`，历史编号不复用）；新功能候选也进入 `roadmap.md` 的计划功能；不要在其他文档复制第二份活跃问题表。
+11. **自动校验**：`python3 scripts/check-docs.py` 校验当前 `VERSION` 与 `features.md`/`roadmap.md` 版本状态、全仓 Markdown 相对链接、架构专题链接以及 `en.yml`/`zh-CN.yml` 的 key/占位符一致性；CI 质量门禁必须运行。
+12. **问题与路线分流**：新缺陷/架构风险/工程治理任务登记到 `roadmap.md`（新编号用 `ISSUE-NNN`，历史编号不复用）；新功能候选也进入 `roadmap.md` 的计划功能；不要在其他文档复制第二份活跃问题表。

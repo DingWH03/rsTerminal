@@ -86,6 +86,7 @@ chmod 600 flutter/android/signing.properties
 
 ```bash
 ./scripts/check-version.sh v1.3.4
+python3 scripts/check-docs.py
 ./scripts/check-third-party-notices.sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
