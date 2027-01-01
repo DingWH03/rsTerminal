@@ -79,7 +79,7 @@ pub(super) fn stable_tmux_files(
         entry_path, shell_path,
     )));
     let entry = format!(
-        "#!/bin/sh\nif [ -r {rc} ]; then exec {shell} --rcfile {rc} -i; fi\nexec {shell} -l\n",
+        "#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nif [ -r {rc} ]; then exec {shell} --rcfile {rc} -i; fi\nexec {shell} -l\n",
         rc = posix_quote(&rc_path),
         shell = posix_quote(shell_path)
     );

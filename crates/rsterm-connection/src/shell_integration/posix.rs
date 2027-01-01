@@ -62,6 +62,7 @@ pub(super) fn stable_tmux_files(
     )));
     let entry = format!(
         r#"#!/bin/sh
+__RSTERM_INTEGRITY_GUARD__
 if [ ! -r {rc} ]; then exec {shell} -l; fi
 if [ -n "${{ENV+x}}" ]; then __rs_u="$ENV"; __rs_s=1; else __rs_u=""; __rs_s=0; fi
 export _RSTERM_USER_ENV="$__rs_u" _RSTERM_USER_ENV_SET="$__rs_s"

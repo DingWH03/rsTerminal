@@ -136,6 +136,7 @@ pub(super) fn stable_tmux_files(
     let default = tmux::run_script_with_fallback(entry_path, shell_path);
     let entry = format!(
         r#"#!/bin/sh
+__RSTERM_INTEGRITY_GUARD__
 if [ ! -r {zshenv} ] || [ ! -r {zprofile} ] || [ ! -r {zshrc} ]; then exec {shell} -l; fi
 if [ -n "${{ZDOTDIR+x}}" ]; then __rs_u="$ZDOTDIR"; __rs_s=1; else __rs_u="$HOME"; __rs_s=0; fi
 export _RSTERM_USER_ZDOTDIR="$__rs_u" _RSTERM_ZDOTDIR_WAS_SET="$__rs_s"

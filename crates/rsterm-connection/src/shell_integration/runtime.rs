@@ -90,6 +90,112 @@ fn stable_files(
     }
 }
 
+fn posix_cksum(bytes: &[u8]) -> (u32, usize) {
+    let mut crc = 0u32;
+    fn feed(mut crc: u32, byte: u8) -> u32 {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            if crc & 0x8000_0000 != 0 {
+                crc = (crc << 1) ^ 0x04c1_1db7;
+            } else {
+                crc <<= 1;
+            }
+        }
+        crc
+    }
+    for &byte in bytes {
+        crc = feed(crc, byte);
+    }
+    let mut len = bytes.len();
+    while len != 0 {
+        crc = feed(crc, (len & 0xff) as u8);
+        len >>= 8;
+    }
+    (!crc, bytes.len())
+}
+
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn apply_integrity_guard(
+    kind: ShellKind,
+    shell_path: &str,
+    dir: &str,
+    files: Vec<(String, String)>,
+) -> Option<Vec<(String, String)>> {
+    let mut files = files;
+    let entry_index = files.iter().position(|(name, _)| name == "entry.sh")?;
+    let mut guard = String::new();
+    let hook_specs: Vec<(String, u32, usize)> = files
+        .iter()
+        .filter(|(name, _)| name != "entry.sh")
+        .map(|(name, content)| {
+            let (cksum, size) = posix_cksum(content.as_bytes());
+            (name.clone(), cksum, size)
+        })
+        .collect();
+    let fallback = format!("exec {} -l", super::posix_quote(shell_path));
+    for (name, cksum, size) in &hook_specs {
+        let path = super::posix_quote(&format!("{dir}/{name}"));
+        guard.push_str(&format!(
+            "__rs_integrity_out=$(cksum {path} 2>/dev/null) || {fallback}\n"
+        ));
+        guard.push_str(&format!(
+            "[ \"${{__rs_integrity_out%% *}}\" = \"{cksum}\" ] || {fallback}\n"
+        ));
+        guard.push_str("__rs_integrity_size=\"${__rs_integrity_out#* }\"\n");
+        guard.push_str(&format!(
+            "[ \"${{__rs_integrity_size%% *}}\" = \"{size}\" ] || {fallback}\n"
+        ));
+    }
+    guard.push_str("unset __rs_integrity_out __rs_integrity_size 2>/dev/null || true\n");
+    let marker = "__RSTERM_INTEGRITY_GUARD__";
+    if !files[entry_index].1.contains(marker) {
+        return None;
+    }
+    files[entry_index].1 = files[entry_index].1.replacen(marker, guard.trim_end(), 1);
+
+    let mut manifest = String::from("{\n");
+    manifest.push_str(&format!(
+        "  \"protocol\": \"{}\",\n",
+        RUNTIME_PROTOCOL_VERSION
+    ));
+    manifest.push_str(&format!(
+        "  \"kind\": \"{}\",\n",
+        json_escape(key_slug(kind))
+    ));
+    manifest.push_str(&format!("  \"shell\": \"{}\",\n", json_escape(shell_path)));
+    manifest.push_str(&format!("  \"dir\": \"{}\",\n", json_escape(dir)));
+    manifest.push_str("  \"files\": [\n");
+    let mut entries = Vec::new();
+    for (name, content) in &files {
+        let (cksum, size) = posix_cksum(content.as_bytes());
+        entries.push(format!(
+            "    {{\"name\": \"{}\", \"size\": {}, \"cksum\": \"{}\"}}",
+            json_escape(name),
+            size,
+            cksum
+        ));
+    }
+    manifest.push_str(&entries.join(",\n"));
+    manifest.push_str("\n  ]\n}\n");
+    files.push(("manifest.json".to_string(), manifest));
+    Some(files)
+}
+
 fn build_bundle_at(
     kind: ShellKind,
     shell_path: &str,
@@ -105,6 +211,7 @@ fn build_bundle_at(
     );
     let entry_path = format!("{dir}/entry.sh");
     let files = stable_files(kind, shell_path, &dir, &entry_path)?;
+    let files = apply_integrity_guard(kind, shell_path, &dir, files)?;
     let remote = files
         .into_iter()
         .map(|(name, content)| RemoteFile {
@@ -350,6 +457,8 @@ pub(crate) fn ensure_local_tmux_entry(kind: ShellKind, shell_path: &str) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn validates_remote_runtime_base() {
@@ -376,6 +485,36 @@ mod tests {
         let other =
             build_bundle_at(ShellKind::Bash, "/usr/local/bin/bash", "/tmp/rsterm-1000").unwrap();
         assert_ne!(a.dir, other.dir);
+    }
+
+    #[test]
+    fn remote_bundle_quotes_spaces_and_quotes_in_runtime_base() {
+        let base = "/tmp/rsterm 1000's";
+        assert_eq!(validate_runtime_base(base), Some(base));
+        let bundle = build_bundle_at(ShellKind::Bash, "/bin/bash", base).unwrap();
+        assert!(
+            bundle
+                .dir
+                .starts_with("/tmp/rsterm 1000's/shell-integration/v1/")
+        );
+        let entry = bundle
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("/entry.sh"))
+            .unwrap();
+        assert!(entry.content.contains("'\\''"));
+        for file in &bundle.files {
+            assert!(
+                file.path
+                    .starts_with("/tmp/rsterm 1000's/shell-integration/")
+            );
+        }
+        let manifest = bundle
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("/manifest.json"))
+            .unwrap();
+        assert!(manifest.content.contains("rsterm 1000's"));
     }
 
     #[cfg(unix)]
@@ -441,6 +580,187 @@ mod tests {
                 entry.content
             );
         }
+    }
+
+    #[test]
+    fn posix_cksum_matches_system_values() {
+        assert_eq!(posix_cksum(b"abc"), (1_219_131_554, 3));
+        assert_eq!(posix_cksum(b""), (4_294_967_295, 0));
+        assert_eq!(posix_cksum(b"hello world"), (1_135_714_720, 11));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_bundle_exposes_integrity_manifest() {
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-manifest-unit-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let entry = ensure_local_tmux_entry_in(&root, ShellKind::Bash, "/bin/bash").unwrap();
+        assert!(entry.contains("entry.sh"));
+        let bundle = build_bundle_at(ShellKind::Bash, "/bin/bash", root.to_str().unwrap()).unwrap();
+        let manifest = bundle
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("/manifest.json"))
+            .expect("manifest");
+        assert!(manifest.content.contains("\"protocol\": \"1\""));
+        assert!(manifest.content.contains("integration.bash"));
+        assert!(manifest.content.contains("entry.sh"));
+        assert!(manifest.content.contains("\"cksum\""));
+        let entry_file = bundle
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("/entry.sh"))
+            .unwrap();
+        assert!(entry_file.content.contains("cksum"));
+        assert!(!entry_file.content.contains("__RSTERM_INTEGRITY_GUARD__"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn corrupted_hook_falls_back_to_plain_login_shell() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-guard-unit-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let base = root.join("base");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(ensure_local_tmux_entry_in(&base, ShellKind::Bash, "/bin/bash").is_some());
+        let bundle = build_bundle_at(ShellKind::Bash, "/bin/bash", base.to_str().unwrap()).unwrap();
+        let hook = bundle
+            .files
+            .iter()
+            .find(|file| file.path.ends_with("/integration.bash"))
+            .unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&hook.path)
+            .unwrap()
+            .write_all(b"\n# corrupted\n")
+            .unwrap();
+        let mut child = Command::new("/bin/sh")
+            .arg(&bundle.entry)
+            .env("HOME", &home)
+            .env("TERM", "xterm-256color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn helper");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"printf 'RS_GUARD_FALLBACK_%s\\n' ok\nexit\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            stdout.contains("RS_GUARD_FALLBACK_ok"),
+            "stdout: {stdout:?}"
+        );
+        assert!(
+            !stdout.contains("133;A"),
+            "corrupted integration leaked: {stdout:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_base_with_spaces_and_quotes_still_runs() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-space-unit-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let home = root.join("home");
+        let base = root.join("rsterm test'space");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let command = ensure_local_tmux_entry_in(&base, ShellKind::Bash, "/bin/bash").unwrap();
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&command)
+            .env("HOME", &home)
+            .env("TERM", "xterm-256color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn quoted helper");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"printf 'RS_SPACE_%s\\n' ok\nexit\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("RS_SPACE_ok"), "stdout: {stdout:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_entry_falls_back_to_login_shell() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-missing-entry-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let command = super::super::tmux::run_script_with_fallback(
+            "/nonexistent/rsterm/shell-integration/v1/entry.sh",
+            "/bin/bash",
+        );
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&command)
+            .env("HOME", &root)
+            .env("TERM", "xterm-256color")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn fallback");
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"printf 'RS_MISSING_ENTRY_%s\\n' ok\nexit\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("RS_MISSING_ENTRY_ok"), "stdout: {stdout:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

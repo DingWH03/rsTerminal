@@ -80,7 +80,7 @@ pub(super) fn stable_tmux_files(
         )));
         let source_cmd = format!("source {}", fish_quote(&file));
         let entry = format!(
-            "#!/bin/sh\nif [ -r {file_q} ]; then exec {shell} -l -C {cmd}; fi\nexec {shell} -l\n",
+            "#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nif [ -r {file_q} ]; then exec {shell} -l -C {cmd}; fi\nexec {shell} -l\n",
             file_q = posix_quote(&file),
             shell = shell,
             cmd = posix_quote(&source_cmd)
@@ -92,7 +92,7 @@ pub(super) fn stable_tmux_files(
     } else {
         vec![(
             "entry.sh".to_string(),
-            format!("#!/bin/sh\nexec {} -l\n", shell),
+            format!("#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nexec {} -l\n", shell),
         )]
     }
 }
