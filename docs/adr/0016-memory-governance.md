@@ -17,7 +17,7 @@
    - 文件面板只保留规范目录列表，筛选/排序结果保存索引而非再次克隆条目字符串。
 2. **Web 与连接侧有界**：
    - Web 服务端帧缓存按编码后的 JSON 字节记账（默认 32 MiB，LRU 淘汰，经 `webPoll` 访问更新时间戳；保留至少一个帧避免单帧超过硬上限时无法交付），会话移除/刷新时扣减字节。
-   - 连接线程到 Engine 的输出通道改为有界 `sync_channel`（64 个事件），读取线程在 UI/tick 落后时自然阻塞形成背压而不丢终端字节；PTY 单次 burst 上限 256 KiB；SSH 内部 SFTP/输出桥接改用有界 Tokio channel（`blocking_send`）。
+   - 连接线程到 Engine 的输出通道改为有界 `sync_channel`（32 个事件），读取线程在 UI/tick 落后时自然阻塞形成背压而不丢终端字节；PTY 单次 burst 上限 64 KiB；SSH 内部 SFTP/输出桥接改用有界 Tokio channel（`blocking_send`）。
 3. **Flutter 侧有界与按需**：
    - 终端图像继续使用全局解码像素预算；在途解码预留/取消/会话切换统一释放（含 token 防止旧解码误用新会话预算）。
    - 字形 `TextPainter` 缓存改为带权重的 LRU（最大 1024 项/约 1M 权重），字体切换时清理；不再使用 4096 项无权重静态表。

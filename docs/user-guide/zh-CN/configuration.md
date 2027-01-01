@@ -21,6 +21,7 @@ RsTerminal 的配置与数据保存在本地文件中。大部分选项可在应
 | `db.meta.json` | 启用数据库加密后存在：密码派生盐与密钥元数据 |
 | `db.key` | 可选的本地自动解锁密钥文件 |
 | `app.db.lock` | 跨进程单写者锁；应用运行时不要复制 |
+| `app.instance.lock` | 主应用单实例锁；桌面/移动主窗口运行时持有 |
 | `logs/rsterm.log` | 诊断日志（按大小/数量/天数轮转） |
 | `editor-ipc.json` | 桌面独立编辑器本地 endpoint/临时 token |
 | `diagnostics/` | 在“设置 → 关于”中导出的诊断文件 |

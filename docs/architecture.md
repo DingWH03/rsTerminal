@@ -106,7 +106,7 @@ Engine API 按职责拆分为 `engine/` 子模块：`sessions`（生命周期/�
 - 终端底部监视条（`TerminalStatusBar`）与终端页面未覆盖区域在浅色和深色应用主题下都直接跟随当前终端 Profile 的 `theme.bg`/`theme.fg`（不依赖 Material surface 容器色），监视条横向铺满终端面板，并按终端配色亮度选择对应的指标强调色。
 - Android 渲染稳定性：`AndroidManifest.xml` 显式设置 `io.flutter.embedding.android.EnableImpeller=false`（使用 Skia 渲染路径），同时全局主题统一使用 `InkRipple.splashFactory`，规避部分 Android GPU/Impeller 组合在设置通用页出现的图层/着色器花屏；在设备上重新验证 Impeller 前不得移除该回退。
 - `rsterm-connection` 对上层只暴露统一的 `ConnectionHandle`（`ConnOut` 输入、`ConnIn` 输出）：
-  - `local`：本地 PTY；Unix 下 PTY master 在子进程退出后返回 `EIO` 时按正常 `Closed` 处理，并同样触发运行时唤醒。所有连接线程到 Engine 的输出事件经有界 `sync_channel`（64 事件）发送，消费者落后时读取线程阻塞形成背压而不丢弃终端字节；sender/receiver 的原子计数提供队列容量、当前事件/字节与峰值快照供内存诊断使用；PTY 单次 burst 上限 256 KiB，SSH 内部 SFTP/输出桥接使用有界 Tokio channel。
+  - `local`：本地 PTY；Unix 下 PTY master 在子进程退出后返回 `EIO` 时按正常 `Closed` 处理，并同样触发运行时唤醒。所有连接线程到 Engine 的输出事件经有界 `sync_channel`（32 事件）发送，消费者落后时读取线程阻塞形成背压而不丢弃终端字节；sender/receiver 的原子计数提供队列容量、当前事件/字节与峰值快照供内存诊断使用；PTY 单次 burst 上限 64 KiB，SSH 内部 SFTP/输出桥接使用有界 Tokio channel。
   - `local`（续）：`ConnectionHandle` 的预算内 drain 与 pending 顺序队列保持现有行为；`ConnIn` 状态/端口事件与数据共享同一有界队列。
   - `ssh`：`russh` PTY + 单连接复用 SFTP + 状态 agent；每个 SSH 连接使用 2-worker Tokio runtime，将连接读循环与共享 SFTP/端口转发异步任务在运行时层面隔离；终端字节收集对首个数据块直接移动所有权，后续块追加，减少每 tick 的无谓复制。远端 shell 通道收到 `ExitStatus`/`ExitSignal`/`Eof`/`Close` 结束时先在会话状态中发布 `Closed`（异常断链为 `Lost`）并唤醒 tick，再执行网络/SFTP 清理，避免退出后的清理等待导致会话长时间不结束；SFTP `Shutdown` 与退出清理对后台任务执行 `abort_all` 并设置短超时上限，agent/SFTP 文件清理、通道关闭与断连同样带超时，卡住的后台任务不会阻塞 SSH 主循环或会话关闭；自动关闭会话与手动关闭共用同一套资源清理（编辑监视器、打开任务、临时目录与输入路由）。认证由 `ssh_auth.rs` 处理，按配置私钥 → SSH agent（`SSH_AUTH_SOCK`，Windows 为 OpenSSH 命名管道）→ 默认密钥/环境密码（仅 legacy）→ 密码 → keyboard-interactive → none 顺序尝试。终端与 SFTP 客户端连接时均通过 `host_keys.rs` 校验 `~/.ssh/known_hosts`（可用 `RSTERM_KNOWN_HOSTS` 覆盖；Android 使用应用数据目录下的 `.ssh/known_hosts`）：未知主机需用户在 UI 确认 SHA256 指纹后才持久化，已知主机密钥变更直接拒绝并返回含指纹的风险错误；写入时创建 `.ssh`（0700）与 `known_hosts`（0600），持有文件锁并同步追加。`ssh_config.rs` 解析 `~/.ssh/config` 的具体 Host 条目（HostName/User/Port/IdentityFile/ProxyJump），由 Engine 批量导入连接与未加密密钥。SSH 连接现在会实际建立 ProxyJump 跳板链（支持逗号分隔多级跳板，跳板可为已保存连接名或 `[user@]host[:port]`），并通过同一连接执行本地转发（`-L`）、远程转发（`-R`）与本地 SOCKS5 动态转发（`-D`）；转发配置随连接持久化并在连接编辑器中管理。
   - `sftp_mux` / `sftp_endpoint`：在一条 SSH 连接上复用 SFTP 通道，供文件面板、传输和状态脚本上传；Windows 拖出直写按流保存持久顺序读文件句柄，复用底层 SFTP 预读流水线并在关闭/会话结束时释放。
@@ -182,6 +182,7 @@ rsterm-highlight crate
 
 ### 2.5 持久化与日志
 
+- 主应用启动时通过 `rsterm-data` 的 `InstanceLock` 持有配置目录下的 `app.instance.lock`（跨进程独占文件锁）；检测到已有主应用实例时 `acquireAppInstanceLock` 返回错误并拒绝进入主界面，独立编辑器进程与 `rsterm-server` 不获取该主窗口锁。
 - `rsterm-data` 用 SQLite 持久化连接、用户、SSH 密钥、终端配置、偏好与命令；支持数据库加密（`db_security.rs`）：随机数据密钥由用户口令经 Argon2id 派生的 KEK 包装，数据库以 AES-256-GCM 整体加密保存。自动解锁使用的权限受限 `db.key` 与数据库同目录，威胁模型依赖本机账户/文件权限隔离；如不需要自动解锁可后续提供关闭选项。未开启数据库加密时，连接/用户/SSH 密钥凭据仅保存在本地数据库（系统 keyring 后端仍待接入）。启动时创建/校验应用配置目录并将 Unix 权限收紧为 0700，目录创建失败或元数据/加密库解锁失败时 fail-closed 阻止写入而不覆盖原库；启用数据库加密先原子写入元数据与自动解锁密钥再替换数据库（中途失败清理安全文件并保留明文库可用），关闭加密先写回明文再删除元数据（残留未使用的 key 删除失败只记日志）；修改按当前实现整体序列化并原子写盘，`write_atomic` 在重命名前后执行文件与目录 `sync_all` 并保持私有文件/目录权限；`Persist::batch` 在单个 savepoint 内合并多实体变更，只做一次序列化/加密/落盘并在失败时回滚，旧 SSH 密钥迁移已使用批量写入。启动成功且初始落盘完成后会清理旧的 `app.db.bak-*` 迁移备份，避免历史凭据残留在配置目录。
 - 凭据安全：`ConnectionData` / `UserData` 的密码字段只作为客户端显式输入，持久化到 UI 的 DTO 始终为 `None` 并仅携带 `has_*_password`；连接/用户/SSH 密钥/密钥记录等敏感类型的 `Debug` 输出已脱敏，内存中的 SSH 凭据、密钥材料和数据库数据密钥使用 `zeroize`/`Zeroizing` 清理。
 - `rsterm-config` 定义默认偏好、主题、终端配置；`theme_import.rs` 解析 iTerm2 `.itermcolors` 与 Windows Terminal JSON 主题文件，Engine 的配置编辑器可将其应用到当前 profile；字体导入会校验 `.ttf/.otf/.ttc` 并复制到配置目录 `fonts/`。`VERSION` 为唯一版本源，`scripts/set-version.sh` 同步 `Cargo.toml`、Flutter pubspec 等。
@@ -189,7 +190,7 @@ rsterm-highlight crate
 
 ## 3. Flutter 应用结构
 
-- 入口：`flutter/lib/main.dart`（桌面/移动，`--editor` 进入独立编辑器模式）与 `flutter/lib/main_web.dart`（Web，加载本地 CJK 字体后启动共享应用）。
+- 入口：`flutter/lib/main.dart`（桌面/移动，`--editor` 进入独立编辑器模式；普通主窗口启动在数据库/界面初始化前获取单实例锁，失败时显示启动错误页并拒绝启动）与 `flutter/lib/main_web.dart`（Web，加载本地 CJK 字体后启动共享应用）。
 - `lib/src/app/`：
   - `app_controller*.dart`：控制器按职责拆分为偏好、会话、编辑器、文件等扩展；只保存 UI 派生状态。`update_checker.dart` 查询 GitHub 最新稳定发布版本，启动后以非侵入式提示展示，关于页可手动检查并打开发布页，不自动下载。
   - `bridge_io.dart` / `bridge_web.dart`：分别实现共享抽象 `BridgeContract`，由 analyzer 校验两端方法签名一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 `flutter/rust/src/api/types.rs` 生成，CI 使用 `--check` 防止漂移。

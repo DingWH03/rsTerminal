@@ -27,6 +27,10 @@
   password. If `db.key` was removed, auto-unlock is unavailable. A wrong
   password or corrupted `app.db` fails closed; restore a backup. See
   [data-and-backup.md](data-and-backup.md) — the password cannot be recovered.
+- **"RsTerminal is already running" on launch**: only one primary app window
+  may run for a config directory. Switch to the existing window or close it
+  before starting again. Detached editor windows and `rsterm-server` are not
+  blocked by this main-window lock.
 - **App fails after upgrade with corrupt database**: check for `app.db.bak-*`
   or `prefs.json.corrupt-*` in the config directory and logs. Keep a copy of
   the config directory before retrying.

@@ -12,6 +12,7 @@
 
 - **“Database is already in use by another process”**：另一个实例（主窗口/编辑器/`rsterm-server`）占用 `app.db.lock`。关闭占用同一配置目录的进程后重试。
 - **加密数据库要求密码/无法解锁**：输入数据库密码；`db.key` 缺失时无法自动解锁；密码错误或 `app.db` 损坏会 fail-closed，请从备份恢复。密码无法找回，详见 [数据与备份](data-and-backup.md)。
+- **启动提示“RsTerminal 已在运行中”**：同一配置目录只允许运行一个主应用实例。请切换到已有窗口，或先关闭后重新启动；独立编辑器窗口与 `rsterm-server` 不受该主窗口锁限制。
 - **升级后数据库损坏**：查看配置目录中的 `app.db.bak-*`/`prefs.json.corrupt-*` 与日志，操作前先备份整个配置目录。
 - **设置无法保存/路径不对**：检查 `XDG_CONFIG_HOME`（Linux/Web 服务）与配置目录写权限；“关于 → 运行环境”显示实际路径。
 
