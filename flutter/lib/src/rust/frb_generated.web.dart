@@ -240,6 +240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<HostKeyPromptData> dco_decode_list_host_key_prompt_data(dynamic raw);
 
   @protected
+  List<MemorySessionData> dco_decode_list_memory_session_data(dynamic raw);
+
+  @protected
   List<MetricsPoint> dco_decode_list_metrics_point(dynamic raw);
 
   @protected
@@ -317,6 +320,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<UserData> dco_decode_list_user_data(dynamic raw);
+
+  @protected
+  MemoryDiagnosticsData dco_decode_memory_diagnostics_data(dynamic raw);
+
+  @protected
+  MemorySessionData dco_decode_memory_session_data(dynamic raw);
 
   @protected
   MetricsPoint dco_decode_metrics_point(dynamic raw);
@@ -754,6 +763,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MemorySessionData> sse_decode_list_memory_session_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MetricsPoint> sse_decode_list_metrics_point(
     SseDeserializer deserializer,
   );
@@ -861,6 +875,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<UserData> sse_decode_list_user_data(SseDeserializer deserializer);
+
+  @protected
+  MemoryDiagnosticsData sse_decode_memory_diagnostics_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MemorySessionData sse_decode_memory_session_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MetricsPoint sse_decode_metrics_point(SseDeserializer deserializer);
@@ -1414,6 +1438,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_memory_session_data(
+    List<MemorySessionData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_metrics_point(
     List<MetricsPoint> self,
     SseSerializer serializer,
@@ -1553,6 +1583,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_user_data(List<UserData> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_memory_diagnostics_data(
+    MemoryDiagnosticsData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_memory_session_data(
+    MemorySessionData self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_metrics_point(MetricsPoint self, SseSerializer serializer);

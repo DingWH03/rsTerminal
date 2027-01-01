@@ -31,6 +31,7 @@ import 'app_log.dart';
 import 'app_icons.dart';
 import 'app_nav_icons.dart';
 import 'app_tokens.dart';
+import 'client_memory_stats.dart';
 import 'app_shortcuts.dart';
 import 'editor_chrome.dart';
 import 'platform_info.dart';

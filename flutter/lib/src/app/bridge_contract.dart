@@ -24,6 +24,7 @@ abstract class BridgeContract {
     int maxLines = 160,
     int maxBytes = 16384,
   });
+  Future<MemoryDiagnosticsData> memoryDiagnostics();
   Future<OpResult> savePrefs(PrefsData prefs);
   Future<OpResult> saveConnection(ConnectionData data);
   Future<OpResult> importSshConfig();

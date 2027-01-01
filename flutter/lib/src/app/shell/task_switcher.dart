@@ -203,6 +203,8 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       image.dispose();
     }
     _previewSnapshots.clear();
+    _releaseInactivePreviewFrames();
+    _publishClientMemoryStats();
     _gridScroll.dispose();
     _curve.dispose();
     _anim.dispose();
@@ -298,6 +300,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         final oldest = _previewSnapshots.keys.first;
         _previewSnapshots.remove(oldest)?.dispose();
       }
+      _publishClientMemoryStats();
       if (mounted && _active && _phase == _SwitcherPhase.entering) {
         setState(() {});
       }
@@ -425,12 +428,34 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         unawaited(_loadFilePreview(session.id));
       }
     }
+    _publishClientMemoryStats();
   }
 
   void _releaseInactivePreviewFrames() {
     _terminalFrames.clear();
     _terminalRevisions.clear();
     _fileFrames.clear();
+    _publishClientMemoryStats();
+  }
+
+  void _publishClientMemoryStats() {
+    var terminalCells = 0;
+    for (final frame in _terminalFrames.values) {
+      terminalCells += frame.cells.length;
+    }
+    var fileEntries = 0;
+    for (final frame in _fileFrames.values) {
+      for (final pane in frame.panes) {
+        fileEntries += pane.entries.length;
+      }
+    }
+    ClientMemoryDiagnostics.updateTaskSwitcher(
+      terminalFrames: _terminalFrames.length,
+      fileFrames: _fileFrames.length,
+      snapshots: _previewSnapshots.length,
+      terminalCells: terminalCells,
+      fileEntries: fileEntries,
+    );
   }
 
   Future<void> _loadTerminalPreview(String id, int revision) async {
@@ -441,6 +466,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _terminalFrames[id] = frame;
       _terminalRevisions[id] = revision;
+      _publishClientMemoryStats();
       if (_active && _phase == _SwitcherPhase.open) setState(() {});
     } catch (_) {
     } finally {
@@ -455,6 +481,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       if (!mounted || frame == null || !_active) return;
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _fileFrames[id] = frame;
+      _publishClientMemoryStats();
       if (_active && _phase == _SwitcherPhase.open) setState(() {});
     } catch (_) {
     } finally {

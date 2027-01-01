@@ -10,6 +10,7 @@ import 'package:rsterm/src/app/app.dart';
 import 'package:rsterm/src/app/app_shortcuts.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
+import 'package:rsterm/src/app/client_memory_stats.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/app/theme.dart';
 import 'package:rsterm/src/features/terminal/terminal_image_budget.dart';
@@ -1176,6 +1177,8 @@ void main() {
     (tester) async {
       debugTerminalGlyphCacheClear();
       addTearDown(debugTerminalGlyphCacheClear);
+      ClientMemoryDiagnostics.reset();
+      addTearDown(ClientMemoryDiagnostics.reset);
       final bridge = _TerminalBridge(_frame());
       final controller = AppController(
         bridge: bridge,
@@ -1207,8 +1210,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(debugTerminalGlyphCacheWeight(), lessThanOrEqualTo(1 << 20));
       expect(debugTerminalGlyphCacheEntries(), lessThanOrEqualTo(1024));
+      expect(
+        ClientMemoryDiagnostics.glyphCacheEntries,
+        debugTerminalGlyphCacheEntries(),
+      );
+      expect(
+        ClientMemoryDiagnostics.glyphCacheWeight,
+        debugTerminalGlyphCacheWeight(),
+      );
       debugTerminalGlyphCacheClear();
       expect(debugTerminalGlyphCacheEntries(), 0);
+      expect(ClientMemoryDiagnostics.glyphCacheEntries, 0);
+      expect(ClientMemoryDiagnostics.glyphCacheWeight, 0);
     },
   );
 

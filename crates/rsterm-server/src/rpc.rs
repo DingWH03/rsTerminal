@@ -163,6 +163,13 @@ pub(crate) fn dispatch_rpc(
                     .min(u32::MAX as u64) as u32,
             ),
         ),
+        "memoryDiagnostics" => {
+            let mut data = engine.memory_diagnostics();
+            let cache = lock_cache(&ctx.cache)?;
+            cache.apply_memory_diagnostics(&mut data);
+            drop(cache);
+            to_value(data)
+        }
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
         "importSshConfig" => to_value(engine.import_ssh_config()),

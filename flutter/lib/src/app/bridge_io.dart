@@ -70,6 +70,16 @@ class Bridge extends BridgeContract {
 
   // ── preferences / catalogue ──
   @override
+  Future<MemoryDiagnosticsData> memoryDiagnostics() async {
+    if (_remote != null) {
+      throw UnsupportedError(
+        'Memory diagnostics are only available in the main window',
+      );
+    }
+    return engine.memoryDiagnosticsAsync();
+  }
+
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async {
     final remote = _remote;
     if (remote != null) return remote.savePrefs(prefs);

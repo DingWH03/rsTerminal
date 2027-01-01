@@ -182,8 +182,8 @@ class _CellMetrics {
 }
 
 class _TerminalGlyphCache {
-  static const int _maxEntries = 1024;
-  static const int _maxWeight = 1 << 20;
+  static const int _maxEntries = ClientMemoryDiagnostics.glyphCacheMaxEntries;
+  static const int _maxWeight = ClientMemoryDiagnostics.glyphCacheMaxWeight;
   static final WeightedLruCache<String, TextPainter> _entries =
       WeightedLruCache<String, TextPainter>(
         maxWeight: _maxWeight,
@@ -200,10 +200,22 @@ class _TerminalGlyphCache {
       textDirection: TextDirection.ltr,
     )..layout();
     _entries.put(key, tp);
+    _reportStats();
     return tp;
   }
 
-  static void clear() => _entries.clear();
+  static void clear() {
+    _entries.clear();
+    _reportStats();
+  }
+
+  static void _reportStats() {
+    ClientMemoryDiagnostics.updateGlyphCache(
+      entries: _entries.length,
+      weight: _entries.totalWeight,
+    );
+  }
+
   static int get cachedEntries => _entries.length;
   static int get cachedWeight => _entries.totalWeight;
 }

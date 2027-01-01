@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/client_memory_stats.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
@@ -316,6 +317,8 @@ void main() {
   testWidgets('task switcher skips motion with reduced-motion setting', (
     tester,
   ) async {
+    ClientMemoryDiagnostics.reset();
+    addTearDown(ClientMemoryDiagnostics.reset);
     final bridge = _SidebarBridge(_bootstrap());
     final controller = AppController(
       bridge: bridge,
@@ -355,6 +358,9 @@ void main() {
     expect(find.byKey(const ValueKey('switcher-overlay')), findsNothing);
     expect(controller.taskSwitcherOpen, isFalse);
     expect(closed, 1);
+    expect(ClientMemoryDiagnostics.taskSwitcherTerminalFrames, 0);
+    expect(ClientMemoryDiagnostics.taskSwitcherFileFrames, 0);
+    expect(ClientMemoryDiagnostics.taskSwitcherSnapshots, 0);
   });
 
   testWidgets('monitor view renders initial data after async poll', (

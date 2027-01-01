@@ -175,6 +175,10 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<MemoryDiagnosticsData> memoryDiagnostics() async =>
+      decodeMemoryDiagnosticsData(await _rpc('memoryDiagnostics'));
+
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async => decodeOpResult(
     await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}),
   );

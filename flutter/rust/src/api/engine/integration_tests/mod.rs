@@ -12,6 +12,7 @@ mod concurrency;
 mod diagnostics;
 mod files;
 mod lock;
+mod memory;
 mod perf;
 mod terminal;
 

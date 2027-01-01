@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
+import '../../app/l10n.dart';
+import '../../app/client_memory_stats.dart';
 import '../../app/diagnostics.dart';
 import '../../app/licenses.dart';
 import '../../rust/api/types.dart';
@@ -17,6 +19,7 @@ import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
+import '../terminal/terminal_image_budget.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
 import 'database_encryption.dart';
@@ -30,8 +33,17 @@ part 'tabs/terminal.dart';
 part 'tabs/users.dart';
 part 'tabs/about.dart';
 part 'tabs/editor.dart';
+part 'tabs/memory.dart';
 
-enum SettingsTab { general, appearance, shortcuts, terminal, users, about }
+enum SettingsTab {
+  general,
+  appearance,
+  shortcuts,
+  terminal,
+  users,
+  memory,
+  about,
+}
 
 enum SettingsHost { main, editor }
 
@@ -123,6 +135,11 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               SettingsTab.users,
               Icons.people_outline,
               l10n.t('settings_tab_users'),
+            ),
+            (
+              SettingsTab.memory,
+              Icons.memory_outlined,
+              l10n.t('settings_tab_memory'),
             ),
             (SettingsTab.about, Icons.info_outline, l10n.t('menu_about')),
           ];
@@ -270,6 +287,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         case SettingsTab.appearance:
         case SettingsTab.terminal:
         case SettingsTab.users:
+        case SettingsTab.memory:
           return const SizedBox.shrink();
       }
     }
@@ -291,6 +309,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         return _TerminalSettings(controller: controller);
       case SettingsTab.users:
         return _UsersSettings(controller: controller);
+      case SettingsTab.memory:
+        return _MemorySettings(controller: controller);
       case SettingsTab.about:
         return _AboutSettings(controller: controller);
     }

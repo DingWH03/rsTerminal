@@ -179,6 +179,31 @@ impl FrameRowCache {
     pub fn cached_cells(&self) -> usize {
         self.rows.iter().map(|row| row.cells.len()).sum()
     }
+
+    /// Estimated heap + inline bytes retained by projected row caches.
+    pub fn estimated_bytes(&self) -> usize {
+        let rows_bytes = self.rows.capacity() * std::mem::size_of::<CachedProjectedRow>();
+        let cells_bytes = self
+            .rows
+            .iter()
+            .map(|row| row.cells.capacity() * std::mem::size_of::<FrameCell>())
+            .sum::<usize>();
+        let link_bytes = self
+            .rows
+            .iter()
+            .map(|row| {
+                row.links.capacity() * std::mem::size_of::<FrameLink>()
+                    + row
+                        .links
+                        .iter()
+                        .map(|link| link.url.capacity())
+                        .sum::<usize>()
+            })
+            .sum::<usize>();
+        rows_bytes
+            .saturating_add(cells_bytes)
+            .saturating_add(link_bytes)
+    }
 }
 
 impl Default for FrameRowCache {

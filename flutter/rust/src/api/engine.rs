@@ -507,6 +507,7 @@ mod file_text_editor;
 #[cfg(test)]
 mod integration_tests;
 mod key_management;
+mod memory;
 mod monitor;
 mod open_files;
 mod open_jobs;

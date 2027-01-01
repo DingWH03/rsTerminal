@@ -631,6 +631,94 @@ pub struct EditorSnapshotData {
     pub jobs: Vec<FileOpenJobData>,
 }
 
+/// Structured snapshot of bounded caches and retained runtime memory.
+///
+/// Numbers are estimates for diagnostics/trends; `process_rss_bytes` is only
+/// populated where the platform exposes a cheap self-RSS readout.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiagnosticsData {
+    pub captured_at_ms: u64,
+    pub process_rss_bytes: u64,
+    pub rss_available: bool,
+    /// Total estimated bytes tracked by the engine plus any server cache.
+    pub accounted_bytes: u64,
+    pub engine_accounted_bytes: u64,
+    pub sessions: u32,
+    pub terminal_sessions: u32,
+    pub file_sessions: u32,
+    pub active_connections: u32,
+    pub scrollback_lines: u64,
+    pub scrollback_bytes: u64,
+    pub image_bytes: u64,
+    pub image_budget_used: u64,
+    pub image_budget_limit: u64,
+    pub row_cache_cells: u64,
+    pub row_cache_bytes: u64,
+    pub frame_cache_cells: u64,
+    pub frame_cache_bytes: u64,
+    pub cached_frames: u32,
+    pub published_frames: u32,
+    pub file_listing_entries: u64,
+    pub file_listing_bytes: u64,
+    pub path_autocomplete_entries: u64,
+    pub path_autocomplete_bytes: u64,
+    pub open_text_documents: u32,
+    pub text_pages: u32,
+    pub text_content_bytes: u64,
+    pub text_search_cache_matches: u64,
+    pub text_search_cache_bytes: u64,
+    pub connection_queue_capacity: u64,
+    pub connection_queued_events: u64,
+    pub connection_queued_bytes: u64,
+    pub connection_pending_events: u64,
+    pub connection_pending_bytes: u64,
+    pub web_cache_available: bool,
+    pub web_frame_cache_entries: u32,
+    pub web_frame_cache_bytes: u64,
+    pub web_frame_cache_limit: u64,
+    pub web_session_entries: u32,
+    pub web_terminal_files_entries: u32,
+    pub web_files_frame_entries: u32,
+    pub web_monitor_entries: u32,
+    pub web_client_cursors: u32,
+    pub web_cached_text_events: u32,
+    pub session_details: Vec<MemorySessionData>,
+}
+
+/// Per-session share of [`MemoryDiagnosticsData`], sorted by estimated bytes.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySessionData {
+    pub id: String,
+    pub name: String,
+    /// `terminal` | `files`
+    pub kind: String,
+    pub estimated_bytes: u64,
+    pub scrollback_lines: u64,
+    pub scrollback_bytes: u64,
+    pub image_bytes: u64,
+    pub row_cache_cells: u64,
+    pub row_cache_bytes: u64,
+    pub frame_cache_cells: u64,
+    pub frame_cache_bytes: u64,
+    pub published_frame: bool,
+    pub connection_queue_capacity: u64,
+    pub connection_queue_events: u64,
+    pub connection_queue_bytes: u64,
+    pub connection_pending_events: u64,
+    pub connection_pending_bytes: u64,
+    pub file_listing_entries: u64,
+    pub file_listing_bytes: u64,
+    pub path_autocomplete_entries: u64,
+    pub path_autocomplete_bytes: u64,
+    pub open_text_documents: u32,
+    pub text_pages: u32,
+    pub text_content_bytes: u64,
+    pub text_search_cache_matches: u64,
+    pub text_search_cache_bytes: u64,
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextEditEventData {

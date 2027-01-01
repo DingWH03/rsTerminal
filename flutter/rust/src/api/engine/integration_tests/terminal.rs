@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-use rsterm_connection::{ConnIn, ConnectionHandle, ConnectionState, RepaintNotifier};
+use rsterm_connection::{
+    ConnIn, ConnSender, ConnectionHandle, ConnectionState, RepaintNotifier, conn_event_channel,
+};
 use rsterm_remote::status::SessionMetrics;
 use rsterm_terminal::screen::AutoColor;
 
@@ -14,9 +16,9 @@ use super::super::sessions::TICK_DRAIN_MAX_BYTES;
 use super::super::*;
 use super::{TempDir, test_engine};
 
-fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
+fn dummy_handle() -> (ConnectionHandle, ConnSender) {
     let (out_tx, _out_rx) = mpsc::channel();
-    let (in_tx, in_rx) = mpsc::channel();
+    let (in_tx, in_rx) = conn_event_channel();
     let handle = ConnectionHandle::new(
         out_tx,
         in_rx,
@@ -27,7 +29,7 @@ fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
     (handle, in_tx)
 }
 
-pub(super) fn inject_input(engine: &Engine, id: &str, tx: &mpsc::Sender<ConnIn>, event: ConnIn) {
+pub(super) fn inject_input(engine: &Engine, id: &str, tx: &ConnSender, event: ConnIn) {
     tx.send(event).expect("inject terminal input");
     engine
         .runtime
@@ -36,7 +38,7 @@ pub(super) fn inject_input(engine: &Engine, id: &str, tx: &mpsc::Sender<ConnIn>,
         .notify_session(id);
 }
 
-pub(super) fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
+pub(super) fn install_terminal(engine: &Engine, id: &str) -> ConnSender {
     install_terminal_with_profile(engine, id, &TerminalProfile::default())
 }
 
@@ -44,7 +46,7 @@ fn install_terminal_with_profile(
     engine: &Engine,
     id: &str,
     profile: &TerminalProfile,
-) -> mpsc::Sender<ConnIn> {
+) -> ConnSender {
     let (handle, in_tx) = dummy_handle();
     let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
     let opened = OpenedTerminal {
@@ -170,7 +172,7 @@ fn mouse_and_wheel_input_use_lock_free_route() {
     let engine = test_engine(dir.path());
     engine.catalog().prefs.general.terminal_auto_highlight = false;
     let (out_tx, out_rx) = mpsc::channel();
-    let (in_tx, in_rx) = mpsc::channel();
+    let (in_tx, in_rx) = conn_event_channel();
     let handle = ConnectionHandle::new(
         out_tx,
         in_rx,

@@ -446,6 +446,9 @@ abstract class Engine implements RustOpaqueInterface {
     required String message,
   });
 
+  /// Offloaded FRB entry so collecting diagnostics never blocks the UI isolate.
+  Future<MemoryDiagnosticsData> memoryDiagnosticsAsync();
+
   Future<MonitorData> monitor({required String id});
 
   Future<BigInt> monitorRevision({required String id});

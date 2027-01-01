@@ -7,6 +7,7 @@ import 'package:rsterm/src/app/app.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
+import 'package:rsterm/src/app/web_json_codec.dart';
 import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/features/settings/settings_page.dart';
 import 'package:rsterm/src/rust/api/types.dart';
@@ -36,7 +37,86 @@ class _SettingsBridge extends Bridge {
     int maxLines = 160,
     int maxBytes = 16384,
   }) async => null;
+
+  @override
+  Future<MemoryDiagnosticsData> memoryDiagnostics() async =>
+      _memoryDiagnosticsFixture();
 }
+
+MemoryDiagnosticsData _memoryDiagnosticsFixture() =>
+    decodeMemoryDiagnosticsData({
+      'capturedAtMs': 1700000000000,
+      'processRssBytes': 123 * 1024 * 1024,
+      'rssAvailable': true,
+      'accountedBytes': 42 * 1024 * 1024,
+      'engineAccountedBytes': 30 * 1024 * 1024,
+      'sessions': 2,
+      'terminalSessions': 1,
+      'fileSessions': 1,
+      'activeConnections': 1,
+      'scrollbackLines': 5000,
+      'scrollbackBytes': 17 * 1024 * 1024,
+      'imageBytes': 1024,
+      'imageBudgetUsed': 1024,
+      'imageBudgetLimit': 8 * 1024 * 1024,
+      'rowCacheCells': 100,
+      'rowCacheBytes': 2800,
+      'frameCacheCells': 200,
+      'frameCacheBytes': 5600,
+      'cachedFrames': 1,
+      'publishedFrames': 1,
+      'fileListingEntries': 20,
+      'fileListingBytes': 3000,
+      'pathAutocompleteEntries': 5,
+      'pathAutocompleteBytes': 500,
+      'openTextDocuments': 1,
+      'textPages': 2,
+      'textContentBytes': 4096,
+      'textSearchCacheMatches': 3,
+      'textSearchCacheBytes': 256,
+      'connectionQueueCapacity': 64,
+      'connectionQueuedEvents': 2,
+      'connectionQueuedBytes': 1024,
+      'connectionPendingEvents': 0,
+      'connectionPendingBytes': 0,
+      'webCacheAvailable': true,
+      'webFrameCacheEntries': 2,
+      'webFrameCacheBytes': 4096,
+      'webFrameCacheLimit': 33554432,
+      'webSessionEntries': 2,
+      'webTerminalFilesEntries': 1,
+      'webFilesFrameEntries': 1,
+      'webMonitorEntries': 1,
+      'webClientCursors': 1,
+      'webCachedTextEvents': 2,
+      'sessionDetails': [
+        {
+          'id': 't1',
+          'name': 'Local Shell',
+          'kind': 'terminal',
+          'estimatedBytes': 24000000,
+          'scrollbackLines': 5000,
+          'scrollbackBytes': 17000000,
+          'imageBytes': 1024,
+          'rowCacheBytes': 2800,
+          'frameCacheBytes': 5600,
+          'publishedFrame': true,
+          'connectionQueueEvents': 2,
+          'connectionQueueBytes': 1024,
+        },
+        {
+          'id': 'f1',
+          'name': 'File Manager',
+          'kind': 'files',
+          'estimatedBytes': 8000,
+          'fileListingEntries': 20,
+          'fileListingBytes': 3000,
+          'openTextDocuments': 1,
+          'textContentBytes': 4096,
+          'textSearchCacheBytes': 256,
+        },
+      ],
+    });
 
 BootstrapData _bootstrap({bool checkUpdates = true}) {
   final profile = newProfile().copyWith(isDefault: true);
@@ -322,6 +402,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.prefs.terminalConfirmPaste, isFalse);
     expect(bridge.savedPrefs.last.terminalConfirmPaste, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('memory diagnostics tab renders structured sections', (
+    tester,
+  ) async {
+    final bridge = _SettingsBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(1000, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  onPressed: () =>
+                      openSettings(context, tab: SettingsTab.memory),
+                  child: const Text('settings'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('settings'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.text(l10n.t('memory_overview')), findsOneWidget);
+    expect(find.text(l10n.t('memory_terminal')), findsOneWidget);
+    expect(find.text(l10n.t('memory_process_rss')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final memoryScroll = find
+        .descendant(
+          of: find.byKey(const ValueKey('memory-diagnostics-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text(l10n.t('memory_client_cache')),
+      240,
+      scrollable: memoryScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('memory_client_cache')), findsOneWidget);
+    expect(find.text(l10n.t('memory_web_cache')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text(l10n.t('memory_sessions')),
+      240,
+      scrollable: memoryScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Local Shell'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

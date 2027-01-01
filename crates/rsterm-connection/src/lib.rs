@@ -40,7 +40,7 @@ pub use sftp_endpoint::{
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 type ResizeSlot = Arc<Mutex<Option<(u16, u16)>>>;
@@ -193,14 +193,179 @@ impl RepaintNotifier {
 
 /// Bounded connection event sender. Blocking sends create natural backpressure
 /// for PTY/SSH/serial/BLE readers when the UI/tick consumer falls behind.
-pub type ConnSender = std::sync::mpsc::SyncSender<ConnIn>;
+#[derive(Clone)]
+pub struct ConnSender {
+    sender: std::sync::mpsc::SyncSender<ConnIn>,
+    metrics: Arc<ConnQueueMetrics>,
+}
+
+#[derive(Default)]
+struct ConnQueueMetrics {
+    capacity: usize,
+    queued_events: AtomicUsize,
+    queued_bytes: AtomicUsize,
+    peak_events: AtomicUsize,
+    peak_bytes: AtomicUsize,
+}
+
+impl ConnQueueMetrics {
+    fn reserve_send(&self, bytes: usize) {
+        // Account before handing the event to the channel so a fast receiver
+        // can never decrement before the matching increment is visible.
+        let events = self.queued_events.fetch_add(1, Ordering::AcqRel) + 1;
+        let total_bytes = self.queued_bytes.fetch_add(bytes, Ordering::AcqRel) + bytes;
+        self.peak_events.fetch_max(events, Ordering::Relaxed);
+        self.peak_bytes.fetch_max(total_bytes, Ordering::Relaxed);
+    }
+
+    fn cancel_send(&self, bytes: usize) {
+        self.queued_events
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(1))
+            })
+            .ok();
+        self.queued_bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(bytes))
+            })
+            .ok();
+    }
+
+    fn record_recv(&self, bytes: usize) {
+        if self.capacity == 0 {
+            return;
+        }
+        self.queued_events
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(1))
+            })
+            .ok();
+        self.queued_bytes
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(bytes))
+            })
+            .ok();
+    }
+
+    fn snapshot(&self) -> ConnectionQueueSnapshot {
+        ConnectionQueueSnapshot {
+            capacity: self.capacity,
+            queued_events: self.queued_events.load(Ordering::Acquire),
+            queued_bytes: self.queued_bytes.load(Ordering::Acquire),
+            peak_events: self.peak_events.load(Ordering::Relaxed),
+            peak_bytes: self.peak_bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Live pressure snapshot for one bounded connection input channel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionQueueSnapshot {
+    pub capacity: usize,
+    pub queued_events: usize,
+    pub queued_bytes: usize,
+    pub peak_events: usize,
+    pub peak_bytes: usize,
+}
+
+/// Combined channel + handle overflow stats for diagnostics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionInputQueueStats {
+    pub channel: ConnectionQueueSnapshot,
+    pub pending_events: usize,
+    pub pending_bytes: usize,
+}
+
+impl ConnectionInputQueueStats {
+    pub fn total_events(&self) -> usize {
+        self.channel
+            .queued_events
+            .saturating_add(self.pending_events)
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.channel.queued_bytes.saturating_add(self.pending_bytes)
+    }
+}
+
+/// Receiving half paired with [`ConnSender`] so diagnostics can track queue
+/// occupancy without draining or peeking into unconsumed terminal bytes.
+pub struct ConnReceiver {
+    receiver: std::sync::mpsc::Receiver<ConnIn>,
+    metrics: Arc<ConnQueueMetrics>,
+}
+
+impl ConnReceiver {
+    pub fn try_recv(&self) -> Result<ConnIn, std::sync::mpsc::TryRecvError> {
+        let result = self.receiver.try_recv();
+        if let Ok(event) = &result {
+            self.metrics.record_recv(conn_in_payload_bytes(event));
+        }
+        result
+    }
+
+    pub fn recv(&self) -> Result<ConnIn, std::sync::mpsc::RecvError> {
+        let result = self.receiver.recv();
+        if let Ok(event) = &result {
+            self.metrics.record_recv(conn_in_payload_bytes(event));
+        }
+        result
+    }
+
+    pub fn queue_snapshot(&self) -> ConnectionQueueSnapshot {
+        self.metrics.snapshot()
+    }
+}
+
+impl From<std::sync::mpsc::Receiver<ConnIn>> for ConnReceiver {
+    fn from(receiver: std::sync::mpsc::Receiver<ConnIn>) -> Self {
+        Self {
+            receiver,
+            metrics: Arc::new(ConnQueueMetrics::default()),
+        }
+    }
+}
+
+impl ConnSender {
+    pub fn send(&self, event: ConnIn) -> Result<(), std::sync::mpsc::SendError<ConnIn>> {
+        let bytes = conn_in_payload_bytes(&event);
+        self.metrics.reserve_send(bytes);
+        let result = self.sender.send(event);
+        if result.is_err() {
+            self.metrics.cancel_send(bytes);
+        }
+        result
+    }
+
+    pub fn queue_snapshot(&self) -> ConnectionQueueSnapshot {
+        self.metrics.snapshot()
+    }
+}
+
+fn conn_in_payload_bytes(event: &ConnIn) -> usize {
+    match event {
+        ConnIn::Data(data) | ConnIn::PortData { data, .. } => data.len(),
+        ConnIn::PortsChanged(_) | ConnIn::StateChanged(_) => 0,
+    }
+}
 
 /// Maximum queued connection events; combined with drain budgets this keeps
 /// unconsumed terminal output bounded without dropping bytes.
 pub const CONN_OUTPUT_QUEUE_CAPACITY: usize = 64;
 
-pub fn conn_event_channel() -> (ConnSender, std::sync::mpsc::Receiver<ConnIn>) {
-    std::sync::mpsc::sync_channel(CONN_OUTPUT_QUEUE_CAPACITY)
+pub fn conn_event_channel() -> (ConnSender, ConnReceiver) {
+    let metrics = Arc::new(ConnQueueMetrics {
+        capacity: CONN_OUTPUT_QUEUE_CAPACITY,
+        ..Default::default()
+    });
+    let (sender, receiver) = std::sync::mpsc::sync_channel(CONN_OUTPUT_QUEUE_CAPACITY);
+    (
+        ConnSender {
+            sender,
+            metrics: Arc::clone(&metrics),
+        },
+        ConnReceiver { receiver, metrics },
+    )
 }
 
 pub fn emit_conn_data(from: &ConnSender, repaint: &RepaintNotifier, data: Vec<u8>) {
@@ -233,7 +398,7 @@ pub fn emit_conn_ports_changed(
 
 pub struct ConnectionHandle {
     pub sender: std::sync::mpsc::Sender<ConnOut>,
-    pub receiver: std::sync::mpsc::Receiver<ConnIn>,
+    pub receiver: ConnReceiver,
     pub state: ConnectionState,
     pub repaint: RepaintNotifier,
     /// Local PTY shell PID (for tab foreground process label).
@@ -248,16 +413,16 @@ pub struct ConnectionHandle {
 }
 
 impl ConnectionHandle {
-    pub fn new(
+    pub fn new<R: Into<ConnReceiver>>(
         sender: std::sync::mpsc::Sender<ConnOut>,
-        receiver: std::sync::mpsc::Receiver<ConnIn>,
+        receiver: R,
         reader_thread: std::thread::JoinHandle<()>,
         writer_thread: std::thread::JoinHandle<()>,
         repaint: RepaintNotifier,
     ) -> Self {
         Self {
             sender,
-            receiver,
+            receiver: receiver.into(),
             state: ConnectionState::Connecting,
             repaint,
             shell_pid: None,
@@ -309,6 +474,19 @@ impl ConnectionHandle {
 
     pub fn close(&self) {
         let _ = self.sender.send(ConnOut::Close);
+    }
+
+    pub fn input_queue_stats(&self) -> ConnectionInputQueueStats {
+        let pending_bytes = self
+            .pending_in
+            .iter()
+            .map(conn_in_payload_bytes)
+            .sum::<usize>();
+        ConnectionInputQueueStats {
+            channel: self.receiver.queue_snapshot(),
+            pending_events: self.pending_in.len(),
+            pending_bytes,
+        }
     }
 
     pub fn drain(&mut self) -> Vec<ConnIn> {
@@ -478,6 +656,11 @@ mod tests {
                 .send(ConnIn::Data(vec![index as u8]))
                 .expect("fill queue");
         }
+        let full = handle.input_queue_stats();
+        assert_eq!(full.channel.capacity, CONN_OUTPUT_QUEUE_CAPACITY);
+        assert_eq!(full.channel.queued_events, CONN_OUTPUT_QUEUE_CAPACITY);
+        assert_eq!(full.channel.queued_bytes, CONN_OUTPUT_QUEUE_CAPACITY);
+        assert_eq!(full.channel.peak_events, CONN_OUTPUT_QUEUE_CAPACITY);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let producer = std::thread::spawn(move || {
             let result = in_tx.send(ConnIn::Data(vec![99]));
@@ -498,6 +681,12 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(2))
                 .expect("producer resumes")
         );
+        // The drained event is consumed; the resumed producer refills the slot
+        // while `drain_limited` may retain at most one lookahead event.
+        let after_drain = handle.input_queue_stats();
+        assert!(after_drain.channel.queued_events <= CONN_OUTPUT_QUEUE_CAPACITY);
+        assert!(after_drain.pending_events <= 1);
+        assert!(after_drain.total_events() <= CONN_OUTPUT_QUEUE_CAPACITY + 1);
         producer.join().unwrap();
         let mut seen = vec![0u8];
         while !handle.pending_in.is_empty() || handle.receiver.try_recv().is_ok() {

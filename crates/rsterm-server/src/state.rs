@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
-    FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TextEditEventData,
+    FileManagerFrame, MemoryDiagnosticsData, MonitorData, SessionFilesData, SessionInfo,
+    TextEditEventData,
 };
 use rust_lib_rsterm::server_support::terminal_frame_if_changed;
 
@@ -135,6 +136,23 @@ impl WebCache {
             }
             keep_frame
         });
+    }
+
+    /// Add server-side projection cache occupancy to an engine snapshot.
+    pub(crate) fn apply_memory_diagnostics(&self, data: &mut MemoryDiagnosticsData) {
+        data.web_cache_available = true;
+        data.web_frame_cache_entries = self.frames.len() as u32;
+        data.web_frame_cache_bytes = self.frames_bytes as u64;
+        data.web_frame_cache_limit = self.frame_budget() as u64;
+        data.web_session_entries = self.sessions.len() as u32;
+        data.web_terminal_files_entries = self.terminal_files.len() as u32;
+        data.web_files_frame_entries = self.files_frames.len() as u32;
+        data.web_monitor_entries = self.monitors.len() as u32;
+        data.web_client_cursors = self.clients.len() as u32;
+        data.web_cached_text_events = self.text_events.len() as u32;
+        data.accounted_bytes = data
+            .engine_accounted_bytes
+            .saturating_add(self.frames_bytes as u64);
     }
 
     pub(crate) fn wait_key(&self, editor_only: bool) -> WaitKey {

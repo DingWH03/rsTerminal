@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_shortcuts.dart';
+import '../../app/client_memory_stats.dart';
 import '../../app/platform_services.dart';
 import '../../app/terminal_frame_wire.dart';
 import '../../app/theme.dart';
