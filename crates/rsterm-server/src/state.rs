@@ -68,6 +68,9 @@ pub(crate) struct WebCache {
     pub(crate) session_version: u64,
     pub(crate) focused: Option<String>,
     pub(crate) frames: HashMap<String, CachedTerminalFrame>,
+    /// Latest known frame revision per session, kept even when the encoded
+    /// frame was evicted for byte budget so unchanged frames are not re-encoded.
+    pub(crate) frame_revisions: HashMap<String, u64>,
     pub(crate) frames_bytes: usize,
     pub(crate) frame_clock: u64,
     /// 0 means use DEFAULT_MAX_WEB_FRAME_BYTES; tests may override directly.
@@ -136,6 +139,7 @@ impl WebCache {
             }
             keep_frame
         });
+        self.frame_revisions.retain(|id, _| keep.contains(id));
     }
 
     /// Add server-side projection cache occupancy to an engine snapshot.
@@ -408,10 +412,13 @@ pub(crate) fn update_cached_terminal_frame(
     frame: &rust_lib_rsterm::api::types::TerminalFrame,
 ) -> bool {
     let changed = cache
-        .frames
+        .frame_revisions
         .get(&frame.session_id)
-        .is_none_or(|old| old.revision != frame.revision);
+        .is_none_or(|revision| *revision != frame.revision);
     if changed {
+        cache
+            .frame_revisions
+            .insert(frame.session_id.clone(), frame.revision);
         cache.insert_cached_frame(frame.session_id.clone(), encode_terminal_frame(frame));
         cache.bump_frames();
     }
@@ -427,7 +434,7 @@ fn refresh_terminal_frames(engine: &Engine, cache: &mut WebCache) -> bool {
         .map(|s| s.id.clone())
         .collect();
     for id in &terminal_ids {
-        let since = cache.frames.get(id).map(|frame| frame.revision);
+        let since = cache.frame_revisions.get(id).copied();
         if let Some(frame) = terminal_frame_if_changed(engine, id, since)
             && update_cached_terminal_frame(cache, &frame)
         {
@@ -583,9 +590,14 @@ mod tests {
         assert!(cache.frames_bytes <= cache.frame_budget());
         assert!(cache.frames.contains_key("second"));
         assert!(!cache.frames.contains_key("first"));
-        // Removing the session subtracts the cached frame size.
+        // An evicted frame with an unchanged revision is not re-encoded.
+        assert!(!update_cached_terminal_frame(&mut cache, &first));
+        assert!(!cache.frames.contains_key("first"));
+        assert_eq!(cache.frames.len(), 1);
+        // Removing the session subtracts the cached frame size and revisions.
         cache.retain_frames(&HashSet::new());
         assert!(cache.frames.is_empty());
+        assert!(cache.frame_revisions.is_empty());
         assert_eq!(cache.frames_bytes, 0);
     }
 

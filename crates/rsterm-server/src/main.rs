@@ -283,6 +283,7 @@ fn main() {
         session_version: 1,
         focused: engine.focused_session_id(),
         frames: HashMap::new(),
+        frame_revisions: HashMap::new(),
         frames_bytes: 0,
         frame_clock: 0,
         max_frame_bytes: 0,
@@ -356,7 +357,7 @@ fn main() {
                         .filter(|s| s.kind == "terminal")
                         .map(|s| s.id.clone())
                         .collect();
-                    cache.frames.retain(|id, _| terminal_ids.contains(id));
+                    cache.retain_frames(&terminal_ids);
                     slow_refresh = true;
                 }
             }

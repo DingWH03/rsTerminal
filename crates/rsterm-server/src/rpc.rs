@@ -13,7 +13,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::state::{
-    ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache, wait_for_change,
+    ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache,
+    update_cached_terminal_frame, wait_for_change,
 };
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
@@ -761,6 +762,22 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
             .map(|s| s.id.clone())
             .collect();
         for session_id in &terminal_session_ids {
+            // If a previously known frame was evicted by the byte budget, load
+            // it on demand only for a client that has not seen that revision.
+            let known_revision = cache.frame_revisions.get(session_id).copied();
+            let client_missing_frame = known_revision.is_some_and(|revision| {
+                cursor.frame_revs.get(session_id).copied() != Some(revision)
+            });
+            if client_missing_frame
+                && !cache.frames.contains_key(session_id)
+                && let Some(frame) = rust_lib_rsterm::server_support::terminal_frame_if_changed(
+                    &ctx.engine,
+                    session_id,
+                    None,
+                )
+            {
+                update_cached_terminal_frame(&mut cache, &frame);
+            }
             // Touch before reading so the currently polled frames are the most
             // recent candidates when the byte cache needs to evict old ones.
             cache.touch_frame(session_id);
