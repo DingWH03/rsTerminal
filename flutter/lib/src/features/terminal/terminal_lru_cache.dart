@@ -9,11 +9,13 @@ class WeightedLruCache<K, V> {
     required this.maxWeight,
     required this.maxEntries,
     required this.weightOf,
+    this.onEvict,
   });
 
   final int maxWeight;
   final int maxEntries;
   final int Function(K key, V value) weightOf;
+  final void Function(V value)? onEvict;
   final LinkedHashMap<K, V> _entries = LinkedHashMap<K, V>();
   final Map<K, int> _weights = <K, int>{};
   int _totalWeight = 0;
@@ -30,10 +32,14 @@ class WeightedLruCache<K, V> {
 
   void put(K key, V value) {
     final weight = weightOf(key, value);
-    if (weight > maxWeight) return;
+    if (weight > maxWeight) {
+      onEvict?.call(value);
+      return;
+    }
     final oldWeight = _weights.remove(key);
     if (oldWeight != null) {
-      _entries.remove(key);
+      final old = _entries.remove(key);
+      if (old != null) onEvict?.call(old);
       _totalWeight -= oldWeight;
     }
     _entries[key] = value;
@@ -43,6 +49,11 @@ class WeightedLruCache<K, V> {
   }
 
   void clear() {
+    if (onEvict != null) {
+      for (final value in _entries.values) {
+        onEvict!(value);
+      }
+    }
     _entries.clear();
     _weights.clear();
     _totalWeight = 0;
@@ -52,9 +63,10 @@ class WeightedLruCache<K, V> {
     while (_entries.isNotEmpty &&
         (_totalWeight > maxWeight || _entries.length > maxEntries)) {
       final oldest = _entries.keys.first;
-      _entries.remove(oldest);
+      final value = _entries.remove(oldest);
       final weight = _weights.remove(oldest) ?? 0;
       _totalWeight -= weight;
+      if (value != null) onEvict?.call(value);
     }
   }
 }

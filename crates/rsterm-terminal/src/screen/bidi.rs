@@ -87,6 +87,14 @@ impl BidiRowLayout {
         }
         Some(col)
     }
+    /// Estimated heap bytes retained by this row's BiDi layout vectors.
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        self.visual_to_logical.capacity() * std::mem::size_of::<u16>()
+            + self.logical_to_visual.capacity() * std::mem::size_of::<u16>()
+            + self.runs.capacity() * std::mem::size_of::<BidiRun>()
+            + self.logical_levels.capacity()
+            + self.logical_widths.capacity()
+    }
 }
 
 fn is_rtl_char(ch: char) -> bool {
@@ -117,6 +125,55 @@ impl Screen {
         cols: usize,
     ) -> Option<BidiRowLayout> {
         if cols == 0 {
+            return None;
+        }
+        // Fast path: scan for an actual RTL scalar before allocating layout
+        // buffers so ordinary LTR rows (and cursor queries) stay allocation-free.
+        let mut scan_col = 0usize;
+        let mut has_rtl = false;
+        while scan_col < cols {
+            let cell = line
+                .and_then(|line| line.get(scan_col))
+                .copied()
+                .unwrap_or_default();
+            if cell.wide_continuation() {
+                scan_col += 1;
+                continue;
+            }
+            let width = if scan_col + 1 < cols
+                && line
+                    .and_then(|line| line.get(scan_col + 1))
+                    .is_some_and(|cell| cell.wide_continuation())
+            {
+                2
+            } else {
+                1
+            };
+            let representative = if cell.grapheme != 0 {
+                self.grapheme_text(cell.grapheme)
+                    .map(|text| {
+                        if text.chars().any(is_rtl_char) {
+                            'א'
+                        } else {
+                            text.chars().next().unwrap_or(cell.ch)
+                        }
+                    })
+                    .unwrap_or(cell.ch)
+            } else {
+                cell.ch
+            };
+            let ch = if representative == '\0' {
+                ' '
+            } else {
+                representative
+            };
+            if is_rtl_char(ch) {
+                has_rtl = true;
+                break;
+            }
+            scan_col += width;
+        }
+        if !has_rtl {
             return None;
         }
         let mut metas: Vec<CellMeta> = Vec::with_capacity(cols);

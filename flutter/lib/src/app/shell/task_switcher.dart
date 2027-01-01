@@ -199,12 +199,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
     _dragAutoScrollTimer?.cancel();
-    for (final image in _previewSnapshots.values) {
-      image.dispose();
-    }
-    _previewSnapshots.clear();
     _releaseInactivePreviewFrames();
-    _publishClientMemoryStats();
     _gridScroll.dispose();
     _curve.dispose();
     _anim.dispose();
@@ -289,7 +284,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     if (boundary == null || !boundary.hasSize) return;
     try {
       final image = await boundary.toImage(pixelRatio: 1.0);
-      if (!mounted) {
+      if (!mounted || !_active) {
         image.dispose();
         return;
       }
@@ -435,6 +430,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _terminalFrames.clear();
     _terminalRevisions.clear();
     _fileFrames.clear();
+    for (final image in _previewSnapshots.values) {
+      image.dispose();
+    }
+    _previewSnapshots.clear();
     _publishClientMemoryStats();
   }
 

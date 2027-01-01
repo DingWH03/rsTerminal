@@ -332,8 +332,6 @@ pub(super) fn row_to_logical_cells_with_trim(
     row: &[Cell],
     trim_trailing_spaces: bool,
 ) -> Vec<LogicalCell> {
-    let mut out = Vec::new();
-
     let mut end = row.len();
 
     // Always trim trailing unwritten markers (NUL) that come from CJK
@@ -363,6 +361,9 @@ pub(super) fn row_to_logical_cells_with_trim(
         end -= 1;
     }
 
+    // Allocate close to the logical cell count instead of letting geometric
+    // growth leave up to ~2x unused capacity in long-lived scrollback lines.
+    let mut out = Vec::with_capacity(end);
     let mut x = 0;
     while x < end {
         let c = row[x];
@@ -504,6 +505,30 @@ pub(super) fn layout_logical_line_segments(
     });
 
     rows
+}
+
+/// Return the logical cell offset where the last visual segment starts.
+/// Used when scrolling a screen image into scrollback without materializing
+/// every visual segment of the line.
+pub(super) fn last_logical_segment_start(line: &LogicalLine, cols: usize) -> usize {
+    if cols == 0 || line.cells.is_empty() {
+        return 0;
+    }
+    let mut x = 0usize;
+    let mut start = 0usize;
+    for (i, lc) in line.cells.iter().enumerate() {
+        let width = lc.width().max(1);
+        if x > 0 && x + width > cols {
+            x = 0;
+            start = i;
+        }
+        if width == 2 && x + 1 < cols {
+            x += 2;
+        } else {
+            x += 1;
+        }
+    }
+    start
 }
 
 /// Count visual rows a logical line wraps into without allocating rows.

@@ -200,9 +200,16 @@ impl FrameRowCache {
                         .sum::<usize>()
             })
             .sum::<usize>();
+        let bidi_bytes = self
+            .rows
+            .iter()
+            .filter_map(|row| row.bidi.as_ref())
+            .map(BidiRowLayout::estimated_bytes)
+            .sum::<usize>();
         rows_bytes
             .saturating_add(cells_bytes)
             .saturating_add(link_bytes)
+            .saturating_add(bidi_bytes)
     }
 }
 
@@ -585,15 +592,22 @@ pub fn build_frame_cached(
             rows: image.rows as u32,
         })
         .collect();
-    if cache_enabled {
-        cache.rows = next_rows;
-    }
     let cursor_row = screen.cursor_viewport_row(rows, offset);
     let cursor_col = if screen.cursor_x < cols {
-        screen.visual_cursor_col().min(cols.saturating_sub(1))
+        if let Some(view_row) = cursor_row {
+            match next_rows.get(view_row).and_then(|row| row.bidi.as_ref()) {
+                Some(layout) => layout.visual_cursor_col(screen.cursor_x, cols),
+                None => screen.cursor_x,
+            }
+        } else {
+            screen.visual_cursor_col().min(cols.saturating_sub(1))
+        }
     } else {
         screen.cursor_x
     };
+    if cache_enabled {
+        cache.rows = next_rows;
+    }
     TerminalFrameData {
         session_id: view.session_id.to_string(),
         revision,

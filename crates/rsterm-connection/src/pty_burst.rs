@@ -53,7 +53,7 @@ pub fn append_until_idle(
     let deadline = Instant::now() + MAX_WAIT;
     let mut last_data = Instant::now();
 
-    const MAX_BURST_BYTES: usize = 256 * 1024;
+    const MAX_BURST_BYTES: usize = 64 * 1024;
     while Instant::now() < deadline && out.len() < MAX_BURST_BYTES {
         if poll_readable(fd) {
             match reader.read(buf) {

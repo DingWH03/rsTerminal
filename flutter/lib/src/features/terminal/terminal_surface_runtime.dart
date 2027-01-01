@@ -392,9 +392,12 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
 
   void _syncTerminalImages(TerminalFrame frame) {
     final ids = frame.images.map((image) => image.imageId).toSet();
-    final removed = _terminalImages.keys
-        .where((id) => !ids.contains(id))
-        .toList(growable: false);
+    final removed = <int>{
+      ..._terminalImages.keys,
+      ..._terminalImageReservations.keys,
+      ..._terminalImageDecodeTokens.keys,
+      ..._terminalImagePixels.keys,
+    }.where((id) => !ids.contains(id)).toList(growable: false);
     if (removed.isNotEmpty) {
       for (final id in removed) {
         final reservation = _terminalImageReservations.remove(id);
@@ -403,14 +406,14 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
         }
         _loadingImages.remove(id);
         _terminalImageDecodeTokens.remove(id);
+        _terminalImageWidths.remove(id);
+        _terminalImageRetries.remove(id);
       }
       setState(() {
         for (final id in removed) {
           _terminalImages.remove(id)?.dispose();
           final pixels = _terminalImagePixels.remove(id);
           if (pixels != null) TerminalImagePixelBudget.release(pixels);
-          _terminalImageWidths.remove(id);
-          _terminalImageRetries.remove(id);
         }
       });
     }

@@ -28,7 +28,10 @@ fn memory_diagnostics_reports_structured_engine_domains() {
     assert_eq!(queued.terminal_sessions, 1);
     assert_eq!(queued.sessions, 1);
     assert_eq!(queued.active_connections, 1);
-    assert_eq!(queued.connection_queue_capacity, 64);
+    assert_eq!(
+        queued.connection_queue_capacity,
+        rsterm_connection::CONN_OUTPUT_QUEUE_CAPACITY as u64
+    );
     assert!(queued.connection_queued_events >= 1);
     assert!(queued.connection_queued_bytes >= 64);
     assert_eq!(queued.session_details.len(), 1);

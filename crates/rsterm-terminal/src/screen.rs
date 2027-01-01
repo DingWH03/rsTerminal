@@ -939,7 +939,7 @@ impl Screen {
 
     /// Append a new logical line to scrollback and update the visual-row index.
     fn append_logical_with_visuals(&mut self, cells: Vec<LogicalCell>, dirty_auto: bool) {
-        let bytes = Self::scrollback_line_bytes(cells.len());
+        let bytes = Self::scrollback_line_bytes(cells.capacity());
         let id = self.new_logical_id();
         self.visual_starts.push(self.visual_row_count);
         self.scrollback_bytes = self.scrollback_bytes.saturating_add(bytes);
@@ -966,10 +966,11 @@ impl Screen {
             self.append_logical_with_visuals(cells, dirty_auto);
             return;
         }
-        let added_bytes = cells
-            .len()
-            .saturating_mul(std::mem::size_of::<LogicalCell>());
-        self.scrollback_bytes = self.scrollback_bytes.saturating_add(added_bytes);
+        let previous_bytes = self
+            .scrollback
+            .back()
+            .map(|line| Self::scrollback_line_bytes(line.cells.capacity()))
+            .unwrap_or(0);
         let mut queue_id = None;
         if let Some(last) = self.scrollback.back_mut() {
             let segment_start = self.visual_starts.pop().unwrap_or(0);
@@ -985,19 +986,26 @@ impl Screen {
             self.visual_row_count =
                 segment_start.saturating_add(visual_segment_count(last, self.cols));
         }
+        if let Some(line) = self.scrollback.back() {
+            let current_bytes = Self::scrollback_line_bytes(line.cells.capacity());
+            self.scrollback_bytes = self
+                .scrollback_bytes
+                .saturating_sub(previous_bytes)
+                .saturating_add(current_bytes);
+        }
         if let Some(id) = queue_id {
             self.queue_dirty_scrollback(id);
         }
     }
 
-    fn scrollback_line_bytes(cells_len: usize) -> usize {
+    fn scrollback_line_bytes(capacity: usize) -> usize {
         std::mem::size_of::<LogicalLine>()
-            .saturating_add(cells_len.saturating_mul(std::mem::size_of::<LogicalCell>()))
+            .saturating_add(capacity.saturating_mul(std::mem::size_of::<LogicalCell>()))
     }
 
     fn remove_scrollback_front(&mut self) -> Option<u64> {
         let line = self.scrollback.pop_front()?;
-        let bytes = Self::scrollback_line_bytes(line.cells.len());
+        let bytes = Self::scrollback_line_bytes(line.cells.capacity());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
         self.dirty_scrollback_ids.retain(|id| *id != line.id);
         if !self.visual_starts.is_empty() {
@@ -1024,7 +1032,7 @@ impl Screen {
     /// reflow.
     fn pop_last_logical_with_visuals(&mut self) -> Option<LogicalLine> {
         let line = self.scrollback.pop_back()?;
-        let bytes = Self::scrollback_line_bytes(line.cells.len());
+        let bytes = Self::scrollback_line_bytes(line.cells.capacity());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
         self.dirty_scrollback_ids.retain(|id| *id != line.id);
         if let Some(start) = self.visual_starts.pop() {
@@ -2429,12 +2437,12 @@ impl Screen {
                     // New logical line.
                     self.append_logical_with_visuals(logical_cells, removed_dirty);
                 }
-                if let Some(line) = self.scrollback.back() {
-                    let segment_start = layout_logical_line_segments(line, self.cols, false)
-                        .last()
-                        .map(|segment| segment.start)
-                        .unwrap_or(0);
-                    line_anchor = Some((line.id, segment_start));
+                let needs_line_anchor = !self.image_placements.is_empty()
+                    && self.image_placements.iter().any(|placement| {
+                        matches!(placement.anchor, ImageAnchor::Screen { row, .. } if row == start)
+                    });
+                if needs_line_anchor && let Some(line) = self.scrollback.back() {
+                    line_anchor = Some((line.id, last_logical_segment_start(line, self.cols)));
                 }
 
                 self.trim_scrollback_front();
@@ -2528,8 +2536,8 @@ impl Screen {
     /// Whether the visual scrollback row at `index` is a soft-wrap continuation.
     pub fn scrollback_row_wrapped(&self, index: usize) -> Option<bool> {
         let (line_index, row_offset) = self.scrollback_row_location(index)?;
-        let line = self.scrollback.get(line_index)?;
-        layout_logical_segment_at(line, self.cols, row_offset).map(|segment| segment.wrapped)
+        let _line = self.scrollback.get(line_index)?;
+        Some(row_offset > 0)
     }
 
     /// Whether the visible row at `y` was soft-wrapped from the row above it.

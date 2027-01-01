@@ -31,4 +31,23 @@ void main() {
     expect(cache.length, 0);
     expect(cache.totalWeight, 0);
   });
+  test('weighted LRU notifies evicted and cleared values', () {
+    final disposed = <String>[];
+    final cache = WeightedLruCache<String, String>(
+      maxWeight: 100,
+      maxEntries: 2,
+      weightOf: (_, value) => value == 'H' ? 500 : 40,
+      onEvict: disposed.add,
+    );
+    cache.put('a', 'A');
+    cache.put('b', 'B');
+    cache.put('c', 'C');
+    expect(disposed, ['A']);
+    cache.put('b', 'B2');
+    expect(disposed, ['A', 'B']);
+    cache.put('huge', 'H');
+    expect(disposed, ['A', 'B', 'H']);
+    cache.clear();
+    expect(disposed, ['A', 'B', 'H', 'C', 'B2']);
+  });
 }

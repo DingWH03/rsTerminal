@@ -172,6 +172,7 @@ class _CellMetrics {
       textDirection: TextDirection.ltr,
     )..layout();
     final width = math.max(1.0, tp.width * profile.cellWidthScale);
+    tp.dispose();
     // Integer logical row height plus a tiny paint overlap avoids sub-pixel
     // seams between adjacent background/selection rows on fractional DPRs.
     final height = math
@@ -190,6 +191,7 @@ class _TerminalGlyphCache {
         maxEntries: _maxEntries,
         weightOf: (key, painter) =>
             64 + key.length * 4 + painter.width.round().clamp(0, 4096),
+        onEvict: (painter) => painter.dispose(),
       );
 
   static TextPainter get(String key, TextStyle style, String text) {
@@ -528,6 +530,7 @@ class _TerminalPainter extends CustomPainter {
           y + (metrics.height - tp.height) / 2,
         ),
       );
+      tp.dispose();
     }
   }
 
@@ -727,6 +730,9 @@ class _TerminalPainter extends CustomPainter {
         }
         col = cur;
       }
+    }
+    for (final tp in regular.values) {
+      tp.dispose();
     }
     _paintLinkUnderlines(canvas);
   }

@@ -351,7 +351,7 @@ fn conn_in_payload_bytes(event: &ConnIn) -> usize {
 
 /// Maximum queued connection events; combined with drain budgets this keeps
 /// unconsumed terminal output bounded without dropping bytes.
-pub const CONN_OUTPUT_QUEUE_CAPACITY: usize = 64;
+pub const CONN_OUTPUT_QUEUE_CAPACITY: usize = 32;
 
 pub fn conn_event_channel() -> (ConnSender, ConnReceiver) {
     let metrics = Arc::new(ConnQueueMetrics {
