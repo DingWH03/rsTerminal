@@ -13,8 +13,8 @@
 引入按用户隔离、版本化、内容 hash 命名的运行时 helper 目录：
 
 - 根目录优先 `$XDG_RUNTIME_DIR/rsterm/shell-integration`，否则回退系统临时目录下的按 uid 隔离的私有目录；每一级要求非符号链接、属于当前用户、权限 `0700`，文件 `0600`/`0700`（脚本文件 `0700` 或由 `/bin/sh` 读取均可，采用 `0600` + `sh` 调用）。
-- 布局：`<root>/v1/tmux/<shell-kind>/<key-hash>/`，`key-hash` 由集成协议版本 + shell 类型 + shell 路径计算；目录内保存该 shell 的稳定集成文件与 `entry.sh`（wrapper）。写入使用同目录随机临时文件 + `create_new`/`0600` + 原子 rename；已存在文件校验为当前用户普通文件且内容匹配或安全替换。
-- 所有 tmux 集成 shell（bash/zsh/fish/POSIX sh/xonsh）的 `tmux()` 函数只把 `default-command` 设为短命令 `/bin/sh '<entry.sh>'`。`entry.sh` 在每次新窗格启动时动态读取当前环境（`ZDOTDIR`、`ENV`、用户配置路径、HOME），使用稳定集成文件或必要环境变量启动真实登录 shell；若 helper 缺失/损坏，wrapper 回退 `exec <shell> -l`，不阻断用户登录。
+- 布局：`<root>/v1/tmux/<shell-kind>/<key-hash>/`，`key-hash` 由集成协议版本 + shell 类型 + shell 路径计算；目录内保存该 shell 的稳定集成文件、`entry.sh`（wrapper）与 `manifest.json`（协议版本、目录、shell 与每个文件的大小/`cksum`）。写入使用同目录随机临时文件 + `create_new`/`0600` + 原子 rename；已存在文件校验为当前用户普通文件且内容匹配或安全替换。
+- 所有 tmux 集成 shell（bash/zsh/fish/POSIX sh/xonsh）的 `tmux()` 函数把 `default-command` 设为短命令：若稳定 `entry.sh` 可执行/可读则运行它，否则直接回退 `<shell> -l`。`entry.sh` 在每次新窗格启动时用 POSIX `cksum` 校验各集成文件的大小与 CRC，再动态读取当前环境（`ZDOTDIR`、`ENV`、用户配置路径、HOME），使用稳定集成文件启动真实登录 shell；若任何文件缺失、不可读或被修改，wrapper 回退 `exec <shell> -l`，不阻断用户登录。
 - 会话级首次启动仍可使用每会话临时启动文件（用完清除，或随会话关闭清除），但其中的 `tmux()` 指向上述稳定入口。远端 SSH 在 SFTP 可用时探测远端用户私有运行时根目录，上传稳定 helper（不随会话清理，旧版本由后续连接/版本切换清理）；探测或上传失败时回退到会话级 `default-command`，保持基本集成可用。
 - 清理策略：应用/连接安装 helper 时可清理同一根目录下不属于当前版本的旧版本目录；当前版本目录不随会话关闭删除，由 `$XDG_RUNTIME_DIR` 登出清理或后续显式清理回收。不修改用户持久 shell/tmux 配置。
 
@@ -47,5 +47,5 @@
 
 ## 验证
 
-- 自动测试：运行时目录权限/符号链接拒绝/原子写入/旧版本清理、各 shell 生成文件与 wrapper 引号、真实本地 tmux detached 后新窗格集成、SSH 计划字符串与回退逻辑。
+- 自动测试：运行时目录权限/符号链接拒绝/原子写入/旧版本清理、manifest 与 POSIX `cksum` 值、helper 文件损坏/缺失回退普通登录 shell 的实际执行、含空格与单引号路径的实际执行、真实本地 tmux detached 后新窗格集成、SSH 计划字符串与回退逻辑。
 - 手工/跨平台待验证项：真实远端主机（含 nushell/Windows OpenSSH 相邻能力）与多用户/只读 `$XDG_RUNTIME_DIR` 环境。
