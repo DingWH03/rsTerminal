@@ -247,6 +247,12 @@ impl<F: Send> SessionSlot<F> {
         now < self.frame_wanted_until_ms.load(Ordering::Relaxed)
     }
 
+    /// Mark this slot as hidden immediately (used by tests/tools; production
+    /// visibility expires naturally after the request window).
+    pub fn clear_frame_request(&self) {
+        self.frame_wanted_until_ms.store(0, Ordering::Relaxed);
+    }
+
     pub fn published_frame(&self) -> Option<Arc<F>> {
         lock_recover(&self.frame_snapshot).clone()
     }

@@ -478,7 +478,7 @@ pub fn build_frame_cached(
         } else {
             screen.line_at_virtual(start + row)
         };
-        let hash = hash_row(line, cols);
+        let hash = hash_row(line.as_deref(), cols);
         let reused = if cache_enabled {
             cache
                 .rows
@@ -502,7 +502,7 @@ pub fn build_frame_cached(
                 auto_highlight,
                 auto_dark,
                 row,
-                line,
+                line.as_deref(),
                 cols,
             )
         };

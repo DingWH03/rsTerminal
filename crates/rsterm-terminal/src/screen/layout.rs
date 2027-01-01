@@ -506,6 +506,91 @@ pub(super) fn layout_logical_line_segments(
     rows
 }
 
+/// Count visual rows a logical line wraps into without allocating rows.
+pub(super) fn visual_segment_count(line: &LogicalLine, cols: usize) -> usize {
+    if cols == 0 || line.cells.is_empty() {
+        return 1;
+    }
+    let mut rows = 1usize;
+    let mut x = 0usize;
+    for lc in &line.cells {
+        let width = lc.width().max(1);
+        if x > 0 && x + width > cols {
+            rows += 1;
+            x = 0;
+        }
+        if width == 2 && x + 1 < cols {
+            x += 2;
+        } else {
+            x += 1;
+        }
+    }
+    rows
+}
+
+/// Layout one visual segment of a logical line on demand. Scrollback stores
+/// only logical lines; materializing a single row avoids keeping a second full
+/// copy of every historical cell in memory.
+pub(super) fn layout_logical_segment_at(
+    line: &LogicalLine,
+    cols: usize,
+    target: usize,
+) -> Option<VisualSegment> {
+    if cols == 0 {
+        return (target == 0).then(|| VisualSegment {
+            row: Vec::new(),
+            start: 0,
+            end: 0,
+            wrapped: false,
+        });
+    }
+    if line.cells.is_empty() {
+        return (target == 0).then(|| VisualSegment {
+            row: vec![Cell::default(); cols],
+            start: 0,
+            end: 0,
+            wrapped: false,
+        });
+    }
+    let mut row = vec![Cell::default(); cols];
+    let mut x = 0usize;
+    let mut start = 0usize;
+    let mut segment_index = 0usize;
+    for (i, lc) in line.cells.iter().enumerate() {
+        let width = lc.width().max(1);
+        if x > 0 && x + width > cols {
+            if segment_index == target {
+                for cell in row.iter_mut().skip(x) {
+                    cell.ch = '\0';
+                }
+                return Some(VisualSegment {
+                    row,
+                    start,
+                    end: i,
+                    wrapped: segment_index > 0,
+                });
+            }
+            segment_index += 1;
+            row = vec![Cell::default(); cols];
+            x = 0;
+            start = i;
+        }
+        row[x] = lc.to_cell();
+        if width == 2 && x + 1 < cols {
+            row[x + 1] = lc.continuation();
+            x += 2;
+        } else {
+            x += 1;
+        }
+    }
+    (segment_index == target).then_some(VisualSegment {
+        row,
+        start,
+        end: line.cells.len(),
+        wrapped: segment_index > 0,
+    })
+}
+
 /// Trim default trailing padding and store a scrollback visual row as an exact
 /// boxed slice. Scrollback lines are usually much shorter than the terminal
 /// width, so avoiding fixed-width row padding saves significant memory.

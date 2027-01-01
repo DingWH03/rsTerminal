@@ -121,6 +121,41 @@ impl Engine {
         Some(cached)
     }
 
+    /// Lightweight memory accounting snapshot for diagnostics/tests.
+    #[flutter_rust_bridge::frb(ignore)]
+    pub fn memory_report(&self) -> String {
+        let slots = self.sessions.snapshot();
+        let mut terminals = 0usize;
+        let mut scrollback_bytes = 0usize;
+        let mut image_bytes = 0usize;
+        let mut row_cache_cells = 0usize;
+        let mut cached_frame_cells = 0usize;
+        let mut published_frames = 0usize;
+        for slot in &slots {
+            if slot.published_frame().is_some() {
+                published_frames += 1;
+            }
+            let entry = slot.lock();
+            if let SessionEntry::Terminal(term) = &*entry {
+                terminals += 1;
+                let screen = &term.session.core.terminal.screen;
+                scrollback_bytes += screen.scrollback_memory_bytes();
+                image_bytes += screen.image_memory_bytes();
+                row_cache_cells += term.row_cache.cached_cells();
+                if let Some(cache) = &term.frame_cache {
+                    cached_frame_cells += cache.frame.cells.len();
+                }
+            }
+        }
+        format!(
+            "terminals={terminals} scrollback_bytes={scrollback_bytes} image_bytes={image_bytes} row_cache_cells={row_cache_cells} cached_frame_cells={cached_frame_cells} published_frames={published_frames} global_scrollback={}/{} global_images={}/{}",
+            self.scrollback_budget.used_bytes(),
+            self.scrollback_budget.limit_bytes(),
+            self.image_budget.used_bytes(),
+            self.image_budget.limit_bytes(),
+        )
+    }
+
     pub fn terminal_files_revision(&self, id: String) -> u64 {
         let Some(slot) = self.sessions.get(&id) else {
             return 0;

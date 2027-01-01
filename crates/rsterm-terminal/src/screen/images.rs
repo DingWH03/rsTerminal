@@ -6,8 +6,8 @@
 //! so images survive scrolling and reflow until their history is evicted.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use super::layout::{VisualSegment, layout_logical_line_segments};
 use super::*;
@@ -21,113 +21,8 @@ pub const MAX_DIMENSION: u32 = 1024;
 /// Engine-wide unique image byte budget shared by all terminal screens.
 pub const DEFAULT_GLOBAL_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Process/engine-wide byte budget for shared image blobs. Each screen holds
-/// an internal budget lease that accounts its unique stored bytes and releases
-/// them on eviction or drop.
-pub struct ImageBudget {
-    limit_bytes: usize,
-    inner: Mutex<ImageBudgetInner>,
-}
-
-struct ImageBudgetInner {
-    total_bytes: usize,
-    by_owner: HashMap<u64, usize>,
-    next_owner: u64,
-}
-
-pub(super) struct ImageBudgetLease {
-    budget: Arc<ImageBudget>,
-    owner: u64,
-}
-
-impl ImageBudget {
-    pub fn new(limit_bytes: usize) -> Arc<Self> {
-        Arc::new(Self {
-            limit_bytes,
-            inner: Mutex::new(ImageBudgetInner {
-                total_bytes: 0,
-                by_owner: HashMap::new(),
-                next_owner: 1,
-            }),
-        })
-    }
-
-    pub fn limit_bytes(&self) -> usize {
-        self.limit_bytes
-    }
-
-    pub fn used_bytes(&self) -> usize {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.total_bytes
-    }
-
-    fn lease(self: &Arc<Self>) -> ImageBudgetLease {
-        let owner = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let owner = inner.next_owner;
-            inner.next_owner = owner.wrapping_add(1).max(1);
-            inner.by_owner.insert(owner, 0);
-            owner
-        };
-        ImageBudgetLease {
-            budget: Arc::clone(self),
-            owner,
-        }
-    }
-}
-
-impl ImageBudgetLease {
-    fn try_add(&self, bytes: usize) -> bool {
-        if bytes == 0 {
-            return true;
-        }
-        let mut inner = self
-            .budget
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if inner.total_bytes.saturating_add(bytes) > self.budget.limit_bytes {
-            return false;
-        }
-        inner.total_bytes += bytes;
-        *inner.by_owner.entry(self.owner).or_insert(0) += bytes;
-        true
-    }
-
-    fn sub(&self, bytes: usize) {
-        if bytes == 0 {
-            return;
-        }
-        let mut inner = self
-            .budget
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
-        if let Some(owner_bytes) = inner.by_owner.get_mut(&self.owner) {
-            *owner_bytes = owner_bytes.saturating_sub(bytes);
-        }
-    }
-}
-
-impl Drop for ImageBudgetLease {
-    fn drop(&mut self) {
-        let mut inner = self
-            .budget
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(bytes) = inner.by_owner.remove(&self.owner) {
-            inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
-        }
-    }
-}
+pub use super::budget::ByteBudget as ImageBudget;
+use super::budget::ByteBudgetLease as ImageBudgetLease;
 
 /// A resolved image projection used by tests and frame projection.
 #[derive(Clone, Debug)]
@@ -234,9 +129,14 @@ impl Screen {
         }
     }
 
+    /// Estimated bytes retained by the per-screen image content store.
+    pub fn image_memory_bytes(&self) -> usize {
+        self.image_store.total_bytes
+    }
+
     #[cfg(test)]
     pub(super) fn image_store_bytes(&self) -> usize {
-        self.image_store.total_bytes
+        self.image_memory_bytes()
     }
 
     #[cfg(test)]

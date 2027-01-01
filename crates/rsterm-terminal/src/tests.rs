@@ -1059,7 +1059,7 @@ fn scrollback_logical_line_preserves_content_on_shrink() {
 
     let all_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         all_text.contains("AAAAA"),
@@ -1089,7 +1089,7 @@ fn scrollback_logical_line_merges_on_widen() {
 
     let new_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         new_text.contains("AAAA"),
@@ -1149,7 +1149,7 @@ fn scrollback_hard_newline_preserves_separate_logical_lines() {
     // Both keywords should be present somewhere in scrollback.
     let all_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         all_text.contains("FIRST"),
@@ -1557,12 +1557,9 @@ fn auto_colors_survive_scrollback_and_resize_reflow() {
     assert_eq!(first[6].auto_color(), AutoColor::Number);
 
     term.resize(4, 8);
-    let rows = (0..term.screen.scrollback_lines())
-        .filter_map(|line| term.screen.scrollback_row(line))
-        .chain(term.screen.cells.iter().map(Vec::as_slice));
     let mut error_cells = 0usize;
     let mut number_cells = 0usize;
-    for row in rows {
+    let mut count_row = |row: &[Cell]| {
         error_cells += row
             .iter()
             .filter(|cell| cell.auto_color() == AutoColor::LogError)
@@ -1571,6 +1568,14 @@ fn auto_colors_survive_scrollback_and_resize_reflow() {
             .iter()
             .filter(|cell| cell.auto_color() == AutoColor::Number)
             .count();
+    };
+    for line in 0..term.screen.scrollback_lines() {
+        if let Some(row) = term.screen.scrollback_row(line) {
+            count_row(&row);
+        }
+    }
+    for row in &term.screen.cells {
+        count_row(row);
     }
     assert!(error_cells >= 5, "ERROR tokens lost across reflow");
     assert!(number_cells >= 10, "number tokens lost across reflow");
@@ -2395,4 +2400,68 @@ fn scrollback_trim_releases_scrollback_image_placements() {
         .viewport_images(0, term.screen.scrollback_lines() + 3);
     assert!(all.iter().all(|image| image.image_id != content_id));
     assert!(term.screen.image_bytes(content_id).is_none());
+}
+
+#[test]
+fn scrollback_byte_budget_evicts_oldest_history() {
+    let mut term = Terminal::new(2, 20);
+    term.set_zsh_quirks(false);
+    term.screen.set_scrollback_limit(5000);
+    term.screen.set_scrollback_byte_limit(1_000);
+    for i in 0..30 {
+        term.write(format!("line-{i:02}\r\n").as_bytes());
+    }
+    assert!(
+        term.screen.scrollback_memory_bytes() <= 1_000,
+        "scrollback bytes {} exceeded budget",
+        term.screen.scrollback_memory_bytes()
+    );
+    assert!(term.screen.scrollback_lines() > 0);
+    let all_text: String = (0..term.screen.scrollback_lines())
+        .filter_map(|i| term.screen.scrollback_row(i))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
+        .collect();
+    assert!(
+        !all_text.contains("line-00"),
+        "oldest line should be evicted"
+    );
+    assert!(
+        all_text.contains("line-29") || all_text.contains("line-28"),
+        "recent history should remain, got {all_text:?}"
+    );
+}
+
+#[test]
+fn shared_scrollback_budget_caps_total_bytes_across_screens() {
+    let budget = crate::screen::ByteBudget::new(4_000);
+    let mut first = Terminal::new(2, 30);
+    first.set_zsh_quirks(false);
+    let mut second = Terminal::new(2, 30);
+    second.set_zsh_quirks(false);
+    first.screen.set_scrollback_limit(5000);
+    second.screen.set_scrollback_limit(5000);
+    assert!(
+        first
+            .screen
+            .set_scrollback_budget(std::sync::Arc::clone(&budget))
+    );
+    assert!(
+        second
+            .screen
+            .set_scrollback_budget(std::sync::Arc::clone(&budget))
+    );
+    for i in 0..3 {
+        first.write(format!("first-{i}\r\n").as_bytes());
+    }
+    for i in 0..20 {
+        second.write(format!("second-{i}\r\n").as_bytes());
+    }
+    let combined = first.screen.scrollback_memory_bytes() + second.screen.scrollback_memory_bytes();
+    assert!(
+        combined <= 4_000,
+        "combined scrollback bytes {combined} exceeded budget"
+    );
+    assert!(budget.used_bytes() <= 4_000);
+    assert!(first.screen.scrollback_memory_bytes() > 0);
+    assert!(second.screen.scrollback_memory_bytes() > 0);
 }

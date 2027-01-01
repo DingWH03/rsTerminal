@@ -61,6 +61,10 @@ fn install_terminal_with_profile(
         None,
         Some(std::sync::Arc::clone(&engine.image_budget)),
     );
+    let _ = active
+        .core
+        .terminal
+        .set_scrollback_budget(std::sync::Arc::clone(&engine.scrollback_budget));
     active.core.id = id.to_string();
     engine
         .sessions
@@ -547,6 +551,12 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
         let term = entry.as_terminal().expect("terminal");
         let budget = term.core.terminal.image_budget().expect("budget");
         assert!(Arc::ptr_eq(&budget, &engine.image_budget));
+        let scrollback = term
+            .core
+            .terminal
+            .scrollback_budget()
+            .expect("scrollback budget");
+        assert!(Arc::ptr_eq(&scrollback, &engine.scrollback_budget));
     }
     // Inactive port terminals created when switching ports inherit the same
     // shared budget and release their bytes when replaced/dropped.
@@ -557,6 +567,10 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
     assert!(Arc::ptr_eq(
         &terminal.image_budget().expect("budget"),
         &engine.image_budget
+    ));
+    assert!(Arc::ptr_eq(
+        &terminal.scrollback_budget().expect("scrollback"),
+        &engine.scrollback_budget
     ));
     // Exercise ActiveSession port switching through a fresh session handle.
     let (handle, _in_tx) = dummy_handle();
@@ -575,15 +589,35 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
         None,
         Some(Arc::clone(&engine.image_budget)),
     );
+    let _ = active
+        .core
+        .terminal
+        .set_scrollback_budget(Arc::clone(&engine.scrollback_budget));
     active.switch_to_port(1);
     assert!(Arc::ptr_eq(
         &active.core.terminal.image_budget().expect("port budget"),
         &engine.image_budget
     ));
+    assert!(Arc::ptr_eq(
+        &active
+            .core
+            .terminal
+            .scrollback_budget()
+            .expect("port scrollback"),
+        &engine.scrollback_budget
+    ));
     active.switch_to_port(0);
     assert!(Arc::ptr_eq(
         &active.core.terminal.image_budget().expect("active budget"),
         &engine.image_budget
+    ));
+    assert!(Arc::ptr_eq(
+        &active
+            .core
+            .terminal
+            .scrollback_budget()
+            .expect("active scrollback"),
+        &engine.scrollback_budget
     ));
 }
 
@@ -613,6 +647,63 @@ fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let b2 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
     assert_ne!(a2, a1);
     assert_ne!(b2, b1, "config change affects every terminal profile view");
+}
+
+#[test]
+fn memory_report_tracks_scrollback_images_and_hidden_caches() {
+    let dir = TempDir::new("terminal-memory-report");
+    let engine = test_engine(dir.path());
+    let id = "memory-report";
+    let input = install_terminal(&engine, id);
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::Data(b"hello\r\nworld".to_vec()),
+    );
+    engine.tick();
+    let _ = engine.terminal_frame(id.to_string());
+    let report = engine.memory_report();
+    assert!(report.contains("terminals=1"), "{report}");
+    assert!(report.contains("scrollback_bytes="), "{report}");
+    assert!(report.contains("image_bytes=0"), "{report}");
+    assert!(
+        report.contains("row_cache_cells=") && !report.contains("row_cache_cells=0"),
+        "{report}"
+    );
+    assert!(report.contains("published_frames=1"), "{report}");
+    assert!(report.contains("global_scrollback="), "{report}");
+    assert!(report.contains("global_images="), "{report}");
+}
+
+#[test]
+fn hidden_terminal_caches_are_released_after_frame_request_expires() {
+    let dir = TempDir::new("terminal-hidden-cache");
+    let engine = test_engine(dir.path());
+    let id = "hidden-cache";
+    let input = install_terminal(&engine, id);
+    inject_input(&engine, id, &input, ConnIn::Data(b"hello".to_vec()));
+    engine.tick();
+    let frame = engine.terminal_frame(id.to_string()).expect("frame");
+    assert_eq!(frame.cells[0].code, 'h' as u32);
+    {
+        let slot = engine.sessions.get(id).expect("slot");
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut().expect("terminal");
+        assert!(term.frame_cache.is_some());
+        assert!(term.row_cache.cached_cells() > 0);
+    }
+    {
+        let slot = engine.sessions.get(id).expect("slot");
+        slot.clear_frame_request();
+    }
+    engine.tick();
+    let slot = engine.sessions.get(id).expect("slot");
+    let mut entry = slot.lock();
+    let term = entry.as_terminal_mut().expect("terminal");
+    assert!(term.frame_cache.is_none());
+    assert_eq!(term.row_cache.cached_cells(), 0);
+    assert!(slot.published_frame().is_none());
 }
 
 #[test]
