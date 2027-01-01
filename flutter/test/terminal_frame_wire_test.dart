@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsterm/src/app/terminal_frame_wire.dart';
 
@@ -36,13 +34,16 @@ void main() {
         {'row': 0, 'col': 0, 'length': 1, 'url': 'https://example.com'},
       ],
       'images': [
+        {'id': 3, 'imageId': 9, 'row': 1, 'col': 2, 'cols': 4, 'rows': 2},
+      ],
+      'bidiRows': [
         {
-          'id': 3,
-          'row': 1,
-          'col': 2,
-          'cols': 4,
-          'rows': 2,
-          'png': base64Encode([1, 2, 3, 4]),
+          'row': 0,
+          'visualToLogical': [3, 2, 1, 0],
+          'logicalToVisual': [3, 2, 1, 0],
+          'runs': [
+            {'startCol': 0, 'cols': 4, 'visualCol': 0, 'level': 1},
+          ],
         },
       ],
     });
@@ -59,8 +60,15 @@ void main() {
     expect(frame.cells[1].flags, 0x180);
     expect(frame.links.single.url, 'https://example.com');
     expect(frame.images.single.id, 3);
+    expect(frame.images.single.imageId, 9);
     expect(frame.images.single.cols, 4);
-    expect(frame.images.single.png, [1, 2, 3, 4]);
+    expect(frame.bidiRows.single.row, 0);
+    expect(frame.bidiRows.single.visualToLogical, [3, 2, 1, 0]);
+    expect(frame.bidiRows.single.logicalToVisual, [3, 2, 1, 0]);
+    expect(frame.bidiRows.single.runs.single.startCol, 0);
+    expect(frame.bidiRows.single.runs.single.cols, 4);
+    expect(frame.bidiRows.single.runs.single.visualCol, 0);
+    expect(frame.bidiRows.single.runs.single.level, 1);
   });
 
   test('handles missing/short columns and legacy object cells', () {

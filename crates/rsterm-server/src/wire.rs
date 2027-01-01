@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use rust_lib_rsterm::api::types::{TerminalClusterData, TerminalFrame, TerminalLinkData};
+use rust_lib_rsterm::api::types::{
+    TerminalBidiRowData, TerminalClusterData, TerminalFrame, TerminalLinkData,
+};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -101,14 +103,14 @@ impl Serialize for CompactCells<'_> {
 #[serde(rename_all = "camelCase")]
 struct WireImageOwned {
     id: u32,
+    image_id: u32,
     row: u32,
     col: u32,
     cols: u32,
     rows: u32,
-    png: String,
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -172,6 +174,7 @@ struct WireFrame<'a> {
     links: &'a [TerminalLinkData],
     clusters: &'a [TerminalClusterData],
     images: Vec<WireImageOwned>,
+    bidi_rows: &'a [TerminalBidiRowData],
 }
 
 pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFrame {
@@ -217,13 +220,14 @@ pub(crate) fn encode_terminal_frame(frame: &TerminalFrame) -> CachedTerminalFram
             .iter()
             .map(|image| WireImageOwned {
                 id: image.id,
+                image_id: image.image_id,
                 row: image.row,
                 col: image.col,
                 cols: image.cols,
                 rows: image.rows,
-                png: encode_base64(&image.png),
             })
             .collect(),
+        bidi_rows: &frame.bidi_rows,
     };
     let json = serde_json::to_string(&wire).expect("terminal frame is serializable");
     let raw = RawValue::from_string(json).expect("encoded terminal frame is valid JSON");
@@ -277,6 +281,48 @@ mod tests {
             elapsed,
             cached.value.get().len()
         );
+    }
+
+    #[test]
+    fn encodes_bidi_rows_and_image_references() {
+        use rust_lib_rsterm::api::types::{
+            TerminalBidiRowData, TerminalBidiRunData, TerminalImageData,
+        };
+        let frame = TerminalFrame {
+            session_id: "s".into(),
+            revision: 1,
+            rows: 1,
+            cols: 4,
+            images: vec![TerminalImageData {
+                id: 5,
+                image_id: 9,
+                row: 0,
+                col: 1,
+                cols: 2,
+                rows: 1,
+            }],
+            bidi_rows: vec![TerminalBidiRowData {
+                row: 0,
+                visual_to_logical: vec![3, 2, 1, 0],
+                logical_to_visual: vec![3, 2, 1, 0],
+                runs: vec![TerminalBidiRunData {
+                    start_col: 0,
+                    cols: 4,
+                    visual_col: 0,
+                    level: 1,
+                }],
+            }],
+            ..Default::default()
+        };
+        let cached = encode_terminal_frame(&frame);
+        let parsed: serde_json::Value = serde_json::from_str(cached.value.get()).unwrap();
+        assert_eq!(parsed["images"][0]["imageId"], 9);
+        assert!(parsed["images"][0].get("png").is_none());
+        assert_eq!(
+            parsed["bidiRows"][0]["visualToLogical"],
+            serde_json::json!([3, 2, 1, 0])
+        );
+        assert_eq!(parsed["bidiRows"][0]["runs"][0]["level"], 1);
     }
 
     #[test]

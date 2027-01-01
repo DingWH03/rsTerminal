@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -2161,6 +2161,85 @@ class SystemSshKeyData {
           hasPublicKey == other.hasPublicKey;
 }
 
+/// BiDi visual/logical mapping for one visible row containing RTL text.
+class TerminalBidiRowData {
+  /// Display row inside the terminal grid (viewport-relative).
+  final int row;
+
+  /// Visual grid column -> logical cell column.
+  final Uint32List visualToLogical;
+
+  /// Logical cell column -> visual grid column.
+  final Uint32List logicalToVisual;
+  final List<TerminalBidiRunData> runs;
+
+  const TerminalBidiRowData({
+    required this.row,
+    required this.visualToLogical,
+    required this.logicalToVisual,
+    required this.runs,
+  });
+
+  static Future<TerminalBidiRowData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalBidiRowDataDefault();
+
+  @override
+  int get hashCode =>
+      row.hashCode ^
+      visualToLogical.hashCode ^
+      logicalToVisual.hashCode ^
+      runs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalBidiRowData &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          visualToLogical == other.visualToLogical &&
+          logicalToVisual == other.logicalToVisual &&
+          runs == other.runs;
+}
+
+/// One visual-order BiDi level run inside a terminal row.
+class TerminalBidiRunData {
+  /// Logical starting column of the run (including wide continuation columns).
+  final int startCol;
+
+  /// Width of the run in terminal columns.
+  final int cols;
+
+  /// Leftmost visual grid column occupied by the run.
+  final int visualCol;
+
+  /// Resolved Unicode BiDi embedding level (odd = RTL).
+  final int level;
+
+  const TerminalBidiRunData({
+    required this.startCol,
+    required this.cols,
+    required this.visualCol,
+    required this.level,
+  });
+
+  static Future<TerminalBidiRunData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalBidiRunDataDefault();
+
+  @override
+  int get hashCode =>
+      startCol.hashCode ^ cols.hashCode ^ visualCol.hashCode ^ level.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalBidiRunData &&
+          runtimeType == other.runtimeType &&
+          startCol == other.startCol &&
+          cols == other.cols &&
+          visualCol == other.visualCol &&
+          level == other.level;
+}
+
 class TerminalCellData {
   /// Unicode scalar value (space for blank cells).
   final int code;
@@ -2299,8 +2378,11 @@ class TerminalFrame {
   /// Non-trivial grapheme clusters referenced by cells.
   final List<TerminalClusterData> clusters;
 
-  /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+  /// Visible terminal image placements (fetch PNG bytes by `image_id`).
   final List<TerminalImageData> images;
+
+  /// Rows containing RTL text with Rust-computed visual/logical mapping.
+  final List<TerminalBidiRowData> bidiRows;
 
   const TerminalFrame({
     required this.sessionId,
@@ -2340,6 +2422,7 @@ class TerminalFrame {
     required this.links,
     required this.clusters,
     required this.images,
+    required this.bidiRows,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -2383,7 +2466,8 @@ class TerminalFrame {
       cells.hashCode ^
       links.hashCode ^
       clusters.hashCode ^
-      images.hashCode;
+      images.hashCode ^
+      bidiRows.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2426,25 +2510,30 @@ class TerminalFrame {
           cells == other.cells &&
           links == other.links &&
           clusters == other.clusters &&
-          images == other.images;
+          images == other.images &&
+          bidiRows == other.bidiRows;
 }
 
-/// One visible terminal graphics image (PNG bytes plus cell placement).
+/// One visible terminal graphics image placement. The PNG bytes are fetched
+/// once by content id through `terminalImage` and cached by the client.
 class TerminalImageData {
+  /// Stable placement id.
   final int id;
+
+  /// Stable content id referencing the shared image blob.
+  final int imageId;
   final int row;
   final int col;
   final int cols;
   final int rows;
-  final Uint8List png;
 
   const TerminalImageData({
     required this.id,
+    required this.imageId,
     required this.row,
     required this.col,
     required this.cols,
     required this.rows,
-    required this.png,
   });
 
   static Future<TerminalImageData> default_() =>
@@ -2453,11 +2542,11 @@ class TerminalImageData {
   @override
   int get hashCode =>
       id.hashCode ^
+      imageId.hashCode ^
       row.hashCode ^
       col.hashCode ^
       cols.hashCode ^
-      rows.hashCode ^
-      png.hashCode;
+      rows.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2465,11 +2554,11 @@ class TerminalImageData {
       other is TerminalImageData &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          imageId == other.imageId &&
           row == other.row &&
           col == other.col &&
           cols == other.cols &&
-          rows == other.rows &&
-          png == other.png;
+          rows == other.rows;
 }
 
 /// One visible OSC 8 hyperlink span in a terminal frame.

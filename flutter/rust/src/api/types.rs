@@ -394,16 +394,46 @@ pub struct TerminalClusterData {
     pub text: String,
 }
 
-/// One visible terminal graphics image (PNG bytes plus cell placement).
+/// One visible terminal graphics image placement. The PNG bytes are fetched
+/// once by content id through `terminalImage` and cached by the client.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalImageData {
+    /// Stable placement id.
     pub id: u32,
+    /// Stable content id referencing the shared image blob.
+    pub image_id: u32,
     pub row: u32,
     pub col: u32,
     pub cols: u32,
     pub rows: u32,
-    pub png: Vec<u8>,
+}
+
+/// One visual-order BiDi level run inside a terminal row.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBidiRunData {
+    /// Logical starting column of the run (including wide continuation columns).
+    pub start_col: u32,
+    /// Width of the run in terminal columns.
+    pub cols: u32,
+    /// Leftmost visual grid column occupied by the run.
+    pub visual_col: u32,
+    /// Resolved Unicode BiDi embedding level (odd = RTL).
+    pub level: u32,
+}
+
+/// BiDi visual/logical mapping for one visible row containing RTL text.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBidiRowData {
+    /// Display row inside the terminal grid (viewport-relative).
+    pub row: u32,
+    /// Visual grid column -> logical cell column.
+    pub visual_to_logical: Vec<u32>,
+    /// Logical cell column -> visual grid column.
+    pub logical_to_visual: Vec<u32>,
+    pub runs: Vec<TerminalBidiRunData>,
 }
 
 /// Parsed terminal theme file result.
@@ -475,8 +505,10 @@ pub struct TerminalFrame {
     pub links: Vec<TerminalLinkData>,
     /// Non-trivial grapheme clusters referenced by cells.
     pub clusters: Vec<TerminalClusterData>,
-    /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+    /// Visible terminal image placements (fetch PNG bytes by `image_id`).
     pub images: Vec<TerminalImageData>,
+    /// Rows containing RTL text with Rust-computed visual/logical mapping.
+    pub bidi_rows: Vec<TerminalBidiRowData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

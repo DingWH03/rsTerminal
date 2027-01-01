@@ -233,7 +233,7 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 59);
+    expect(checked, 61);
   });
   test('file drag DTO round-trips Windows shell id list bytes', () {
     final drag = FileDragData(

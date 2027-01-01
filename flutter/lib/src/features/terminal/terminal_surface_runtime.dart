@@ -116,8 +116,12 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     final lastRow = endRow.clamp(0, frame.rows - 1);
     final startVisible = startRow >= 0 && startRow < frame.rows;
     final endVisible = endRow >= 0 && endRow < frame.rows;
-    final startCol = startVisible ? range.$1.col : 0;
-    final endCol = endVisible ? range.$2.col : frame.cols - 1;
+    final startCol = startVisible
+        ? frame.visualColForLogical(firstRow, range.$1.col)
+        : 0;
+    final endCol = endVisible
+        ? frame.visualColForLogical(lastRow, range.$2.col)
+        : frame.cols - 1;
     final left = (startCol * metrics.width).clamp(0.0, box.size.width);
     final right = ((endCol + 1) * metrics.width).clamp(0.0, box.size.width);
     final top = (firstRow * metrics.height).clamp(0.0, box.size.height);
@@ -387,7 +391,7 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   }
 
   void _syncTerminalImages(TerminalFrame frame) {
-    final ids = frame.images.map((image) => image.id).toSet();
+    final ids = frame.images.map((image) => image.imageId).toSet();
     final removed = _terminalImages.keys
         .where((id) => !ids.contains(id))
         .toList(growable: false);
@@ -395,55 +399,86 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       setState(() {
         for (final id in removed) {
           _terminalImages.remove(id)?.dispose();
+          _terminalImageWidths.remove(id);
+          _terminalImageRetries.remove(id);
         }
       });
     }
     _loadingImages.removeWhere((id) => !ids.contains(id));
+    _terminalImageWidths.removeWhere((id, _) => !ids.contains(id));
+    _terminalImageRetries.removeWhere((id, _) => !ids.contains(id));
+    final profile = _profile();
+    final metrics = profile == null
+        ? null
+        : _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final desiredWidths = <int, int>{};
     for (final image in frame.images) {
-      if (_terminalImages.containsKey(image.id) ||
-          _loadingImages.contains(image.id)) {
-        continue;
-      }
-      _loadingImages.add(image.id);
-      unawaited(_decodeTerminalImage(image));
+      final width = metrics == null
+          ? 512
+          : (image.cols * metrics.width).round().clamp(1, 2048);
+      final previous = desiredWidths[image.imageId] ?? 0;
+      if (width > previous) desiredWidths[image.imageId] = width;
+    }
+    for (final entry in desiredWidths.entries) {
+      final id = entry.key;
+      final targetWidth = entry.value;
+      if (_loadingImages.contains(id)) continue;
+      final loadedWidth = _terminalImageWidths[id];
+      if (loadedWidth != null && loadedWidth >= targetWidth) continue;
+      _loadingImages.add(id);
+      unawaited(_decodeTerminalImage(id, targetWidth));
     }
   }
 
-  Future<void> _decodeTerminalImage(TerminalImageData data) async {
+  Future<void> _decodeTerminalImage(int imageId, int targetWidth) async {
+    final sessionId = widget.sessionId;
     ui.Image? decoded;
     ui.Codec? codec;
     try {
-      final metrics = _profile() == null
-          ? null
-          : _CellMetrics.measure(_profile()!, _zoom, _fontFamily);
-      final targetWidth = metrics == null
-          ? 512
-          : (data.cols * metrics.width).round().clamp(1, 2048);
-      codec = await ui.instantiateImageCodec(
-        data.png,
-        targetWidth: targetWidth,
+      final bytes = await _controller.bridge.terminalImageAsync(
+        sessionId,
+        imageId,
       );
-      final frame = await codec.getNextFrame();
-      decoded = frame.image;
+      if (bytes == null || bytes.isEmpty) {
+        decoded = null;
+      } else {
+        codec = await ui.instantiateImageCodec(bytes, targetWidth: targetWidth);
+        final frame = await codec.getNextFrame();
+        decoded = frame.image;
+      }
     } catch (_) {
       decoded = null;
     } finally {
       codec?.dispose();
     }
-    _loadingImages.remove(data.id);
-    if (!mounted) {
+    final sameSession = mounted && widget.sessionId == sessionId;
+    if (sameSession) _loadingImages.remove(imageId);
+    if (!sameSession) {
       decoded?.dispose();
       return;
     }
     final stillPresent =
-        _frame?.images.any((image) => image.id == data.id) ?? false;
+        _frame?.images.any((image) => image.imageId == imageId) ?? false;
     if (!stillPresent || decoded == null) {
       decoded?.dispose();
+      if (stillPresent) {
+        final attempts = (_terminalImageRetries[imageId] ?? 0) + 1;
+        _terminalImageRetries[imageId] = attempts;
+        if (attempts <= 2) {
+          Future<void>.delayed(const Duration(milliseconds: 350), () {
+            if (!mounted) return;
+            final frame = _frame;
+            if (frame != null) _syncTerminalImages(frame);
+          });
+        }
+      }
       return;
     }
+    _terminalImageRetries.remove(imageId);
     setState(() {
-      _terminalImages[data.id]?.dispose();
-      _terminalImages[data.id] = decoded!;
+      _terminalImages[imageId]?.dispose();
+      _terminalImages[imageId] = decoded!;
+      _terminalImageWidths[imageId] = targetWidth;
     });
   }
 

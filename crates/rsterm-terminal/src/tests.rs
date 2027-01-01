@@ -2264,3 +2264,135 @@ fn images_follow_scroll_regions_and_are_clamped_on_resize() {
     assert_eq!(term.screen.screen_images()[0].row, 4);
     assert!(term.screen.screen_images()[0].cols <= 20);
 }
+
+#[test]
+fn images_survive_scrollback_reflow_and_checkpoint_frames() {
+    let mut term = Terminal::new(4, 20);
+    term.set_zsh_quirks(false);
+    let b64 = tiny_png_b64();
+    // Place an image at row 0, then scroll it into history.
+    term.write(format!("\x1b[1;1H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    let content_id = term.screen.screen_images()[0].image_id;
+    term.write(b"line1\r\nline2\r\nline3\r\nline4\r\nline5");
+    assert!(
+        term.screen.screen_images().is_empty(),
+        "image scrolled off the live screen"
+    );
+    assert!(term.screen.image_bytes(content_id).is_some());
+    let scrollback_rows = term.screen.scrollback_lines();
+    assert!(scrollback_rows > 0);
+    let all = term
+        .screen
+        .viewport_images(0, scrollback_rows + term.screen.rows);
+    let image = all
+        .iter()
+        .find(|image| image.image_id == content_id)
+        .expect("scrollback image visible in virtual history");
+    assert_eq!(image.col, 0);
+
+    // Frame projection at the top of history includes the image placement and
+    // only carries a content reference, not PNG bytes.
+    let theme = crate::frame::FrameTheme {
+        fg: (220, 220, 220),
+        bg: (30, 30, 30),
+        palette: [(0, 0, 0); 16],
+    };
+    let mut cache = crate::frame::FrameRowCache::new();
+    let max_scroll = term.screen.max_scroll_offset(4);
+    assert!(max_scroll > 0);
+    let frame = crate::frame::build_frame_cached(
+        &term.screen,
+        crate::frame::FrameView {
+            session_id: "s",
+            rows: 4,
+            cols: 20,
+            scroll_offset: max_scroll as u32,
+        },
+        &theme,
+        false,
+        1,
+        false,
+        0,
+        &mut cache,
+    );
+    assert!(
+        frame
+            .images
+            .iter()
+            .any(|image| image.image_id == content_id)
+    );
+    assert!(frame.images.iter().all(|image| image.row < 4));
+
+    // Resize reflow keeps the anchored placement accessible and bounded.
+    term.resize(4, 9);
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.iter().any(|image| image.image_id == content_id));
+    term.resize(4, 20);
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    let image = all
+        .iter()
+        .find(|image| image.image_id == content_id)
+        .expect("image survives reflow");
+    assert!(image.cols <= 20);
+}
+
+#[test]
+fn alternate_screen_isolation_and_ed2_ed3_image_lifecycle() {
+    let mut term = Terminal::new(4, 20);
+    term.set_zsh_quirks(false);
+    let b64 = tiny_png_b64();
+    term.write(format!("\x1b[1;1H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    let main_id = term.screen.screen_images()[0].image_id;
+
+    // Alternate screen starts empty and does not leak its images back.
+    term.write(b"\x1b[?1049h");
+    assert!(term.screen.screen_images().is_empty());
+    term.write(format!("\x1b[2;2H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    term.write(b"\x1b[?1049l");
+    assert_eq!(term.screen.screen_images().len(), 1);
+    assert_eq!(term.screen.screen_images()[0].image_id, main_id);
+
+    // Scroll the main image into history, place another on screen.
+    term.write(b"\r\n\r\n\r\n\r\n");
+    assert!(term.screen.screen_images().is_empty());
+    term.write(format!("\x1b[1;3H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    // ED 2 clears the live screen placement but keeps scrollback history.
+    term.write(b"\x1b[2J");
+    assert!(term.screen.screen_images().is_empty());
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.iter().any(|image| image.image_id == main_id));
+    // ED 3 clears scrollback images and releases unreferenced blobs.
+    term.write(b"\x1b[3J");
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.is_empty());
+    assert!(term.screen.image_bytes(main_id).is_none());
+}
+
+#[test]
+fn scrollback_trim_releases_scrollback_image_placements() {
+    let mut term = Terminal::new(3, 10);
+    term.set_zsh_quirks(false);
+    term.screen.set_scrollback_limit(1);
+    let b64 = tiny_png_b64();
+    term.write(format!("\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    let content_id = term.screen.screen_images()[0].image_id;
+    for i in 0..8 {
+        term.write(format!("line{i}\r\n").as_bytes());
+    }
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 3);
+    assert!(all.iter().all(|image| image.image_id != content_id));
+    assert!(term.screen.image_bytes(content_id).is_none());
+}

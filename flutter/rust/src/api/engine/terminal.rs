@@ -21,6 +21,26 @@ impl Engine {
         super::offload(move || engine.terminal_frame(id)).await
     }
 
+    /// Fetch the shared PNG bytes for one image content id. The frame only
+    /// carries stable content ids so repeated placements share one transfer.
+    #[flutter_rust_bridge::frb(ignore)]
+    pub fn terminal_image(&self, id: String, image_id: u32) -> Option<Vec<u8>> {
+        let slot = self.sessions.get(&id)?;
+        let entry = slot.lock();
+        let term = entry.as_terminal()?;
+        term.core
+            .terminal
+            .screen
+            .image_bytes(image_id)
+            .map(|bytes| bytes.to_vec())
+    }
+
+    /// Offloaded variant of [`Self::terminal_image`] for Flutter/Web adapters.
+    pub async fn terminal_image_async(&self, id: String, image_id: u32) -> Option<Vec<u8>> {
+        let engine = self.clone();
+        super::offload(move || engine.terminal_image(id, image_id)).await
+    }
+
     /// Project (or reuse) the cached terminal frame and return a shared handle.
     ///
     /// Server-side callers encode from the shared frame outside the engine

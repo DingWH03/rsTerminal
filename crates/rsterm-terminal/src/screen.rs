@@ -37,6 +37,7 @@ mod auto_color;
 mod bidi;
 mod graphics;
 mod handler;
+mod images;
 mod layout;
 mod osc;
 mod semantic;
@@ -44,6 +45,9 @@ mod termcap;
 
 use auto_color::*;
 pub use auto_color::{AutoColor, compute_row_auto_colors};
+pub use bidi::{BidiRowLayout, BidiRun};
+pub use images::ScreenImage;
+use images::*;
 use layout::*;
 pub use layout::{Cell, cell_display_width, char_display_width};
 use semantic::*;
@@ -64,21 +68,6 @@ struct KittyChunk {
     quiet: u32,
     columns: Option<usize>,
     rows: Option<usize>,
-}
-
-/// A decoded terminal image (Sixel / Kitty graphics / iTerm2 inline image)
-/// anchored to a live screen cell. PNG bytes are cached until the placement
-/// scrolls off screen or is cleared.
-#[derive(Clone, Debug)]
-pub struct ScreenImage {
-    pub id: u32,
-    /// Kitty graphics image id when placed through the Kitty protocol.
-    pub kitty_id: Option<u32>,
-    pub row: usize,
-    pub col: usize,
-    pub cols: usize,
-    pub rows: usize,
-    pub png: Vec<u8>,
 }
 
 pub struct Screen {
@@ -259,10 +248,17 @@ pub struct Screen {
     /// Latest text received via OSC 52 from the running application.
     pub clipboard_text: String,
 
-    /// Screen-anchored graphics from Sixel / Kitty / iTerm2 protocols.
-    screen_images: Vec<ScreenImage>,
+    /// Graphics placements from Sixel / Kitty / iTerm2 protocols. Screen
+    /// placements anchor to live rows; scrollback placements anchor to
+    /// logical lines and follow reflow.
+    image_placements: Vec<images::ImagePlacement>,
+    image_store: images::ImageStore,
+    /// Content ids pinned while alternate-screen placements are temporarily
+    /// detached during saved-main resize/reflow.
+    detached_image_refs: Vec<u32>,
     next_image_id: u32,
-    kitty_images: HashMap<u32, Vec<u8>>,
+    /// Kitty protocol image id -> content id in the shared image store.
+    kitty_images: HashMap<u32, u32>,
     kitty_chunks: HashMap<u32, KittyChunk>,
 
     /// OSC 8 hyperlink URI table; cell.hyperlink indexes this table (0 = none).
@@ -294,6 +290,23 @@ enum Charset {
     DecGraphics,
 }
 
+enum ReflowImageAnchor {
+    Logical {
+        line_idx: usize,
+        logical_cell: usize,
+        fallback_col: usize,
+    },
+    ScreenKeep {
+        row: usize,
+        col: usize,
+    },
+}
+
+struct PendingReflowImage {
+    placement: ImagePlacement,
+    anchor: ReflowImageAnchor,
+}
+
 struct MainScreenState {
     cells: Vec<Vec<Cell>>,
     dirty_auto_rows: Vec<bool>,
@@ -310,7 +323,7 @@ struct MainScreenState {
     saved_origin_mode: bool,
     saved_auto_wrap: bool,
     saved_pending_wrap: bool,
-    screen_images: Vec<ScreenImage>,
+    image_placements: Vec<images::ImagePlacement>,
     scroll_top: usize,
     scroll_bottom: usize,
     origin_mode: bool,
@@ -478,7 +491,9 @@ impl Screen {
             bell_seq: 0,
             clipboard_seq: 0,
             clipboard_text: String::new(),
-            screen_images: Vec::new(),
+            image_placements: Vec::new(),
+            image_store: Self::init_image_store(),
+            detached_image_refs: Vec::new(),
             next_image_id: 1,
             kitty_images: HashMap::new(),
             kitty_chunks: HashMap::new(),
@@ -1029,8 +1044,11 @@ impl Screen {
     /// Trim scrollback (and visual cache) front when exceeding the limit.
     fn trim_scrollback_front(&mut self) {
         let excess = self.scrollback.len().saturating_sub(self.scrollback_limit);
+        let mut removed_ids = Vec::with_capacity(excess);
         for _ in 0..excess {
-            self.scrollback.pop_front();
+            if let Some(line) = self.scrollback.pop_front() {
+                removed_ids.push(line.id);
+            }
             let start = self.visual_starts.remove(0);
             let end = self
                 .visual_starts
@@ -1043,6 +1061,9 @@ impl Screen {
             for s in &mut self.visual_starts {
                 *s -= removed;
             }
+        }
+        if !removed_ids.is_empty() {
+            self.prune_scrollback_images_for_removed_lines(&removed_ids);
         }
     }
 
@@ -1058,6 +1079,9 @@ impl Screen {
         self.visual_cache.clear();
         self.visual_starts.clear();
         self.visual_wrapped.clear();
+        self.image_placements
+            .retain(|placement| matches!(placement.anchor, ImageAnchor::Screen { .. }));
+        self.gc_image_store();
     }
 
     fn row_is_blank(&self, y: usize) -> bool {
@@ -1230,6 +1254,8 @@ impl Screen {
             self.suppress_extra_crlf_newline = false;
             self.in_zsh_line_pad = false;
             self.postdisplay_leading_space = false;
+            self.image_placements.clear();
+            self.gc_image_store();
             return;
         }
         let saved_dirty_rows = std::mem::replace(&mut self.dirty_auto_rows, vec![false; self.rows]);
@@ -1252,7 +1278,7 @@ impl Screen {
             saved_origin_mode: self.saved_origin_mode,
             saved_auto_wrap: self.saved_auto_wrap,
             saved_pending_wrap: self.saved_pending_wrap,
-            screen_images: std::mem::take(&mut self.screen_images),
+            image_placements: std::mem::take(&mut self.image_placements),
             scroll_top: self.scroll_top,
             scroll_bottom: self.scroll_bottom,
             origin_mode: self.origin_mode,
@@ -1288,7 +1314,8 @@ impl Screen {
         self.dirty_auto_rows.resize(self.rows, false);
         self.wrapped = main.wrapped;
         self.current_attrs = main.current_attrs;
-        self.screen_images = main.screen_images;
+        self.image_placements = main.image_placements;
+        self.gc_image_store();
         self.active_hyperlink = 0;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
@@ -1400,6 +1427,7 @@ impl Screen {
         let old_cells = std::mem::take(&mut self.cells);
         let old_wrapped = std::mem::take(&mut self.wrapped);
         let old_dirty = std::mem::take(&mut self.dirty_auto_rows);
+        let old_image_placements = std::mem::take(&mut self.image_placements);
         let old_cursor_y = self.cursor_y;
         let old_cursor_x = self.cursor_x;
 
@@ -1485,6 +1513,11 @@ impl Screen {
         // If the first active row is a continuation, its prefix is the newest
         // logical line in scrollback.  Recombine them before reflow so growing the
         // terminal can join the line cleanly across the scrollback/screen boundary.
+        let prefix_line_id = if first_wrapped.first().copied().unwrap_or(false) {
+            self.scrollback.back().map(|line| line.id)
+        } else {
+            None
+        };
         if first_wrapped.first().copied().unwrap_or(false)
             && let Some(prefix) = self.pop_last_logical_with_visuals()
         {
@@ -1534,21 +1567,168 @@ impl Screen {
         // visible segment remains `wrapped=true`; when it later scrolls up,
         // `scroll_up` will extend this same logical line instead of creating a
         // duplicate hard line.
-        for (li, segment) in visual_rows.iter().take(visible_start) {
+        let mut scrollback_outcomes: Vec<Option<(u64, usize)>> = vec![None; visible_start];
+        for (global_row, (li, segment)) in visual_rows.iter().take(visible_start).enumerate() {
             let line = &logical_lines[*li];
             let cells = line.cells
                 [segment.start.min(line.cells.len())..segment.end.min(line.cells.len())]
                 .to_vec();
             let dirty = line.dirty_auto;
+            let base_offset = if segment.wrapped {
+                self.scrollback
+                    .back()
+                    .map(|line| line.cells.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             if segment.wrapped {
                 self.extend_last_logical_with_visuals(cells, dirty);
             } else {
                 self.append_logical_with_visuals(cells, dirty);
             }
+            if let Some(line) = self.scrollback.back() {
+                scrollback_outcomes[global_row] = Some((line.id, base_offset));
+            }
         }
         if visible_start > 0 {
             self.trim_scrollback_front();
         }
+
+        // Re-anchor image placements against the rebuilt logical lines.
+        let mut retained_scrollback = Vec::new();
+        let mut pending_images = Vec::new();
+        for placement in old_image_placements {
+            match placement.anchor {
+                ImageAnchor::Scrollback {
+                    line_id,
+                    logical_cell,
+                    col,
+                } => {
+                    if prefix_line_id == Some(line_id) {
+                        pending_images.push(PendingReflowImage {
+                            placement,
+                            anchor: ReflowImageAnchor::Logical {
+                                line_idx: 0,
+                                logical_cell,
+                                fallback_col: col,
+                            },
+                        });
+                    } else {
+                        retained_scrollback.push(placement);
+                    }
+                }
+                ImageAnchor::Screen { row, col } => {
+                    if row < old_active_rows && row < row_to_line.len() {
+                        let line_idx = row_to_line[row];
+                        let local = row_logical_offset_for_display_col(&old_cells[row], col);
+                        pending_images.push(PendingReflowImage {
+                            placement,
+                            anchor: ReflowImageAnchor::Logical {
+                                line_idx,
+                                logical_cell: row_base_offset[row] + local,
+                                fallback_col: col,
+                            },
+                        });
+                    } else {
+                        pending_images.push(PendingReflowImage {
+                            placement,
+                            anchor: ReflowImageAnchor::ScreenKeep { row, col },
+                        });
+                    }
+                }
+            }
+        }
+        if visible_start > 0 {
+            let valid_ids: std::collections::HashSet<u64> =
+                self.scrollback.iter().map(|line| line.id).collect();
+            retained_scrollback.retain(|placement| match &placement.anchor {
+                ImageAnchor::Scrollback { line_id, .. } => valid_ids.contains(line_id),
+                ImageAnchor::Screen { .. } => true,
+            });
+        }
+        let mut resolved_images = retained_scrollback;
+        for pending in pending_images {
+            let mut placement = pending.placement;
+            match pending.anchor {
+                ReflowImageAnchor::ScreenKeep { row, col } => {
+                    if row < rows && col < cols {
+                        placement.anchor = ImageAnchor::Screen { row, col };
+                        placement.cols = placement.cols.min(cols - col);
+                        placement.rows = placement.rows.min(rows - row);
+                        if placement.cols > 0 && placement.rows > 0 {
+                            resolved_images.push(placement);
+                        }
+                    }
+                }
+                ReflowImageAnchor::Logical {
+                    line_idx,
+                    logical_cell,
+                    fallback_col,
+                } => {
+                    let Some(line) = logical_lines.get(line_idx) else {
+                        continue;
+                    };
+                    let mut chosen: Option<(usize, &VisualSegment)> = None;
+                    let mut fallback: Option<(usize, &VisualSegment)> = None;
+                    for (global_row, (li, segment)) in visual_rows.iter().enumerate() {
+                        if *li != line_idx {
+                            continue;
+                        }
+                        fallback = Some((global_row, segment));
+                        if logical_cell < segment.end
+                            || (segment.start == segment.end && logical_cell == 0)
+                        {
+                            chosen = Some((global_row, segment));
+                            break;
+                        }
+                    }
+                    let Some((global_row, segment)) = chosen.or(fallback) else {
+                        continue;
+                    };
+                    let rel = logical_cell
+                        .saturating_sub(segment.start)
+                        .min(segment.end.saturating_sub(segment.start));
+                    let computed_col = logical_display_col(
+                        &line.cells,
+                        segment.start,
+                        (segment.start + rel).min(line.cells.len()),
+                    );
+                    let col = if logical_cell < line.cells.len() {
+                        computed_col
+                    } else {
+                        fallback_col
+                    }
+                    .min(cols.saturating_sub(1));
+                    if global_row < visible_start {
+                        let Some((line_id, base)) =
+                            scrollback_outcomes.get(global_row).copied().flatten()
+                        else {
+                            continue;
+                        };
+                        placement.anchor = ImageAnchor::Scrollback {
+                            line_id,
+                            logical_cell: base + rel,
+                            col,
+                        };
+                        placement.cols = placement.cols.min(cols.max(1));
+                        resolved_images.push(placement);
+                    } else {
+                        let row = global_row - visible_start;
+                        if row < rows {
+                            placement.anchor = ImageAnchor::Screen { row, col };
+                            placement.cols = placement.cols.min(cols - col);
+                            placement.rows = placement.rows.min(rows - row);
+                            if placement.cols > 0 && placement.rows > 0 {
+                                resolved_images.push(placement);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.image_placements = resolved_images;
+        self.gc_image_store();
 
         self.cells = Vec::with_capacity(rows);
         self.wrapped = Vec::with_capacity(rows);
@@ -1631,7 +1811,7 @@ impl Screen {
         let alt_saved_origin_mode = self.saved_origin_mode;
         let alt_saved_auto_wrap = self.saved_auto_wrap;
         let alt_saved_pending_wrap = self.saved_pending_wrap;
-        let alt_screen_images = std::mem::take(&mut self.screen_images);
+        let alt_image_placements = std::mem::take(&mut self.image_placements);
         let alt_scroll_top = self.scroll_top;
         let alt_scroll_bottom = self.scroll_bottom;
         let alt_origin_mode = self.origin_mode;
@@ -1648,13 +1828,18 @@ impl Screen {
         self.saved_origin_mode = main.saved_origin_mode;
         self.saved_auto_wrap = main.saved_auto_wrap;
         self.saved_pending_wrap = main.saved_pending_wrap;
-        self.screen_images = main.screen_images;
+        self.image_placements = main.image_placements;
         self.scroll_top = main.scroll_top;
         self.scroll_bottom = main.scroll_bottom;
         self.origin_mode = main.origin_mode;
         self.pending_wrap = main.pending_wrap;
 
+        self.detached_image_refs = alt_image_placements
+            .iter()
+            .map(|placement| placement.image_id)
+            .collect();
         self.reflow_visible_main_grid(rows, cols);
+        self.detached_image_refs.clear();
 
         main.cells = std::mem::replace(&mut self.cells, alt_cells);
         main.wrapped = std::mem::replace(&mut self.wrapped, alt_wrapped);
@@ -1670,9 +1855,8 @@ impl Screen {
         main.saved_origin_mode = self.saved_origin_mode;
         main.saved_auto_wrap = self.saved_auto_wrap;
         main.saved_pending_wrap = self.saved_pending_wrap;
-        main.screen_images = std::mem::take(&mut self.screen_images);
-        main.screen_images
-            .retain(|image| image.row < rows && image.col < cols);
+        main.image_placements = std::mem::take(&mut self.image_placements);
+        Self::clamp_placement_list(&mut main.image_placements, rows, cols);
         main.scroll_top = 0;
         main.scroll_bottom = rows.saturating_sub(1);
         main.origin_mode = false;
@@ -1689,7 +1873,9 @@ impl Screen {
         self.saved_origin_mode = alt_saved_origin_mode;
         self.saved_auto_wrap = alt_saved_auto_wrap;
         self.saved_pending_wrap = alt_saved_pending_wrap;
-        self.screen_images = alt_screen_images;
+        self.image_placements = alt_image_placements;
+        Self::clamp_placement_list(&mut self.image_placements, rows, cols);
+        self.gc_image_store();
         self.scroll_top = alt_scroll_top;
         self.scroll_bottom = alt_scroll_bottom;
         self.origin_mode = alt_origin_mode;
@@ -2240,9 +2426,6 @@ impl Screen {
 
     fn scroll_up(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
-        if n > 0 && !self.screen_images.is_empty() {
-            self.scroll_images_up_in_region(n);
-        }
         let start = self.scroll_top;
         let use_scrollback = !self.in_alternate_screen();
 
@@ -2255,6 +2438,7 @@ impl Screen {
                 self.dirty_auto_rows.remove(start);
             }
 
+            let mut line_anchor = None;
             if use_scrollback {
                 // If the following row is a continuation, the removed row is an
                 // interior segment of a logical line.  Keep trailing spaces so
@@ -2268,9 +2452,23 @@ impl Screen {
                     // New logical line.
                     self.append_logical_with_visuals(logical_cells, removed_dirty);
                 }
+                if let Some(line) = self.scrollback.back() {
+                    let segment_start = layout_logical_line_segments(line, self.cols, false)
+                        .last()
+                        .map(|segment| segment.start)
+                        .unwrap_or(0);
+                    line_anchor = Some((line.id, segment_start));
+                }
 
                 self.trim_scrollback_front();
             }
+            self.scroll_images_up_step(
+                start,
+                self.scroll_bottom.min(self.rows.saturating_sub(1)),
+                use_scrollback,
+                &removed,
+                line_anchor,
+            );
 
             let blank = self.blank_scroll_row();
             self.cells.insert(self.scroll_bottom, blank);
@@ -2281,7 +2479,7 @@ impl Screen {
 
     fn scroll_down(&mut self, n: usize) {
         let n = n.min(self.scroll_bottom - self.scroll_top + 1);
-        if n > 0 && !self.screen_images.is_empty() {
+        if n > 0 {
             self.scroll_images_down_in_region(n);
         }
         for _ in 0..n {
@@ -2514,6 +2712,7 @@ impl Screen {
         self.cursor_x = 0;
         self.cursor_y = 0;
         self.pending_wrap = false;
+        self.clear_screen_images();
     }
 
     /// Register or activate an OSC 8 hyperlink URI.
@@ -2538,10 +2737,6 @@ impl Screen {
         let id = self.hyperlinks.len() as u32;
         self.hyperlink_ids.insert(uri.to_string(), id);
         self.active_hyperlink = id;
-    }
-
-    pub fn screen_images(&self) -> &[ScreenImage] {
-        &self.screen_images
     }
 
     /// Resolve a cell hyperlink id back to its URI.

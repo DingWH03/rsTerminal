@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -29,9 +30,20 @@ class _TerminalBridge extends Bridge {
   final List<(int, int, int, bool, bool)> sentMouse = [];
   int selectionCalls = 0;
   bool? lastRectangular;
+  int? lastSelectionStartCol;
+  int? lastSelectionEndCol;
+  final List<int> requestedImages = [];
 
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) async => frame;
+
+  @override
+  Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
+    requestedImages.add(imageId);
+    return images[imageId];
+  }
+
+  final Map<int, Uint8List> images = {};
 
   @override
   void sendBytes(String id, Uint8List bytes) {
@@ -89,6 +101,8 @@ class _TerminalBridge extends Bridge {
   }) async {
     selectionCalls++;
     lastRectangular = rectangular;
+    lastSelectionStartCol = startCol;
+    lastSelectionEndCol = endCol;
     return 'hello';
   }
 }
@@ -115,6 +129,8 @@ TerminalFrame _frame({
   bool mouseReporting = false,
   bool mouseReportDrag = false,
   bool mouseReportMotion = false,
+  List<TerminalImageData> images = const [],
+  List<TerminalBidiRowData> bidiRows = const [],
 }) {
   const rows = 3;
   const cols = 20;
@@ -165,7 +181,8 @@ TerminalFrame _frame({
     }),
     links: const [],
     clusters: const [],
-    images: const [],
+    images: images,
+    bidiRows: bidiRows,
   );
 }
 
@@ -1041,4 +1058,173 @@ void main() {
     expect(bridge.selectionCalls, greaterThan(0));
     expect(surfaceController.hasSelection, isTrue);
   });
+
+  testWidgets(
+    'bidi rows map mouse selection to logical columns but keep raw mouse reports',
+    (tester) async {
+      final visualToLogical = List<int>.filled(20, 19);
+      final logicalToVisual = List<int>.filled(20, 19);
+      final bidiRow = TerminalBidiRowData(
+        row: 0,
+        visualToLogical: Uint32List.fromList(visualToLogical),
+        logicalToVisual: Uint32List.fromList(logicalToVisual),
+        runs: const [],
+      );
+      final bridge = _TerminalBridge(_frame(bidiRows: [bidiRow]));
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+      final surfaceController = TerminalSurfaceController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 640,
+                  height: 240,
+                  child: TerminalSurface(
+                    sessionId: 's1',
+                    surfaceController: surfaceController,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final rect = tester.getRect(find.byType(TerminalSurface));
+      final gesture = await tester.startGesture(
+        rect.topLeft + const Offset(12, 12),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await gesture.moveTo(rect.topLeft + const Offset(150, 12));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(bridge.selectionCalls, greaterThan(0));
+      expect(bridge.lastSelectionStartCol, 19);
+      expect(bridge.lastSelectionEndCol, 19);
+
+      // Mouse reporting still uses the raw visual grid coordinate, not the
+      // logical mapping.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      final mouseBridge = _TerminalBridge(
+        _frame(
+          mouseReporting: true,
+          mouseReportDrag: true,
+          bidiRows: [bidiRow],
+        ),
+      );
+      final mouseController = AppController(
+        bridge: mouseBridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(mouseController.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: mouseController,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 640,
+                  height: 240,
+                  child: TerminalSurface(
+                    sessionId: 's1',
+                    surfaceController: TerminalSurfaceController(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final right = await tester.startGesture(
+        rect.topLeft + const Offset(80, 30),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump();
+      await right.up();
+      await tester.pumpAndSettle();
+      final sent = mouseBridge.sentMouse.where((m) => m.$1 == 2).toList();
+      expect(sent, isNotEmpty);
+      expect(sent.first.$2, isNot(19));
+      expect(sent.first.$2, greaterThanOrEqualTo(0));
+    },
+  );
+
+  testWidgets(
+    'terminal fetches content-addressed images once and caches them',
+    (tester) async {
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final bridge = _TerminalBridge(
+        _frame(
+          images: const [
+            TerminalImageData(
+              id: 1,
+              imageId: 7,
+              row: 0,
+              col: 0,
+              cols: 1,
+              rows: 1,
+            ),
+            TerminalImageData(
+              id: 2,
+              imageId: 7,
+              row: 1,
+              col: 1,
+              cols: 1,
+              rows: 1,
+            ),
+          ],
+        ),
+      )..images[7] = png;
+      final controller = AppController(
+        bridge: bridge,
+        bootstrap: _bootstrap(),
+        l10n: l10n,
+        runtimeTicker: false,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppScope(
+            controller: controller,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 640,
+                  height: 240,
+                  child: TerminalSurface(
+                    sessionId: 's1',
+                    surfaceController: TerminalSurfaceController(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(bridge.requestedImages.where((id) => id == 7).length, 1);
+    },
+  );
 }

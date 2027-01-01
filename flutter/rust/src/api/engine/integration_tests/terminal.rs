@@ -498,6 +498,36 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
 }
 
 #[test]
+fn terminal_frame_references_images_and_fetches_blob_by_content_id() {
+    let dir = TempDir::new("terminal-images");
+    let engine = test_engine(dir.path());
+    let id = "terminal-image-test";
+    let input = install_terminal(&engine, id);
+    // 2x2 red Sixel image decoded to PNG in the terminal.
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::Data(b"\x1bPq\"1;1;2;2#1;2;100;0;0#1~~\x1b\\".to_vec()),
+    );
+    engine.tick();
+    let frame = engine.terminal_frame(id.to_string()).expect("frame");
+    assert_eq!(frame.images.len(), 1);
+    let placement = &frame.images[0];
+    assert!(placement.image_id > 0);
+    let bytes = engine
+        .terminal_image(id.to_string(), placement.image_id)
+        .expect("image bytes");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(engine.terminal_image(id.to_string(), 99_999).is_none());
+    assert!(
+        engine
+            .terminal_image("missing".into(), placement.image_id)
+            .is_none()
+    );
+}
+
+#[test]
 fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let dir = TempDir::new("terminal-revisions");
     let engine = test_engine(dir.path());

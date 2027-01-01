@@ -251,6 +251,11 @@ pub(crate) fn dispatch_rpc(
         "duplicateSession" => to_value(engine.duplicate_session(p_str(params, "id")?)),
         "tick" => to_value(engine.tick()),
         "terminalFrame" => to_value(engine.terminal_frame(p_str(params, "id")?)),
+        "terminalImage" => to_value(
+            engine
+                .terminal_image(p_str(params, "id")?, p_u32(params, "imageId")?)
+                .map(|bytes| crate::wire::encode_base64(&bytes)),
+        ),
         "terminalFilesRevision" => to_value(engine.terminal_files_revision(p_str(params, "id")?)),
         "sendBytes" => {
             engine.send_bytes(p_str(params, "id")?, p_bytes(params, "bytes"));

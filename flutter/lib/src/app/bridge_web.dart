@@ -450,6 +450,17 @@ class Bridge extends BridgeContract {
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) async => _frames[id];
   @override
+  Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
+    final raw = await _rpc('terminalImage', {'id': id, 'imageId': imageId});
+    if (raw is! String || raw.isEmpty) return null;
+    try {
+      return base64Decode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<int> terminalFilesRevision(String id) async =>
       _terminalFilesRevisions[id] ?? 0;
 

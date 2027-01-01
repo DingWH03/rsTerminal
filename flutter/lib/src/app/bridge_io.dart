@@ -248,6 +248,14 @@ class Bridge extends BridgeContract {
   Future<TerminalFrame?> terminalFrameAsync(String id) =>
       engine.terminalFrameAsync(id: id);
   @override
+  Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
+    final data = await engine.terminalImageAsync(id: id, imageId: imageId);
+    if (data == null) return null;
+    if (data is Uint8List) return data;
+    return Uint8List.fromList((data as List).cast<int>());
+  }
+
+  @override
   Future<int> terminalFilesRevision(String id) async =>
       (await engine.terminalFilesRevision(id: id)).toInt();
   @override

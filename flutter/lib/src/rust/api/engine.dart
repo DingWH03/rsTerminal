@@ -658,6 +658,12 @@ abstract class Engine implements RustOpaqueInterface {
   /// the UI isolate and the shared FRB worker pool.
   Future<TerminalFrame?> terminalFrameAsync({required String id});
 
+  /// Offloaded variant of [`Self::terminal_image`] for Flutter/Web adapters.
+  Future<Uint8List?> terminalImageAsync({
+    required String id,
+    required int imageId,
+  });
+
   /// Offloaded FRB entry for [`Self::terminal_search`].
   Future<List<TextSearchMatchData>> terminalSearchOffload({
     required String id,

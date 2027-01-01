@@ -107,11 +107,30 @@ pub(super) fn build_frame_cached(
             .into_iter()
             .map(|image| TerminalImageData {
                 id: image.id,
+                image_id: image.image_id,
                 row: image.row,
                 col: image.col,
                 cols: image.cols,
                 rows: image.rows,
-                png: image.png,
+            })
+            .collect(),
+        bidi_rows: frame
+            .bidi_rows
+            .into_iter()
+            .map(|row| TerminalBidiRowData {
+                row: row.row,
+                visual_to_logical: row.visual_to_logical.into_iter().map(u32::from).collect(),
+                logical_to_visual: row.logical_to_visual.into_iter().map(u32::from).collect(),
+                runs: row
+                    .runs
+                    .into_iter()
+                    .map(|run| TerminalBidiRunData {
+                        start_col: u32::from(run.start_col),
+                        cols: u32::from(run.cols),
+                        visual_col: u32::from(run.visual_col),
+                        level: u32::from(run.level),
+                    })
+                    .collect(),
             })
             .collect(),
     }

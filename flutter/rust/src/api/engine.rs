@@ -50,10 +50,11 @@ use super::types::{
     FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
     MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
     SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
-    SystemSshKeyData, TerminalCellData, TerminalClusterData, TerminalFrame, TerminalImageData,
-    TerminalLinkData, TextEditApplyResultData, TextEditEventData, TextEditOperationData,
-    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    SystemSshKeyData, TerminalBidiRowData, TerminalBidiRunData, TerminalCellData,
+    TerminalClusterData, TerminalFrame, TerminalImageData, TerminalLinkData,
+    TextEditApplyResultData, TextEditEventData, TextEditOperationData, TextHighlightData,
+    TextHighlightSpanData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
+    TransferData, TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;

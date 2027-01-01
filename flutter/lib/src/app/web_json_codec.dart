@@ -721,25 +721,67 @@ TerminalImageData decodeTerminalImageData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
   return TerminalImageData(
     id: ((m['id'] as num?)?.toInt() ?? 0),
+    imageId: ((m['imageId'] as num?)?.toInt() ?? 0),
     row: ((m['row'] as num?)?.toInt() ?? 0),
     col: ((m['col'] as num?)?.toInt() ?? 0),
     cols: ((m['cols'] as num?)?.toInt() ?? 0),
     rows: ((m['rows'] as num?)?.toInt() ?? 0),
-    png: Uint8List.fromList(
-      (m['png'] as List? ?? const [])
-          .map((e) => (e as num).toInt())
-          .toList(growable: false),
-    ),
   );
 }
 
 Map<String, dynamic> encodeTerminalImageData(TerminalImageData value) => {
   'id': value.id,
+  'imageId': value.imageId,
   'row': value.row,
   'col': value.col,
   'cols': value.cols,
   'rows': value.rows,
-  'png': value.png.toList(growable: false),
+};
+
+TerminalBidiRunData decodeTerminalBidiRunData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalBidiRunData(
+    startCol: ((m['startCol'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    visualCol: ((m['visualCol'] as num?)?.toInt() ?? 0),
+    level: ((m['level'] as num?)?.toInt() ?? 0),
+  );
+}
+
+Map<String, dynamic> encodeTerminalBidiRunData(TerminalBidiRunData value) => {
+  'startCol': value.startCol,
+  'cols': value.cols,
+  'visualCol': value.visualCol,
+  'level': value.level,
+};
+
+TerminalBidiRowData decodeTerminalBidiRowData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalBidiRowData(
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    visualToLogical: Uint32List.fromList(
+      (m['visualToLogical'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+    logicalToVisual: Uint32List.fromList(
+      (m['logicalToVisual'] as List? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(growable: false),
+    ),
+    runs: ((m['runs'] as List?) ?? const [])
+        .map((e) => decodeTerminalBidiRunData(e))
+        .toList(growable: false),
+  );
+}
+
+Map<String, dynamic> encodeTerminalBidiRowData(TerminalBidiRowData value) => {
+  'row': value.row,
+  'visualToLogical': value.visualToLogical.toList(growable: false),
+  'logicalToVisual': value.logicalToVisual.toList(growable: false),
+  'runs': value.runs
+      .map((e) => encodeTerminalBidiRunData(e))
+      .toList(growable: false),
 };
 
 ImportedThemeData decodeImportedThemeData(Object? raw) {
@@ -824,6 +866,9 @@ TerminalFrame decodeTerminalFrame(Object? raw) {
     images: ((m['images'] as List?) ?? const [])
         .map((e) => decodeTerminalImageData(e))
         .toList(growable: false),
+    bidiRows: ((m['bidiRows'] as List?) ?? const [])
+        .map((e) => decodeTerminalBidiRowData(e))
+        .toList(growable: false),
   );
 }
 
@@ -872,6 +917,9 @@ Map<String, dynamic> encodeTerminalFrame(TerminalFrame value) => {
       .toList(growable: false),
   'images': value.images
       .map((e) => encodeTerminalImageData(e))
+      .toList(growable: false),
+  'bidiRows': value.bidiRows
+      .map((e) => encodeTerminalBidiRowData(e))
       .toList(growable: false),
 };
 

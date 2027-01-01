@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import '../rust/api/types.dart';
@@ -198,33 +197,52 @@ TerminalFrame decodeWebTerminalFrame(Object? raw) {
     images: ((m['images'] as List?) ?? const [])
         .map((e) => decodeTerminalImageData(e))
         .toList(growable: false),
+    bidiRows: ((m['bidiRows'] as List?) ?? const [])
+        .map((e) => decodeTerminalBidiRowData(e))
+        .toList(growable: false),
   );
 }
 
 TerminalImageData decodeTerminalImageData(Object? raw) {
   final m = Map<String, dynamic>.from(raw as Map);
-  final pngRaw = m['png'];
-  Uint8List png;
-  if (pngRaw is String) {
-    try {
-      png = base64Decode(pngRaw);
-    } catch (_) {
-      png = Uint8List(0);
-    }
-  } else {
-    png = Uint8List.fromList(
-      ((pngRaw as List?) ?? const [])
-          .map((e) => (e as num).toInt())
-          .toList(growable: false),
-    );
-  }
   return TerminalImageData(
     id: ((m['id'] as num?)?.toInt() ?? 0),
+    imageId: ((m['imageId'] as num?)?.toInt() ?? 0),
     row: ((m['row'] as num?)?.toInt() ?? 0),
     col: ((m['col'] as num?)?.toInt() ?? 0),
     cols: ((m['cols'] as num?)?.toInt() ?? 0),
     rows: ((m['rows'] as num?)?.toInt() ?? 0),
-    png: png,
+  );
+}
+
+Uint32List _decodeU32List(Object? raw) {
+  final list = (raw as List?) ?? const [];
+  final out = Uint32List(list.length);
+  for (var i = 0; i < list.length; i++) {
+    out[i] = (list[i] as num).toInt();
+  }
+  return out;
+}
+
+TerminalBidiRunData decodeTerminalBidiRunData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalBidiRunData(
+    startCol: ((m['startCol'] as num?)?.toInt() ?? 0),
+    cols: ((m['cols'] as num?)?.toInt() ?? 0),
+    visualCol: ((m['visualCol'] as num?)?.toInt() ?? 0),
+    level: ((m['level'] as num?)?.toInt() ?? 0),
+  );
+}
+
+TerminalBidiRowData decodeTerminalBidiRowData(Object? raw) {
+  final m = Map<String, dynamic>.from(raw as Map);
+  return TerminalBidiRowData(
+    row: ((m['row'] as num?)?.toInt() ?? 0),
+    visualToLogical: _decodeU32List(m['visualToLogical']),
+    logicalToVisual: _decodeU32List(m['logicalToVisual']),
+    runs: ((m['runs'] as List?) ?? const [])
+        .map((e) => decodeTerminalBidiRunData(e))
+        .toList(growable: false),
   );
 }
 

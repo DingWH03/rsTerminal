@@ -3,18 +3,15 @@
 use super::osc::decode_base64;
 use super::*;
 
-const MAX_IMAGE_BYTES: usize = 1_500_000;
-const MAX_TOTAL_IMAGE_BYTES: usize = 2_000_000;
-const MAX_IMAGES: usize = 16;
-const MAX_PIXELS: usize = 1024 * 1024;
-const MAX_DIMENSION: u32 = 1024;
-
 impl Screen {
     pub(super) fn handle_sixel(&mut self, payload: &str) {
         let Some((w, h, png)) = decode_sixel(payload) else {
             return;
         };
-        self.place_image_png(png, w, h, None, None, None);
+        let Some(image_id) = self.store_image_content(png) else {
+            return;
+        };
+        self.place_image_content(image_id, w, h, None, None, None);
     }
 
     pub(super) fn handle_osc1337(&mut self, rest: &str) {
@@ -49,7 +46,10 @@ impl Screen {
         let Some((w, h)) = png_dimensions(&bytes) else {
             return;
         };
-        self.place_image_png(bytes, w, h, cols_hint, rows_hint, None);
+        let Some(image_id) = self.store_image_content(bytes) else {
+            return;
+        };
+        self.place_image_content(image_id, w, h, cols_hint, rows_hint, None);
     }
 
     pub(super) fn handle_apc(&mut self, data: &str) {
@@ -171,24 +171,32 @@ impl Screen {
                 respond(self, false, effective_quiet);
                 return;
             };
-            if self.kitty_images.len() >= 8
-                && !self.kitty_images.contains_key(&id)
-                && let Some(first) = self.kitty_images.keys().next().copied()
-            {
-                self.kitty_images.remove(&first);
-            }
-            self.kitty_images.insert(id, bytes.clone());
+            let Some(image_id) = self.store_image_content(bytes) else {
+                respond(self, false, effective_quiet);
+                return;
+            };
+            self.insert_kitty_image(id, image_id);
             if effective_action == "T" {
-                self.screen_images
-                    .retain(|image| image.kitty_id != Some(id));
-                self.place_image_png(bytes, w, h, effective_columns, effective_rows, Some(id));
+                self.remove_placements_by_kitty(Some(id));
+                self.place_image_content(
+                    image_id,
+                    w,
+                    h,
+                    effective_columns,
+                    effective_rows,
+                    Some(id),
+                );
             }
             respond(self, true, effective_quiet);
             return;
         }
         match action.as_str() {
             "p" => {
-                let Some(bytes) = self.kitty_images.get(&id).cloned() else {
+                let Some(image_id) = self.kitty_images.get(&id).copied() else {
+                    respond(self, false, effective_quiet);
+                    return;
+                };
+                let Some(bytes) = self.image_bytes(image_id) else {
                     respond(self, false, effective_quiet);
                     return;
                 };
@@ -196,158 +204,25 @@ impl Screen {
                     respond(self, false, effective_quiet);
                     return;
                 };
-                self.screen_images
-                    .retain(|image| image.kitty_id != Some(id));
-                self.place_image_png(bytes, w, h, columns, rows, Some(id));
+                self.remove_placements_by_kitty(Some(id));
+                self.place_image_content(image_id, w, h, columns, rows, Some(id));
                 respond(self, true, effective_quiet);
             }
             "d" => {
                 if id == 0 {
                     self.kitty_images.clear();
                     self.kitty_chunks.clear();
-                    self.screen_images.retain(|image| image.kitty_id.is_none());
+                    self.remove_placements_by_kitty(None);
                 } else {
                     self.kitty_images.remove(&id);
                     self.kitty_chunks.remove(&id);
-                    self.screen_images
-                        .retain(|image| image.kitty_id != Some(id));
+                    self.remove_placements_by_kitty(Some(id));
                 }
+                self.gc_image_store();
                 respond(self, true, effective_quiet);
             }
             _ => respond(self, false, effective_quiet),
         }
-    }
-
-    fn place_image_png(
-        &mut self,
-        png: Vec<u8>,
-        width_px: u32,
-        height_px: u32,
-        cols_hint: Option<usize>,
-        rows_hint: Option<usize>,
-        kitty_id: Option<u32>,
-    ) {
-        if png.is_empty()
-            || png.len() > MAX_IMAGE_BYTES
-            || width_px == 0
-            || height_px == 0
-            || width_px > 4096
-            || height_px > 4096
-            || self.cols == 0
-            || self.rows == 0
-        {
-            return;
-        }
-        let cell_w = self.cell_pixel_width.max(1);
-        let cell_h = self.cell_pixel_height.max(1);
-        let mut cols = cols_hint.unwrap_or_else(|| width_px.div_ceil(cell_w).max(1) as usize);
-        let mut rows = rows_hint.unwrap_or_else(|| height_px.div_ceil(cell_h).max(1) as usize);
-        // Preserve the image aspect ratio when only one dimension was hinted.
-        if let Some(c) = cols_hint
-            && rows_hint.is_none()
-        {
-            let display_w = (c as f64) * f64::from(cell_w);
-            let display_h = display_w * f64::from(height_px) / f64::from(width_px);
-            rows = (display_h / f64::from(cell_h)).ceil().max(1.0) as usize;
-        } else if let Some(r) = rows_hint
-            && cols_hint.is_none()
-        {
-            let display_h = (r as f64) * f64::from(cell_h);
-            let display_w = display_h * f64::from(width_px) / f64::from(height_px);
-            cols = (display_w / f64::from(cell_w)).ceil().max(1.0) as usize;
-        }
-        cols = cols.clamp(1, 256);
-        rows = rows.clamp(1, 256);
-        let col = self.cursor_x.min(self.cols.saturating_sub(1));
-        let row = self.cursor_y.min(self.rows.saturating_sub(1));
-        let id = self.next_image_id;
-        self.next_image_id = self.next_image_id.wrapping_add(1).max(1);
-        while !self.screen_images.is_empty()
-            && (self.screen_images.len() >= MAX_IMAGES
-                || self
-                    .screen_images
-                    .iter()
-                    .map(|image| image.png.len())
-                    .sum::<usize>()
-                    + png.len()
-                    > MAX_TOTAL_IMAGE_BYTES)
-        {
-            self.screen_images.remove(0);
-        }
-        self.screen_images.push(ScreenImage {
-            id,
-            kitty_id,
-            row,
-            col,
-            cols: cols.min(self.cols),
-            rows: rows.min(self.rows),
-            png,
-        });
-    }
-
-    pub(super) fn clamp_images_to_screen(&mut self, rows: usize, cols: usize) {
-        self.screen_images.retain_mut(|image| {
-            if image.row >= rows || image.col >= cols {
-                return false;
-            }
-            image.cols = image.cols.min(cols - image.col);
-            image.rows = image.rows.min(rows - image.row);
-            image.cols > 0 && image.rows > 0
-        });
-    }
-
-    pub(super) fn scroll_images_up_in_region(&mut self, n: usize) {
-        let top = self.scroll_top.min(self.rows.saturating_sub(1));
-        let bottom = self.scroll_bottom.min(self.rows.saturating_sub(1));
-        self.screen_images.retain_mut(|image| {
-            if image.row < top || image.row > bottom {
-                return true;
-            }
-            if image.row < top.saturating_add(n) {
-                false
-            } else {
-                image.row -= n;
-                true
-            }
-        });
-    }
-
-    pub(super) fn scroll_images_down_in_region(&mut self, n: usize) {
-        let top = self.scroll_top.min(self.rows.saturating_sub(1));
-        let bottom = self.scroll_bottom.min(self.rows.saturating_sub(1));
-        self.screen_images.retain_mut(|image| {
-            if image.row < top || image.row > bottom {
-                return true;
-            }
-            image.row = image.row.saturating_add(n);
-            image.row <= bottom
-        });
-    }
-
-    pub(super) fn insert_lines_images(&mut self, at_row: usize, n: usize) {
-        let bottom = self.scroll_bottom.min(self.rows.saturating_sub(1));
-        self.screen_images.retain_mut(|image| {
-            if image.row < at_row || image.row > bottom {
-                return true;
-            }
-            image.row = image.row.saturating_add(n);
-            image.row <= bottom
-        });
-    }
-
-    pub(super) fn delete_lines_images(&mut self, at_row: usize, n: usize) {
-        let bottom = self.scroll_bottom.min(self.rows.saturating_sub(1));
-        self.screen_images.retain_mut(|image| {
-            if image.row < at_row || image.row > bottom {
-                return true;
-            }
-            if image.row < at_row.saturating_add(n) {
-                false
-            } else {
-                image.row -= n;
-                true
-            }
-        });
     }
 }
 

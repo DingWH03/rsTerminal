@@ -69,10 +69,16 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     return (b, a);
   }
 
-  CellPos? _cellAt(Offset pos, TerminalFrame f, _CellMetrics metrics) {
+  CellPos? _cellAt(
+    Offset pos,
+    TerminalFrame f,
+    _CellMetrics metrics, {
+    bool rawVisual = false,
+  }) {
     if (metrics.width <= 0 || metrics.height <= 0) return null;
-    final col = (pos.dx / metrics.width).floor().clamp(0, f.cols - 1);
+    final visualCol = (pos.dx / metrics.width).floor().clamp(0, f.cols - 1);
     final row = (pos.dy / metrics.height).floor().clamp(0, f.rows - 1);
+    final col = rawVisual ? visualCol : f.logicalColForVisual(row, visualCol);
     return CellPos(f.viewportStart + row, col);
   }
 
@@ -94,6 +100,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
       localPos,
       f,
       metrics ?? _CellMetrics.measure(profile!, _zoom, _fontFamily),
+      rawVisual: true,
     );
     if (cell == null) return;
     _lastMouseLocal = localPos;
@@ -150,7 +157,7 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (!f.mouseReportMotion || !_capturesMouse(f)) return;
     final metrics = _lastMetrics;
     if (metrics == null) return;
-    final cell = _cellAt(event.localPosition, f, metrics);
+    final cell = _cellAt(event.localPosition, f, metrics, rawVisual: true);
     if (cell == null || cell == _lastHoverCell) return;
     _lastHoverCell = cell;
     _sendMouseAt(f, 3, event.localPosition, motion: true);
@@ -449,11 +456,17 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (f.links.isEmpty || metrics.width <= 0 || metrics.height <= 0) {
       return null;
     }
-    final col = (pos.dx / metrics.width).floor();
+    final visualCol = (pos.dx / metrics.width).floor().clamp(0, f.cols - 1);
     final row = (pos.dy / metrics.height).floor();
     for (final link in f.links) {
-      if (link.row == row && col >= link.col && col < link.col + link.length) {
-        return link;
+      if (link.row != row) continue;
+      for (final span in f.visualSpansForLogicalSpan(
+        row,
+        link.col,
+        link.length,
+      )) {
+        final (from, to) = span;
+        if (visualCol >= from && visualCol <= to) return link;
       }
     }
     return null;
@@ -543,8 +556,14 @@ extension _TerminalSurfaceGestures on _TerminalSurfaceState {
     if (cell == null) return;
     if (_capturesMouse(f)) {
       if (!(f.mouseReportDrag || f.mouseReportMotion)) return;
-      if (cell == _lastHoverCell && !_mouseDown) return;
-      _lastHoverCell = cell;
+      final rawCell = _cellAt(
+        details.localFocalPoint,
+        f,
+        metrics,
+        rawVisual: true,
+      );
+      if (rawCell == null || (rawCell == _lastHoverCell && !_mouseDown)) return;
+      _lastHoverCell = rawCell;
       _sendMouseAt(f, 0, details.localFocalPoint, motion: true);
       return;
     }

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rsterm_highlight::SyntaxPalette;
 
-use crate::screen::{AutoColor, Cell, Color, Screen};
+use crate::screen::{AutoColor, BidiRowLayout, BidiRun, Cell, Color, Screen};
 
 /// Resolved theme colors needed to project a terminal frame.
 #[derive(Clone, PartialEq, Eq)]
@@ -66,12 +66,31 @@ pub struct FrameCluster {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameImage {
+    /// Stable placement id.
     pub id: u32,
+    /// Stable content id for the shared PNG blob store.
+    pub image_id: u32,
     pub row: u32,
     pub col: u32,
     pub cols: u32,
     pub rows: u32,
-    pub png: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameBidiRun {
+    pub start_col: u16,
+    pub cols: u16,
+    pub visual_col: u16,
+    pub level: u8,
+}
+
+/// Visual/logical mapping for one row containing RTL text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameBidiRow {
+    pub row: u32,
+    pub visual_to_logical: Vec<u16>,
+    pub logical_to_visual: Vec<u16>,
+    pub runs: Vec<FrameBidiRun>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,6 +143,8 @@ pub struct TerminalFrameData {
     pub links: Vec<FrameLink>,
     pub clusters: Vec<FrameCluster>,
     pub images: Vec<FrameImage>,
+    /// Rows containing RTL text with Rust-computed BiDi mappings.
+    pub bidi_rows: Vec<FrameBidiRow>,
 }
 
 #[derive(Clone)]
@@ -131,6 +152,7 @@ struct CachedProjectedRow {
     hash: u64,
     cells: Vec<FrameCell>,
     links: Vec<FrameLink>,
+    bidi: Option<BidiRowLayout>,
 }
 
 /// Upper bound for retained projected row cells per terminal view (~2 MiB for
@@ -291,6 +313,7 @@ fn project_row(
         hash: hash_row(line, cols),
         cells,
         links,
+        bidi: screen.row_bidi_layout(line, cols),
     }
 }
 
@@ -503,24 +526,37 @@ pub fn build_frame_cached(
         .into_iter()
         .map(|(id, text)| FrameCluster { id, text })
         .collect();
-    let scrollback_rows = if in_alt { 0 } else { screen.scrollback_lines() };
-    let images: Vec<FrameImage> = screen
-        .screen_images()
+    let bidi_rows: Vec<FrameBidiRow> = next_rows
         .iter()
-        .filter_map(|image| {
-            let virtual_row = scrollback_rows + image.row;
-            let display_row = virtual_row as isize - start as isize;
-            if display_row < 0 || display_row >= rows as isize {
-                return None;
-            }
-            Some(FrameImage {
-                id: image.id,
-                row: display_row as u32,
-                col: image.col as u32,
-                cols: image.cols as u32,
-                rows: image.rows as u32,
-                png: image.png.clone(),
+        .enumerate()
+        .filter_map(|(row, projected)| {
+            projected.bidi.as_ref().map(|layout| FrameBidiRow {
+                row: row as u32,
+                visual_to_logical: layout.visual_to_logical.clone(),
+                logical_to_visual: layout.logical_to_visual.clone(),
+                runs: layout
+                    .runs
+                    .iter()
+                    .map(|run: &BidiRun| FrameBidiRun {
+                        start_col: run.start_col,
+                        cols: run.cols,
+                        visual_col: run.visual_col,
+                        level: run.level,
+                    })
+                    .collect(),
             })
+        })
+        .collect();
+    let images: Vec<FrameImage> = screen
+        .viewport_images(start, rows)
+        .into_iter()
+        .map(|image| FrameImage {
+            id: image.id,
+            image_id: image.image_id,
+            row: image.row as u32,
+            col: image.col as u32,
+            cols: image.cols as u32,
+            rows: image.rows as u32,
         })
         .collect();
     if cache_enabled {
@@ -576,6 +612,7 @@ pub fn build_frame_cached(
         links,
         clusters,
         images,
+        bidi_rows,
     }
 }
 
@@ -1010,6 +1047,43 @@ mod tests {
             &mut FrameRowCache::new(),
         );
         assert_eq!(frame.cursor_col, 3);
+    }
+
+    #[test]
+    fn frame_exposes_bidi_row_mapping() {
+        let mut term = crate::Terminal::new(2, 12);
+        term.set_zsh_quirks(false);
+        term.write("שלום".as_bytes());
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (30, 30, 30),
+            palette: [(0, 0, 0); 16],
+        };
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 2,
+                cols: 12,
+                scroll_offset: 0,
+            },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut FrameRowCache::new(),
+        );
+        let row = frame
+            .bidi_rows
+            .iter()
+            .find(|row| row.row == 0)
+            .expect("bidi row");
+        assert_eq!(&row.visual_to_logical[..4], &[3, 2, 1, 0]);
+        assert!((0..12).all(|v| row.logical_to_visual[v] < 12));
+
+        assert!(row.runs.iter().any(|run| run.level % 2 == 1));
+        assert!(frame.bidi_rows.iter().all(|row| row.row != 1));
     }
 
     #[test]

@@ -16,6 +16,7 @@ import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/app_toast.dart';
 import '../../shared/disconnected_overlay.dart';
+import 'terminal_bidi.dart';
 import 'terminal_fonts.dart';
 import 'terminal_glyph_layout.dart';
 import 'terminal_input.dart';
@@ -223,6 +224,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastCellPixelHeight = 0;
   BigInt? _lastNotificationSeq;
   final Map<int, ui.Image> _terminalImages = {};
+  final Map<int, int> _terminalImageWidths = {};
+  final Map<int, int> _terminalImageRetries = {};
   final Set<int> _loadingImages = {};
   bool _showHandles = false;
   bool _bellFlash = false;
@@ -297,6 +300,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
         image.dispose();
       }
       _terminalImages.clear();
+      _terminalImageWidths.clear();
+      _terminalImageRetries.clear();
       _loadingImages.clear();
       _frame = null;
       _lastRevision = null;
@@ -884,12 +889,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final maxLeft = math.max(0.0, f.cols * metrics.width - handleSize);
     final maxTop = math.max(0.0, f.rows * metrics.height - handleSize);
     if (startRow >= 0 && startRow < f.rows) {
+      final startCol = f.visualColForLogical(startRow, selection.$1.col);
       widgets.add(
         _handle(
-          left: (selection.$1.col * metrics.width - handleSize / 2).clamp(
-            0.0,
-            maxLeft,
-          ),
+          left: (startCol * metrics.width - handleSize / 2).clamp(0.0, maxLeft),
           top: ((startRow + 1) * metrics.height - handleSize / 2).clamp(
             0.0,
             maxTop,
@@ -899,9 +902,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       );
     }
     if (endRow >= 0 && endRow < f.rows) {
+      final endCol = f.visualColForLogical(endRow, selection.$2.col);
       widgets.add(
         _handle(
-          left: ((selection.$2.col + 1) * metrics.width - handleSize / 2).clamp(
+          left: ((endCol + 1) * metrics.width - handleSize / 2).clamp(
             0.0,
             maxLeft,
           ),

@@ -274,6 +274,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SystemSshKeyData> dco_decode_list_system_ssh_key_data(dynamic raw);
 
   @protected
+  List<TerminalBidiRowData> dco_decode_list_terminal_bidi_row_data(dynamic raw);
+
+  @protected
+  List<TerminalBidiRunData> dco_decode_list_terminal_bidi_run_data(dynamic raw);
+
+  @protected
   List<TerminalCellData> dco_decode_list_terminal_cell_data(dynamic raw);
 
   @protected
@@ -402,6 +408,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SystemSshKeyData dco_decode_system_ssh_key_data(dynamic raw);
+
+  @protected
+  TerminalBidiRowData dco_decode_terminal_bidi_row_data(dynamic raw);
+
+  @protected
+  TerminalBidiRunData dco_decode_terminal_bidi_run_data(dynamic raw);
 
   @protected
   TerminalCellData dco_decode_terminal_cell_data(dynamic raw);
@@ -786,6 +798,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TerminalBidiRowData> sse_decode_list_terminal_bidi_row_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TerminalBidiRunData> sse_decode_list_terminal_bidi_run_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TerminalCellData> sse_decode_list_terminal_cell_data(
     SseDeserializer deserializer,
   );
@@ -946,6 +968,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SystemSshKeyData sse_decode_system_ssh_key_data(SseDeserializer deserializer);
+
+  @protected
+  TerminalBidiRowData sse_decode_terminal_bidi_row_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TerminalBidiRunData sse_decode_terminal_bidi_run_data(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TerminalCellData sse_decode_terminal_cell_data(SseDeserializer deserializer);
@@ -1446,6 +1478,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_terminal_bidi_row_data(
+    List<TerminalBidiRowData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_terminal_bidi_run_data(
+    List<TerminalBidiRunData> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_terminal_cell_data(
     List<TerminalCellData> self,
     SseSerializer serializer,
@@ -1643,6 +1687,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_system_ssh_key_data(
     SystemSshKeyData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_terminal_bidi_row_data(
+    TerminalBidiRowData self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_terminal_bidi_run_data(
+    TerminalBidiRunData self,
     SseSerializer serializer,
   );
 
