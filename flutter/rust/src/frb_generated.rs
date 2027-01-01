@@ -11733,7 +11733,7 @@ impl SseDecode for crate::api::types::TerminalImageData {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <u32>::sse_decode(deserializer);
         let mut var_imageId = <u32>::sse_decode(deserializer);
-        let mut var_row = <u32>::sse_decode(deserializer);
+        let mut var_row = <i32>::sse_decode(deserializer);
         let mut var_col = <u32>::sse_decode(deserializer);
         let mut var_cols = <u32>::sse_decode(deserializer);
         let mut var_rows = <u32>::sse_decode(deserializer);
@@ -15896,7 +15896,7 @@ impl SseEncode for crate::api::types::TerminalImageData {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.id, serializer);
         <u32>::sse_encode(self.image_id, serializer);
-        <u32>::sse_encode(self.row, serializer);
+        <i32>::sse_encode(self.row, serializer);
         <u32>::sse_encode(self.col, serializer);
         <u32>::sse_encode(self.cols, serializer);
         <u32>::sse_encode(self.rows, serializer);

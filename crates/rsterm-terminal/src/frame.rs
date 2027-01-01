@@ -70,7 +70,8 @@ pub struct FrameImage {
     pub id: u32,
     /// Stable content id for the shared PNG blob store.
     pub image_id: u32,
-    pub row: u32,
+    /// Viewport-relative top row; negative when the top part is clipped above.
+    pub row: i32,
     pub col: u32,
     pub cols: u32,
     pub rows: u32,
@@ -553,7 +554,7 @@ pub fn build_frame_cached(
         .map(|image| FrameImage {
             id: image.id,
             image_id: image.image_id,
-            row: image.row as u32,
+            row: image.row as i32,
             col: image.col as u32,
             cols: image.cols as u32,
             rows: image.rows as u32,
@@ -1084,6 +1085,46 @@ mod tests {
 
         assert!(row.runs.iter().any(|run| run.level % 2 == 1));
         assert!(frame.bidi_rows.iter().all(|row| row.row != 1));
+    }
+
+    #[test]
+    fn frame_projects_bidi_mapping_for_visible_scrollback_rows() {
+        let mut term = crate::Terminal::new(3, 12);
+        term.set_zsh_quirks(false);
+        term.write("שלום".as_bytes());
+        for _ in 0..5 {
+            term.write(b"\r\nline");
+        }
+        assert!(term.screen.scrollback_lines() > 0);
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (30, 30, 30),
+            palette: [(0, 0, 0); 16],
+        };
+        let max_scroll = term.screen.max_scroll_offset(3) as u32;
+        let frame = build_frame_cached(
+            &term.screen,
+            FrameView {
+                session_id: "s",
+                rows: 3,
+                cols: 12,
+                scroll_offset: max_scroll,
+            },
+            &theme,
+            false,
+            1,
+            false,
+            0,
+            &mut FrameRowCache::new(),
+        );
+        // The scrolled-out RTL row is projected from scrollback with the same
+        // visual/logical layout as a live row.
+        let rtl_row = frame
+            .bidi_rows
+            .iter()
+            .find(|row| row.visual_to_logical.get(..4) == Some(&[3, 2, 1, 0][..]))
+            .expect("scrollback bidi row");
+        assert!(rtl_row.runs.iter().any(|run| run.level % 2 == 1));
     }
 
     #[test]

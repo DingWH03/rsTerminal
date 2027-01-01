@@ -46,8 +46,8 @@ mod termcap;
 use auto_color::*;
 pub use auto_color::{AutoColor, compute_row_auto_colors};
 pub use bidi::{BidiRowLayout, BidiRun};
-pub use images::ScreenImage;
 use images::*;
+pub use images::{DEFAULT_GLOBAL_IMAGE_BYTES, ImageBudget, ScreenImage};
 use layout::*;
 pub use layout::{Cell, cell_display_width, char_display_width};
 use semantic::*;
@@ -256,9 +256,11 @@ pub struct Screen {
     /// Content ids pinned while alternate-screen placements are temporarily
     /// detached during saved-main resize/reflow.
     detached_image_refs: Vec<u32>,
+    /// Monotonic counter used to mark placement/Kitty image LRU recency.
+    image_access_clock: std::sync::atomic::AtomicU64,
     next_image_id: u32,
     /// Kitty protocol image id -> content id in the shared image store.
-    kitty_images: HashMap<u32, u32>,
+    kitty_images: HashMap<u32, images::KittyImage>,
     kitty_chunks: HashMap<u32, KittyChunk>,
 
     /// OSC 8 hyperlink URI table; cell.hyperlink indexes this table (0 = none).
@@ -494,6 +496,7 @@ impl Screen {
             image_placements: Vec::new(),
             image_store: Self::init_image_store(),
             detached_image_refs: Vec::new(),
+            image_access_clock: std::sync::atomic::AtomicU64::new(1),
             next_image_id: 1,
             kitty_images: HashMap::new(),
             kitty_chunks: HashMap::new(),

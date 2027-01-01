@@ -6,7 +6,8 @@
 //! so images survive scrolling and reflow until their history is evicted.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::layout::{VisualSegment, layout_logical_line_segments};
 use super::*;
@@ -17,6 +18,116 @@ pub const MAX_IMAGES: usize = 16;
 pub const MAX_KITTY_IMAGES: usize = 8;
 pub const MAX_PIXELS: usize = 1024 * 1024;
 pub const MAX_DIMENSION: u32 = 1024;
+/// Engine-wide unique image byte budget shared by all terminal screens.
+pub const DEFAULT_GLOBAL_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Process/engine-wide byte budget for shared image blobs. Each screen holds
+/// an internal budget lease that accounts its unique stored bytes and releases
+/// them on eviction or drop.
+pub struct ImageBudget {
+    limit_bytes: usize,
+    inner: Mutex<ImageBudgetInner>,
+}
+
+struct ImageBudgetInner {
+    total_bytes: usize,
+    by_owner: HashMap<u64, usize>,
+    next_owner: u64,
+}
+
+pub(super) struct ImageBudgetLease {
+    budget: Arc<ImageBudget>,
+    owner: u64,
+}
+
+impl ImageBudget {
+    pub fn new(limit_bytes: usize) -> Arc<Self> {
+        Arc::new(Self {
+            limit_bytes,
+            inner: Mutex::new(ImageBudgetInner {
+                total_bytes: 0,
+                by_owner: HashMap::new(),
+                next_owner: 1,
+            }),
+        })
+    }
+
+    pub fn limit_bytes(&self) -> usize {
+        self.limit_bytes
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.total_bytes
+    }
+
+    fn lease(self: &Arc<Self>) -> ImageBudgetLease {
+        let owner = {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let owner = inner.next_owner;
+            inner.next_owner = owner.wrapping_add(1).max(1);
+            inner.by_owner.insert(owner, 0);
+            owner
+        };
+        ImageBudgetLease {
+            budget: Arc::clone(self),
+            owner,
+        }
+    }
+}
+
+impl ImageBudgetLease {
+    fn try_add(&self, bytes: usize) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        let mut inner = self
+            .budget
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner.total_bytes.saturating_add(bytes) > self.budget.limit_bytes {
+            return false;
+        }
+        inner.total_bytes += bytes;
+        *inner.by_owner.entry(self.owner).or_insert(0) += bytes;
+        true
+    }
+
+    fn sub(&self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let mut inner = self
+            .budget
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
+        if let Some(owner_bytes) = inner.by_owner.get_mut(&self.owner) {
+            *owner_bytes = owner_bytes.saturating_sub(bytes);
+        }
+    }
+}
+
+impl Drop for ImageBudgetLease {
+    fn drop(&mut self) {
+        let mut inner = self
+            .budget
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(bytes) = inner.by_owner.remove(&self.owner) {
+            inner.total_bytes = inner.total_bytes.saturating_sub(bytes);
+        }
+    }
+}
 
 /// A resolved image projection used by tests and frame projection.
 #[derive(Clone, Debug)]
@@ -28,8 +139,10 @@ pub struct ScreenImage {
     /// Kitty graphics image id when placed through the Kitty protocol.
     pub kitty_id: Option<u32>,
     /// Row in the coordinate space requested by the caller (screen row or
-    /// viewport-relative row depending on the accessor).
-    pub row: usize,
+    /// viewport-relative row depending on the accessor). Viewport-relative
+    /// rows can be negative when the visible part of an image starts above the
+    /// viewport (multi-row images are clipped, not dropped).
+    pub row: isize,
     pub col: usize,
     pub cols: usize,
     pub rows: usize,
@@ -49,7 +162,7 @@ pub(super) enum ImageAnchor {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct ImagePlacement {
     pub id: u32,
     pub image_id: u32,
@@ -57,6 +170,13 @@ pub(super) struct ImagePlacement {
     pub cols: usize,
     pub rows: usize,
     pub anchor: ImageAnchor,
+    pub last_used: AtomicU64,
+}
+
+#[derive(Debug)]
+pub(super) struct KittyImage {
+    pub image_id: u32,
+    pub last_used: AtomicU64,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +191,7 @@ pub(super) struct ImageStore {
     hashes: HashMap<u64, u32>,
     next_id: u32,
     total_bytes: usize,
+    lease: Option<ImageBudgetLease>,
 }
 
 fn content_hash(bytes: &[u8]) -> u64 {
@@ -128,6 +249,45 @@ impl Screen {
         self.image_placements.len()
     }
 
+    /// Attach a shared engine-wide byte budget to this screen. Existing image
+    /// bytes are accounted immediately; call before placing images. Returns
+    /// false when the existing bytes do not fit the supplied budget.
+    pub fn set_image_budget(&mut self, budget: Arc<ImageBudget>) -> bool {
+        let lease = budget.lease();
+        if !lease.try_add(self.image_store.total_bytes) {
+            return false;
+        }
+        self.image_store.lease = Some(lease);
+        true
+    }
+
+    pub fn image_budget(&self) -> Option<Arc<ImageBudget>> {
+        self.image_store
+            .lease
+            .as_ref()
+            .map(|lease| Arc::clone(&lease.budget))
+    }
+
+    fn next_image_access(&self) -> u64 {
+        self.image_access_clock
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+            .max(1)
+    }
+
+    fn touch_image_placement(&self, placement: &ImagePlacement) {
+        placement
+            .last_used
+            .store(self.next_image_access(), Ordering::Relaxed);
+    }
+
+    pub(super) fn kitty_image(&mut self, id: u32) -> Option<u32> {
+        let access = self.next_image_access();
+        let entry = self.kitty_images.get_mut(&id)?;
+        entry.last_used.store(access, Ordering::Relaxed);
+        Some(entry.image_id)
+    }
+
     /// Look up the PNG bytes for a content id. Used by the frame image fetch API.
     pub fn image_bytes(&self, image_id: u32) -> Option<Arc<[u8]>> {
         self.image_store
@@ -150,26 +310,45 @@ impl Screen {
             );
         }
         referenced.extend(self.detached_image_refs.iter().copied());
-        referenced.extend(self.kitty_images.values().copied());
+        referenced.extend(self.kitty_images.values().map(|entry| entry.image_id));
         self.image_store
             .blobs
             .retain(|id, _| referenced.contains(id));
         self.image_store.hashes.clear();
+        let before = self.image_store.total_bytes;
         let mut total = 0usize;
         for (id, blob) in &self.image_store.blobs {
             self.image_store.hashes.insert(blob.hash, *id);
             total += blob.bytes.len();
         }
         self.image_store.total_bytes = total;
+        if let Some(lease) = &self.image_store.lease {
+            lease.sub(before.saturating_sub(total));
+        }
+    }
+
+    fn oldest_placement_index(&self) -> Option<usize> {
+        self.image_placements
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, placement)| placement.last_used.load(Ordering::Relaxed))
+            .map(|(index, _)| index)
+    }
+
+    fn oldest_kitty_key(&self) -> Option<u32> {
+        self.kitty_images
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+            .map(|(key, _)| *key)
     }
 
     fn evict_oldest_image_reference(&mut self) -> bool {
-        if !self.image_placements.is_empty() {
-            self.image_placements.remove(0);
+        if let Some(index) = self.oldest_placement_index() {
+            self.image_placements.remove(index);
             self.gc_image_store();
             return true;
         }
-        if let Some(key) = self.kitty_images.keys().next().copied() {
+        if let Some(key) = self.oldest_kitty_key() {
             self.kitty_images.remove(&key);
             self.gc_image_store();
             return true;
@@ -179,8 +358,9 @@ impl Screen {
         self.image_store.blobs.len() != before
     }
 
-    /// Store PNG bytes once per content hash. Evicts oldest placements or
-    /// protocol-held images as needed to stay within the unique-byte budget.
+    /// Store PNG bytes once per content hash. Evicts least-recently-used
+    /// placements or protocol-held images as needed to stay within both the
+    /// per-screen and shared engine byte budgets.
     pub(super) fn store_image_content(&mut self, png: Vec<u8>) -> Option<u32> {
         if png.is_empty() || png.len() > MAX_IMAGE_BYTES {
             return None;
@@ -192,7 +372,20 @@ impl Screen {
             return Some(id);
         }
         self.gc_image_store();
-        while self.image_store.total_bytes.saturating_add(png.len()) > MAX_TOTAL_IMAGE_BYTES {
+        loop {
+            if self.image_store.total_bytes.saturating_add(png.len()) > MAX_TOTAL_IMAGE_BYTES {
+                if !self.evict_oldest_image_reference() {
+                    return None;
+                }
+                continue;
+            }
+            let reserved = match &self.image_store.lease {
+                Some(lease) => lease.try_add(png.len()),
+                None => true,
+            };
+            if reserved {
+                break;
+            }
             if !self.evict_oldest_image_reference() {
                 return None;
             }
@@ -209,11 +402,18 @@ impl Screen {
     pub(super) fn insert_kitty_image(&mut self, kitty_id: u32, image_id: u32) {
         if !self.kitty_images.contains_key(&kitty_id)
             && self.kitty_images.len() >= MAX_KITTY_IMAGES
-            && let Some(oldest) = self.kitty_images.keys().next().copied()
+            && let Some(oldest) = self.oldest_kitty_key()
         {
             self.kitty_images.remove(&oldest);
         }
-        self.kitty_images.insert(kitty_id, image_id);
+        let last_used = AtomicU64::new(self.next_image_access());
+        self.kitty_images.insert(
+            kitty_id,
+            KittyImage {
+                image_id,
+                last_used,
+            },
+        );
         self.gc_image_store();
     }
 
@@ -260,10 +460,15 @@ impl Screen {
         let col = self.cursor_x.min(self.cols.saturating_sub(1));
         let row = self.cursor_y.min(self.rows.saturating_sub(1));
         while self.image_placements.len() >= MAX_IMAGES {
-            self.image_placements.remove(0);
+            if let Some(index) = self.oldest_placement_index() {
+                self.image_placements.remove(index);
+            } else {
+                break;
+            }
         }
         let id = self.next_image_id;
         self.next_image_id = self.next_image_id.wrapping_add(1).max(1);
+        let last_used = AtomicU64::new(self.next_image_access());
         self.image_placements.push(ImagePlacement {
             id,
             image_id,
@@ -271,6 +476,7 @@ impl Screen {
             cols: cols.min(self.cols),
             rows: rows.min(self.rows),
             anchor: ImageAnchor::Screen { row, col },
+            last_used,
         });
         self.gc_image_store();
         Some(id)
@@ -311,7 +517,13 @@ impl Screen {
         self.image_placements
             .retain(|placement| match placement.anchor {
                 ImageAnchor::Screen { row, col } => {
-                    !(row >= row_start && row <= row_end && col >= col_start && col <= col_end)
+                    // Remove the whole placement when any part of its rectangle
+                    // overlaps the erased cell rectangle.
+                    let overlaps_rows =
+                        row <= row_end && row.saturating_add(placement.rows) > row_start;
+                    let overlaps_cols =
+                        col <= col_end && col.saturating_add(placement.cols) > col_start;
+                    !(overlaps_rows && overlaps_cols)
                 }
                 ImageAnchor::Scrollback { .. } => true,
             });
@@ -500,7 +712,7 @@ impl Screen {
     fn resolve_screen_image(
         &self,
         placement: &ImagePlacement,
-        row: usize,
+        row: isize,
         col: usize,
     ) -> Option<ScreenImage> {
         let blob = self.image_store.blobs.get(&placement.image_id)?;
@@ -528,8 +740,9 @@ impl Screen {
             if let ImageAnchor::Screen { row, col } = placement.anchor
                 && row < self.rows
                 && col < self.cols
-                && let Some(image) = self.resolve_screen_image(placement, row, col)
+                && let Some(image) = self.resolve_screen_image(placement, row as isize, col)
             {
+                self.touch_image_placement(placement);
                 out.push(image);
             }
         }
@@ -572,14 +785,16 @@ impl Screen {
                     position
                 }
             };
-            if virtual_row < viewport_start || virtual_row >= viewport_end {
+            let placement_end_row = virtual_row.saturating_add(placement.rows);
+            if virtual_row >= viewport_end || placement_end_row <= viewport_start {
                 continue;
             }
             if col >= self.cols {
                 continue;
             }
-            let display_row = virtual_row - viewport_start;
+            let display_row = virtual_row as isize - viewport_start as isize;
             if let Some(image) = self.resolve_screen_image(placement, display_row, col) {
+                self.touch_image_placement(placement);
                 out.push(image);
             }
         }
@@ -627,6 +842,98 @@ mod tests {
         assert!(screen.image_store_bytes() <= MAX_TOTAL_IMAGE_BYTES);
         assert!(screen.image_bytes(id_first).is_none());
         assert!(screen.image_bytes(id_second).is_some());
+    }
+
+    #[test]
+    fn lru_eviction_keeps_recently_touched_placements() {
+        let mut screen = Screen::new(6, 20);
+        screen.cursor_x = 0;
+        screen.cursor_y = 0;
+        let a = vec![1u8; 800_000];
+        let b = vec![2u8; 800_000];
+        let c = vec![3u8; 800_000];
+        let id_a = screen.store_image_content(a).unwrap();
+        screen
+            .place_image_content(id_a, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        let id_b = screen.store_image_content(b).unwrap();
+        screen
+            .place_image_content(id_b, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        // Mark A (index 0) as most recently used while B stays older.
+        screen.touch_image_placement(&screen.image_placements[0]);
+        let id_c = screen.store_image_content(c).unwrap();
+        screen
+            .place_image_content(id_c, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        assert!(screen.image_bytes(id_a).is_some(), "recent image survives");
+        assert!(screen.image_bytes(id_b).is_none(), "older image evicted");
+        assert!(screen.image_bytes(id_c).is_some());
+        assert!(screen.image_store_bytes() <= MAX_TOTAL_IMAGE_BYTES);
+    }
+
+    #[test]
+    fn shared_image_budget_caps_total_bytes_across_screens() {
+        let budget = ImageBudget::new(1_000);
+        let mut first = Screen::new(4, 10);
+        let mut second = Screen::new(4, 10);
+        assert!(first.set_image_budget(Arc::clone(&budget)));
+        assert!(second.set_image_budget(Arc::clone(&budget)));
+        let first_id = first.store_image_content(vec![1u8; 600]).unwrap();
+        first
+            .place_image_content(first_id, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        // 600 + 500 exceeds the shared 1000-byte budget and the second screen
+        // has nothing it can evict, so insertion is refused cleanly.
+        assert!(second.store_image_content(vec![2u8; 500]).is_none());
+        assert_eq!(budget.used_bytes(), 600);
+        let second_id = second.store_image_content(vec![3u8; 300]).unwrap();
+        second
+            .place_image_content(second_id, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        assert_eq!(budget.used_bytes(), 900);
+        // The second screen can still make room by evicting its own older
+        // placement; the shared budget stays enforced.
+        let third_id = second.store_image_content(vec![4u8; 200]).unwrap();
+        second
+            .place_image_content(third_id, 2, 2, Some(1), Some(1), None)
+            .unwrap();
+        assert_eq!(budget.used_bytes(), 800);
+        assert!(second.image_bytes(second_id).is_none());
+        drop(second);
+        assert_eq!(budget.used_bytes(), 600);
+        drop(first);
+        assert_eq!(budget.used_bytes(), 0);
+    }
+
+    #[test]
+    fn clipped_multi_row_image_keeps_negative_viewport_row() {
+        let mut screen = Screen::new(5, 10);
+        let id = screen.store_image_content(vec![9u8; 64]).unwrap();
+        screen
+            .place_image_content(id, 2, 3, Some(2), Some(3), None)
+            .unwrap();
+        let visible = screen.viewport_images(1, 4);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].row, -1);
+        assert_eq!(visible[0].rows, 3);
+        // The image is clipped rather than shown while completely above/below.
+        let above = screen.viewport_images(5, 4);
+        assert!(above.is_empty());
+    }
+
+    #[test]
+    fn erase_rect_removes_overlapping_multi_row_image() {
+        let mut screen = Screen::new(6, 10);
+        let id = screen.store_image_content(vec![5u8; 64]).unwrap();
+        screen
+            .place_image_content(id, 2, 3, Some(2), Some(3), None)
+            .unwrap();
+        assert_eq!(screen.placement_count(), 1);
+        // Erasing only the middle row of the image removes the placement.
+        screen.remove_screen_images_in_rect(1, 1, 0, 0);
+        assert_eq!(screen.placement_count(), 0);
+        assert!(screen.image_bytes(id).is_none());
     }
 
     #[test]

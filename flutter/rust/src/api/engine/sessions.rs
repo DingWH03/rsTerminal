@@ -375,8 +375,13 @@ impl Engine {
             &ssh_keys,
         ) {
             Ok(opened) => {
-                let mut active =
-                    build_active_session(opened, &config, &profile, auth_user.as_ref());
+                let mut active = build_active_session_with_image_budget(
+                    opened,
+                    &config,
+                    &profile,
+                    auth_user.as_ref(),
+                    Some(Arc::clone(&self.image_budget)),
+                );
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
                 active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
@@ -473,8 +478,13 @@ impl Engine {
             &ssh_keys,
         ) {
             Ok(opened) => {
-                let mut active =
-                    build_active_session(opened, &config, &profile, auth_user.as_ref());
+                let mut active = build_active_session_with_image_budget(
+                    opened,
+                    &config,
+                    &profile,
+                    auth_user.as_ref(),
+                    Some(Arc::clone(&self.image_budget)),
+                );
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
@@ -535,7 +545,13 @@ impl Engine {
         }
         match open_terminal(&config, &profile, None, None, &[], &[], &[]) {
             Ok(opened) => {
-                let mut active = build_active_session(opened, &config, &profile, None);
+                let mut active = build_active_session_with_image_budget(
+                    opened,
+                    &config,
+                    &profile,
+                    None,
+                    Some(Arc::clone(&self.image_budget)),
+                );
                 if config.id.is_empty() {
                     active.core.saved_conn_id = None;
                 }

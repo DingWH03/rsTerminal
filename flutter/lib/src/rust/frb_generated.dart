@@ -9793,7 +9793,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return TerminalImageData(
       id: dco_decode_u_32(arr[0]),
       imageId: dco_decode_u_32(arr[1]),
-      row: dco_decode_u_32(arr[2]),
+      row: dco_decode_i_32(arr[2]),
       col: dco_decode_u_32(arr[3]),
       cols: dco_decode_u_32(arr[4]),
       rows: dco_decode_u_32(arr[5]),
@@ -12035,7 +12035,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_u_32(deserializer);
     var var_imageId = sse_decode_u_32(deserializer);
-    var var_row = sse_decode_u_32(deserializer);
+    var var_row = sse_decode_i_32(deserializer);
     var var_col = sse_decode_u_32(deserializer);
     var var_cols = sse_decode_u_32(deserializer);
     var var_rows = sse_decode_u_32(deserializer);
@@ -13944,7 +13944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.id, serializer);
     sse_encode_u_32(self.imageId, serializer);
-    sse_encode_u_32(self.row, serializer);
+    sse_encode_i_32(self.row, serializer);
     sse_encode_u_32(self.col, serializer);
     sse_encode_u_32(self.cols, serializer);
     sse_encode_u_32(self.rows, serializer);

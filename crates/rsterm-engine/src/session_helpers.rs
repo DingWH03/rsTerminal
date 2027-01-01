@@ -166,11 +166,24 @@ pub fn build_active_session(
     profile: &TerminalProfile,
     auth_user: Option<&AuthUser>,
 ) -> ActiveSession {
+    build_active_session_with_image_budget(opened, config, profile, auth_user, None)
+}
+
+pub fn build_active_session_with_image_budget(
+    opened: OpenedTerminal,
+    config: &SavedConnection,
+    profile: &TerminalProfile,
+    auth_user: Option<&AuthUser>,
+    image_budget: Option<std::sync::Arc<rsterm_terminal::screen::ImageBudget>>,
+) -> ActiveSession {
     let rows = rsterm_terminal::DEFAULT_GRID_ROWS;
     let cols = rsterm_terminal::DEFAULT_GRID_COLS;
     let mut terminal = Terminal::new(rows, cols);
     terminal.set_zsh_quirks(local_shell_uses_zsh_quirks(config));
     terminal.set_scrollback_limit(profile.scrollback_lines);
+    if let Some(budget) = image_budget {
+        let _ = terminal.set_image_budget(budget);
+    }
     let user_at_host = match config.conn_type {
         ConnectionType::Local => rsterm_platform::get().local_user_at_host(),
         ConnectionType::Ssh => ssh_user_at_host(config, auth_user),

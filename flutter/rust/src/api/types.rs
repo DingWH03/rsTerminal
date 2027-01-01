@@ -403,7 +403,8 @@ pub struct TerminalImageData {
     pub id: u32,
     /// Stable content id referencing the shared image blob.
     pub image_id: u32,
-    pub row: u32,
+    /// Viewport-relative top row; may be negative for clipped multi-row images.
+    pub row: i32,
     pub col: u32,
     pub cols: u32,
     pub rows: u32,

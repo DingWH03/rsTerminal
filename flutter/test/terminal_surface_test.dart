@@ -12,6 +12,7 @@ import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
 import 'package:rsterm/src/app/theme.dart';
+import 'package:rsterm/src/features/terminal/terminal_image_budget.dart';
 import 'package:rsterm/src/features/terminal/terminal_input.dart';
 import 'package:rsterm/src/features/terminal/terminal_page.dart';
 import 'package:rsterm/src/features/terminal/terminal_surface.dart';
@@ -1068,7 +1069,9 @@ void main() {
         row: 0,
         visualToLogical: Uint32List.fromList(visualToLogical),
         logicalToVisual: Uint32List.fromList(logicalToVisual),
-        runs: const [],
+        runs: const [
+          TerminalBidiRunData(startCol: 0, cols: 20, visualCol: 0, level: 1),
+        ],
       );
       final bridge = _TerminalBridge(_frame(bidiRows: [bidiRow]));
       final controller = AppController(
@@ -1171,6 +1174,16 @@ void main() {
   testWidgets(
     'terminal fetches content-addressed images once and caches them',
     (tester) async {
+      TerminalImagePixelBudget.configure(
+        maxPixels: TerminalImagePixelBudget.defaultMaxPixels,
+        reset: true,
+      );
+      addTearDown(() {
+        TerminalImagePixelBudget.configure(
+          maxPixels: TerminalImagePixelBudget.defaultMaxPixels,
+          reset: true,
+        );
+      });
       final png = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       );
@@ -1225,6 +1238,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       expect(bridge.requestedImages.where((id) => id == 7).length, 1);
+      expect(TerminalImagePixelBudget.usedPixels, greaterThan(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(TerminalImagePixelBudget.usedPixels, 0);
     },
   );
 }

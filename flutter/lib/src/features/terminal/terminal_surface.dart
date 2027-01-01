@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -19,6 +20,7 @@ import '../../shared/disconnected_overlay.dart';
 import 'terminal_bidi.dart';
 import 'terminal_fonts.dart';
 import 'terminal_glyph_layout.dart';
+import 'terminal_image_budget.dart';
 import 'terminal_input.dart';
 import 'virtual_keyboard.dart';
 
@@ -224,6 +226,12 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastCellPixelHeight = 0;
   BigInt? _lastNotificationSeq;
   final Map<int, ui.Image> _terminalImages = {};
+  final Map<int, int> _terminalImagePixels = {};
+
+  /// In-flight decode reservations: imageId -> (decode token, reserved pixels).
+  final Map<int, (int, int)> _terminalImageReservations = {};
+  final Map<int, int> _terminalImageDecodeTokens = {};
+  int _terminalImageDecodeSeq = 0;
   final Map<int, int> _terminalImageWidths = {};
   final Map<int, int> _terminalImageRetries = {};
   final Set<int> _loadingImages = {};
@@ -296,10 +304,19 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _hideIme();
     }
     if (oldWidget.sessionId != widget.sessionId) {
+      for (final reservation in _terminalImageReservations.values) {
+        TerminalImagePixelBudget.release(reservation.$2);
+      }
+      _terminalImageReservations.clear();
+      _terminalImageDecodeTokens.clear();
+      for (final pixels in _terminalImagePixels.values) {
+        TerminalImagePixelBudget.release(pixels);
+      }
       for (final image in _terminalImages.values) {
         image.dispose();
       }
       _terminalImages.clear();
+      _terminalImagePixels.clear();
       _terminalImageWidths.clear();
       _terminalImageRetries.clear();
       _loadingImages.clear();
@@ -385,10 +402,19 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   @override
   void dispose() {
+    for (final reservation in _terminalImageReservations.values) {
+      TerminalImagePixelBudget.release(reservation.$2);
+    }
+    _terminalImageReservations.clear();
+    _terminalImageDecodeTokens.clear();
+    for (final pixels in _terminalImagePixels.values) {
+      TerminalImagePixelBudget.release(pixels);
+    }
     for (final image in _terminalImages.values) {
       image.dispose();
     }
     _terminalImages.clear();
+    _terminalImagePixels.clear();
     _removeSelectionToolbar();
     widget.surfaceController._unbindSurface(this);
     _appController?.terminalPulse.removeListener(_handleTerminalPulse);

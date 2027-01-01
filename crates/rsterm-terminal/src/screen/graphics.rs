@@ -192,7 +192,7 @@ impl Screen {
         }
         match action.as_str() {
             "p" => {
-                let Some(image_id) = self.kitty_images.get(&id).copied() else {
+                let Some(image_id) = self.kitty_image(id) else {
                     respond(self, false, effective_quiet);
                     return;
                 };

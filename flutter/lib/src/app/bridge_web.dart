@@ -451,10 +451,20 @@ class Bridge extends BridgeContract {
   Future<TerminalFrame?> terminalFrameAsync(String id) async => _frames[id];
   @override
   Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
-    final raw = await _rpc('terminalImage', {'id': id, 'imageId': imageId});
-    if (raw is! String || raw.isEmpty) return null;
+    final uri = Uri.base
+        .resolve('/api/terminal-image')
+        .replace(queryParameters: {'id': id, 'imageId': '$imageId'});
+    final headers = <String, String>{};
+    final token = _token;
+    if (token != null && token.isNotEmpty) {
+      headers['X-Rsterm-Token'] = token;
+    }
     try {
-      return base64Decode(raw);
+      final response = await _httpClient.get(uri, headers: headers);
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        return null;
+      }
+      return response.bodyBytes;
     } catch (_) {
       return null;
     }

@@ -104,7 +104,7 @@ impl Serialize for CompactCells<'_> {
 struct WireImageOwned {
     id: u32,
     image_id: u32,
-    row: u32,
+    row: i32,
     col: u32,
     cols: u32,
     rows: u32,

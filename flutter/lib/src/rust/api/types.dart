@@ -2522,6 +2522,8 @@ class TerminalImageData {
 
   /// Stable content id referencing the shared image blob.
   final int imageId;
+
+  /// Viewport-relative top row; may be negative for clipped multi-row images.
   final int row;
   final int col;
   final int cols;

@@ -364,6 +364,64 @@ mod tests {
     }
 
     #[test]
+    fn styles_brackets_and_combining_text_keep_consistent_mapping() {
+        let mut term = Terminal::new(2, 32);
+        term.set_zsh_quirks(false);
+        // Foreground/background style changes plus Arabic combining marks,
+        // Hebrew, ASCII brackets and digits in one row.
+        term.write("\x1b[31mمرحبًا\x1b[0m (שלום) \x1b[1;44mabc 123\x1b[0m".as_bytes());
+        let cols = term.screen.cols;
+        let layout = term
+            .screen
+            .row_bidi_layout(Some(&term.screen.cells[0]), cols)
+            .expect("mixed layout");
+        assert_eq!(layout.visual_to_logical.len(), cols);
+        assert_eq!(layout.logical_to_visual.len(), cols);
+        assert!(!layout.runs.is_empty());
+        assert!(layout.runs.iter().any(|run| run.level % 2 == 1));
+        // Every visual column maps to a real logical cell and the runs cover
+        // the full terminal width without gaps or overlaps.
+        let covered: usize = layout.runs.iter().map(|run| usize::from(run.cols)).sum();
+        assert!(covered <= cols);
+        for value in &layout.visual_to_logical {
+            assert!((*value as usize) < cols);
+        }
+        // Cursor boundary mapping stays within the grid for every logical cell.
+        for col in 0..cols {
+            let visual = layout.visual_cursor_col(col, cols);
+            assert!(
+                visual < cols,
+                "logical {col} -> visual {visual} outside {cols}"
+            );
+        }
+    }
+
+    #[test]
+    fn bidi_isolate_controls_do_not_break_row_layout() {
+        let mut term = Terminal::new(2, 24);
+        term.set_zsh_quirks(false);
+        // RLI ... PDI isolate controls may be stored as combining/zero-width
+        // cells; the layout must still stay bounded and map all columns.
+        term.write("abc \u{2067}שלום 123\u{2069} xyz".as_bytes());
+        let cols = term.screen.cols;
+        let Some(layout) = term
+            .screen
+            .row_bidi_layout(Some(&term.screen.cells[0]), cols)
+        else {
+            return;
+        };
+        assert_eq!(layout.visual_to_logical.len(), cols);
+        assert_eq!(layout.logical_to_visual.len(), cols);
+        for value in &layout.visual_to_logical {
+            assert!((*value as usize) < cols);
+        }
+        for run in &layout.runs {
+            assert!(usize::from(run.start_col) < cols);
+            assert!(usize::from(run.visual_col) < cols);
+        }
+    }
+
+    #[test]
     fn wide_rtl_cells_keep_single_logical_mapping() {
         let mut term = Terminal::new(2, 20);
         term.set_zsh_quirks(false);

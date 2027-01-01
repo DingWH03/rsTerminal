@@ -96,6 +96,24 @@ void main() {
     expect(frame.logicalColForVisual(0, 5), 5);
   });
 
+  test('non-contiguous visual spans are returned for mixed RTL/LTR ranges', () {
+    final mixed = TerminalBidiRowData(
+      row: 0,
+      visualToLogical: Uint32List.fromList([5, 4, 3, 2, 1, 0, 6, 7]),
+      logicalToVisual: Uint32List.fromList([5, 4, 3, 2, 1, 0, 6, 7]),
+      runs: [
+        TerminalBidiRunData(startCol: 0, cols: 6, visualCol: 0, level: 1),
+        TerminalBidiRunData(startCol: 6, cols: 2, visualCol: 6, level: 0),
+      ],
+    );
+    final frame = _frameWithBidi(cols: 8, row: mixed);
+    expect(frame.visualSpansForLogicalRange(0, 0, 1), [(4, 5)]);
+    expect(frame.visualSpansForLogicalRange(0, 4, 7), [(0, 1), (6, 7)]);
+    expect(frame.visualSpansForLogicalSpan(0, 4, 4), [(0, 1), (6, 7)]);
+    expect(frame.visualColForLogical(0, 5), 0);
+    expect(frame.logicalColForVisual(0, 0), 5);
+  });
+
   test('rows without bidi layout keep direct column mapping', () {
     final frame = _frameWithBidi(
       row: TerminalBidiRowData(
