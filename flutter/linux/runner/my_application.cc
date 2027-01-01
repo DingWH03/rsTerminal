@@ -2,6 +2,8 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include <string.h>
+
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -118,14 +120,35 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {}
 
-MyApplication* my_application_new() {
-  // Set the program name to the application ID, which helps various systems
-  // like GTK and desktop environments map this running application to its
-  // corresponding .desktop file. This ensures better integration by allowing
-  // the application to be recognized beyond its binary name.
-  g_set_prgname(APPLICATION_ID);
+static gboolean is_editor_invocation(int argc, char** argv) {
+  for (int i = 1; i < argc; i++) {
+    if (g_strcmp0(argv[i], "--editor") == 0 ||
+        g_strcmp0(argv[i], "--rsterm-editor") == 0) {
+      return TRUE;
+    }
+  }
+  if (argc > 0 && argv[0] != nullptr) {
+    const char* slash = strrchr(argv[0], '/');
+    const char* base = slash != nullptr ? slash + 1 : argv[0];
+    if (g_ascii_strcasecmp(base, "rsTerminal-editor") == 0 ||
+        g_ascii_strcasecmp(base, "rsTerminalEditor") == 0 ||
+        g_ascii_strcasecmp(base, "rsTerminalEditor.exe") == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+MyApplication* my_application_new(int argc, char** argv) {
+  // The editor shares the binary but must not share the main window's
+  // application id/StartupWMClass; COSMIC and other docks otherwise map the
+  // main terminal window to rsTerminal-editor.desktop.
+  const char* application_id = is_editor_invocation(argc, argv)
+                                   ? APPLICATION_ID ".editor"
+                                   : APPLICATION_ID;
+  g_set_prgname(application_id);
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
+                                     "application-id", application_id, "flags",
                                      G_APPLICATION_NON_UNIQUE, nullptr));
 }
