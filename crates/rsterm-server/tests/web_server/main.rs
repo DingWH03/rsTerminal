@@ -11,3 +11,4 @@ mod long_poll;
 mod persistence;
 mod rpc;
 mod support;
+mod terminal_image;

@@ -92,6 +92,7 @@ pub fn extract_range_text(screen: &Screen, (start, end): (CellPos, CellPos)) -> 
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
+        let cells = cells.as_ref();
         let cols = screen.cols.min(cells.len());
         let col_start = if line == start_line { start.col } else { 0 };
         let col_end = if line == end_line {
@@ -129,6 +130,7 @@ pub fn extract_rectangular_text(screen: &Screen, (start, end): (CellPos, CellPos
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
+        let cells = cells.as_ref();
         if cells.is_empty() {
             out.push(String::new());
             continue;
@@ -192,6 +194,7 @@ pub fn search_screen(
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
+        let cells = cells.as_ref();
         let mut chars = Vec::new();
         let mut cols = Vec::new();
         let mut widths = Vec::new();
@@ -289,6 +292,7 @@ pub fn search_screen_regex(
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
+        let cells = cells.as_ref();
         let mut text = String::new();
         let mut cols = Vec::new();
         let mut widths = Vec::new();

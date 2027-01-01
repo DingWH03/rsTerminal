@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_shortcuts.dart';
+import '../../app/client_memory_stats.dart';
 import '../../app/platform_services.dart';
 import '../../app/terminal_frame_wire.dart';
 import '../../app/theme.dart';
@@ -16,8 +18,11 @@ import '../../rust/api/types.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/app_toast.dart';
 import '../../shared/disconnected_overlay.dart';
+import 'terminal_bidi.dart';
 import 'terminal_fonts.dart';
 import 'terminal_glyph_layout.dart';
+import 'terminal_image_budget.dart';
+import 'terminal_lru_cache.dart';
 import 'terminal_input.dart';
 import 'virtual_keyboard.dart';
 
@@ -223,6 +228,14 @@ class _TerminalSurfaceState extends State<TerminalSurface>
   int _lastCellPixelHeight = 0;
   BigInt? _lastNotificationSeq;
   final Map<int, ui.Image> _terminalImages = {};
+  final Map<int, int> _terminalImagePixels = {};
+
+  /// In-flight decode reservations: imageId -> (decode token, reserved pixels).
+  final Map<int, (int, int)> _terminalImageReservations = {};
+  final Map<int, int> _terminalImageDecodeTokens = {};
+  int _terminalImageDecodeSeq = 0;
+  final Map<int, int> _terminalImageWidths = {};
+  final Map<int, int> _terminalImageRetries = {};
   final Set<int> _loadingImages = {};
   bool _showHandles = false;
   bool _bellFlash = false;
@@ -293,10 +306,21 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _hideIme();
     }
     if (oldWidget.sessionId != widget.sessionId) {
+      for (final reservation in _terminalImageReservations.values) {
+        TerminalImagePixelBudget.release(reservation.$2);
+      }
+      _terminalImageReservations.clear();
+      _terminalImageDecodeTokens.clear();
+      for (final pixels in _terminalImagePixels.values) {
+        TerminalImagePixelBudget.release(pixels);
+      }
       for (final image in _terminalImages.values) {
         image.dispose();
       }
       _terminalImages.clear();
+      _terminalImagePixels.clear();
+      _terminalImageWidths.clear();
+      _terminalImageRetries.clear();
       _loadingImages.clear();
       _frame = null;
       _lastRevision = null;
@@ -380,10 +404,19 @@ class _TerminalSurfaceState extends State<TerminalSurface>
 
   @override
   void dispose() {
+    for (final reservation in _terminalImageReservations.values) {
+      TerminalImagePixelBudget.release(reservation.$2);
+    }
+    _terminalImageReservations.clear();
+    _terminalImageDecodeTokens.clear();
+    for (final pixels in _terminalImagePixels.values) {
+      TerminalImagePixelBudget.release(pixels);
+    }
     for (final image in _terminalImages.values) {
       image.dispose();
     }
     _terminalImages.clear();
+    _terminalImagePixels.clear();
     _removeSelectionToolbar();
     widget.surfaceController._unbindSurface(this);
     _appController?.terminalPulse.removeListener(_handleTerminalPulse);
@@ -535,6 +568,7 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       _fontPath = profile.terminalFont;
       TerminalFonts.ensure(profile.terminalFont).then((family) {
         if (mounted && family != _fontFamily) {
+          _TerminalGlyphCache.clear();
           setState(() => _fontFamily = family);
           _scheduleImeWindowRectUpdate();
         }
@@ -884,12 +918,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final maxLeft = math.max(0.0, f.cols * metrics.width - handleSize);
     final maxTop = math.max(0.0, f.rows * metrics.height - handleSize);
     if (startRow >= 0 && startRow < f.rows) {
+      final startCol = f.visualColForLogical(startRow, selection.$1.col);
       widgets.add(
         _handle(
-          left: (selection.$1.col * metrics.width - handleSize / 2).clamp(
-            0.0,
-            maxLeft,
-          ),
+          left: (startCol * metrics.width - handleSize / 2).clamp(0.0, maxLeft),
           top: ((startRow + 1) * metrics.height - handleSize / 2).clamp(
             0.0,
             maxTop,
@@ -899,9 +931,10 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       );
     }
     if (endRow >= 0 && endRow < f.rows) {
+      final endCol = f.visualColForLogical(endRow, selection.$2.col);
       widgets.add(
         _handle(
-          left: ((selection.$2.col + 1) * metrics.width - handleSize / 2).clamp(
+          left: ((endCol + 1) * metrics.width - handleSize / 2).clamp(
             0.0,
             maxLeft,
           ),

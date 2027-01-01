@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use russh::client::{self, ChannelOpenHandle, Handle, Msg};
 use russh::{Channel, ChannelMsg, Disconnect};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc as tokio_mpsc;
 use tokio::time::timeout;
 
 use crate::sftp_endpoint::{
@@ -14,8 +14,9 @@ use crate::sftp_endpoint::{
 };
 use crate::sftp_mux;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
-    PortForwardSpec, RepaintNotifier, SshConnectParams, emit_conn_data, emit_conn_state,
+    ConnOut, ConnSender, ConnectionHandle, ConnectionState, JumpHostSpec, PortForwardKind,
+    PortForwardSpec, RepaintNotifier, SshConnectParams, conn_event_channel, emit_conn_data,
+    emit_conn_state,
     ssh_auth::{ResolvedSshAuth, SshAuthOutcome, SshAuthState, authenticate_handle},
 };
 use rsterm_remote::agent_script_lf;
@@ -179,7 +180,7 @@ pub fn connect_ssh_session(
     let forwards = params.forwards.clone();
 
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
 
     let metrics = SessionMetrics::new();
     let metrics_thread = metrics.clone();
@@ -397,7 +398,7 @@ async fn run_ssh_session(
     env_vars: &HashMap<String, String>,
     session_tag: &str,
     to_conn_rx: mpsc::Receiver<ConnOut>,
-    from_tx: mpsc::Sender<ConnIn>,
+    from_tx: ConnSender,
     repaint: RepaintNotifier,
     metrics: SessionMetrics,
     sftp_rx: mpsc::Receiver<SftpRequest>,
@@ -407,19 +408,19 @@ async fn run_ssh_session(
     forwards: Vec<PortForwardSpec>,
 ) -> Result<(), String> {
     // Bridge sync SFTP requests into the async runtime.
-    let (sftp_async_tx, mut sftp_async_rx) = unbounded_channel::<SftpRequest>();
+    let (sftp_async_tx, mut sftp_async_rx) = tokio_mpsc::channel::<SftpRequest>(64);
     std::thread::spawn(move || {
         while let Ok(msg) = sftp_rx.recv() {
-            if sftp_async_tx.send(msg).is_err() {
+            if sftp_async_tx.blocking_send(msg).is_err() {
                 break;
             }
         }
     });
 
-    let (out_async_tx, mut out_async_rx) = unbounded_channel::<ConnOut>();
+    let (out_async_tx, mut out_async_rx) = tokio_mpsc::channel::<ConnOut>(256);
     std::thread::spawn(move || {
         while let Ok(msg) = to_conn_rx.recv() {
-            if out_async_tx.send(msg).is_err() {
+            if out_async_tx.blocking_send(msg).is_err() {
                 break;
             }
         }
@@ -587,8 +588,45 @@ async fn run_ssh_session(
             true
         };
         if supports_integration && let Some(ref sftp) = sftp_session {
+            let mut stable_tmux_default: Option<String> = None;
+            let tmux_kind = matches!(
+                kind,
+                crate::shell_integration::ShellKind::Bash
+                    | crate::shell_integration::ShellKind::Zsh
+                    | crate::shell_integration::ShellKind::Fish
+                    | crate::shell_integration::ShellKind::Posix
+                    | crate::shell_integration::ShellKind::Xonsh
+            );
+            if tmux_kind
+                && let Some(base) = exec_capture(
+                    &handle,
+                    crate::shell_integration::remote_runtime_base_command(),
+                )
+                .await
+                .and_then(|base| {
+                    crate::shell_integration::validate_remote_runtime_base(&base)
+                        .map(str::to_string)
+                })
+                && let Some(runtime) =
+                    crate::shell_integration::prepare_remote_tmux(&shell_path, &base)
+            {
+                match upload_remote_runtime(sftp, &base, &runtime.files).await {
+                    Ok(()) => {
+                        // Best effort: remove older runtime version dirs.
+                        cleanup_remote_old_versions(sftp, &base).await;
+                        stable_tmux_default = Some(runtime.entry_command);
+                    }
+                    Err(e) => {
+                        log::warn!("persistent shell runtime upload failed: {e}");
+                    }
+                }
+            }
             let token = uuid::Uuid::new_v4().simple().to_string();
-            if let Some(plan) = crate::shell_integration::prepare_remote(&shell_path, &token) {
+            if let Some(plan) = crate::shell_integration::prepare_remote_with_tmux(
+                &shell_path,
+                &token,
+                stable_tmux_default.as_deref(),
+            ) {
                 if let Err(e) = sftp.create_dir(&plan.dir).await {
                     log::warn!("shell integration mkdir failed: {e}");
                 } else {
@@ -938,7 +976,7 @@ fn ingest_agent_bytes(
 /// banner/MOTD bytes so they are not lost.
 async fn wait_shell_start(
     channel: &mut Channel<client::Msg>,
-    from_tx: &mpsc::Sender<ConnIn>,
+    from_tx: &ConnSender,
     repaint: &RepaintNotifier,
 ) -> Result<(), String> {
     loop {
@@ -960,6 +998,115 @@ async fn wait_shell_start(
             Ok(Some(_)) => {}
         }
     }
+}
+
+async fn set_remote_mode(sftp: &russh_sftp::client::SftpSession, path: &str, mode: u32) {
+    let attrs = russh_sftp::protocol::FileAttributes {
+        permissions: Some(mode),
+        ..Default::default()
+    };
+    if let Err(error) = sftp.set_metadata(path, attrs).await {
+        log::debug!("setting mode on {path} failed: {error}");
+    }
+}
+
+async fn upload_remote_runtime(
+    sftp: &russh_sftp::client::SftpSession,
+    base: &str,
+    files: &[crate::shell_integration::RemoteFile],
+) -> Result<(), String> {
+    let base = crate::shell_integration::validate_remote_runtime_base(base)
+        .ok_or_else(|| "invalid runtime base path".to_string())?
+        .to_string();
+    // Create all components leading to the private base (ignore "exists").
+    let mut current = String::new();
+    for part in base.split('/').filter(|part| !part.is_empty()) {
+        current.push('/');
+        current.push_str(part);
+        let _ = sftp.create_dir(&current).await;
+    }
+    set_remote_mode(sftp, &base, 0o700).await;
+    let mut dirs = std::collections::BTreeSet::new();
+    for file in files {
+        if let Some(parent) = std::path::Path::new(&file.path).parent()
+            && let Some(parent) = parent.to_str()
+        {
+            dirs.insert(parent.to_string());
+        }
+    }
+    for dir in dirs {
+        let rel = dir
+            .strip_prefix(&base)
+            .ok_or_else(|| format!("runtime file outside base: {dir}"))?
+            .trim_start_matches('/')
+            .to_string();
+        if rel.is_empty() {
+            continue;
+        }
+        let mut current = base.clone();
+        for part in rel.split('/').filter(|part| !part.is_empty()) {
+            current.push('/');
+            current.push_str(part);
+            let _ = sftp.create_dir(&current).await;
+            set_remote_mode(sftp, &current, 0o700).await;
+        }
+    }
+    for file in files {
+        sftp_mux::write_remote_bytes(sftp, &file.path, file.content.as_bytes())
+            .await
+            .map_err(|error| format!("{}: {error}", file.path))?;
+        set_remote_mode(sftp, &file.path, 0o600).await;
+    }
+    Ok(())
+}
+
+async fn cleanup_remote_old_versions(sftp: &russh_sftp::client::SftpSession, base: &str) {
+    let root = format!("{base}/shell-integration");
+    let Ok(entries) = sftp.read_dir(&root).await else {
+        return;
+    };
+    let current = crate::shell_integration::runtime_version_dir_name();
+    for entry in entries {
+        let name = entry.file_name();
+        if name == current || !name.starts_with('v') || name.len() < 2 {
+            continue;
+        }
+        if !name[1..].chars().all(|ch| ch.is_ascii_digit()) {
+            continue;
+        }
+        let path = format!("{root}/{name}");
+        if let Ok(meta) = sftp.metadata(&path).await
+            && meta.is_dir()
+        {
+            remove_remote_dir_tree(sftp, path).await;
+        }
+    }
+}
+
+fn remove_remote_dir_tree<'a>(
+    sftp: &'a russh_sftp::client::SftpSession,
+    path: String,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move {
+        let Ok(entries) = sftp.read_dir(&path).await else {
+            return;
+        };
+        let mut children = Vec::new();
+        for entry in entries {
+            let child = format!("{path}/{}", entry.file_name());
+            if let Ok(meta) = sftp.metadata(&child).await {
+                if meta.is_dir() {
+                    children.push(child);
+                } else {
+                    let _ = sftp.remove_file(&child).await;
+                }
+            }
+        }
+        for child in children {
+            remove_remote_dir_tree(sftp, child).await;
+        }
+        let _ = sftp.remove_dir(&path).await;
+    })
 }
 
 async fn detect_remote_shell(

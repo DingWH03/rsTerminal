@@ -283,6 +283,10 @@ fn main() {
         session_version: 1,
         focused: engine.focused_session_id(),
         frames: HashMap::new(),
+        frame_revisions: HashMap::new(),
+        frames_bytes: 0,
+        frame_clock: 0,
+        max_frame_bytes: 0,
         terminal_files: HashMap::new(),
         files_frames: HashMap::new(),
         monitors: HashMap::new(),
@@ -353,7 +357,7 @@ fn main() {
                         .filter(|s| s.kind == "terminal")
                         .map(|s| s.id.clone())
                         .collect();
-                    cache.frames.retain(|id, _| terminal_ids.contains(id));
+                    cache.retain_frames(&terminal_ids);
                     slow_refresh = true;
                 }
             }
@@ -879,6 +883,15 @@ fn handle_request(
             drop(cache);
             write_serialized_json(stream, 200, &response, options)
         }
+        ("GET", "/api/terminal-image") | ("HEAD", "/api/terminal-image") => serve_terminal_image(
+            stream,
+            ctx,
+            query,
+            request.headers.get("if-none-match").map(String::as_str),
+            request.method == "HEAD",
+            options,
+        ),
+
         ("POST", "/api/rpc") => {
             let value: Value = match serde_json::from_slice(&request.body) {
                 Ok(v) => v,
@@ -953,6 +966,82 @@ fn handle_request(
         ),
         _ => write_response_opts(stream, 404, "text/plain", b"not found", options),
     }
+}
+
+fn terminal_image_etag(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("\"img-{hash:016x}-{}\"", bytes.len())
+}
+
+fn serve_terminal_image(
+    stream: &mut TcpStream,
+    ctx: &ServerContext,
+    query: &str,
+    if_none_match: Option<&str>,
+    head: bool,
+    options: ResponseOptions,
+) -> std::io::Result<()> {
+    let params = http::parse_query(query);
+    let Some(id) = params.get("id").cloned() else {
+        return write_response_opts(
+            stream,
+            400,
+            "application/json",
+            br#"{"ok":false,"error":"missing terminal session id"}"#,
+            options,
+        );
+    };
+    let Some(image_id) = params
+        .get("imageId")
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return write_response_opts(
+            stream,
+            400,
+            "application/json",
+            br#"{"ok":false,"error":"missing or invalid imageId"}"#,
+            options,
+        );
+    };
+    let Some(bytes) = ctx.engine.terminal_image(id, image_id) else {
+        return write_response_opts(
+            stream,
+            404,
+            "application/json",
+            br#"{"ok":false,"error":"terminal image not found"}"#,
+            options,
+        );
+    };
+    let etag = terminal_image_etag(&bytes);
+    let cache_control = "private, max-age=31536000, immutable";
+    if if_none_match.is_some_and(|value| value.trim() == etag) {
+        return write_response_with_headers_opts(
+            stream,
+            304,
+            "image/png",
+            &[],
+            &[("ETag", etag.as_str()), ("Cache-Control", cache_control)],
+            ResponseOptions {
+                include_body: false,
+                keep_alive: options.keep_alive,
+            },
+        );
+    }
+    write_response_with_headers_opts(
+        stream,
+        200,
+        "image/png",
+        &bytes,
+        &[("ETag", etag.as_str()), ("Cache-Control", cache_control)],
+        ResponseOptions {
+            include_body: !head,
+            keep_alive: options.keep_alive,
+        },
+    )
 }
 
 fn serve_static(
@@ -1132,6 +1221,16 @@ mod tests {
             1,
             MAX_CONNECTION_LIFETIME
         ));
+    }
+
+    #[test]
+    fn terminal_image_etag_changes_with_content() {
+        let a = terminal_image_etag(b"\x89PNG-aaa");
+        let b = terminal_image_etag(b"\x89PNG-bbb");
+        assert_ne!(a, b);
+        assert!(a.starts_with("\"img-"));
+        assert!(a.ends_with("\""));
+        assert!(a.contains("-8\""));
     }
 
     #[test]

@@ -27,6 +27,10 @@
   password. If `db.key` was removed, auto-unlock is unavailable. A wrong
   password or corrupted `app.db` fails closed; restore a backup. See
   [data-and-backup.md](data-and-backup.md) — the password cannot be recovered.
+- **"RsTerminal is already running" on launch**: only one primary app window
+  may run for a config directory. Switch to the existing window or close it
+  before starting again. Detached editor windows and `rsterm-server` are not
+  blocked by this main-window lock.
 - **App fails after upgrade with corrupt database**: check for `app.db.bak-*`
   or `prefs.json.corrupt-*` in the config directory and logs. Keep a copy of
   the config directory before retrying.
@@ -50,6 +54,17 @@
 - **Copy/paste issues**: terminal uses `Ctrl+Shift+C/V` by default; file manager
   uses `Ctrl+C/X/V` within its scope. Check shortcut overrides in Settings →
   Shortcuts. Multi-line paste may ask for confirmation.
+
+## Memory usage
+
+- **High memory usage / checking caches**: open **Settings → About → Memory diagnostics** and press
+  refresh to inspect terminal history/images, frame caches, file/editor caches,
+  connection queues, Web server projections and client UI caches. Per-session
+  rows are sorted by estimated retained bytes. Values are estimates; process
+  RSS includes runtime/font/graphics overhead and is only shown on Linux/Android.
+  Large scrollback is retained in full by design; reduce the profile scrollback
+  line count if you need a smaller history. The text editor intentionally keeps
+  performance-first caches and does not have a tight memory cap.
 
 ## Connections
 

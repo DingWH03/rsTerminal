@@ -23,6 +23,7 @@ Key files inside the config directory:
 | `db.meta.json` | Present when database encryption is enabled: password-salt/key metadata |
 | `db.key` | Optional local auto-unlock key for the encrypted database |
 | `app.db.lock` | Cross-process single-writer lock; do not copy while the app is running |
+| `app.instance.lock` | Main application single-instance lock; held while a desktop/mobile app window is running |
 | `logs/rsterm.log` | Diagnostic log (rotated by size/count/age) |
 | `editor-ipc.json` | Local endpoint/token for the standalone desktop editor |
 | `diagnostics/` | Diagnostic exports created from Settings → About |
@@ -47,6 +48,10 @@ Open **Settings** to change preferences; changes are saved to `prefs.json` and
 - **Connections**: saved SSH/local/serial/BLE connections, auth users, SSH keys.
 - **Files**: pane layout, view mode, hidden files, drag mode, remote-file
   monitor toggles.
+- **Memory**: open **About → Memory diagnostics** (a secondary settings page)
+  for live estimates of process RSS, terminal history/images/frame caches, file
+  and editor caches, connection queues, Web server caches and client UI caches,
+  including per-session usage.
 - **About / Permissions**: version, runtime paths, diagnostic export, update
   check and Android permission status.
 

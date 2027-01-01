@@ -59,23 +59,61 @@ fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
     )
 }
 
-fn integration_content(_shell_path: &str, default_command: &str) -> String {
-    format!("{}{}", INTEGRATION, tmux::fish_function(default_command))
+fn integration_content(tmux_default: Option<&str>) -> String {
+    let mut content = INTEGRATION.to_string();
+    if let Some(default_command) = tmux_default {
+        content.push_str(&tmux::fish_function(default_command));
+    }
+    content
 }
 
-fn integration_content_for(shell_path: &str, rc_path: &str) -> String {
+pub(super) fn stable_tmux_files(
+    shell_path: &str,
+    dir: &str,
+    entry_path: &str,
+) -> Vec<(String, String)> {
+    let shell = posix_quote(shell_path);
+    if supports_init_command(shell_path) {
+        let file = format!("{dir}/integration.fish");
+        let content = integration_content(Some(&tmux::run_script_with_fallback(
+            entry_path, shell_path,
+        )));
+        let source_cmd = format!("source {}", fish_quote(&file));
+        let entry = format!(
+            "#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nif [ -r {file_q} ]; then exec {shell} -l -C {cmd}; fi\nexec {shell} -l\n",
+            file_q = posix_quote(&file),
+            shell = shell,
+            cmd = posix_quote(&source_cmd)
+        );
+        vec![
+            ("integration.fish".to_string(), content),
+            ("entry.sh".to_string(), entry),
+        ]
+    } else {
+        vec![(
+            "entry.sh".to_string(),
+            format!("#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nexec {} -l\n", shell),
+        )]
+    }
+}
+
+fn integration_content_for_fallback(shell_path: &str, rc_path: &str) -> String {
     let command = tmux::shell_command(&pane_inner_script(shell_path, rc_path));
-    integration_content(shell_path, &command)
+    integration_content(Some(&command))
 }
 
-pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
+pub(super) fn prepare_local(
+    seq: u64,
+    shell_path: &str,
+    tmux_default: Option<&str>,
+) -> Option<LocalLaunch> {
     // Fish before 2.6 has no --init-command/-C: fall back to a plain shell.
     if !supports_init_command(shell_path) {
         return None;
     }
     let path = std::env::temp_dir().join(format!("rsterm-fish-{}-{seq}.fish", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
-    write_private_file(&path, &integration_content_for(shell_path, &path_text)).ok()?;
+    write_private_file(&path, &integration_content(tmux_default)).ok()?;
     let source_cmd = format!("source {}", fish_quote(&path_text));
     Some(LocalLaunch {
         args: vec!["-l".into(), "-C".into(), source_cmd],
@@ -84,9 +122,16 @@ pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
     })
 }
 
-pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
+pub(super) fn prepare_remote(
+    shell_path: &str,
+    token: &str,
+    tmux_default: Option<&str>,
+) -> RemoteLaunch {
     let dir = format!("/tmp/rsterm-integration-{token}");
     let path = format!("{dir}/integration.fish");
+    let content = tmux_default
+        .map(|default| integration_content(Some(default)))
+        .unwrap_or_else(|| integration_content_for_fallback(shell_path, &path));
     let source_cmd = format!("source {}", fish_quote(&path));
     let shell_exec = format!(
         "exec {} -l -C {}",
@@ -95,10 +140,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     );
     RemoteLaunch {
         dir,
-        files: vec![RemoteFile {
-            content: integration_content_for(shell_path, &path),
-            path,
-        }],
+        files: vec![RemoteFile { content, path }],
         shell_exec,
     }
 }

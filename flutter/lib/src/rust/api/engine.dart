@@ -30,6 +30,13 @@ Future<OpResult> unlockDatabase({required String password}) =>
 void setDataDir({required String path}) =>
     RustLib.instance.api.crateApiEngineSetDataDir(path: path);
 
+/// Claim the primary application instance lock for this process.
+///
+/// Detached editor windows and the headless web server do not call this; a
+/// second main app window receives an error and refuses to start.
+OpResult acquireAppInstanceLock() =>
+    RustLib.instance.api.crateApiEngineAcquireAppInstanceLock();
+
 /// Open persistence, initialize logging/platform services and return the shared engine handle.
 ///
 /// All callers in a process share one underlying state, which keeps the
@@ -446,6 +453,9 @@ abstract class Engine implements RustOpaqueInterface {
     required String message,
   });
 
+  /// Offloaded FRB entry so collecting diagnostics never blocks the UI isolate.
+  Future<MemoryDiagnosticsData> memoryDiagnosticsAsync();
+
   Future<MonitorData> monitor({required String id});
 
   Future<BigInt> monitorRevision({required String id});
@@ -657,6 +667,12 @@ abstract class Engine implements RustOpaqueInterface {
   /// projection, copying, FFI serialization and session lock waits off both
   /// the UI isolate and the shared FRB worker pool.
   Future<TerminalFrame?> terminalFrameAsync({required String id});
+
+  /// Offloaded variant of [`Self::terminal_image`] for Flutter/Web adapters.
+  Future<Uint8List?> terminalImageAsync({
+    required String id,
+    required int imageId,
+  });
 
   /// Offloaded FRB entry for [`Self::terminal_search`].
   Future<List<TextSearchMatchData>> terminalSearchOffload({

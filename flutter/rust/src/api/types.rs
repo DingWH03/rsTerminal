@@ -394,16 +394,47 @@ pub struct TerminalClusterData {
     pub text: String,
 }
 
-/// One visible terminal graphics image (PNG bytes plus cell placement).
+/// One visible terminal graphics image placement. The PNG bytes are fetched
+/// once by content id through `terminalImage` and cached by the client.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalImageData {
+    /// Stable placement id.
     pub id: u32,
-    pub row: u32,
+    /// Stable content id referencing the shared image blob.
+    pub image_id: u32,
+    /// Viewport-relative top row; may be negative for clipped multi-row images.
+    pub row: i32,
     pub col: u32,
     pub cols: u32,
     pub rows: u32,
-    pub png: Vec<u8>,
+}
+
+/// One visual-order BiDi level run inside a terminal row.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBidiRunData {
+    /// Logical starting column of the run (including wide continuation columns).
+    pub start_col: u32,
+    /// Width of the run in terminal columns.
+    pub cols: u32,
+    /// Leftmost visual grid column occupied by the run.
+    pub visual_col: u32,
+    /// Resolved Unicode BiDi embedding level (odd = RTL).
+    pub level: u32,
+}
+
+/// BiDi visual/logical mapping for one visible row containing RTL text.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBidiRowData {
+    /// Display row inside the terminal grid (viewport-relative).
+    pub row: u32,
+    /// Visual grid column -> logical cell column.
+    pub visual_to_logical: Vec<u32>,
+    /// Logical cell column -> visual grid column.
+    pub logical_to_visual: Vec<u32>,
+    pub runs: Vec<TerminalBidiRunData>,
 }
 
 /// Parsed terminal theme file result.
@@ -475,8 +506,10 @@ pub struct TerminalFrame {
     pub links: Vec<TerminalLinkData>,
     /// Non-trivial grapheme clusters referenced by cells.
     pub clusters: Vec<TerminalClusterData>,
-    /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+    /// Visible terminal image placements (fetch PNG bytes by `image_id`).
     pub images: Vec<TerminalImageData>,
+    /// Rows containing RTL text with Rust-computed visual/logical mapping.
+    pub bidi_rows: Vec<TerminalBidiRowData>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -596,6 +629,94 @@ pub struct EditorSnapshotData {
     pub documents: Vec<FileOpenData>,
     /// Active asynchronous file-open jobs and their progress.
     pub jobs: Vec<FileOpenJobData>,
+}
+
+/// Structured snapshot of bounded caches and retained runtime memory.
+///
+/// Numbers are estimates for diagnostics/trends; `process_rss_bytes` is only
+/// populated where the platform exposes a cheap self-RSS readout.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiagnosticsData {
+    pub captured_at_ms: u64,
+    pub process_rss_bytes: u64,
+    pub rss_available: bool,
+    /// Total estimated bytes tracked by the engine plus any server cache.
+    pub accounted_bytes: u64,
+    pub engine_accounted_bytes: u64,
+    pub sessions: u32,
+    pub terminal_sessions: u32,
+    pub file_sessions: u32,
+    pub active_connections: u32,
+    pub scrollback_lines: u64,
+    pub scrollback_bytes: u64,
+    pub image_bytes: u64,
+    pub image_budget_used: u64,
+    pub image_budget_limit: u64,
+    pub row_cache_cells: u64,
+    pub row_cache_bytes: u64,
+    pub frame_cache_cells: u64,
+    pub frame_cache_bytes: u64,
+    pub cached_frames: u32,
+    pub published_frames: u32,
+    pub file_listing_entries: u64,
+    pub file_listing_bytes: u64,
+    pub path_autocomplete_entries: u64,
+    pub path_autocomplete_bytes: u64,
+    pub open_text_documents: u32,
+    pub text_pages: u32,
+    pub text_content_bytes: u64,
+    pub text_search_cache_matches: u64,
+    pub text_search_cache_bytes: u64,
+    pub connection_queue_capacity: u64,
+    pub connection_queued_events: u64,
+    pub connection_queued_bytes: u64,
+    pub connection_pending_events: u64,
+    pub connection_pending_bytes: u64,
+    pub web_cache_available: bool,
+    pub web_frame_cache_entries: u32,
+    pub web_frame_cache_bytes: u64,
+    pub web_frame_cache_limit: u64,
+    pub web_session_entries: u32,
+    pub web_terminal_files_entries: u32,
+    pub web_files_frame_entries: u32,
+    pub web_monitor_entries: u32,
+    pub web_client_cursors: u32,
+    pub web_cached_text_events: u32,
+    pub session_details: Vec<MemorySessionData>,
+}
+
+/// Per-session share of [`MemoryDiagnosticsData`], sorted by estimated bytes.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySessionData {
+    pub id: String,
+    pub name: String,
+    /// `terminal` | `files`
+    pub kind: String,
+    pub estimated_bytes: u64,
+    pub scrollback_lines: u64,
+    pub scrollback_bytes: u64,
+    pub image_bytes: u64,
+    pub row_cache_cells: u64,
+    pub row_cache_bytes: u64,
+    pub frame_cache_cells: u64,
+    pub frame_cache_bytes: u64,
+    pub published_frame: bool,
+    pub connection_queue_capacity: u64,
+    pub connection_queue_events: u64,
+    pub connection_queue_bytes: u64,
+    pub connection_pending_events: u64,
+    pub connection_pending_bytes: u64,
+    pub file_listing_entries: u64,
+    pub file_listing_bytes: u64,
+    pub path_autocomplete_entries: u64,
+    pub path_autocomplete_bytes: u64,
+    pub open_text_documents: u32,
+    pub text_pages: u32,
+    pub text_content_bytes: u64,
+    pub text_search_cache_matches: u64,
+    pub text_search_cache_bytes: u64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

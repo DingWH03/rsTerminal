@@ -70,6 +70,16 @@ class Bridge extends BridgeContract {
 
   // ── preferences / catalogue ──
   @override
+  Future<MemoryDiagnosticsData> memoryDiagnostics() async {
+    if (_remote != null) {
+      throw UnsupportedError(
+        'Memory diagnostics are only available in the main window',
+      );
+    }
+    return engine.memoryDiagnosticsAsync();
+  }
+
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async {
     final remote = _remote;
     if (remote != null) return remote.savePrefs(prefs);
@@ -247,6 +257,14 @@ class Bridge extends BridgeContract {
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) =>
       engine.terminalFrameAsync(id: id);
+  @override
+  Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
+    final data = await engine.terminalImageAsync(id: id, imageId: imageId);
+    if (data == null) return null;
+    if (data is Uint8List) return data;
+    return Uint8List.fromList((data as List).cast<int>());
+  }
+
   @override
   Future<int> terminalFilesRevision(String id) async =>
       (await engine.terminalFilesRevision(id: id)).toInt();

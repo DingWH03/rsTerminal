@@ -175,6 +175,10 @@ class Bridge extends BridgeContract {
   }
 
   @override
+  Future<MemoryDiagnosticsData> memoryDiagnostics() async =>
+      decodeMemoryDiagnosticsData(await _rpc('memoryDiagnostics'));
+
+  @override
   Future<OpResult> savePrefs(PrefsData prefs) async => decodeOpResult(
     await _rpc('savePrefs', {'prefs': encodePrefsData(prefs)}),
   );
@@ -449,6 +453,27 @@ class Bridge extends BridgeContract {
 
   @override
   Future<TerminalFrame?> terminalFrameAsync(String id) async => _frames[id];
+  @override
+  Future<Uint8List?> terminalImageAsync(String id, int imageId) async {
+    final uri = Uri.base
+        .resolve('/api/terminal-image')
+        .replace(queryParameters: {'id': id, 'imageId': '$imageId'});
+    final headers = <String, String>{};
+    final token = _token;
+    if (token != null && token.isNotEmpty) {
+      headers['X-Rsterm-Token'] = token;
+    }
+    try {
+      final response = await _httpClient.get(uri, headers: headers);
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        return null;
+      }
+      return response.bodyBytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<int> terminalFilesRevision(String id) async =>
       _terminalFilesRevisions[id] ?? 0;

@@ -13,7 +13,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::state::{
-    ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache, wait_for_change,
+    ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache,
+    update_cached_terminal_frame, wait_for_change,
 };
 
 fn p_str(params: &Value, name: &str) -> Result<String, String> {
@@ -163,6 +164,13 @@ pub(crate) fn dispatch_rpc(
                     .min(u32::MAX as u64) as u32,
             ),
         ),
+        "memoryDiagnostics" => {
+            let mut data = engine.memory_diagnostics();
+            let cache = lock_cache(&ctx.cache)?;
+            cache.apply_memory_diagnostics(&mut data);
+            drop(cache);
+            to_value(data)
+        }
         "savePrefs" => to_value(engine.save_prefs(p_json(params, "prefs")?)),
         "saveConnection" => to_value(engine.save_connection(p_json(params, "data")?)),
         "importSshConfig" => to_value(engine.import_ssh_config()),
@@ -251,6 +259,11 @@ pub(crate) fn dispatch_rpc(
         "duplicateSession" => to_value(engine.duplicate_session(p_str(params, "id")?)),
         "tick" => to_value(engine.tick()),
         "terminalFrame" => to_value(engine.terminal_frame(p_str(params, "id")?)),
+        "terminalImage" => to_value(
+            engine
+                .terminal_image(p_str(params, "id")?, p_u32(params, "imageId")?)
+                .map(|bytes| crate::wire::encode_base64(&bytes)),
+        ),
         "terminalFilesRevision" => to_value(engine.terminal_files_revision(p_str(params, "id")?)),
         "sendBytes" => {
             engine.send_bytes(p_str(params, "id")?, p_bytes(params, "bytes"));
@@ -742,16 +755,41 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     // The standalone /editor tab only needs text-edit events and docs; skip
     // terminal frames and file-manager monitors to save bandwidth on web.
     if !editor_only {
-        for session in cache.sessions.iter().filter(|s| s.kind == "terminal") {
-            let Some(frame) = cache.frames.get(&session.id) else {
+        let terminal_session_ids: Vec<String> = cache
+            .sessions
+            .iter()
+            .filter(|s| s.kind == "terminal")
+            .map(|s| s.id.clone())
+            .collect();
+        for session_id in &terminal_session_ids {
+            // If a previously known frame was evicted by the byte budget, load
+            // it on demand only for a client that has not seen that revision.
+            let known_revision = cache.frame_revisions.get(session_id).copied();
+            let client_missing_frame = known_revision.is_some_and(|revision| {
+                cursor.frame_revs.get(session_id).copied() != Some(revision)
+            });
+            if client_missing_frame
+                && !cache.frames.contains_key(session_id)
+                && let Some(frame) = rust_lib_rsterm::server_support::terminal_frame_if_changed(
+                    &ctx.engine,
+                    session_id,
+                    None,
+                )
+            {
+                update_cached_terminal_frame(&mut cache, &frame);
+            }
+            // Touch before reading so the currently polled frames are the most
+            // recent candidates when the byte cache needs to evict old ones.
+            cache.touch_frame(session_id);
+            let Some(frame) = cache.frames.get(session_id) else {
                 continue;
             };
-            let previous = cursor.frame_revs.get(&session.id).copied();
+            let previous = cursor.frame_revs.get(session_id).copied();
             if previous != Some(frame.revision) {
-                cursor.frame_revs.insert(session.id.clone(), frame.revision);
-                changed_ids.push(session.id.clone());
+                cursor.frame_revs.insert(session_id.clone(), frame.revision);
+                changed_ids.push(session_id.clone());
                 frame_values.insert(
-                    session.id.clone(),
+                    session_id.clone(),
                     crate::wire::SharedRaw(std::sync::Arc::clone(&frame.value)),
                 );
             }

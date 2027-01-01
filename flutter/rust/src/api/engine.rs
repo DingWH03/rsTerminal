@@ -50,10 +50,11 @@ use super::types::{
     FileSaveResultData, FileSearchResultData, HostKeyPromptData, ImportedThemeData, MetricsPoint,
     MonitorData, OpResult, PortInfo, PrefsData, ProfileData, RemoteStatusData, RuntimeDelta,
     SerialPortData, SessionFilesData, SessionInfo, ShortcutData, SshKeyData, SyntaxPaletteData,
-    SystemSshKeyData, TerminalCellData, TerminalClusterData, TerminalFrame, TerminalImageData,
-    TerminalLinkData, TextEditApplyResultData, TextEditEventData, TextEditOperationData,
-    TextHighlightData, TextHighlightSpanData, TextPageData, TextSearchMatchData,
-    TextSearchResultData, ThemeColors, TransferData, TransferTaskData, UserData,
+    SystemSshKeyData, TerminalBidiRowData, TerminalBidiRunData, TerminalCellData,
+    TerminalClusterData, TerminalFrame, TerminalImageData, TerminalLinkData,
+    TextEditApplyResultData, TextEditEventData, TextEditOperationData, TextHighlightData,
+    TextHighlightSpanData, TextPageData, TextSearchMatchData, TextSearchResultData, ThemeColors,
+    TransferData, TransferTaskData, UserData,
 };
 
 use crate::lock_recover::LockRecover;
@@ -143,6 +144,8 @@ pub struct Engine {
     /// Serializes complete `tick()` passes while per-session work still runs
     /// in parallel inside a tick.
     tick_gate: Arc<Mutex<()>>,
+    /// Engine-wide unique image byte budget shared by all terminal screens.
+    image_budget: Arc<rsterm_terminal::screen::ImageBudget>,
 }
 
 impl Clone for Engine {
@@ -158,6 +161,7 @@ impl Clone for Engine {
             drag_temp_dirs: Arc::clone(&self.drag_temp_dirs),
             drag_streams: Arc::clone(&self.drag_streams),
             tick_gate: Arc::clone(&self.tick_gate),
+            image_budget: Arc::clone(&self.image_budget),
         }
     }
 }
@@ -174,6 +178,7 @@ static SHARED_INPUT_ROUTES: OnceLock<Arc<Mutex<HashMap<String, InputRoute>>>> = 
 static SHARED_DRAG_TEMP_DIRS: OnceLock<DragTempDirStore> = OnceLock::new();
 static SHARED_DRAG_STREAMS: OnceLock<DragStreamStore> = OnceLock::new();
 static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
+static SHARED_IMAGE_BUDGET: OnceLock<Arc<rsterm_terminal::screen::ImageBudget>> = OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
@@ -225,6 +230,29 @@ pub fn set_data_dir(path: String) {
     #[cfg(not(target_os = "android"))]
     {
         let _ = path;
+    }
+}
+
+static APP_INSTANCE_LOCK: OnceLock<rsterm_data::InstanceLock> = OnceLock::new();
+
+/// Claim the primary application instance lock for this process.
+///
+/// Detached editor windows and the headless web server do not call this; a
+/// second main app window receives an error and refuses to start.
+#[flutter_rust_bridge::frb(sync)]
+pub fn acquire_app_instance_lock() -> OpResult {
+    if APP_INSTANCE_LOCK.get().is_some() {
+        return ok_result();
+    }
+    let Some(dir) = rsterm_data::config_dir() else {
+        return err_result("Could not locate the application config directory");
+    };
+    match rsterm_data::InstanceLock::acquire(&dir) {
+        Ok(lock) => {
+            let _ = APP_INSTANCE_LOCK.set(lock);
+            ok_result()
+        }
+        Err(message) => err_result(message),
     }
 }
 
@@ -326,6 +354,11 @@ pub fn create_engine() -> Engine {
             SHARED_DRAG_STREAMS.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))),
         ),
         tick_gate: Arc::clone(SHARED_TICK_GATE.get_or_init(|| Arc::new(Mutex::new(())))),
+        image_budget: Arc::clone(SHARED_IMAGE_BUDGET.get_or_init(|| {
+            rsterm_terminal::screen::ImageBudget::new(
+                rsterm_terminal::screen::DEFAULT_GLOBAL_IMAGE_BYTES,
+            )
+        })),
     }
 }
 
@@ -497,6 +530,7 @@ mod file_text_editor;
 #[cfg(test)]
 mod integration_tests;
 mod key_management;
+mod memory;
 mod monitor;
 mod open_files;
 mod open_jobs;

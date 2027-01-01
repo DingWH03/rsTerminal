@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::SerialConnectParams;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data,
-    emit_conn_state,
+    ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, conn_event_channel,
+    emit_conn_data, emit_conn_state,
 };
 
 pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, String> {
@@ -14,7 +14,7 @@ pub fn connect_serial(params: &SerialConnectParams) -> Result<ConnectionHandle, 
     let baud = params.baud;
 
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
 
     let port = serialport::new(&port_name, baud)
         .timeout(Duration::from_millis(10))

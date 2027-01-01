@@ -1,6 +1,7 @@
 //! Runtime terminal session state and its UI-state facade.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::file_manager::{ExternalOpenState, TextEditState};
 use crate::files_cache::SessionFilesCache;
@@ -8,6 +9,7 @@ use crate::view::{PortViewState, TerminalViewState};
 use rsterm_connection::{ConnectionPort, ConnectionPortKind};
 use rsterm_data::persist::types::ConnectionType;
 use rsterm_terminal::Terminal;
+use rsterm_terminal::screen::ImageBudget;
 
 pub struct PortCoreState {
     pub port: u8,
@@ -17,6 +19,7 @@ pub struct PortCoreState {
 }
 
 impl PortCoreState {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         port: u8,
         label: impl Into<String>,
@@ -25,10 +28,14 @@ impl PortCoreState {
         cols: usize,
         scrollback_lines: usize,
         auto_highlight_enabled: bool,
+        image_budget: Option<Arc<ImageBudget>>,
     ) -> Self {
         let mut terminal = Terminal::new(rows.max(1), cols.max(1));
         terminal.set_scrollback_limit(scrollback_lines);
         terminal.set_auto_highlight_enabled(auto_highlight_enabled);
+        if let Some(budget) = image_budget {
+            let _ = terminal.set_image_budget(budget);
+        }
         Self {
             port,
             label: label.into(),
@@ -151,13 +158,18 @@ impl ActiveSession {
             self.view.grid_cols,
             self.core.scrollback_lines,
             self.core.auto_highlight_enabled,
+            self.core.terminal.image_budget(),
         )
     }
 
     fn take_current_port_core(&mut self) -> PortCoreState {
+        let image_budget = self.core.terminal.image_budget();
         let mut placeholder = Terminal::new(self.view.grid_rows.max(1), self.view.grid_cols.max(1));
         placeholder.set_scrollback_limit(self.core.scrollback_lines);
         placeholder.set_auto_highlight_enabled(self.core.auto_highlight_enabled);
+        if let Some(budget) = image_budget {
+            let _ = placeholder.set_image_budget(budget);
+        }
         PortCoreState {
             port: self.core.active_port,
             label: self.port_label(self.core.active_port),

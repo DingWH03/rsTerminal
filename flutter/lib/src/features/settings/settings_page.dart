@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
 import '../../app/app_tokens.dart';
+import '../../app/l10n.dart';
+import '../../app/client_memory_stats.dart';
 import '../../app/diagnostics.dart';
 import '../../app/licenses.dart';
 import '../../rust/api/types.dart';
@@ -17,6 +19,7 @@ import '../../app/window_chrome.dart';
 import '../../shared/anchored_menu.dart';
 import '../../shared/ui.dart';
 import '../../shared/widgets.dart';
+import '../terminal/terminal_image_budget.dart';
 import 'permissions_page.dart';
 import 'profile_editor.dart';
 import 'database_encryption.dart';
@@ -30,8 +33,11 @@ part 'tabs/terminal.dart';
 part 'tabs/users.dart';
 part 'tabs/about.dart';
 part 'tabs/editor.dart';
+part 'tabs/memory.dart';
 
 enum SettingsTab { general, appearance, shortcuts, terminal, users, about }
+
+enum _SettingsSubpage { memory }
 
 enum SettingsHost { main, editor }
 
@@ -82,6 +88,22 @@ class _SettingsDialog extends StatefulWidget {
 
 class _SettingsDialogState extends State<_SettingsDialog> {
   late SettingsTab _tab = widget.initialTab;
+  _SettingsSubpage? _subpage;
+
+  void _selectTab(SettingsTab tab) {
+    setState(() {
+      _tab = tab;
+      _subpage = null;
+    });
+  }
+
+  void _openSubpage(_SettingsSubpage subpage) {
+    setState(() => _subpage = subpage);
+  }
+
+  void _closeSubpage() {
+    setState(() => _subpage = null);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -128,13 +150,24 @@ class _SettingsDialogState extends State<_SettingsDialog> {
           ];
     final screen = MediaQuery.sizeOf(context);
     final selectedIndex = items.indexWhere((e) => e.$1 == _tab);
+    final subpageTitle = switch (_subpage) {
+      _SettingsSubpage.memory => l10n.t('memory_diagnostics_title'),
+      null => null,
+    };
     final header = Container(
-      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      padding: EdgeInsets.fromLTRB(_subpage == null ? 14 : 4, 6, 6, 6),
       child: Row(
         children: [
+          if (_subpage != null)
+            IconButton(
+              key: const ValueKey('settings-subpage-back'),
+              tooltip: l10n.t('back'),
+              onPressed: _closeSubpage,
+              icon: const Icon(Icons.arrow_back),
+            ),
           Expanded(
             child: Text(
-              items[selectedIndex].$3,
+              subpageTitle ?? items[selectedIndex].$3,
               style: Theme.of(context).textTheme.titleLarge
                   ?.copyWith(fontWeight: FontWeight.w600),
             ),
@@ -170,31 +203,35 @@ class _SettingsDialogState extends State<_SettingsDialog> {
               header,
               const Divider(height: 1),
               Expanded(child: content),
-              const Divider(height: 1),
-              SafeArea(
-                top: false,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                  color: Theme.of(context).colorScheme.surfaceContainerLow,
-                  child: Row(
-                    children: [
-                      for (final item in items)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 1),
-                            child: _SettingsNavItem(
-                              icon: item.$2,
-                              label: item.$3,
-                              selected: item.$1 == _tab,
-                              compact: true,
-                              onTap: () => setState(() => _tab = item.$1),
+              if (_subpage == null) ...[
+                const Divider(height: 1),
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: Row(
+                      children: [
+                        for (final item in items)
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 1,
+                              ),
+                              child: _SettingsNavItem(
+                                icon: item.$2,
+                                label: item.$3,
+                                selected: item.$1 == _tab,
+                                compact: true,
+                                onTap: () => _selectTab(item.$1),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -227,8 +264,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                       child: _SettingsNavItem(
                         icon: item.$2,
                         label: item.$3,
-                        selected: item.$1 == _tab,
-                        onTap: () => setState(() => _tab = item.$1),
+                        selected: item.$1 == _tab && _subpage == null,
+                        onTap: () => _selectTab(item.$1),
                       ),
                     ),
                 ],
@@ -256,6 +293,12 @@ class _SettingsDialogState extends State<_SettingsDialog> {
     SettingsTab tab,
     SettingsHost host,
   ) {
+    switch (_subpage) {
+      case _SettingsSubpage.memory:
+        return _MemorySettings(controller: controller);
+      case null:
+        break;
+    }
     if (host == SettingsHost.editor) {
       switch (tab) {
         case SettingsTab.general:
@@ -292,7 +335,10 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       case SettingsTab.users:
         return _UsersSettings(controller: controller);
       case SettingsTab.about:
-        return _AboutSettings(controller: controller);
+        return _AboutSettings(
+          controller: controller,
+          onOpenMemory: () => _openSubpage(_SettingsSubpage.memory),
+        );
     }
   }
 }

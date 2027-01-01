@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AppCapabilities {
   final bool localTerminal;
@@ -1187,6 +1187,335 @@ class ImportedThemeData {
           error == other.error;
 }
 
+/// Structured snapshot of bounded caches and retained runtime memory.
+///
+/// Numbers are estimates for diagnostics/trends; `process_rss_bytes` is only
+/// populated where the platform exposes a cheap self-RSS readout.
+class MemoryDiagnosticsData {
+  final BigInt capturedAtMs;
+  final BigInt processRssBytes;
+  final bool rssAvailable;
+
+  /// Total estimated bytes tracked by the engine plus any server cache.
+  final BigInt accountedBytes;
+  final BigInt engineAccountedBytes;
+  final int sessions;
+  final int terminalSessions;
+  final int fileSessions;
+  final int activeConnections;
+  final BigInt scrollbackLines;
+  final BigInt scrollbackBytes;
+  final BigInt imageBytes;
+  final BigInt imageBudgetUsed;
+  final BigInt imageBudgetLimit;
+  final BigInt rowCacheCells;
+  final BigInt rowCacheBytes;
+  final BigInt frameCacheCells;
+  final BigInt frameCacheBytes;
+  final int cachedFrames;
+  final int publishedFrames;
+  final BigInt fileListingEntries;
+  final BigInt fileListingBytes;
+  final BigInt pathAutocompleteEntries;
+  final BigInt pathAutocompleteBytes;
+  final int openTextDocuments;
+  final int textPages;
+  final BigInt textContentBytes;
+  final BigInt textSearchCacheMatches;
+  final BigInt textSearchCacheBytes;
+  final BigInt connectionQueueCapacity;
+  final BigInt connectionQueuedEvents;
+  final BigInt connectionQueuedBytes;
+  final BigInt connectionPendingEvents;
+  final BigInt connectionPendingBytes;
+  final bool webCacheAvailable;
+  final int webFrameCacheEntries;
+  final BigInt webFrameCacheBytes;
+  final BigInt webFrameCacheLimit;
+  final int webSessionEntries;
+  final int webTerminalFilesEntries;
+  final int webFilesFrameEntries;
+  final int webMonitorEntries;
+  final int webClientCursors;
+  final int webCachedTextEvents;
+  final List<MemorySessionData> sessionDetails;
+
+  const MemoryDiagnosticsData({
+    required this.capturedAtMs,
+    required this.processRssBytes,
+    required this.rssAvailable,
+    required this.accountedBytes,
+    required this.engineAccountedBytes,
+    required this.sessions,
+    required this.terminalSessions,
+    required this.fileSessions,
+    required this.activeConnections,
+    required this.scrollbackLines,
+    required this.scrollbackBytes,
+    required this.imageBytes,
+    required this.imageBudgetUsed,
+    required this.imageBudgetLimit,
+    required this.rowCacheCells,
+    required this.rowCacheBytes,
+    required this.frameCacheCells,
+    required this.frameCacheBytes,
+    required this.cachedFrames,
+    required this.publishedFrames,
+    required this.fileListingEntries,
+    required this.fileListingBytes,
+    required this.pathAutocompleteEntries,
+    required this.pathAutocompleteBytes,
+    required this.openTextDocuments,
+    required this.textPages,
+    required this.textContentBytes,
+    required this.textSearchCacheMatches,
+    required this.textSearchCacheBytes,
+    required this.connectionQueueCapacity,
+    required this.connectionQueuedEvents,
+    required this.connectionQueuedBytes,
+    required this.connectionPendingEvents,
+    required this.connectionPendingBytes,
+    required this.webCacheAvailable,
+    required this.webFrameCacheEntries,
+    required this.webFrameCacheBytes,
+    required this.webFrameCacheLimit,
+    required this.webSessionEntries,
+    required this.webTerminalFilesEntries,
+    required this.webFilesFrameEntries,
+    required this.webMonitorEntries,
+    required this.webClientCursors,
+    required this.webCachedTextEvents,
+    required this.sessionDetails,
+  });
+
+  static Future<MemoryDiagnosticsData> default_() =>
+      RustLib.instance.api.crateApiTypesMemoryDiagnosticsDataDefault();
+
+  @override
+  int get hashCode =>
+      capturedAtMs.hashCode ^
+      processRssBytes.hashCode ^
+      rssAvailable.hashCode ^
+      accountedBytes.hashCode ^
+      engineAccountedBytes.hashCode ^
+      sessions.hashCode ^
+      terminalSessions.hashCode ^
+      fileSessions.hashCode ^
+      activeConnections.hashCode ^
+      scrollbackLines.hashCode ^
+      scrollbackBytes.hashCode ^
+      imageBytes.hashCode ^
+      imageBudgetUsed.hashCode ^
+      imageBudgetLimit.hashCode ^
+      rowCacheCells.hashCode ^
+      rowCacheBytes.hashCode ^
+      frameCacheCells.hashCode ^
+      frameCacheBytes.hashCode ^
+      cachedFrames.hashCode ^
+      publishedFrames.hashCode ^
+      fileListingEntries.hashCode ^
+      fileListingBytes.hashCode ^
+      pathAutocompleteEntries.hashCode ^
+      pathAutocompleteBytes.hashCode ^
+      openTextDocuments.hashCode ^
+      textPages.hashCode ^
+      textContentBytes.hashCode ^
+      textSearchCacheMatches.hashCode ^
+      textSearchCacheBytes.hashCode ^
+      connectionQueueCapacity.hashCode ^
+      connectionQueuedEvents.hashCode ^
+      connectionQueuedBytes.hashCode ^
+      connectionPendingEvents.hashCode ^
+      connectionPendingBytes.hashCode ^
+      webCacheAvailable.hashCode ^
+      webFrameCacheEntries.hashCode ^
+      webFrameCacheBytes.hashCode ^
+      webFrameCacheLimit.hashCode ^
+      webSessionEntries.hashCode ^
+      webTerminalFilesEntries.hashCode ^
+      webFilesFrameEntries.hashCode ^
+      webMonitorEntries.hashCode ^
+      webClientCursors.hashCode ^
+      webCachedTextEvents.hashCode ^
+      sessionDetails.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemoryDiagnosticsData &&
+          runtimeType == other.runtimeType &&
+          capturedAtMs == other.capturedAtMs &&
+          processRssBytes == other.processRssBytes &&
+          rssAvailable == other.rssAvailable &&
+          accountedBytes == other.accountedBytes &&
+          engineAccountedBytes == other.engineAccountedBytes &&
+          sessions == other.sessions &&
+          terminalSessions == other.terminalSessions &&
+          fileSessions == other.fileSessions &&
+          activeConnections == other.activeConnections &&
+          scrollbackLines == other.scrollbackLines &&
+          scrollbackBytes == other.scrollbackBytes &&
+          imageBytes == other.imageBytes &&
+          imageBudgetUsed == other.imageBudgetUsed &&
+          imageBudgetLimit == other.imageBudgetLimit &&
+          rowCacheCells == other.rowCacheCells &&
+          rowCacheBytes == other.rowCacheBytes &&
+          frameCacheCells == other.frameCacheCells &&
+          frameCacheBytes == other.frameCacheBytes &&
+          cachedFrames == other.cachedFrames &&
+          publishedFrames == other.publishedFrames &&
+          fileListingEntries == other.fileListingEntries &&
+          fileListingBytes == other.fileListingBytes &&
+          pathAutocompleteEntries == other.pathAutocompleteEntries &&
+          pathAutocompleteBytes == other.pathAutocompleteBytes &&
+          openTextDocuments == other.openTextDocuments &&
+          textPages == other.textPages &&
+          textContentBytes == other.textContentBytes &&
+          textSearchCacheMatches == other.textSearchCacheMatches &&
+          textSearchCacheBytes == other.textSearchCacheBytes &&
+          connectionQueueCapacity == other.connectionQueueCapacity &&
+          connectionQueuedEvents == other.connectionQueuedEvents &&
+          connectionQueuedBytes == other.connectionQueuedBytes &&
+          connectionPendingEvents == other.connectionPendingEvents &&
+          connectionPendingBytes == other.connectionPendingBytes &&
+          webCacheAvailable == other.webCacheAvailable &&
+          webFrameCacheEntries == other.webFrameCacheEntries &&
+          webFrameCacheBytes == other.webFrameCacheBytes &&
+          webFrameCacheLimit == other.webFrameCacheLimit &&
+          webSessionEntries == other.webSessionEntries &&
+          webTerminalFilesEntries == other.webTerminalFilesEntries &&
+          webFilesFrameEntries == other.webFilesFrameEntries &&
+          webMonitorEntries == other.webMonitorEntries &&
+          webClientCursors == other.webClientCursors &&
+          webCachedTextEvents == other.webCachedTextEvents &&
+          sessionDetails == other.sessionDetails;
+}
+
+/// Per-session share of [`MemoryDiagnosticsData`], sorted by estimated bytes.
+class MemorySessionData {
+  final String id;
+  final String name;
+
+  /// `terminal` | `files`
+  final String kind;
+  final BigInt estimatedBytes;
+  final BigInt scrollbackLines;
+  final BigInt scrollbackBytes;
+  final BigInt imageBytes;
+  final BigInt rowCacheCells;
+  final BigInt rowCacheBytes;
+  final BigInt frameCacheCells;
+  final BigInt frameCacheBytes;
+  final bool publishedFrame;
+  final BigInt connectionQueueCapacity;
+  final BigInt connectionQueueEvents;
+  final BigInt connectionQueueBytes;
+  final BigInt connectionPendingEvents;
+  final BigInt connectionPendingBytes;
+  final BigInt fileListingEntries;
+  final BigInt fileListingBytes;
+  final BigInt pathAutocompleteEntries;
+  final BigInt pathAutocompleteBytes;
+  final int openTextDocuments;
+  final int textPages;
+  final BigInt textContentBytes;
+  final BigInt textSearchCacheMatches;
+  final BigInt textSearchCacheBytes;
+
+  const MemorySessionData({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.estimatedBytes,
+    required this.scrollbackLines,
+    required this.scrollbackBytes,
+    required this.imageBytes,
+    required this.rowCacheCells,
+    required this.rowCacheBytes,
+    required this.frameCacheCells,
+    required this.frameCacheBytes,
+    required this.publishedFrame,
+    required this.connectionQueueCapacity,
+    required this.connectionQueueEvents,
+    required this.connectionQueueBytes,
+    required this.connectionPendingEvents,
+    required this.connectionPendingBytes,
+    required this.fileListingEntries,
+    required this.fileListingBytes,
+    required this.pathAutocompleteEntries,
+    required this.pathAutocompleteBytes,
+    required this.openTextDocuments,
+    required this.textPages,
+    required this.textContentBytes,
+    required this.textSearchCacheMatches,
+    required this.textSearchCacheBytes,
+  });
+
+  static Future<MemorySessionData> default_() =>
+      RustLib.instance.api.crateApiTypesMemorySessionDataDefault();
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      estimatedBytes.hashCode ^
+      scrollbackLines.hashCode ^
+      scrollbackBytes.hashCode ^
+      imageBytes.hashCode ^
+      rowCacheCells.hashCode ^
+      rowCacheBytes.hashCode ^
+      frameCacheCells.hashCode ^
+      frameCacheBytes.hashCode ^
+      publishedFrame.hashCode ^
+      connectionQueueCapacity.hashCode ^
+      connectionQueueEvents.hashCode ^
+      connectionQueueBytes.hashCode ^
+      connectionPendingEvents.hashCode ^
+      connectionPendingBytes.hashCode ^
+      fileListingEntries.hashCode ^
+      fileListingBytes.hashCode ^
+      pathAutocompleteEntries.hashCode ^
+      pathAutocompleteBytes.hashCode ^
+      openTextDocuments.hashCode ^
+      textPages.hashCode ^
+      textContentBytes.hashCode ^
+      textSearchCacheMatches.hashCode ^
+      textSearchCacheBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MemorySessionData &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          kind == other.kind &&
+          estimatedBytes == other.estimatedBytes &&
+          scrollbackLines == other.scrollbackLines &&
+          scrollbackBytes == other.scrollbackBytes &&
+          imageBytes == other.imageBytes &&
+          rowCacheCells == other.rowCacheCells &&
+          rowCacheBytes == other.rowCacheBytes &&
+          frameCacheCells == other.frameCacheCells &&
+          frameCacheBytes == other.frameCacheBytes &&
+          publishedFrame == other.publishedFrame &&
+          connectionQueueCapacity == other.connectionQueueCapacity &&
+          connectionQueueEvents == other.connectionQueueEvents &&
+          connectionQueueBytes == other.connectionQueueBytes &&
+          connectionPendingEvents == other.connectionPendingEvents &&
+          connectionPendingBytes == other.connectionPendingBytes &&
+          fileListingEntries == other.fileListingEntries &&
+          fileListingBytes == other.fileListingBytes &&
+          pathAutocompleteEntries == other.pathAutocompleteEntries &&
+          pathAutocompleteBytes == other.pathAutocompleteBytes &&
+          openTextDocuments == other.openTextDocuments &&
+          textPages == other.textPages &&
+          textContentBytes == other.textContentBytes &&
+          textSearchCacheMatches == other.textSearchCacheMatches &&
+          textSearchCacheBytes == other.textSearchCacheBytes;
+}
+
 class MetricsPoint {
   final BigInt tsMs;
   final double load1;
@@ -2161,6 +2490,85 @@ class SystemSshKeyData {
           hasPublicKey == other.hasPublicKey;
 }
 
+/// BiDi visual/logical mapping for one visible row containing RTL text.
+class TerminalBidiRowData {
+  /// Display row inside the terminal grid (viewport-relative).
+  final int row;
+
+  /// Visual grid column -> logical cell column.
+  final Uint32List visualToLogical;
+
+  /// Logical cell column -> visual grid column.
+  final Uint32List logicalToVisual;
+  final List<TerminalBidiRunData> runs;
+
+  const TerminalBidiRowData({
+    required this.row,
+    required this.visualToLogical,
+    required this.logicalToVisual,
+    required this.runs,
+  });
+
+  static Future<TerminalBidiRowData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalBidiRowDataDefault();
+
+  @override
+  int get hashCode =>
+      row.hashCode ^
+      visualToLogical.hashCode ^
+      logicalToVisual.hashCode ^
+      runs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalBidiRowData &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          visualToLogical == other.visualToLogical &&
+          logicalToVisual == other.logicalToVisual &&
+          runs == other.runs;
+}
+
+/// One visual-order BiDi level run inside a terminal row.
+class TerminalBidiRunData {
+  /// Logical starting column of the run (including wide continuation columns).
+  final int startCol;
+
+  /// Width of the run in terminal columns.
+  final int cols;
+
+  /// Leftmost visual grid column occupied by the run.
+  final int visualCol;
+
+  /// Resolved Unicode BiDi embedding level (odd = RTL).
+  final int level;
+
+  const TerminalBidiRunData({
+    required this.startCol,
+    required this.cols,
+    required this.visualCol,
+    required this.level,
+  });
+
+  static Future<TerminalBidiRunData> default_() =>
+      RustLib.instance.api.crateApiTypesTerminalBidiRunDataDefault();
+
+  @override
+  int get hashCode =>
+      startCol.hashCode ^ cols.hashCode ^ visualCol.hashCode ^ level.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TerminalBidiRunData &&
+          runtimeType == other.runtimeType &&
+          startCol == other.startCol &&
+          cols == other.cols &&
+          visualCol == other.visualCol &&
+          level == other.level;
+}
+
 class TerminalCellData {
   /// Unicode scalar value (space for blank cells).
   final int code;
@@ -2299,8 +2707,11 @@ class TerminalFrame {
   /// Non-trivial grapheme clusters referenced by cells.
   final List<TerminalClusterData> clusters;
 
-  /// Visible terminal images (Sixel / Kitty / iTerm2 inline PNG).
+  /// Visible terminal image placements (fetch PNG bytes by `image_id`).
   final List<TerminalImageData> images;
+
+  /// Rows containing RTL text with Rust-computed visual/logical mapping.
+  final List<TerminalBidiRowData> bidiRows;
 
   const TerminalFrame({
     required this.sessionId,
@@ -2340,6 +2751,7 @@ class TerminalFrame {
     required this.links,
     required this.clusters,
     required this.images,
+    required this.bidiRows,
   });
 
   static Future<TerminalFrame> default_() =>
@@ -2383,7 +2795,8 @@ class TerminalFrame {
       cells.hashCode ^
       links.hashCode ^
       clusters.hashCode ^
-      images.hashCode;
+      images.hashCode ^
+      bidiRows.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2426,25 +2839,32 @@ class TerminalFrame {
           cells == other.cells &&
           links == other.links &&
           clusters == other.clusters &&
-          images == other.images;
+          images == other.images &&
+          bidiRows == other.bidiRows;
 }
 
-/// One visible terminal graphics image (PNG bytes plus cell placement).
+/// One visible terminal graphics image placement. The PNG bytes are fetched
+/// once by content id through `terminalImage` and cached by the client.
 class TerminalImageData {
+  /// Stable placement id.
   final int id;
+
+  /// Stable content id referencing the shared image blob.
+  final int imageId;
+
+  /// Viewport-relative top row; may be negative for clipped multi-row images.
   final int row;
   final int col;
   final int cols;
   final int rows;
-  final Uint8List png;
 
   const TerminalImageData({
     required this.id,
+    required this.imageId,
     required this.row,
     required this.col,
     required this.cols,
     required this.rows,
-    required this.png,
   });
 
   static Future<TerminalImageData> default_() =>
@@ -2453,11 +2873,11 @@ class TerminalImageData {
   @override
   int get hashCode =>
       id.hashCode ^
+      imageId.hashCode ^
       row.hashCode ^
       col.hashCode ^
       cols.hashCode ^
-      rows.hashCode ^
-      png.hashCode;
+      rows.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2465,11 +2885,11 @@ class TerminalImageData {
       other is TerminalImageData &&
           runtimeType == other.runtimeType &&
           id == other.id &&
+          imageId == other.imageId &&
           row == other.row &&
           col == other.col &&
           cols == other.cols &&
-          rows == other.rows &&
-          png == other.png;
+          rows == other.rows;
 }
 
 /// One visible OSC 8 hyperlink span in a terminal frame.

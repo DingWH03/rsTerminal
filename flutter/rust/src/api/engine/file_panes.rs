@@ -9,7 +9,7 @@ pub(super) fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
         panes.push(file_pane_data(
             "remote",
             &remote.cwd,
-            &remote.entries,
+            remote.visible_entries(),
             remote.error.as_deref(),
             remote.loading,
             &remote.sort_key,
@@ -92,7 +92,7 @@ pub(super) fn local_pane_data(name: &str, pane: &FilePaneState) -> FilePaneData 
     file_pane_data(
         name,
         &pane.cwd.display().to_string(),
-        &pane.entries,
+        pane.visible_entries(),
         pane.error.as_deref(),
         pane.loading,
         &pane.sort_key,
@@ -105,10 +105,10 @@ pub(super) fn local_pane_data(name: &str, pane: &FilePaneState) -> FilePaneData 
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn file_pane_data(
+pub(super) fn file_pane_data<'a>(
     name: &str,
     cwd: &str,
-    entries: &[rsterm_fs::FileEntry],
+    entries: impl IntoIterator<Item = &'a rsterm_fs::FileEntry>,
     error: Option<&str>,
     loading: bool,
     sort_key: &rsterm_session_core::FileSortKey,
@@ -121,7 +121,7 @@ pub(super) fn file_pane_data(
     FilePaneData {
         pane: name.into(),
         cwd: cwd.to_string(),
-        entries: entries.iter().map(file_entry_data).collect(),
+        entries: entries.into_iter().map(file_entry_data).collect(),
         error: error.map(str::to_string),
         loading,
         sort_key: match sort_key {

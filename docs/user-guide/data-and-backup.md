@@ -19,6 +19,7 @@ Inside the config directory:
 | `prefs.json` | UI/behavior preferences (language, theme, layout, update-check choice, shortcuts) |
 | `app.db` | SQLite database: connections, terminal profiles, users, commands, SSH keys, saved credentials (plain or encrypted) |
 | `app.db.lock` | Cross-process single-writer lock (empty file; do not copy while locked) |
+| `app.instance.lock` | Main application single-instance lock (empty file; prevents a second main window) |
 | `db.meta.json` | Present when database encryption is enabled: Argon2id salt + wrapped data key metadata (no plaintext key) |
 | `db.key` | Optional auto-unlock key for encrypted database (permission-restricted local file) |
 | `logs/rsterm.log` + rotated logs | Diagnostic logs (size/count/age rotated; no passwords/tokens intentionally logged) |

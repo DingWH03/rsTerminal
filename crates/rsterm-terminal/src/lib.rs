@@ -20,7 +20,8 @@ pub const DEFAULT_GRID_ROWS: usize = 24;
 pub const DEFAULT_GRID_COLS: usize = 80;
 
 use parser::{Parser, TermEvent};
-use screen::Screen;
+use screen::{ImageBudget, Screen};
+use std::sync::Arc;
 
 /// Terminal facade owning the screen grid and incremental parser.
 ///
@@ -157,6 +158,16 @@ impl Terminal {
     /// Set the maximum number of retained scrollback visual lines.
     pub fn set_scrollback_limit(&mut self, limit: usize) {
         self.screen.set_scrollback_limit(limit);
+    }
+
+    /// Attach a shared engine-wide image byte budget to this terminal screen.
+    pub fn set_image_budget(&mut self, budget: Arc<ImageBudget>) -> bool {
+        self.screen.set_image_budget(budget)
+    }
+
+    /// Shared image budget currently attached to this terminal, if any.
+    pub fn image_budget(&self) -> Option<Arc<ImageBudget>> {
+        self.screen.image_budget()
     }
 
     /// Drain responses that should be written back to the terminal host.

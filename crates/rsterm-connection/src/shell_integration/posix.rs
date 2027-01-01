@@ -28,10 +28,6 @@ else
   unset ENV
 fi
 unset _RSTERM_USER_ENV _RSTERM_USER_ENV_SET
-if [ -n "${__RSTERM_TMP_ENV:-}" ]; then
-  rm -f -- "$__RSTERM_TMP_ENV"
-  unset __RSTERM_TMP_ENV
-fi
 "#;
 
 fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
@@ -42,19 +38,57 @@ fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
     )
 }
 
-fn integration_content_for(shell_path: &str, rc_path: &str) -> String {
+fn integration_content(tmux_default: Option<&str>) -> String {
+    let mut content = INTEGRATION.to_string();
+    if let Some(default_command) = tmux_default {
+        content.push_str(&tmux::posix_function(default_command));
+    }
+    content
+}
+
+fn integration_content_for_fallback(shell_path: &str, rc_path: &str) -> String {
     let command = tmux::shell_command(&pane_inner_script(shell_path, rc_path));
-    format!("{}{}", INTEGRATION, tmux::posix_function(&command))
+    integration_content(Some(&command))
+}
+
+pub(super) fn stable_tmux_files(
+    shell_path: &str,
+    dir: &str,
+    entry_path: &str,
+) -> Vec<(String, String)> {
+    let rc_path = format!("{dir}/shrc");
+    let content = integration_content(Some(&tmux::run_script_with_fallback(
+        entry_path, shell_path,
+    )));
+    let entry = format!(
+        r#"#!/bin/sh
+__RSTERM_INTEGRITY_GUARD__
+if [ ! -r {rc} ]; then exec {shell} -l; fi
+if [ -n "${{ENV+x}}" ]; then __rs_u="$ENV"; __rs_s=1; else __rs_u=""; __rs_s=0; fi
+export _RSTERM_USER_ENV="$__rs_u" _RSTERM_USER_ENV_SET="$__rs_s"
+unset __rs_u __rs_s
+ENV={rc}
+export ENV
+exec {shell} -l
+"#,
+        rc = posix_quote(&rc_path),
+        shell = posix_quote(shell_path)
+    );
+    vec![
+        ("shrc".to_string(), content),
+        ("entry.sh".to_string(), entry),
+    ]
 }
 
 pub(super) fn prepare_local(
     seq: u64,
-    shell_path: &str,
+    _shell_path: &str,
     original_env_file: Option<&str>,
+    tmux_default: Option<&str>,
 ) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-sh-{}-{seq}.rc", std::process::id()));
     let path_text = path.to_string_lossy().into_owned();
-    write_private_file(&path, &integration_content_for(shell_path, &path_text)).ok()?;
+    write_private_file(&path, &integration_content(tmux_default)).ok()?;
     let was_set = original_env_file.is_some();
     Some(LocalLaunch {
         args: vec!["-l".into()],
@@ -73,9 +107,16 @@ pub(super) fn prepare_local(
     })
 }
 
-pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
+pub(super) fn prepare_remote(
+    shell_path: &str,
+    token: &str,
+    tmux_default: Option<&str>,
+) -> RemoteLaunch {
     let dir = format!("/tmp/rsterm-integration-{token}");
     let path = format!("{dir}/shrc");
+    let content = tmux_default
+        .map(|default| integration_content(Some(default)))
+        .unwrap_or_else(|| integration_content_for_fallback(shell_path, &path));
     let shell_exec = format!(
         "__rs_user_env=\"${{ENV:-}}\"; \
          if [ -n \"${{ENV+x}}\" ]; then __rs_env_set=1; else __rs_env_set=0; fi; \
@@ -87,10 +128,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     );
     RemoteLaunch {
         dir,
-        files: vec![RemoteFile {
-            content: integration_content_for(shell_path, &path),
-            path,
-        }],
+        files: vec![RemoteFile { content, path }],
         shell_exec,
     }
 }
