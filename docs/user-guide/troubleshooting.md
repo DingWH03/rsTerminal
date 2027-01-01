@@ -53,7 +53,7 @@
 
 ## Memory usage
 
-- **High memory usage / checking caches**: open **Settings → Memory** and press
+- **High memory usage / checking caches**: open **Settings → About → Memory diagnostics** and press
   refresh to inspect terminal history/images, frame caches, file/editor caches,
   connection queues, Web server projections and client UI caches. Per-session
   rows are sorted by estimated retained bytes. Values are estimates; process

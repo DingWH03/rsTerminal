@@ -17,7 +17,7 @@
    - 连接：每次连接共享有界队列的容量、通道排队事件/字节与 `ConnectionHandle` 溢出暂存；队列统计由包装 sender/receiver 的原子计数维护，诊断读取不消费队列。
    - 会话明细按估算占用降序排列，供设置页定位热点。
 2. **Web 服务端合并**：Web RPC `memoryDiagnostics` 调用同一 Engine 快照，并在服务端锁内附加预序列化帧缓存条目/字节/预算、会话/文件/监视投影条目数、客户端游标与文本事件计数；帧缓存字节计入总估算。原生 FRB 使用异步 offload 方法 `memoryDiagnosticsAsync`，Web 桥通过生成的 JSON codec 解码同一 DTO。
-3. **设置页**：主窗口设置新增“内存”页（独立编辑器进程不展示），展示概览、终端、文件/编辑器、连接、Web 缓存（可用时）、客户端 UI 缓存与按会话排序明细；支持手动刷新。所有字节按人类可读单位显示，并明确标注估算值与 RSS 的差异。Flutter 侧缓存通过轻量 `ClientMemoryDiagnostics` 静态计数器汇总。
+3. **设置二级页面**：设置对话框支持从根页签进入二级页面（头部返回按钮，窄屏隐藏底部页签栏，切换根页签会退出二级页）。主窗口的“关于”页提供“内存诊断”入口进入该二级页（独立编辑器进程不展示），展示概览、终端、文件/编辑器、连接、Web 缓存（可用时）、客户端 UI 缓存与按会话排序明细；支持手动刷新。所有字节按人类可读单位显示，并明确标注估算值与 RSS 的差异。Flutter 侧缓存通过轻量 `ClientMemoryDiagnostics` 静态计数器汇总。
 4. **目录列表去重**：`FilePaneState` 与 `RemotePane` 只保留规范 `all_entries` 与 `visible_indices: Vec<usize>`，排序/筛选输出索引；投影 DTO 与操作通过 `visible_entries()` 读取，避免大目录二次克隆名称/权限/所有者字符串。诊断页计入规范列表和索引容量。
 5. **性能与测量补齐**：新增长折行历史滚动/搜索 smoke 基准、8 会话 × 5000 行的 release 手动基准与 `scripts/bench-memory.sh`；测试覆盖结构化 DTO、目录索引、客户端缓存计数与 Web 合并。编辑器继续不收紧内存限制，冷历史压缩/磁盘缓存不在本轮启用。
 
@@ -31,5 +31,5 @@
 ## 验证
 
 - Rust：`memory_diagnostics_reports_structured_engine_domains`、`entry_indices_filter_and_sort_without_cloning_entries`、`bounded_connection_queue_applies_backpressure_without_dropping`（含队列快照断言）、`memory_diagnostics_rpc_includes_web_cache_projection`、`long_wrapped_history_scroll_and_search_smoke`、`bench_eight_session_histories`（脚本手动 release）。
-- Flutter：`memory diagnostics tab renders structured sections`、`memory diagnostics DTO preserves 64-bit counters and session rows`、`terminal glyph layout cache stays bounded and clears on unmount`（客户端字符/任务切换器计数断言）。
+- Flutter：`memory diagnostics opens as an About subpage and returns`、`memory diagnostics DTO preserves 64-bit counters and session rows`、`terminal glyph layout cache stays bounded and clears on unmount`（客户端字符/任务切换器计数断言）。
 - 手工/后续：真实慢消费者与多浏览器长跑、Windows/macOS/Android 真机 RSS 观测，以及冷历史压缩原型评估。

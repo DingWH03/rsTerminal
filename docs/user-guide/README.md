@@ -57,4 +57,4 @@ Related documents:
   static asset streaming.
 - **Opt-in update checks**: asked on first launch; no telemetry. See
   [PRIVACY.md](../../PRIVACY.md).
-- Settings → Memory shows structured memory/cache diagnostics with per-session estimates; About provides diagnostics export, links, license viewer, and runtime info.
+- About → Memory diagnostics opens a secondary settings page with structured memory/cache diagnostics and per-session estimates; About also provides diagnostics export, links, license viewer, and runtime info.

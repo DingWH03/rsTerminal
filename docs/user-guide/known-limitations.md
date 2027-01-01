@@ -81,7 +81,7 @@ promise of a specific release date.
   are still kept in memory only (no compressed/disk cache yet), images are not
   restored after closing the session, and the text editor intentionally keeps
   its performance-first higher memory limits rather than a tight memory cap.
-  Settings → Memory reports estimated retained buffers and per-session totals;
+  Settings → About → Memory diagnostics reports estimated retained buffers and per-session totals;
   process RSS is only available on Linux/Android, and cold history compression
   or disk spill caches remain future work. BiDi/RTL display, cursor positioning, mouse
   selection/highlights and non-ASCII shaping are supported; copied text keeps
