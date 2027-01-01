@@ -21,6 +21,7 @@
 | [0013](0013-bidi-visual-logical-mapping.md) | 终端 BiDi 行布局与视觉/逻辑坐标统一映射 | Accepted | Rust 行布局、视觉/逻辑映射、命中/选区/渲染 |
 | [0014](0014-image-store-and-logical-anchors.md) | 内容寻址图像存储、逻辑行锚点与帧引用 | Accepted | ImageStore、滚动缓冲锚点、帧引用与异步取图 |
 | [0015](0015-persistent-shell-integration-runtime.md) | tmux 持久化 Shell 集成运行时 helper | Accepted | 私有运行时目录、版本化 helper、wrapper 回退 |
+| [0016](0016-memory-governance.md) | 内存治理基础：滚动缓冲按需物化、字节预算与背压 | Accepted | 逻辑行按需物化、字节预算、隐藏缓存释放、Web/连接/flutter 缓存与背压 |
 
 ## ADR 状态约定
 

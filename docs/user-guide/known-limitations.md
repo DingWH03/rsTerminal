@@ -75,9 +75,12 @@ promise of a specific release date.
   deduplicated by content, preserved with scrollback, follow reflow and are
   released when history/limits evict them; image bytes are fetched on demand
   by content id rather than embedded in every frame. Per-engine image byte and
-  client decoded-pixel budgets are enforced, but image data is still kept in
-  memory only (no compressed/disk cache yet), and images are not restored
-  after closing the session. BiDi/RTL display, cursor positioning, mouse
+  client decoded-pixel budgets are enforced, and scrollback has bounded
+  per-session/global byte budgets with on-demand visual rows; image data and
+  history are still kept in memory only (no compressed/disk cache yet),
+  images are not restored after closing the session, and the text editor
+  intentionally keeps its performance-first higher memory limits rather than
+  a tight memory cap. BiDi/RTL display, cursor positioning, mouse
   selection/highlights and non-ASCII shaping are supported; copied text keeps
   terminal logical order, so visual highlight on mixed RTL lines may be
   discontiguous, and complex shaping still depends on the platform font
