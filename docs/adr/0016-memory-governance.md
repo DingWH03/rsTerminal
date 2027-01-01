@@ -12,7 +12,7 @@
 
 1. **先消除重复，再设预算**：
    - 滚动缓冲只保留逻辑行（`LogicalLine`）与 `visual_starts` 前缀行号/计数；视觉行改为按需通过 `layout_logical_segment_at` 物化（返回拥有所有权的行），不再持久保存第二份全量 `visual_cache`。
-   - 滚动缓冲增加每屏字节上限（默认 8 MiB）与 Engine 全局共享字节预算（默认 96 MiB，`ByteBudget` lease 记账）；超出时从最旧逻辑行淘汰并同步清理对应图像放置/脏任务。行数上限（Profile `scrollback_lines`）仍保留，二者谁先触发谁生效。
+   - 滚动缓冲严格保留 Profile `scrollback_lines` 设置的用户可回看行数（仅受现有硬上限 100000 行约束），不增加字节上限，也不因全局预算淘汰历史；移除重复视觉缓存已自然降低占用。
    - 隐藏终端在 `frame_wanted` 过期后清理发布帧、内部 `frame_cache` 与 `FrameRowCache`，再次显示时按需重建。
 2. **Web 与连接侧有界**：
    - Web 服务端帧缓存按编码后的 JSON 字节记账（默认 32 MiB，LRU 淘汰，经 `webPoll` 访问更新时间戳；保留至少一个帧避免单帧超过硬上限时无法交付），会话移除/刷新时扣减字节。
@@ -30,14 +30,13 @@
 
 ### 正面
 
-- 滚动缓冲不再双份保存单元格；典型多会话滚动历史显著降低；字节预算防止单屏/全局历史无限增长。
+- 滚动缓冲不再双份保存单元格；典型多会话滚动历史显著降低；用户配置的可回看行数全部保留，不因内存预算被静默截断。
 - 隐藏终端、关闭的任务切换器和 Web 帧缓存不再常驻整帧/整网格；大量输出时上游读取被自然限速而非内存无限膨胀。
 - 常用终端滚动/输入/帧热路径仍不压缩、不落盘，保持响应性。
 
 ### 代价/风险
 
 - 滚动缓冲视觉行按需从逻辑行布局，长折行滚动/搜索/选择时产生短暂物化开销与临时分配；测试与基准需确认典型场景可接受，必要时后续增加有界行缓存而不是恢复全量缓存。
-- 全局滚动预算被其他会话占满时，新会话可能无法保留该行历史（当前屏幕仍正常显示）；后续可按会话公平分配/跨屏淘汰改进。
 - 连接队列背压会在极慢消费者场景下阻塞读取线程（进而阻塞远端/PTY 输出），这是有意的内存上限换行为，需确保关闭/取消仍能解除阻塞。
 - Web 帧缓存 LRU 淘汰后需下次刷新重新编码，极端大量会话切换可能增加 CPU 编码；默认 32 MiB 与按会话活跃窗口预计不触发常态抖动。
 
@@ -52,6 +51,6 @@
 
 ## 验证
 
-- Rust UT/IT：滚动缓冲按需物化后的文本/reflow/搜索/自动着色/图像行为回归；`scrollback_byte_budget_evicts_oldest_history`、`shared_scrollback_budget_caps_total_bytes_across_screens`、`terminal_sessions_and_ports_share_engine_image_budget`（同时断言 scrollback 共享）、`hidden_terminal_caches_are_released_after_frame_request_expires`、`memory_report_tracks_scrollback_images_and_hidden_caches`、`web_frame_cache_evicts_oldest_frames_over_byte_budget`、`bounded_connection_queue_applies_backpressure_without_dropping`。
+- Rust UT/IT：滚动缓冲按需物化后的文本/reflow/搜索/自动着色/图像行为回归；`user_scrollback_line_limit_is_fully_retained`、`terminal_sessions_and_ports_share_engine_image_budget`、`hidden_terminal_caches_are_released_after_frame_request_expires`、`memory_report_tracks_scrollback_images_and_hidden_caches`、`web_frame_cache_evicts_oldest_frames_over_byte_budget`、`bounded_connection_queue_applies_backpressure_without_dropping`。
 - Flutter UT：`weighted LRU evicts least-recently-used and oversized entries`、`terminal glyph layout cache stays bounded and clears on unmount`、图像像素预算/缓存释放测试。
 - 手工/后续：真实大输出慢消费者端到端压力、多会话 8×5000 行内存/延迟基准，以及冷历史压缩原型评估。

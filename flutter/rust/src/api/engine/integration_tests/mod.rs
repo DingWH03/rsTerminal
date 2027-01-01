@@ -62,9 +62,6 @@ fn test_engine(config_dir: &Path) -> Engine {
         image_budget: rsterm_terminal::screen::ImageBudget::new(
             rsterm_terminal::screen::DEFAULT_GLOBAL_IMAGE_BYTES,
         ),
-        scrollback_budget: rsterm_terminal::screen::ByteBudget::new(
-            rsterm_terminal::screen::DEFAULT_GLOBAL_SCROLLBACK_BYTES,
-        ),
         sessions: Arc::new(SessionRegistry::new()),
         catalog: Arc::new(Mutex::new(Arc::new(Catalog {
             persist,

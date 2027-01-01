@@ -146,8 +146,6 @@ pub struct Engine {
     tick_gate: Arc<Mutex<()>>,
     /// Engine-wide unique image byte budget shared by all terminal screens.
     image_budget: Arc<rsterm_terminal::screen::ImageBudget>,
-    /// Engine-wide scrollback byte budget shared by all terminal screens.
-    scrollback_budget: Arc<rsterm_terminal::screen::ByteBudget>,
 }
 
 impl Clone for Engine {
@@ -164,7 +162,6 @@ impl Clone for Engine {
             drag_streams: Arc::clone(&self.drag_streams),
             tick_gate: Arc::clone(&self.tick_gate),
             image_budget: Arc::clone(&self.image_budget),
-            scrollback_budget: Arc::clone(&self.scrollback_budget),
         }
     }
 }
@@ -182,8 +179,6 @@ static SHARED_DRAG_TEMP_DIRS: OnceLock<DragTempDirStore> = OnceLock::new();
 static SHARED_DRAG_STREAMS: OnceLock<DragStreamStore> = OnceLock::new();
 static SHARED_TICK_GATE: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
 static SHARED_IMAGE_BUDGET: OnceLock<Arc<rsterm_terminal::screen::ImageBudget>> = OnceLock::new();
-static SHARED_SCROLLBACK_BUDGET: OnceLock<Arc<rsterm_terminal::screen::ByteBudget>> =
-    OnceLock::new();
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
@@ -339,11 +334,6 @@ pub fn create_engine() -> Engine {
         image_budget: Arc::clone(SHARED_IMAGE_BUDGET.get_or_init(|| {
             rsterm_terminal::screen::ImageBudget::new(
                 rsterm_terminal::screen::DEFAULT_GLOBAL_IMAGE_BYTES,
-            )
-        })),
-        scrollback_budget: Arc::clone(SHARED_SCROLLBACK_BUDGET.get_or_init(|| {
-            rsterm_terminal::screen::ByteBudget::new(
-                rsterm_terminal::screen::DEFAULT_GLOBAL_SCROLLBACK_BYTES,
             )
         })),
     }

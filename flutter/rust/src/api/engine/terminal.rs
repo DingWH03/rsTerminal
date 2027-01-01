@@ -148,9 +148,7 @@ impl Engine {
             }
         }
         format!(
-            "terminals={terminals} scrollback_bytes={scrollback_bytes} image_bytes={image_bytes} row_cache_cells={row_cache_cells} cached_frame_cells={cached_frame_cells} published_frames={published_frames} global_scrollback={}/{} global_images={}/{}",
-            self.scrollback_budget.used_bytes(),
-            self.scrollback_budget.limit_bytes(),
+            "terminals={terminals} scrollback_bytes={scrollback_bytes} image_bytes={image_bytes} row_cache_cells={row_cache_cells} cached_frame_cells={cached_frame_cells} published_frames={published_frames} global_images={}/{}",
             self.image_budget.used_bytes(),
             self.image_budget.limit_bytes(),
         )

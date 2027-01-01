@@ -61,10 +61,6 @@ fn install_terminal_with_profile(
         None,
         Some(std::sync::Arc::clone(&engine.image_budget)),
     );
-    let _ = active
-        .core
-        .terminal
-        .set_scrollback_budget(std::sync::Arc::clone(&engine.scrollback_budget));
     active.core.id = id.to_string();
     engine
         .sessions
@@ -551,12 +547,6 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
         let term = entry.as_terminal().expect("terminal");
         let budget = term.core.terminal.image_budget().expect("budget");
         assert!(Arc::ptr_eq(&budget, &engine.image_budget));
-        let scrollback = term
-            .core
-            .terminal
-            .scrollback_budget()
-            .expect("scrollback budget");
-        assert!(Arc::ptr_eq(&scrollback, &engine.scrollback_budget));
     }
     // Inactive port terminals created when switching ports inherit the same
     // shared budget and release their bytes when replaced/dropped.
@@ -567,10 +557,6 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
     assert!(Arc::ptr_eq(
         &terminal.image_budget().expect("budget"),
         &engine.image_budget
-    ));
-    assert!(Arc::ptr_eq(
-        &terminal.scrollback_budget().expect("scrollback"),
-        &engine.scrollback_budget
     ));
     // Exercise ActiveSession port switching through a fresh session handle.
     let (handle, _in_tx) = dummy_handle();
@@ -589,35 +575,15 @@ fn terminal_sessions_and_ports_share_engine_image_budget() {
         None,
         Some(Arc::clone(&engine.image_budget)),
     );
-    let _ = active
-        .core
-        .terminal
-        .set_scrollback_budget(Arc::clone(&engine.scrollback_budget));
     active.switch_to_port(1);
     assert!(Arc::ptr_eq(
         &active.core.terminal.image_budget().expect("port budget"),
         &engine.image_budget
     ));
-    assert!(Arc::ptr_eq(
-        &active
-            .core
-            .terminal
-            .scrollback_budget()
-            .expect("port scrollback"),
-        &engine.scrollback_budget
-    ));
     active.switch_to_port(0);
     assert!(Arc::ptr_eq(
         &active.core.terminal.image_budget().expect("active budget"),
         &engine.image_budget
-    ));
-    assert!(Arc::ptr_eq(
-        &active
-            .core
-            .terminal
-            .scrollback_budget()
-            .expect("active scrollback"),
-        &engine.scrollback_budget
     ));
 }
 
@@ -672,7 +638,6 @@ fn memory_report_tracks_scrollback_images_and_hidden_caches() {
         "{report}"
     );
     assert!(report.contains("published_frames=1"), "{report}");
-    assert!(report.contains("global_scrollback="), "{report}");
     assert!(report.contains("global_images="), "{report}");
 }
 

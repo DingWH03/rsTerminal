@@ -382,10 +382,6 @@ impl Engine {
                     auth_user.as_ref(),
                     Some(Arc::clone(&self.image_budget)),
                 );
-                let _ = active
-                    .core
-                    .terminal
-                    .set_scrollback_budget(Arc::clone(&self.scrollback_budget));
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
                 active.set_auto_highlight_enabled(catalog.prefs.general.terminal_auto_highlight);
@@ -489,10 +485,6 @@ impl Engine {
                     auth_user.as_ref(),
                     Some(Arc::clone(&self.image_budget)),
                 );
-                let _ = active
-                    .core
-                    .terminal
-                    .set_scrollback_budget(Arc::clone(&self.scrollback_budget));
                 active.core.saved_conn_id = None;
                 let id = active.core.id.clone();
                 let repaint = active.core.handle.repaint.clone();
@@ -560,10 +552,6 @@ impl Engine {
                     None,
                     Some(Arc::clone(&self.image_budget)),
                 );
-                let _ = active
-                    .core
-                    .terminal
-                    .set_scrollback_budget(Arc::clone(&self.scrollback_budget));
                 if config.id.is_empty() {
                     active.core.saved_conn_id = None;
                 }

@@ -2403,65 +2403,35 @@ fn scrollback_trim_releases_scrollback_image_placements() {
 }
 
 #[test]
-fn scrollback_byte_budget_evicts_oldest_history() {
-    let mut term = Terminal::new(2, 20);
+fn user_scrollback_line_limit_is_fully_retained() {
+    // 5000 dense 80-column lines exceed the former 8 MiB byte cap; the
+    // configured line count must still be retained in full.
+    let mut term = Terminal::new(2, 80);
     term.set_zsh_quirks(false);
     term.screen.set_scrollback_limit(5000);
-    term.screen.set_scrollback_byte_limit(1_000);
-    for i in 0..30 {
-        term.write(format!("line-{i:02}\r\n").as_bytes());
+    let payload = "x".repeat(66);
+    for i in 0..5200 {
+        term.write(format!("line-{i:04}-{payload}\r\n").as_bytes());
     }
-    assert!(
-        term.screen.scrollback_memory_bytes() <= 1_000,
-        "scrollback bytes {} exceeded budget",
-        term.screen.scrollback_memory_bytes()
+    assert_eq!(
+        term.screen.scrollback_lines(),
+        5000,
+        "configured history lines must be retained in full"
     );
-    assert!(term.screen.scrollback_lines() > 0);
-    let all_text: String = (0..term.screen.scrollback_lines())
-        .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.into_iter().map(|c| c.ch))
-        .collect();
+    assert!(term.screen.scrollback_memory_bytes() > 8 * 1024 * 1024);
+    let first = term.screen.scrollback_row(0).expect("oldest retained row");
+    let first_text: String = first.into_iter().map(|c| c.ch).collect();
     assert!(
-        !all_text.contains("line-00"),
-        "oldest line should be evicted"
+        first_text.contains("line-0199-"),
+        "oldest retained line present: {first_text}"
     );
+    let last = term
+        .screen
+        .scrollback_row(term.screen.scrollback_lines() - 1)
+        .expect("newest retained row");
+    let last_text: String = last.into_iter().map(|c| c.ch).collect();
     assert!(
-        all_text.contains("line-29") || all_text.contains("line-28"),
-        "recent history should remain, got {all_text:?}"
+        last_text.contains("line-5197-") || last_text.contains("line-5198-"),
+        "recent history present: {last_text}"
     );
-}
-
-#[test]
-fn shared_scrollback_budget_caps_total_bytes_across_screens() {
-    let budget = crate::screen::ByteBudget::new(4_000);
-    let mut first = Terminal::new(2, 30);
-    first.set_zsh_quirks(false);
-    let mut second = Terminal::new(2, 30);
-    second.set_zsh_quirks(false);
-    first.screen.set_scrollback_limit(5000);
-    second.screen.set_scrollback_limit(5000);
-    assert!(
-        first
-            .screen
-            .set_scrollback_budget(std::sync::Arc::clone(&budget))
-    );
-    assert!(
-        second
-            .screen
-            .set_scrollback_budget(std::sync::Arc::clone(&budget))
-    );
-    for i in 0..3 {
-        first.write(format!("first-{i}\r\n").as_bytes());
-    }
-    for i in 0..20 {
-        second.write(format!("second-{i}\r\n").as_bytes());
-    }
-    let combined = first.screen.scrollback_memory_bytes() + second.screen.scrollback_memory_bytes();
-    assert!(
-        combined <= 4_000,
-        "combined scrollback bytes {combined} exceeded budget"
-    );
-    assert!(budget.used_bytes() <= 4_000);
-    assert!(first.screen.scrollback_memory_bytes() > 0);
-    assert!(second.screen.scrollback_memory_bytes() > 0);
 }

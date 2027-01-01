@@ -13,10 +13,6 @@ const TAB_STOPS_EVERY: usize = 8;
 
 /// Max scrollback lines (configurable per screen)
 const MAX_SCROLLBACK: usize = 100_000;
-/// Default per-screen scrollback byte budget (logical-cell storage).
-pub const DEFAULT_SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
-/// Default engine-wide scrollback byte budget shared across all screens.
-pub const DEFAULT_GLOBAL_SCROLLBACK_BYTES: usize = 96 * 1024 * 1024;
 
 /// Fallback ANSI 16-color palette (matches the default terminal profile).
 const DEFAULT_PALETTE_RGB: [(u8, u8, u8); 16] = [
@@ -52,8 +48,6 @@ mod termcap;
 use auto_color::*;
 pub use auto_color::{AutoColor, compute_row_auto_colors};
 pub use bidi::{BidiRowLayout, BidiRun};
-pub use budget::ByteBudget;
-use budget::ByteBudgetLease;
 use images::*;
 pub use images::{DEFAULT_GLOBAL_IMAGE_BYTES, ImageBudget, ScreenImage};
 use layout::*;
@@ -123,10 +117,8 @@ pub struct Screen {
     /// Scrollback buffer (newer lines at end) as logical lines
     scrollback: VecDeque<LogicalLine>,
     scrollback_limit: usize,
-    /// Estimated bytes retained by scrollback logical cells/headers.
+    /// Estimated bytes retained by scrollback logical cells/headers (diagnostics).
     scrollback_bytes: usize,
-    scrollback_byte_limit: usize,
-    scrollback_budget: Option<ByteBudgetLease>,
     next_logical_id: u64,
     /// Logical lines whose auto-color pass must be refreshed by the tick worker.
     dirty_scrollback_ids: VecDeque<u64>,
@@ -455,8 +447,6 @@ impl Screen {
             scrollback: VecDeque::with_capacity(5000),
             scrollback_limit: 5000,
             scrollback_bytes: 0,
-            scrollback_byte_limit: DEFAULT_SCROLLBACK_BYTES,
-            scrollback_budget: None,
             next_logical_id: 0,
             dirty_scrollback_ids: VecDeque::new(),
             visual_starts: Vec::new(),
@@ -950,9 +940,6 @@ impl Screen {
     /// Append a new logical line to scrollback and update the visual-row index.
     fn append_logical_with_visuals(&mut self, cells: Vec<LogicalCell>, dirty_auto: bool) {
         let bytes = Self::scrollback_line_bytes(cells.len());
-        if !self.reserve_scrollback_bytes(bytes, false) {
-            return;
-        }
         let id = self.new_logical_id();
         self.visual_starts.push(self.visual_row_count);
         self.scrollback_bytes = self.scrollback_bytes.saturating_add(bytes);
@@ -982,9 +969,6 @@ impl Screen {
         let added_bytes = cells
             .len()
             .saturating_mul(std::mem::size_of::<LogicalCell>());
-        if !self.reserve_scrollback_bytes(added_bytes, true) {
-            return;
-        }
         self.scrollback_bytes = self.scrollback_bytes.saturating_add(added_bytes);
         let mut queue_id = None;
         if let Some(last) = self.scrollback.back_mut() {
@@ -1015,9 +999,6 @@ impl Screen {
         let line = self.scrollback.pop_front()?;
         let bytes = Self::scrollback_line_bytes(line.cells.len());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
-        if let Some(lease) = &self.scrollback_budget {
-            lease.sub(bytes);
-        }
         self.dirty_scrollback_ids.retain(|id| *id != line.id);
         if !self.visual_starts.is_empty() {
             self.visual_starts.remove(0);
@@ -1037,30 +1018,6 @@ impl Screen {
         Some(line.id)
     }
 
-    fn reserve_scrollback_bytes(&mut self, bytes: usize, preserve_last_line: bool) -> bool {
-        loop {
-            let local_ok =
-                self.scrollback_bytes.saturating_add(bytes) <= self.scrollback_byte_limit;
-            if local_ok {
-                let lease_ok = match &self.scrollback_budget {
-                    Some(lease) => lease.try_add(bytes),
-                    None => true,
-                };
-                if lease_ok {
-                    return true;
-                }
-            }
-            let can_evict = if preserve_last_line {
-                self.scrollback.len() > 1
-            } else {
-                !self.scrollback.is_empty()
-            };
-            if !can_evict || self.remove_scrollback_front().is_none() {
-                return false;
-            }
-        }
-    }
-
     /// Pop the newest logical scrollback line and remove it from the row index.
     /// Used during resize when the first active row is a continuation of that
     /// scrollback line; temporarily recombining them gives correct cross-boundary
@@ -1069,9 +1026,6 @@ impl Screen {
         let line = self.scrollback.pop_back()?;
         let bytes = Self::scrollback_line_bytes(line.cells.len());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
-        if let Some(lease) = &self.scrollback_budget {
-            lease.sub(bytes);
-        }
         self.dirty_scrollback_ids.retain(|id| *id != line.id);
         if let Some(start) = self.visual_starts.pop() {
             self.visual_row_count = start;
@@ -1097,10 +1051,6 @@ impl Screen {
     /// overflowing visual rows into scrollback, so `clear` must be able to remove
     /// those rows as well instead of leaving them above the cleared viewport.
     fn clear_scrollback(&mut self) {
-        let bytes = self.scrollback_bytes;
-        if let Some(lease) = &self.scrollback_budget {
-            lease.sub(bytes);
-        }
         self.scrollback_bytes = 0;
         self.scrollback.clear();
         self.dirty_scrollback_ids.clear();
@@ -2538,32 +2488,6 @@ impl Screen {
     pub fn set_scrollback_limit(&mut self, limit: usize) {
         self.scrollback_limit = limit.min(MAX_SCROLLBACK);
         self.trim_scrollback_front();
-    }
-
-    /// Configure the per-screen scrollback byte cap (logical-cell storage).
-    pub fn set_scrollback_byte_limit(&mut self, limit: usize) {
-        self.scrollback_byte_limit = limit.max(1);
-        while self.scrollback_bytes > self.scrollback_byte_limit {
-            if self.remove_scrollback_front().is_none() {
-                break;
-            }
-        }
-    }
-
-    /// Attach the shared engine-wide scrollback byte budget to this screen.
-    pub fn set_scrollback_budget(&mut self, budget: std::sync::Arc<ByteBudget>) -> bool {
-        let lease = budget.lease();
-        if !lease.try_add(self.scrollback_bytes) {
-            return false;
-        }
-        self.scrollback_budget = Some(lease);
-        true
-    }
-
-    pub fn scrollback_budget(&self) -> Option<std::sync::Arc<ByteBudget>> {
-        self.scrollback_budget
-            .as_ref()
-            .map(|lease| std::sync::Arc::clone(&lease.budget))
     }
 
     /// Estimated bytes retained by scrollback logical lines.
