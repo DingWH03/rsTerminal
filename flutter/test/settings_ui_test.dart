@@ -355,6 +355,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(l10n.t('about_links_title')), findsOneWidget);
     expect(tester.takeException(), isNull);
+    final aboutScroll = find
+        .descendant(
+          of: find.byKey(const ValueKey('about-settings-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('open-memory-diagnostics')),
+      220,
+      scrollable: aboutScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-memory-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('memory_overview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-subpage-back')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('terminal behavior dialog switches persist preferences', (
@@ -404,7 +421,7 @@ void main() {
     expect(bridge.savedPrefs.last.terminalConfirmPaste, isFalse);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('memory diagnostics tab renders structured sections', (
+  testWidgets('memory diagnostics opens as an About subpage and returns', (
     tester,
   ) async {
     final bridge = _SettingsBridge(_bootstrap());
@@ -426,8 +443,7 @@ void main() {
             body: Builder(
               builder: (context) => Center(
                 child: FilledButton(
-                  onPressed: () =>
-                      openSettings(context, tab: SettingsTab.memory),
+                  onPressed: () => openSettings(context),
                   child: const Text('settings'),
                 ),
               ),
@@ -437,12 +453,28 @@ void main() {
       ),
     );
     await tester.tap(find.text('settings'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.t('menu_about')).first);
+    await tester.pumpAndSettle();
+    final aboutScroll = find
+        .descendant(
+          of: find.byKey(const ValueKey('about-settings-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('open-memory-diagnostics')),
+      220,
+      scrollable: aboutScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('open-memory-diagnostics')));
     await tester.pumpAndSettle();
 
     expect(find.text(l10n.t('memory_overview')), findsOneWidget);
     expect(find.text(l10n.t('memory_terminal')), findsOneWidget);
     expect(find.text(l10n.t('memory_process_rss')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-subpage-back')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     final memoryScroll = find
@@ -467,5 +499,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Local Shell'), findsOneWidget);
     expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const ValueKey('settings-subpage-back')));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.t('memory_overview')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-subpage-back')), findsNothing);
   });
 }
