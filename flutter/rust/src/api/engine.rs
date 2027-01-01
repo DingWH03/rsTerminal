@@ -233,6 +233,29 @@ pub fn set_data_dir(path: String) {
     }
 }
 
+static APP_INSTANCE_LOCK: OnceLock<rsterm_data::InstanceLock> = OnceLock::new();
+
+/// Claim the primary application instance lock for this process.
+///
+/// Detached editor windows and the headless web server do not call this; a
+/// second main app window receives an error and refuses to start.
+#[flutter_rust_bridge::frb(sync)]
+pub fn acquire_app_instance_lock() -> OpResult {
+    if APP_INSTANCE_LOCK.get().is_some() {
+        return ok_result();
+    }
+    let Some(dir) = rsterm_data::config_dir() else {
+        return err_result("Could not locate the application config directory");
+    };
+    match rsterm_data::InstanceLock::acquire(&dir) {
+        Ok(lock) => {
+            let _ = APP_INSTANCE_LOCK.set(lock);
+            ok_result()
+        }
+        Err(message) => err_result(message),
+    }
+}
+
 /// Open persistence, initialize logging/platform services and return the shared engine handle.
 ///
 /// All callers in a process share one underlying state, which keeps the

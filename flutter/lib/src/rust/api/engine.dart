@@ -30,6 +30,13 @@ Future<OpResult> unlockDatabase({required String password}) =>
 void setDataDir({required String path}) =>
     RustLib.instance.api.crateApiEngineSetDataDir(path: path);
 
+/// Claim the primary application instance lock for this process.
+///
+/// Detached editor windows and the headless web server do not call this; a
+/// second main app window receives an error and refuses to start.
+OpResult acquireAppInstanceLock() =>
+    RustLib.instance.api.crateApiEngineAcquireAppInstanceLock();
+
 /// Open persistence, initialize logging/platform services and return the shared engine handle.
 ///
 /// All callers in a process share one underlying state, which keeps the
