@@ -22,7 +22,7 @@
    - 不写死密钥/令牌/个人路径；不使用 `#[allow(...)]` 大面积压制告警。
    - 测试不使用真实外网、真实 SSH 主机或真实 `~/.ssh`。
 5. **文档随代码走**：
-   - 架构/行为变化更新 `docs/architecture.md`（必要时 ADR）；用户可见变化更新 `CHANGELOG.md`。
+   - 架构/行为变化更新对应 `docs/architecture/*.md` 专题（总览 `architecture.md` 保持索引；必要时 ADR）；用户可见变化更新 `CHANGELOG.md`。
    - 同步更新中英文 locale；文档与基准版本以仓库 `VERSION` 为准。
 
 ## 2. 标准迭代流水线
@@ -43,7 +43,7 @@
 开始任何修改前必须：
 
 1. 执行 `git status --short` 和 `git log -5 --oneline`，确认当前分支、最近提交、是否存在用户未提交的文档或其他改动。
-2. 阅读 `README.md`、`docs/development.md`、`docs/architecture.md` 与相关 crate/widget 源码；涉及计划项时阅读 `docs/roadmap.md`；查看已完成能力阅读 `docs/features.md`。
+2. 阅读 `README.md`、`docs/development.md`、`docs/architecture.md` 及相关架构专题与 crate/widget 源码；涉及计划项时阅读 `docs/roadmap.md`；查看已完成能力阅读 `docs/features.md`。
 3. 用户报告缺陷时，优先定位真实原因，不直接猜补丁。至少确认：
    - 现象在哪个层产生（Rust 状态、DTO/API、Flutter 渲染、平台差异）；
    - 是否有配置/数据前置条件（如自动换行、权限、旧数据库 schema、连接字段）；
@@ -117,7 +117,7 @@
 - 每个 bug 修复应补能复现该 bug 的回归测试（Rust 单测、Flutter widget/单测或 codec 测试）。
 - 涉及持久化/并发/锁/HTTP 协议/文件操作等高风险路径时，按 [testing.md](testing.md) 补集成测试，更新用例矩阵，并遵守临时目录、临时端口、无真实外网/SSH/`~/.ssh` 的隔离要求。
 - 更新 `CHANGELOG.md`：条目写在 `VERSION` 对应版本下；不要把新版本内容写进旧版本章节。
-- 架构/流程变化更新 `docs/architecture.md`、`docs/use-cases.md`，重大决策新增 `docs/adr/NNNN-*.md` 并更新 ADR 索引。
+- 架构/流程变化更新对应 `docs/architecture/*.md`、`docs/use-cases.md`，重大决策新增 `docs/adr/NNNN-*.md` 并更新 ADR 索引。
 - 文档变更不夹带代码变更之外的新需求；不在规范文档中写死个人绝对路径。
 
 ## 6. 阶段 4：验证门禁
@@ -146,6 +146,7 @@ flutter --no-version-check test
 ```bash
 python3 scripts/generate_web_codec.py --check
 bash scripts/check-version.sh
+python3 scripts/check-docs.py
 bash -n crates/rsterm-remote/src/agent.sh
 ```
 
@@ -285,7 +286,7 @@ bash -n crates/rsterm-remote/src/agent.sh
 - [ ] 旧数据库/旧配置/旧 DTO 兼容；schema 迁移与测试齐全。
 - [ ] 中英文 locale 同步；无硬编码用户文案。
 - [ ] 新增/修改行为有回归测试；测试不依赖真实外网/真实 `~/.ssh`。
-- [ ] `CHANGELOG.md` 在正确版本章节；架构/用例/ADR 文档按需更新。
+- [ ] `CHANGELOG.md` 在正确版本章节；架构专题/用例/ADR 文档按需更新；`python3 scripts/check-docs.py` 通过。
 - [ ] Rust fmt/check/clippy/test/doc 与 Flutter analyze/test 全部通过。
 - [ ] Web codec/版本/agent 检查通过（涉及对应路径时）。
 - [ ] 提交按特性拆分，commit message 符合 Conventional Commits；工作区干净。

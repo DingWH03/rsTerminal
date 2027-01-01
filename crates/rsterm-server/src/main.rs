@@ -37,8 +37,8 @@ use http::{
 };
 use rpc::{RpcReply, dispatch_rpc};
 use state::{
-    AuthLimiter, LongPollLimiter, ServerContext, WebCache, lock_cache, refresh_cache,
-    refresh_slow_caches, sessions_metadata_changed, update_cached_terminal_frame,
+    AuthLimiter, LongPollLimiter, ServerContext, WebCache, install_encoded_terminal_frame,
+    lock_cache, refresh_cache, refresh_slow_caches_unlocked, sessions_metadata_changed,
 };
 use static_files::{discover_web_dir, resolve_static_range};
 
@@ -329,111 +329,159 @@ fn main() {
             };
             let delta = tick_engine.tick();
             let mut changed = false;
-            let mut cache = match tick_cache.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => {
-                    log::error!("web cache lock poisoned in tick thread; recovering");
-                    poisoned.into_inner()
-                }
-            };
             let mut slow_refresh = false;
-            let metadata_changed = delta.sessions_changed
-                && sessions_metadata_changed(&cache.sessions, &delta.sessions);
-            if delta.sessions_changed {
-                cache.sessions = delta.sessions.clone();
-            }
-            let focused_changed = cache.focused != delta.focused_session_id;
-            if focused_changed {
-                cache.focused = delta.focused_session_id.clone();
-            }
-            if metadata_changed || focused_changed {
-                changed = true;
-                cache.session_version = cache.session_version.wrapping_add(1);
-                cache.bump_sessions();
-                if metadata_changed {
-                    let terminal_ids: std::collections::HashSet<String> = cache
-                        .sessions
-                        .iter()
-                        .filter(|s| s.kind == "terminal")
-                        .map(|s| s.id.clone())
-                        .collect();
-                    cache.retain_frames(&terminal_ids);
-                    slow_refresh = true;
+            let mut frame_requests: Vec<(String, Option<u64>)> = Vec::new();
+            let active;
+            let has_transfers;
+            {
+                let mut cache = match tick_cache.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => {
+                        log::error!("web cache lock poisoned in tick thread; recovering");
+                        poisoned.into_inner()
+                    }
+                };
+                let metadata_changed = delta.sessions_changed
+                    && sessions_metadata_changed(&cache.sessions, &delta.sessions);
+                if delta.sessions_changed {
+                    cache.sessions = delta.sessions.clone();
                 }
-            }
-            let jobs_signature = serde_json::to_string(&delta.file_open_jobs).unwrap_or_default();
-            if jobs_signature != last_jobs_signature {
-                last_jobs_signature = jobs_signature;
-                cache.bump_events();
-                changed = true;
-            }
-            for id in &delta.changed_ids {
-                let since = cache.frames.get(id).map(|frame| frame.revision);
-                if let Some(frame) = terminal_frame_if_changed(&tick_engine, id, since)
-                    && update_cached_terminal_frame(&mut cache, &frame)
+                let focused_changed = cache.focused != delta.focused_session_id;
+                if focused_changed {
+                    cache.focused = delta.focused_session_id.clone();
+                }
+                if metadata_changed || focused_changed {
+                    changed = true;
+                    cache.session_version = cache.session_version.wrapping_add(1);
+                    cache.bump_sessions();
+                    if metadata_changed {
+                        let terminal_ids: std::collections::HashSet<String> = cache
+                            .sessions
+                            .iter()
+                            .filter(|s| s.kind == "terminal")
+                            .map(|s| s.id.clone())
+                            .collect();
+                        cache.retain_frames(&terminal_ids);
+                        slow_refresh = true;
+                    }
+                }
+                let jobs_signature = if delta.file_open_jobs.is_empty() {
+                    if last_jobs_signature == "[]" {
+                        None
+                    } else {
+                        Some("[]".to_string())
+                    }
+                } else {
+                    Some(serde_json::to_string(&delta.file_open_jobs).unwrap_or_default())
+                };
+                if let Some(jobs_signature) = jobs_signature
+                    && jobs_signature != last_jobs_signature
                 {
+                    last_jobs_signature = jobs_signature;
+                    cache.bump_events();
                     changed = true;
                 }
+                for id in &delta.changed_ids {
+                    let since = cache.frames.get(id).map(|frame| frame.revision);
+                    frame_requests.push((id.clone(), since));
+                }
+                if cache.has_transfers != delta.has_transfers {
+                    cache.has_transfers = delta.has_transfers;
+                    cache.bump_transfers();
+                    changed = true;
+                }
+                let has_text_events = !delta.text_edit_events.is_empty();
+                if has_text_events {
+                    cache.bump_events();
+                    changed = true;
+                }
+                for event in delta.text_edit_events {
+                    let seq = cache.next_event_seq.wrapping_add(1);
+                    cache.next_event_seq = seq;
+                    cache.text_events.push((seq, event));
+                }
+                if cache.text_events.len() > 256 {
+                    let remove = cache.text_events.len() - 256;
+                    cache.text_events.drain(0..remove);
+                }
+                active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
+                has_transfers = cache.has_transfers;
             }
-            if cache.has_transfers != delta.has_transfers {
-                cache.has_transfers = delta.has_transfers;
-                cache.bump_transfers();
-                changed = true;
+            let mut encoded_frames = Vec::new();
+            for (id, since) in frame_requests {
+                if let Some(frame) = terminal_frame_if_changed(&tick_engine, &id, since) {
+                    encoded_frames.push((
+                        id,
+                        frame.revision,
+                        crate::wire::encode_terminal_frame(&frame),
+                    ));
+                }
             }
-            let has_text_events = !delta.text_edit_events.is_empty();
-            if has_text_events {
-                cache.bump_events();
-                changed = true;
-            }
-            for event in delta.text_edit_events {
-                let seq = cache.next_event_seq.wrapping_add(1);
-                cache.next_event_seq = seq;
-                cache.text_events.push((seq, event));
-            }
-            if cache.text_events.len() > 256 {
-                let remove = cache.text_events.len() - 256;
-                cache.text_events.drain(0..remove);
-            }
+            let has_sessions = match tick_cache.lock() {
+                Ok(cache) => !cache.sessions.is_empty(),
+                Err(poisoned) => !poisoned.into_inner().sessions.is_empty(),
+            };
             let slow_due = last_slow_refresh.elapsed() >= Duration::from_millis(500);
-            if slow_refresh || (slow_due && !cache.sessions.is_empty()) {
+            let slow = if slow_refresh || (slow_due && has_sessions) {
                 last_slow_refresh = Instant::now();
-                let slow = refresh_slow_caches(&tick_engine, &mut cache);
-                if slow.terminal_files {
-                    cache.bump_terminal_files();
+                match refresh_slow_caches_unlocked(&tick_engine, &tick_cache) {
+                    Ok(slow) => Some(slow),
+                    Err(error) => {
+                        log::error!("web slow cache refresh failed: {error}");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            {
+                let mut cache = match tick_cache.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => {
+                        log::error!("web cache lock poisoned in tick thread; recovering");
+                        poisoned.into_inner()
+                    }
+                };
+                for (id, revision, encoded) in encoded_frames {
+                    if install_encoded_terminal_frame(&mut cache, id, revision, encoded) {
+                        changed = true;
+                    }
+                }
+                if let Some(slow) = slow {
+                    if slow.terminal_files {
+                        cache.bump_terminal_files();
+                        changed = true;
+                    }
+                    if slow.files_frames {
+                        cache.bump_files_frames();
+                        changed = true;
+                    }
+                    if slow.monitors {
+                        cache.bump_monitors();
+                        changed = true;
+                    }
+                }
+                let prompt_ids: Vec<String> = tick_engine
+                    .host_key_prompts()
+                    .into_iter()
+                    .map(|prompt| prompt.id)
+                    .collect();
+                if prompt_ids != last_prompt_ids {
+                    last_prompt_ids = prompt_ids;
+                    cache.bump_prompts();
                     changed = true;
                 }
-                if slow.files_frames {
-                    cache.bump_files_frames();
-                    changed = true;
+                if tick_count.is_multiple_of(1200) {
+                    let cutoff = Instant::now() - Duration::from_secs(300);
+                    cache
+                        .clients
+                        .retain(|_, cursor| cursor.last_seen.is_none_or(|seen| seen >= cutoff));
                 }
-                if slow.monitors {
-                    cache.bump_monitors();
-                    changed = true;
+                tick_count = tick_count.wrapping_add(1);
+                if changed {
+                    tick_poll_wake.notify_all();
                 }
             }
-            let prompt_ids: Vec<String> = tick_engine
-                .host_key_prompts()
-                .into_iter()
-                .map(|prompt| prompt.id)
-                .collect();
-            if prompt_ids != last_prompt_ids {
-                last_prompt_ids = prompt_ids;
-                cache.bump_prompts();
-                changed = true;
-            }
-            if tick_count.is_multiple_of(1200) {
-                let cutoff = Instant::now() - Duration::from_secs(300);
-                cache
-                    .clients
-                    .retain(|_, cursor| cursor.last_seen.is_none_or(|seen| seen >= cutoff));
-            }
-            let active = !cache.sessions.is_empty() || cache.has_transfers || has_text_events;
-            let has_transfers = cache.has_transfers;
-            tick_count = tick_count.wrapping_add(1);
-            if changed {
-                tick_poll_wake.notify_all();
-            }
-            drop(cache);
             drop(apply_guard);
             tick_engine_wake.wait(seen, tick_sleep(active, has_transfers));
         }

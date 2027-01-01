@@ -118,6 +118,28 @@ fn file_entry_from(e: SftpDirEntry) -> FileEntry {
     }
 }
 
+/// Async receiver that maps connection-layer SFTP entries to fs entries on
+/// the caller thread without spawning an OS thread per directory request.
+pub struct ListDirReceiver {
+    rx: mpsc::Receiver<Result<Vec<SftpDirEntry>, String>>,
+}
+
+impl ListDirReceiver {
+    pub fn try_recv(&self) -> Result<Result<Vec<FileEntry>, String>, mpsc::TryRecvError> {
+        match self.rx.try_recv() {
+            Ok(Ok(entries)) => Ok(Ok(entries.into_iter().map(file_entry_from).collect())),
+            Ok(Err(error)) => Ok(Err(error)),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn recv(&self) -> Result<Result<Vec<FileEntry>, String>, mpsc::RecvError> {
+        self.rx
+            .recv()
+            .map(|result| result.map(|entries| entries.into_iter().map(file_entry_from).collect()))
+    }
+}
+
 fn entry_info_from(s: SftpStatInfo) -> EntryInfo {
     EntryInfo {
         path: s.path,
@@ -261,27 +283,15 @@ impl SftpClient {
         self.begin_string(|reply| SftpRequest::Home { reply })
     }
 
-    pub fn begin_list_dir(
-        &self,
-        path: &str,
-    ) -> Result<mpsc::Receiver<Result<Vec<FileEntry>, String>>, String> {
+    pub fn begin_list_dir(&self, path: &str) -> Result<ListDirReceiver, String> {
         let (tx, rx) = mpsc::sync_channel(1);
-        let (inner_tx, inner_rx) = mpsc::sync_channel(1);
         self.req_tx
             .send(SftpRequest::List {
                 path: path.to_string(),
-                reply: inner_tx,
+                reply: tx,
             })
             .map_err(|_| "SFTP thread stopped".to_string())?;
-        thread::spawn(move || {
-            let mapped = match inner_rx.recv() {
-                Ok(Ok(entries)) => Ok(entries.into_iter().map(file_entry_from).collect()),
-                Ok(Err(e)) => Err(e),
-                Err(_) => Err("SFTP thread stopped".into()),
-            };
-            let _ = tx.send(mapped);
-        });
-        Ok(rx)
+        Ok(ListDirReceiver { rx })
     }
 
     pub fn home_dir(&self) -> Result<String, String> {
@@ -291,7 +301,8 @@ impl SftpClient {
 
     pub fn list_dir(&self, path: &str) -> Result<Vec<FileEntry>, String> {
         let rx = self.begin_list_dir(path)?;
-        await_reply(rx)
+        rx.recv()
+            .unwrap_or_else(|_| Err("SFTP operation stopped".into()))
     }
 
     pub fn upload(&self, local: &Path, remote: &str) -> Result<(), String> {
@@ -561,26 +572,25 @@ fn sftp_worker(
 
     let sftp = Arc::new(sftp);
     let read_streams = sftp_mux::new_read_streams();
-    let mut tasks = Vec::new();
+    let mut tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
     while let Ok(req) = req_rx.recv() {
         if matches!(req, SftpRequest::Shutdown) {
             break;
         }
-        tasks.retain(|task: &tokio::task::JoinHandle<()>| !task.is_finished());
+        while tasks.try_join_next().is_some() {}
+        if tasks.len() >= 64 {
+            let _ = rt.block_on(tasks.join_next());
+        }
         let sftp = Arc::clone(&sftp);
         let streams = Arc::clone(&read_streams);
-        tasks.push(rt.spawn(async move {
+        tasks.spawn(async move {
             sftp_mux::apply_sftp_request(sftp.as_ref(), &streams, req).await;
-        }));
+        });
     }
-    for task in &tasks {
-        task.abort();
-    }
+    tasks.abort_all();
     if rt
         .block_on(timeout(Duration::from_millis(500), async {
-            for task in tasks {
-                let _ = task.await;
-            }
+            while tasks.join_next().await.is_some() {}
         }))
         .is_err()
     {
@@ -811,5 +821,26 @@ mod tests {
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         drop(tx);
         assert_eq!(await_reply(rx).unwrap_err(), "SFTP operation stopped");
+    }
+
+    #[test]
+    fn list_dir_receiver_maps_entries_on_caller_thread() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let receiver = ListDirReceiver { rx };
+        tx.send(Ok(vec![SftpDirEntry {
+            name: "remote.txt".into(),
+            is_dir: false,
+            is_symlink: false,
+            size: 7,
+            modified: None,
+            permissions: Some(0o644),
+            owner: Some("root".into()),
+            group: Some("root".into()),
+        }]))
+        .unwrap();
+        let entries = receiver.try_recv().unwrap().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "remote.txt");
+        assert_eq!(entries[0].permissions.as_deref(), Some("rw-r--r--"));
     }
 }

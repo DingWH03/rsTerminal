@@ -674,12 +674,8 @@ language_zh: "中文"
 language_en: "English"
 
 # ---- Settings Tabs ----
-settings_tab_general: "General"
-settings_tab_profiles: "Profiles"
-settings_tab_appearance: "Appearance"
 settings_tab_theme: "Terminal colors"
 settings_tab_behavior: "Behavior"
-settings_tab_advanced: "Advanced"
 
 # ---- UI Theme ----
 ui_theme: "UI Theme"
@@ -697,37 +693,16 @@ settings_export_profile: "Export (Copy to Clipboard)"
 settings_import_profile: "Import (From Clipboard)"
 
 # ---- Appearance ----
-settings_line_spacing: "Line Spacing"
-settings_cell_width: "Cell Width"
-settings_cursor_style: "Cursor Style"
-settings_bold_is_bright: "Bold uses bright colors"
 
 # ---- Cursor Style (Blink variants) ----
-cursor_bar_blink: "Bar (Blink)"
-cursor_block_blink: "Block (Blink)"
-cursor_underline_blink: "Underline (Blink)"
 
 # ---- Terminal Behavior ----
 settings_terminal_behavior: "Terminal Behavior"
 settings_terminal_behavior_desc: "Terminal type, bell, and input behavior"
-settings_terminal_type: "Terminal Type"
-settings_bell: "Bell"
-settings_bell_off: "Off"
-settings_bell_visual: "Visual"
-settings_bell_audible: "Audible"
-settings_bell_both: "Visual + Audible"
-settings_bracketed_paste: "Safe multi-line paste"
-settings_sgr_mouse: "Enhanced mouse support"
-settings_auto_wrap: "Auto Wrap"
-settings_word_separators: "Word Separators"
 
 # ---- Environment Variables ----
-settings_env_vars: "Environment Variables"
-settings_env_vars_desc: "Environment variables set when a terminal starts"
 
 # ---- Theme Presets ----
-settings_theme_preset: "Theme Preset"
-settings_theme_preset_desc: "Choose a built-in color scheme"
 
 # ---- Split pane colors ----
 

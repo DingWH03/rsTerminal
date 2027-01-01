@@ -45,6 +45,8 @@ pub struct Parser {
     current_has_sub: bool,
     osc_buf: Vec<u8>,
     osc_overflow: bool,
+    osc_utf8_valid_prefix: usize,
+    osc_utf8_invalid: bool,
     apc_buf: Vec<u8>,
     apc_overflow: bool,
     dcs_buf: Vec<u8>,
@@ -81,6 +83,8 @@ impl Parser {
             current_has_sub: false,
             osc_buf: Vec::new(),
             osc_overflow: false,
+            osc_utf8_valid_prefix: 0,
+            osc_utf8_invalid: false,
             apc_buf: Vec::new(),
             apc_overflow: false,
             dcs_buf: Vec::new(),
@@ -310,8 +314,7 @@ impl Parser {
                 self.state = State::CsiEntry;
             }
             0x9D => {
-                self.osc_buf.clear();
-                self.osc_overflow = false;
+                self.clear_osc_buf();
                 self.state = State::OscString;
             }
             0x9C => {} // ST outside a string
@@ -379,8 +382,7 @@ impl Parser {
             0x5D => {
                 // OSC
                 self.state = State::OscString;
-                self.osc_buf.clear();
-                self.osc_overflow = false;
+                self.clear_osc_buf();
                 self.sequence_overflow = false;
             }
             0x5E => {
@@ -521,6 +523,33 @@ impl Parser {
         }
     }
 
+    fn clear_osc_buf(&mut self) {
+        self.osc_buf.clear();
+        self.osc_overflow = false;
+        self.osc_utf8_valid_prefix = 0;
+        self.osc_utf8_invalid = false;
+    }
+
+    /// Incrementally verify that the OSC buffer is complete, valid UTF-8.
+    /// Only newly appended bytes (plus an incomplete trailing sequence) are
+    /// scanned so repeated 0x9C bytes cannot trigger quadratic rescans.
+    fn osc_is_complete_utf8(&mut self) -> bool {
+        if self.osc_utf8_invalid {
+            return false;
+        }
+        let start = self.osc_utf8_valid_prefix.min(self.osc_buf.len());
+        match std::str::from_utf8(&self.osc_buf[start..]) {
+            Ok(_) => true,
+            Err(error) => {
+                self.osc_utf8_valid_prefix = start + error.valid_up_to();
+                if error.error_len().is_some() {
+                    self.osc_utf8_invalid = true;
+                }
+                false
+            }
+        }
+    }
+
     fn osc_string(&mut self, byte: u8, handler: &mut dyn TermHandler) {
         match byte {
             // C0 controls: execute even inside OSC string
@@ -531,8 +560,7 @@ impl Parser {
                     let s = String::from_utf8_lossy(&self.osc_buf).to_string();
                     handler.osc_dispatch(&s);
                 }
-                self.osc_buf.clear();
-                self.osc_overflow = false;
+                self.clear_osc_buf();
                 self.state = State::Ground;
             }
             0x1B => {
@@ -542,14 +570,13 @@ impl Parser {
                 // CAN / SUB — abort OSC
                 handler.execute(byte);
                 self.state = State::Ground;
-                self.osc_buf.clear();
-                self.osc_overflow = false;
+                self.clear_osc_buf();
             }
             // NOTE: 0x9C is a common UTF-8 continuation byte (for example
             // box-drawing `├` is E2 94 9C). Treating raw 0x9C as 8-bit ST
             // truncates OSC payloads and corrupts modern UTF-8 TUIs.
             0x7F => handler.execute(byte),
-            0x9C if std::str::from_utf8(&self.osc_buf).is_ok() => {
+            0x9C if self.osc_is_complete_utf8() => {
                 // 8-bit ST (C1) is accepted only when the buffered payload is
                 // complete UTF-8; otherwise 0x9C may be a continuation byte of
                 // a multi-byte character (e.g. box drawing `├`).
@@ -557,8 +584,7 @@ impl Parser {
                     let s = String::from_utf8_lossy(&self.osc_buf).to_string();
                     handler.osc_dispatch(&s);
                 }
-                self.osc_buf.clear();
-                self.osc_overflow = false;
+                self.clear_osc_buf();
                 self.state = State::Ground;
             }
             _ => {
@@ -577,15 +603,13 @@ impl Parser {
                 let s = String::from_utf8_lossy(&self.osc_buf).to_string();
                 handler.osc_dispatch(&s);
             }
-            self.osc_buf.clear();
-            self.osc_overflow = false;
+            self.clear_osc_buf();
             self.state = State::Ground;
         } else {
             // Malformed OSC: an ESC not followed by ST aborts the OSC and starts
             // a fresh escape sequence. Swallowing all bytes until the next BEL/ST
             // would otherwise hide the rest of a TUI's output.
-            self.osc_buf.clear();
-            self.osc_overflow = false;
+            self.clear_osc_buf();
             self.params.clear();
             self.current_param = 0;
             self.state = State::Escape;

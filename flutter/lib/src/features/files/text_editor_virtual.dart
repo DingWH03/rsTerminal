@@ -4,7 +4,14 @@ part of 'text_editor_dialog.dart';
 
 /// Virtualized large-file viewport state and helpers.
 extension _TextEditorVirtual on _TextEditorDocumentState {
-  String get _fullText => _virtualMode ? _virtualText : _controller.text;
+  String get _fullText => _virtualMode ? _virtualText.text : _controller.text;
+
+  int get _fullTextLength => _virtualMode ? _virtualText.length : _controller.text.length;
+
+  bool get _fullTextEndsWithNewline => _virtualMode
+      ? _virtualText.length > 0 &&
+            _virtualText.codeUnitAt(_virtualText.length - 1) == 0x0a
+      : _controller.text.endsWith('\n');
 
   TextSelection get _effectiveSelection {
     final override = _virtualSelectionOverride;
@@ -44,7 +51,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     if (desired == _virtualMode) return;
 
     if (desired) {
-      _virtualText = full;
+      _virtualText.setText(full);
       _virtualMode = true;
       _virtualSelectionOverride = null;
       _controller.externalHighlight = false;
@@ -90,7 +97,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
         _virtualVerticalScroll.jumpTo(target);
       });
     } else {
-      final full = _virtualText;
+      final full = _virtualText.text;
       final selection = _effectiveSelection;
       final anchorLine = _lineIndexForOffset(
         selection.isValid ? selection.extentOffset : 0,
@@ -131,7 +138,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
 
   /// Replace the whole page text, either directly or through a virtual window.
   void _loadPageText(String content) {
-    _virtualText = content;
+    _virtualText.setText(content);
     _resetPageMetrics(content);
     _pendingPageEdits.clear();
     _pageHasUnsyncedEdits = false;
@@ -237,24 +244,34 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
     String replacement, {
     int? cursor,
   }) {
-    final full = _virtualText;
-    final clampedStart = start.clamp(0, full.length);
-    final clampedEnd = end.clamp(clampedStart, full.length);
-    final next = full.replaceRange(clampedStart, clampedEnd, replacement);
-    _virtualText = next;
+    final oldLength = _virtualText.length;
+    final clampedStart = start.clamp(0, oldLength);
+    final clampedEnd = end.clamp(clampedStart, oldLength);
+    final oldStartLine = _pageMetrics.lineIndexForOffset(clampedStart);
+    final oldEndLine = _pageMetrics.lineIndexForOffset(clampedEnd);
+    final oldAffected = oldEndLine - oldStartLine + 1;
+    final segmentStart = _pageMetrics.lineStart(oldStartLine);
+    final segmentEnd = oldEndLine + 1 < _pageMetrics.lineCount
+        ? _pageMetrics.lineStart(oldEndLine + 1)
+        : oldLength;
+    final prefix = _virtualText.substring(segmentStart, clampedStart);
+    final suffix = _virtualText.substring(clampedEnd, segmentEnd);
+    _virtualText.replaceRange(clampedStart, clampedEnd, replacement);
     _virtualSelectionOverride = null;
-    _updatePageMetricsForEdit(
-      full,
-      next,
-      clampedStart,
-      clampedEnd,
-      replacement,
+    _applyVirtualMetricsAfterEdit(
+      start: clampedStart,
+      end: clampedEnd,
+      replacement: replacement,
+      prefix: prefix,
+      suffix: suffix,
+      oldLength: oldLength,
+      oldStartLine: oldStartLine,
+      oldAffected: oldAffected,
     );
-    _metricsSource = next;
     _syncCurrentPageNewlines();
     final target = (cursor ?? clampedStart + replacement.length).clamp(
       0,
-      next.length,
+      _virtualText.length,
     );
     final line = _lineIndexForOffset(target);
     final windowLines = math.max(80, _windowEndLine - _windowStartLine);
@@ -274,10 +291,59 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       clampedEnd,
       replacement.length,
     );
-    _updateCursorInfo(next);
+    _updateCursorInfo('');
     if (_searchActive) _scheduleSearchHighlightSync();
     if (mounted) setState(() {});
     _scrollLineIntoView(line);
+  }
+
+  void _applyVirtualMetricsAfterEdit({
+    required int start,
+    required int end,
+    required String replacement,
+    required String prefix,
+    required String suffix,
+    required int oldLength,
+    required int oldStartLine,
+    required int oldAffected,
+  }) {
+    final newAffected = _pageMetrics.applyEditWithSegments(
+      start,
+      end,
+      replacement,
+      prefix,
+      suffix,
+      oldLength,
+    );
+    if (_wrapEnabled &&
+        _wrapMetrics.isConfigured &&
+        _wrapTextStyle != null &&
+        _wrapStrutStyle != null) {
+      final rows = <int>[];
+      for (var i = 0; i < newAffected; i++) {
+        final line = oldStartLine + i;
+        final lineStart = _pageMetrics.lineStart(line);
+        final lineEnd = _pageMetrics.lineEnd(line, _virtualText.length);
+        final lineText = _virtualText.substring(lineStart, lineEnd);
+        rows.add(
+          _wrapRowsForLine(
+            lineText,
+            _wrapMetrics.width,
+            _wrapMetrics.fontSize,
+            _wrapMetrics.lineHeight,
+            _wrapTextStyle!,
+            _wrapStrutStyle!,
+          ),
+        );
+      }
+      _wrapMetrics.updateLines(oldStartLine, oldAffected, rows);
+    } else {
+      _wrapMetrics.invalidate();
+    }
+    _pendingPageEdits.add((start: start, end: end, replacement: replacement));
+    _pageHasUnsyncedEdits = true;
+    _scheduleHighlightPageSync();
+    _updateDirty();
   }
 
   void _onVirtualTextChanged() {
@@ -286,7 +352,7 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       // A real user selection change cancels the logical select-all override.
       _virtualSelectionOverride = null;
       _maybeRecenterVirtualForCursor();
-      _updateCursorInfo(_virtualText);
+      _updateCursorInfo('');
       return;
     }
     if (_virtualSelectionOverride != null) {
@@ -301,43 +367,53 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
       return;
     }
     final old = _windowText;
-    var prefix = 0;
-    while (prefix < old.length &&
-        prefix < newWindowText.length &&
-        old.codeUnitAt(prefix) == newWindowText.codeUnitAt(prefix)) {
-      prefix++;
+    var prefixLen = 0;
+    while (prefixLen < old.length &&
+        prefixLen < newWindowText.length &&
+        old.codeUnitAt(prefixLen) == newWindowText.codeUnitAt(prefixLen)) {
+      prefixLen++;
     }
-    var suffix = 0;
-    while (suffix < old.length - prefix &&
-        suffix < newWindowText.length - prefix &&
-        old.codeUnitAt(old.length - 1 - suffix) ==
-            newWindowText.codeUnitAt(newWindowText.length - 1 - suffix)) {
-      suffix++;
+    var suffixLen = 0;
+    while (suffixLen < old.length - prefixLen &&
+        suffixLen < newWindowText.length - prefixLen &&
+        old.codeUnitAt(old.length - 1 - suffixLen) ==
+            newWindowText.codeUnitAt(newWindowText.length - 1 - suffixLen)) {
+      suffixLen++;
     }
     final inserted = newWindowText.substring(
-      prefix,
-      newWindowText.length - suffix,
+      prefixLen,
+      newWindowText.length - suffixLen,
     );
-    final globalStart = _windowStartOffset + prefix;
-    final globalEnd = _windowStartOffset + old.length - suffix;
-    final oldFull = _virtualText;
-    final nextFull = oldFull.replaceRange(globalStart, globalEnd, inserted);
-    _virtualText = nextFull;
+    final globalStart = _windowStartOffset + prefixLen;
+    final globalEnd = _windowStartOffset + old.length - suffixLen;
+    final oldLength = _virtualText.length;
+    final oldStartLine = _pageMetrics.lineIndexForOffset(globalStart);
+    final oldEndLine = _pageMetrics.lineIndexForOffset(globalEnd);
+    final oldAffected = oldEndLine - oldStartLine + 1;
+    final segmentStart = _pageMetrics.lineStart(oldStartLine);
+    final segmentEnd = oldEndLine + 1 < _pageMetrics.lineCount
+        ? _pageMetrics.lineStart(oldEndLine + 1)
+        : oldLength;
+    final prefix = _virtualText.substring(segmentStart, globalStart);
+    final suffix = _virtualText.substring(globalEnd, segmentEnd);
+    _virtualText.replaceRange(globalStart, globalEnd, inserted);
     _windowText = newWindowText;
-    _updatePageMetricsForEdit(
-      oldFull,
-      nextFull,
-      globalStart,
-      globalEnd,
-      inserted,
+    _applyVirtualMetricsAfterEdit(
+      start: globalStart,
+      end: globalEnd,
+      replacement: inserted,
+      prefix: prefix,
+      suffix: suffix,
+      oldLength: oldLength,
+      oldStartLine: oldStartLine,
+      oldAffected: oldAffected,
     );
     _windowStartLine = _windowStartLine.clamp(0, math.max(0, _lineCount - 1));
     _windowEndLine =
         _windowStartLine + '\n'.allMatches(newWindowText).length + 1;
-    _metricsSource = nextFull;
     _syncCurrentPageNewlines();
     _applyLocalEditToHighlightSpans(globalStart, globalEnd, inserted.length);
-    _updateCursorInfo(nextFull);
+    _updateCursorInfo('');
     _controller.setSyntaxWindow(0, newWindowText.length);
     if (_searchActive) _scheduleSearchHighlightSync();
     if (mounted) setState(() {});
@@ -346,7 +422,8 @@ extension _TextEditorVirtual on _TextEditorDocumentState {
 
   void _updateDirty() {
     final changed =
-        _pageHasUnsyncedEdits || !identical(_fullText, _syncedPageText);
+        _pageHasUnsyncedEdits ||
+        (!_virtualMode && !identical(_controller.text, _syncedPageText));
     if (changed) {
       if (!_dirtyNotifier.value) _dirtyNotifier.value = true;
     } else if (_pageCount == 1 && _dirtyNotifier.value) {

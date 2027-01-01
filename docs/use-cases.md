@@ -1,6 +1,6 @@
 # rsTerminal 用例与交互设计
 
-本文从用户与外部系统视角描述 rsTerminal 的参与者、主要用例、关键交互时序和状态模型。模块实现与安全边界见 [architecture.md](architecture.md)，关键设计取舍见 [adr/README.md](adr/README.md)。
+本文从用户与外部系统视角描述 rsTerminal 的参与者、主要用例、关键交互时序和状态模型。模块实现与安全边界见 [architecture.md](architecture.md) 及架构专题，关键设计取舍见 [adr/README.md](adr/README.md)。
 
 ## 1. 参与者与系统边界
 

@@ -107,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalFrame dco_decode_box_autoadd_terminal_frame(dynamic raw);
 
   @protected
+  TransferData dco_decode_box_autoadd_transfer_data(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -370,6 +373,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalFrame? dco_decode_opt_box_autoadd_terminal_frame(dynamic raw);
 
   @protected
+  TransferData? dco_decode_opt_box_autoadd_transfer_data(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -588,6 +594,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TerminalFrame sse_decode_box_autoadd_terminal_frame(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferData sse_decode_box_autoadd_transfer_data(
     SseDeserializer deserializer,
   );
 
@@ -943,6 +954,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TransferData? sse_decode_opt_box_autoadd_transfer_data(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1215,6 +1231,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_terminal_frame(
     TerminalFrame self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_transfer_data(
+    TransferData self,
     SseSerializer serializer,
   );
 
@@ -1659,6 +1681,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_terminal_frame(
     TerminalFrame? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_transfer_data(
+    TransferData? self,
     SseSerializer serializer,
   );
 

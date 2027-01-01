@@ -343,6 +343,20 @@ fn utf8_continuation_0x9c_inside_osc_is_not_st() {
 }
 
 #[test]
+fn osc_incremental_utf8_validation_handles_long_payloads_and_continuations() {
+    let mut term = Terminal::new(2, 40);
+    let mut payload = b"\x1b]3008;".to_vec();
+    payload.extend(std::iter::repeat_n(b'A', 4096));
+    payload.extend_from_slice("\u{251c}".as_bytes());
+    payload.extend(std::iter::repeat_n(0x9c, 64));
+    payload.extend_from_slice(b"\x1b\\");
+    payload.push(b'Z');
+    term.write(&payload);
+    let row = row_plaintext(&term, 0);
+    assert!(row.starts_with('Z'), "OSC must terminate cleanly at ESC \\");
+}
+
+#[test]
 fn alternate_screen_ignores_shell_line_heuristics() {
     let mut term = Terminal::new(4, 20);
     term.write(b"\x1b[?1049h\x1b[2J\x1b[H% hello\rworld");
@@ -1839,6 +1853,54 @@ fn dirty_auto_jobs_do_not_report_backlog_when_all_rows_fit_budget() {
     let (remaining, truncated) = term.screen.take_dirty_auto_jobs_budgeted(128);
     assert!(remaining.is_empty());
     assert!(!truncated);
+}
+
+#[test]
+fn dirty_auto_jobs_paginate_very_long_wrapped_scrollback_lines() {
+    use crate::screen::{AutoRowTarget, ComputedAutoRow, compute_row_auto_colors};
+    let mut term = Terminal::new(4, 10);
+    term.set_zsh_quirks(false);
+    for _ in 0..40 {
+        term.write(b"ERROR ");
+    }
+    term.write(b"\n");
+    assert!(term.screen.scrollback_lines() > 4);
+    let mut scrollback_jobs = 0usize;
+    for _ in 0..2000 {
+        let (jobs, truncated) = term.screen.take_dirty_auto_jobs_budgeted(3);
+        if jobs.is_empty() {
+            assert!(!truncated);
+            break;
+        }
+        for job in jobs {
+            assert!(job.rows.len() <= 3);
+            if matches!(job.target, AutoRowTarget::Scrollback { .. }) {
+                scrollback_jobs += 1;
+            }
+            let rows: Vec<ComputedAutoRow> = job
+                .rows
+                .iter()
+                .map(|snapshot| ComputedAutoRow {
+                    start: snapshot.start,
+                    end: snapshot.end,
+                    hash: snapshot.hash,
+                    colors: compute_row_auto_colors(&snapshot.cells),
+                })
+                .collect();
+            let target = match &job.target {
+                AutoRowTarget::Visible(y) => AutoRowTarget::Visible(*y),
+                AutoRowTarget::Scrollback { line_id, cols } => AutoRowTarget::Scrollback {
+                    line_id: *line_id,
+                    cols: *cols,
+                },
+            };
+            assert!(term.screen.apply_auto_color_job(target, &rows));
+        }
+    }
+    assert!(
+        scrollback_jobs >= 2,
+        "long wrapped lines should be processed in bounded batches"
+    );
 }
 
 #[test]

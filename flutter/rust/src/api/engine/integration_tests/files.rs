@@ -668,3 +668,138 @@ fn drag_temp_dirs_are_cleaned_only_when_their_session_closes() {
     assert!(closed_first.ok, "{:?}", closed_first.message);
     assert!(!first_drag.exists());
 }
+
+/// `ENGINE-FILES-08`: in-place batched edits keep line-count and max-column
+/// metrics accurate, including when the longest line shrinks and is replaced.
+#[test]
+fn incremental_text_edits_track_longest_line_and_highlight_ranges() {
+    let dir = TempDir::new("text-metrics-range");
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(dir.path().to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let file_path = dir.path().join("metrics.txt");
+    let content = "short\na very long line\nmid\nline end\n".to_string();
+    std::fs::write(&file_path, &content).unwrap();
+    let (edit, _, _) = build_text_edit(
+        "right",
+        "metrics.txt",
+        false,
+        file_path.to_string_lossy().into_owned(),
+        None,
+        content.clone(),
+        content.len() as u64,
+        "m1".into(),
+    );
+    let edit_id = edit.id.clone();
+    {
+        let slot = engine
+            .sessions
+            .get(&session_id)
+            .expect("file manager session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file manager session");
+        fm.text_edits.push(edit);
+    }
+
+    let last_line = content.find("line end").unwrap() as u32;
+    let spans = engine.files_text_search_highlights(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        "line".into(),
+        true,
+        false,
+        false,
+        last_line,
+        content.encode_utf16().count() as u32,
+        100,
+    );
+    assert_eq!(
+        spans.len(),
+        1,
+        "only spans in the requested range: {spans:?}"
+    );
+    assert_eq!(spans[0].start, last_line);
+
+    let long_start = content.find("a very long line").unwrap() as u32;
+    let long_end = long_start + "a very long line".encode_utf16().count() as u32;
+    let shrunk = engine.files_text_apply_edit(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        long_start,
+        long_end,
+        "x".into(),
+        1,
+    );
+    assert!(shrunk.ok, "{:?}", shrunk.error);
+    assert_eq!(shrunk.revision, 2);
+    assert_eq!(shrunk.line_count, 5);
+    assert_eq!(shrunk.max_columns, 8);
+
+    let expanded = engine.files_text_apply_edit(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        0,
+        5,
+        "abcdefghij".into(),
+        2,
+    );
+    assert!(expanded.ok, "{:?}", expanded.error);
+    assert_eq!(expanded.max_columns, 10);
+    assert_eq!(expanded.line_count, 5);
+
+    let unchanged = engine.files_text_apply_edit(
+        session_id.clone(),
+        edit_id.clone(),
+        0,
+        0,
+        10,
+        "abcdefghij".into(),
+        3,
+    );
+    assert!(unchanged.ok, "{:?}", unchanged.error);
+    assert_eq!(unchanged.revision, 3, "identical replacement is a no-op");
+    assert_eq!(unchanged.max_columns, 10);
+}
+
+/// `ENGINE-FILES-09`: transfer progress updates stay on the lightweight
+/// transfer projection and do not invalidate the full directory frame.
+#[test]
+fn transfer_progress_does_not_bump_listing_frame_revision() {
+    let dir = TempDir::new("transfer-revision");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("file.txt"), "x").unwrap();
+    let engine = test_engine(&dir.path().join("config"));
+    let opened = engine.open_file_manager(None, Some(work.to_string_lossy().into_owned()));
+    assert!(opened.ok, "{:?}", opened.message);
+    let session_id = opened.id.expect("file manager session id");
+    let before_revision = engine.files_revision(session_id.clone());
+    let before_transfer = engine
+        .files_transfer(session_id.clone())
+        .expect("transfer projection");
+    assert!(!before_transfer.active);
+
+    {
+        let slot = engine.sessions.get(&session_id).expect("file session");
+        let mut entry = slot.lock();
+        let fm = entry.as_files_mut().expect("file session");
+        fm.transfer.snapshot.lock().unwrap().active = true;
+        fm.transfer.snapshot.lock().unwrap().progress = 0.5;
+    }
+    let delta = engine.tick();
+    assert!(delta.has_transfers);
+    assert_eq!(
+        engine.files_revision(session_id.clone()),
+        before_revision,
+        "transfer progress must not rebuild the full directory frame"
+    );
+    let transfer = engine
+        .files_transfer(session_id)
+        .expect("transfer projection");
+    assert!(transfer.active);
+    assert!((transfer.progress - 0.5).abs() < 0.001);
+}

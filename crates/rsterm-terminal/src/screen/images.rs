@@ -590,7 +590,11 @@ impl Screen {
         fallback_col: usize,
     ) -> Option<(usize, usize)> {
         let idx = self.logical_line_index(line_id)?;
-        let visual_start = self.visual_starts.get(idx).copied()?;
+        let visual_start = self
+            .visual_starts
+            .get(idx)
+            .copied()?
+            .saturating_sub(self.visual_row_base);
         let line = self.scrollback.get(idx)?;
         let segments = layout_logical_line_segments(line, self.cols, false);
         let mut chosen = 0usize;

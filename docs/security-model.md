@@ -1,6 +1,6 @@
 # rsTerminal 安全模型与信任边界
 
-本文描述 rsTerminal 的资产、信任边界与安全约束，补充 [SECURITY.md](../SECURITY.md)（漏洞披露）与 [PRIVACY.md](../PRIVACY.md)（隐私/联网行为）。实现细节与安全边界见 [architecture.md](architecture.md)，未完成加固项见 [roadmap.md](roadmap.md)。
+本文描述 rsTerminal 的资产、信任边界与安全约束，补充 [SECURITY.md](../SECURITY.md)（漏洞披露）与 [PRIVACY.md](../PRIVACY.md)（隐私/联网行为）。实现细节与安全边界见 [architecture.md](architecture.md) 及对应专题（尤其是 [connection.md](architecture/connection.md)、[web.md](architecture/web.md)、[runtime.md](architecture/runtime.md)），未完成加固项见 [roadmap.md](roadmap.md)。
 
 ## 1. 资产与威胁
 

@@ -708,6 +708,11 @@ class Bridge extends BridgeContract {
   @override
   Future<int> filesRevision(String id) async => _filesRevisions[id] ?? 0;
   @override
+  Future<TransferData?> filesTransfer(String id) async {
+    final raw = await _rpc('filesTransfer', {'id': id});
+    return raw == null ? null : decodeTransferData(raw);
+  }
+  @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       decodeOpResult(
         await _rpc('filesNavigate', {'id': id, 'pane': pane, 'path': path}),

@@ -4,7 +4,7 @@
 //! helpers live in focused submodules while keeping a single `Screen` type.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use crate::parser::TermEvent;
 
@@ -121,14 +121,17 @@ pub struct Screen {
     scrollback_bytes: usize,
     next_logical_id: u64,
     /// Logical lines whose auto-color pass must be refreshed by the tick worker.
-    dirty_scrollback_ids: VecDeque<u64>,
+    dirty_scrollback_ids: BTreeSet<u64>,
+    /// Per-line cell offset already snapshotted for long scrollback lines so
+    /// tokenization can resume within the per-tick row budget.
+    dirty_scrollback_progress: HashMap<u64, usize>,
 
-    /// Prefix sum of visual row counts per scrollback logical line.
-    /// `visual_starts[i]` is the first virtual row of logical line `i`;
-    /// rows are materialized on demand instead of retaining a second full cell
-    /// copy of all history.
-    visual_starts: Vec<usize>,
-    /// Total visual rows across all scrollback logical lines at current cols.
+    /// Absolute prefix sum of visual row counts per scrollback logical line.
+    /// Relative starts are `visual_starts[i] - visual_row_base`; keeping the
+    /// base offset makes front trimming O(1) instead of shifting every line.
+    visual_starts: VecDeque<usize>,
+    visual_row_base: usize,
+    /// Total visual rows across retained scrollback logical lines at current cols.
     visual_row_count: usize,
 
     /// Whether cursor is visible
@@ -237,9 +240,6 @@ pub struct Screen {
     /// zsh POSTDISPLAY: first padding space is painted but must not advance the cursor
     /// (zsh CUB count excludes it; advancing breaks the per-char `vim` redraw).
     postdisplay_leading_space: bool,
-
-    /// Reused empty row for [`Self::scroll_up`] (avoids allocating every wrapped line).
-    scroll_scratch: Vec<Cell>,
 
     /// Monotonic BEL counter. The UI polls this to play a bell without
     /// depending on a UI framework.
@@ -448,8 +448,10 @@ impl Screen {
             scrollback_limit: 5000,
             scrollback_bytes: 0,
             next_logical_id: 0,
-            dirty_scrollback_ids: VecDeque::new(),
-            visual_starts: Vec::new(),
+            dirty_scrollback_ids: BTreeSet::new(),
+            dirty_scrollback_progress: HashMap::new(),
+            visual_starts: VecDeque::new(),
+            visual_row_base: 0,
             visual_row_count: 0,
             cursor_visible: true,
             saved_main: None,
@@ -493,7 +495,6 @@ impl Screen {
             suppress_extra_crlf_newline: false,
             in_zsh_line_pad: false,
             postdisplay_leading_space: false,
-            scroll_scratch: Vec::new(),
             bell_seq: 0,
             clipboard_seq: 0,
             clipboard_text: String::new(),
@@ -558,13 +559,14 @@ impl Screen {
     }
 
     fn logical_line_index(&self, id: u64) -> Option<usize> {
-        self.scrollback.iter().position(|line| line.id == id)
+        // Logical line ids are monotonic with append order.
+        self.scrollback
+            .binary_search_by_key(&id, |line| line.id)
+            .ok()
     }
 
     fn queue_dirty_scrollback(&mut self, id: u64) {
-        if !self.dirty_scrollback_ids.contains(&id) {
-            self.dirty_scrollback_ids.push_back(id);
-        }
+        self.dirty_scrollback_ids.insert(id);
     }
 
     fn clear_pending_auto_rows(&mut self) {
@@ -578,7 +580,8 @@ impl Screen {
         for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
             *dirty = false;
         }
-        let ids: Vec<u64> = self.dirty_scrollback_ids.drain(..).collect();
+        let ids = std::mem::take(&mut self.dirty_scrollback_ids);
+        self.dirty_scrollback_progress.clear();
         for id in ids {
             let Some(idx) = self.logical_line_index(id) else {
                 continue;
@@ -625,14 +628,8 @@ impl Screen {
         for dirty in self.dirty_auto_rows.iter_mut().skip(len) {
             *dirty = false;
         }
-        let valid: std::collections::HashSet<u64> = self
-            .scrollback
-            .iter()
-            .filter(|line| line.dirty_auto)
-            .map(|line| line.id)
-            .collect();
-        self.dirty_scrollback_ids.retain(|id| valid.contains(id));
-        let ids: Vec<u64> = self.dirty_scrollback_ids.drain(..).collect();
+        let ids = std::mem::take(&mut self.dirty_scrollback_ids);
+        self.dirty_scrollback_progress.clear();
         for id in ids {
             let Some(idx) = self.logical_line_index(id) else {
                 continue;
@@ -741,34 +738,91 @@ impl Screen {
             });
             used_rows += 1;
         }
-        let valid: std::collections::HashSet<u64> = self
-            .scrollback
-            .iter()
-            .filter(|line| line.dirty_auto)
-            .map(|line| line.id)
-            .collect();
-        self.dirty_scrollback_ids.retain(|id| valid.contains(id));
         if !truncated {
             if used_rows >= budget {
                 truncated = !self.dirty_scrollback_ids.is_empty();
             } else {
+                let cols = self.cols;
+                let mut stale = Vec::new();
                 let ids: Vec<u64> = self.dirty_scrollback_ids.iter().copied().collect();
-                for id in ids {
-                    let Some(idx) = self.logical_line_index(id) else {
-                        continue;
-                    };
-                    let line = &self.scrollback[idx];
-                    let segments = layout_logical_line_segments(line, self.cols, false);
-                    let row_count = segments.len().max(1);
-                    // The first job may exceed the budget when it is a single
-                    // very long wrapped logical line; keeping it avoids starving
-                    // that line forever. Later jobs must fit the remaining budget.
-                    if !jobs.is_empty() && used_rows + row_count > budget {
+                let id_count = ids.len();
+                for (pos, id) in ids.into_iter().enumerate() {
+                    if used_rows >= budget {
                         truncated = true;
                         break;
                     }
-                    let mut rows = Vec::with_capacity(segments.len());
-                    for segment in segments {
+                    let Some(idx) = self.logical_line_index(id) else {
+                        stale.push(id);
+                        continue;
+                    };
+                    if !self.scrollback[idx].dirty_auto {
+                        stale.push(id);
+                        continue;
+                    }
+                    self.scrollback[idx].ensure_layout_cache(cols);
+                    let line = &self.scrollback[idx];
+                    if line.cells.is_empty() {
+                        let cells = compact_visual_row(vec![Cell::default(); cols]).into_vec();
+                        let hash = row_content_hash(&cells);
+                        jobs.push(DirtyAutoJob {
+                            target: AutoRowTarget::Scrollback { line_id: id, cols },
+                            rows: vec![AutoRowSnapshot {
+                                start: 0,
+                                end: 0,
+                                hash,
+                                cells,
+                            }],
+                        });
+                        used_rows += 1;
+                        if pos + 1 < id_count {
+                            truncated = used_rows >= budget;
+                        }
+                        continue;
+                    }
+                    let total_rows = line
+                        .segment_starts(cols)
+                        .map(|starts| starts.len())
+                        .unwrap_or(1);
+                    let progress = self
+                        .dirty_scrollback_progress
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(0);
+                    let start_seg = match line.segment_starts(cols) {
+                        Some(starts) => {
+                            let index =
+                                starts.partition_point(|&start| (start as usize) < progress);
+                            if index < starts.len() {
+                                index
+                            } else {
+                                usize::MAX
+                            }
+                        }
+                        // Single-segment rows do not keep a layout cache.
+                        None => {
+                            if progress == 0 {
+                                0
+                            } else {
+                                usize::MAX
+                            }
+                        }
+                    };
+                    if start_seg >= total_rows {
+                        stale.push(id);
+                        continue;
+                    }
+                    let remaining = total_rows - start_seg;
+                    let take_count = remaining.min(budget - used_rows);
+                    if take_count == 0 {
+                        truncated = true;
+                        break;
+                    }
+                    let mut rows = Vec::with_capacity(take_count);
+                    for segment_index in start_seg..start_seg + take_count {
+                        let Some(segment) = layout_logical_segment_at(line, cols, segment_index)
+                        else {
+                            break;
+                        };
                         let cells = compact_visual_row(segment.row).into_vec();
                         let hash = row_content_hash(&cells);
                         rows.push(AutoRowSnapshot {
@@ -778,14 +832,25 @@ impl Screen {
                             cells,
                         });
                     }
+                    if rows.is_empty() {
+                        stale.push(id);
+                        continue;
+                    }
+                    let row_count = rows.len();
                     jobs.push(DirtyAutoJob {
-                        target: AutoRowTarget::Scrollback {
-                            line_id: id,
-                            cols: self.cols,
-                        },
+                        target: AutoRowTarget::Scrollback { line_id: id, cols },
                         rows,
                     });
                     used_rows += row_count;
+                    let more_segments = start_seg + row_count < total_rows;
+                    if more_segments || (used_rows >= budget && pos + 1 < id_count) {
+                        truncated = true;
+                        break;
+                    }
+                }
+                for id in stale {
+                    self.dirty_scrollback_ids.remove(&id);
+                    self.dirty_scrollback_progress.remove(&id);
                 }
             }
         }
@@ -838,28 +903,37 @@ impl Screen {
     ) -> bool {
         let Some(idx) = self.logical_line_index(line_id) else {
             // Line was evicted from scrollback; dropping is safe.
+            self.dirty_scrollback_progress.remove(&line_id);
             return true;
         };
         if self.cols != cols {
             self.scrollback[idx].dirty_auto = true;
             self.queue_dirty_scrollback(line_id);
+            self.dirty_scrollback_progress.remove(&line_id);
             return false;
         }
         let enabled = self.auto_highlight_enabled && !self.in_alternate_screen();
-        let segments = layout_logical_line_segments(&self.scrollback[idx], cols, false);
-        // Validate every segment hash before mutating anything so the line is
-        // applied atomically and can simply retry on resize/change.
+        self.scrollback[idx].ensure_layout_cache(cols);
+        let line_len = self.scrollback[idx].cells.len();
         let mut matched = Vec::with_capacity(rows.len());
         for row in rows {
-            let Some(segment) = segments
-                .iter()
-                .find(|segment| segment.start == row.start && segment.end == row.end)
+            let segment_index = self.scrollback[idx]
+                .segment_starts(cols)
+                .and_then(|starts| starts.binary_search(&(row.start as u32)).ok())
+                .unwrap_or(0);
+            let Some(segment) =
+                layout_logical_segment_at(&self.scrollback[idx], cols, segment_index)
             else {
                 self.scrollback[idx].dirty_auto = true;
                 self.queue_dirty_scrollback(line_id);
                 return false;
             };
-            let compact = compact_visual_row(segment.row.clone());
+            if segment.start != row.start || segment.end != row.end {
+                self.scrollback[idx].dirty_auto = true;
+                self.queue_dirty_scrollback(line_id);
+                return false;
+            }
+            let compact = compact_visual_row(segment.row);
             if row_content_hash(&compact) != row.hash {
                 self.scrollback[idx].dirty_auto = true;
                 self.queue_dirty_scrollback(line_id);
@@ -889,7 +963,16 @@ impl Screen {
                 }
             }
         }
-        self.scrollback[idx].dirty_auto = false;
+        let first_start = rows.first().map(|row| row.start).unwrap_or(0);
+        let final_end = rows.last().map(|row| row.end).unwrap_or(0);
+        if first_start == 0 && final_end >= line_len {
+            self.scrollback[idx].dirty_auto = false;
+            self.dirty_scrollback_ids.remove(&line_id);
+            self.dirty_scrollback_progress.remove(&line_id);
+        } else {
+            self.scrollback[idx].dirty_auto = true;
+            self.dirty_scrollback_progress.insert(line_id, final_end);
+        }
         true
     }
 
@@ -913,26 +996,22 @@ impl Screen {
         }
     }
 
-    fn blank_scroll_row(&mut self) -> Vec<Cell> {
-        if self.scroll_scratch.len() != self.cols {
-            self.scroll_scratch.resize(self.cols, Cell::default());
-        } else {
-            for cell in &mut self.scroll_scratch {
-                *cell = Cell::default();
-            }
-        }
-        std::mem::take(&mut self.scroll_scratch)
-    }
-
     /// Rebuild the visual-row index from all logical lines in scrollback.
     /// Called when `cols` changes (resize); rows themselves are materialized on
     /// demand.
     fn rebuild_visual_index(&mut self) {
         self.visual_starts.clear();
+        self.visual_row_base = 0;
+        let cols = self.cols;
         let mut total = 0usize;
-        for line in &self.scrollback {
-            self.visual_starts.push(total);
-            total = total.saturating_add(visual_segment_count(line, self.cols));
+        for line in &mut self.scrollback {
+            line.ensure_layout_cache(cols);
+            self.visual_starts.push_back(total);
+            let rows = line
+                .segment_starts(cols)
+                .map(|starts| starts.len())
+                .unwrap_or(1);
+            total = total.saturating_add(rows);
         }
         self.visual_row_count = total;
     }
@@ -941,17 +1020,19 @@ impl Screen {
     fn append_logical_with_visuals(&mut self, cells: Vec<LogicalCell>, dirty_auto: bool) {
         let bytes = Self::scrollback_line_bytes(cells.capacity());
         let id = self.new_logical_id();
-        self.visual_starts.push(self.visual_row_count);
+        let cols = self.cols;
+        let mut line = LogicalLine::new(id, cells, dirty_auto);
+        line.ensure_layout_cache(cols);
+        let rows = line
+            .segment_starts(cols)
+            .map(|starts| starts.len())
+            .unwrap_or(1);
+        self.visual_starts
+            .push_back(self.visual_row_base.saturating_add(self.visual_row_count));
         self.scrollback_bytes = self.scrollback_bytes.saturating_add(bytes);
-        self.scrollback.push_back(LogicalLine {
-            id,
-            cells,
-            dirty_auto,
-        });
-        let last = self.scrollback.back().unwrap();
-        self.visual_row_count = self
-            .visual_row_count
-            .saturating_add(visual_segment_count(last, self.cols));
+        self.scrollback.push_back(line);
+        self.visual_row_count = self.visual_row_count.saturating_add(rows);
+        self.dirty_scrollback_progress.remove(&id);
         if dirty_auto {
             self.queue_dirty_scrollback(id);
         }
@@ -972,19 +1053,37 @@ impl Screen {
             .map(|line| Self::scrollback_line_bytes(line.cells.capacity()))
             .unwrap_or(0);
         let mut queue_id = None;
+        let cols = self.cols;
+        let mut adjusted_progress = None;
         if let Some(last) = self.scrollback.back_mut() {
-            let segment_start = self.visual_starts.pop().unwrap_or(0);
-            last.cells.extend(cells);
+            let segment_start = self
+                .visual_starts
+                .pop_back()
+                .unwrap_or(self.visual_row_base.saturating_add(self.visual_row_count));
+            let last_id = last.id;
             let was_dirty = last.dirty_auto;
+            last.append_cells(cells, cols);
             if dirty_auto {
                 last.dirty_auto = true;
                 if !was_dirty {
-                    queue_id = Some(last.id);
+                    queue_id = Some(last_id);
                 }
+                adjusted_progress = Some((last_id, last_logical_segment_start(last, cols)));
             }
-            self.visual_starts.push(segment_start);
-            self.visual_row_count =
-                segment_start.saturating_add(visual_segment_count(last, self.cols));
+            let rows = last
+                .segment_starts(cols)
+                .map(|starts| starts.len())
+                .unwrap_or(1);
+            self.visual_starts.push_back(segment_start);
+            self.visual_row_count = segment_start
+                .saturating_sub(self.visual_row_base)
+                .saturating_add(rows);
+        }
+        if let Some((id, last_start)) = adjusted_progress
+            && let Some(progress) = self.dirty_scrollback_progress.get_mut(&id)
+            && *progress > last_start
+        {
+            *progress = last_start;
         }
         if let Some(line) = self.scrollback.back() {
             let current_bytes = Self::scrollback_line_bytes(line.cells.capacity());
@@ -1007,20 +1106,16 @@ impl Screen {
         let line = self.scrollback.pop_front()?;
         let bytes = Self::scrollback_line_bytes(line.cells.capacity());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
-        self.dirty_scrollback_ids.retain(|id| *id != line.id);
-        if !self.visual_starts.is_empty() {
-            self.visual_starts.remove(0);
-        }
-        let removed_rows = self
-            .visual_starts
-            .first()
-            .copied()
-            .unwrap_or(self.visual_row_count);
-        if removed_rows > 0 {
-            for start in &mut self.visual_starts {
-                *start = start.saturating_sub(removed_rows);
-            }
+        self.dirty_scrollback_ids.remove(&line.id);
+        self.dirty_scrollback_progress.remove(&line.id);
+        self.visual_starts.pop_front();
+        if let Some(next_start) = self.visual_starts.front().copied() {
+            let removed_rows = next_start.saturating_sub(self.visual_row_base);
+            self.visual_row_base = self.visual_row_base.saturating_add(removed_rows);
             self.visual_row_count = self.visual_row_count.saturating_sub(removed_rows);
+        } else {
+            self.visual_row_base = 0;
+            self.visual_row_count = 0;
         }
         self.prune_scrollback_images_for_removed_lines(&[line.id]);
         Some(line.id)
@@ -1034,10 +1129,17 @@ impl Screen {
         let line = self.scrollback.pop_back()?;
         let bytes = Self::scrollback_line_bytes(line.cells.capacity());
         self.scrollback_bytes = self.scrollback_bytes.saturating_sub(bytes);
-        self.dirty_scrollback_ids.retain(|id| *id != line.id);
-        if let Some(start) = self.visual_starts.pop() {
-            self.visual_row_count = start;
+        self.dirty_scrollback_ids.remove(&line.id);
+        self.dirty_scrollback_progress.remove(&line.id);
+        if let Some(start) = self.visual_starts.pop_back() {
+            if self.visual_starts.is_empty() {
+                self.visual_row_base = 0;
+                self.visual_row_count = 0;
+            } else {
+                self.visual_row_count = start.saturating_sub(self.visual_row_base);
+            }
         } else {
+            self.visual_row_base = 0;
             self.visual_row_count = 0;
         }
         Some(line)
@@ -1062,7 +1164,9 @@ impl Screen {
         self.scrollback_bytes = 0;
         self.scrollback.clear();
         self.dirty_scrollback_ids.clear();
+        self.dirty_scrollback_progress.clear();
         self.visual_starts.clear();
+        self.visual_row_base = 0;
         self.visual_row_count = 0;
         self.image_placements
             .retain(|placement| matches!(placement.anchor, ImageAnchor::Screen { .. }));
@@ -1482,11 +1586,7 @@ impl Screen {
                 row_to_line[r] = li;
                 row_base_offset[r] = 0;
                 let id = self.new_logical_id();
-                logical_lines.push(LogicalLine {
-                    id,
-                    cells,
-                    dirty_auto: row_dirty,
-                });
+                logical_lines.push(LogicalLine::new(id, cells, row_dirty));
                 // If the first active row is already a continuation, it belongs
                 // to a logical line whose prefix is above the viewport. Preserve
                 // that continuation flag so a later scroll_up can reconnect it
@@ -1512,6 +1612,7 @@ impl Screen {
                 combined.extend(std::mem::take(&mut logical_lines[0].cells));
                 logical_lines[0].cells = combined;
                 logical_lines[0].dirty_auto |= prefix.dirty_auto;
+                logical_lines[0].invalidate_layout();
                 first_wrapped[0] = false;
                 for (r, li) in row_to_line.iter().copied().enumerate() {
                     if li == 0 {
@@ -1998,7 +2099,6 @@ impl Screen {
         }
         self.tab_stops = tab_stops;
 
-        self.scroll_scratch.clear();
         self.pending_wrap = false;
 
         // Re-layout all logical lines in scrollback when width changes.  Do this
@@ -2416,7 +2516,7 @@ impl Screen {
 
         for _ in 0..n {
             let next_is_wrapped = self.wrapped.get(start + 1).copied().unwrap_or(false);
-            let removed = self.cells.remove(start);
+            let mut removed = self.cells.remove(start);
             let was_wrapped = self.wrapped.remove(start);
             let removed_dirty = self.dirty_auto_rows.get(start).copied().unwrap_or(false);
             if start < self.dirty_auto_rows.len() {
@@ -2455,8 +2555,8 @@ impl Screen {
                 line_anchor,
             );
 
-            let blank = self.blank_scroll_row();
-            self.cells.insert(self.scroll_bottom, blank);
+            removed.fill(Cell::default());
+            self.cells.insert(self.scroll_bottom, removed);
             self.wrapped.insert(self.scroll_bottom, false);
             self.dirty_auto_rows.insert(self.scroll_bottom, false);
         }
@@ -2512,12 +2612,23 @@ impl Screen {
         if index >= self.visual_row_count || self.visual_starts.is_empty() {
             return None;
         }
-        let line_index = self
-            .visual_starts
-            .partition_point(|start| *start <= index)
-            .saturating_sub(1);
-        let row_offset = index - self.visual_starts.get(line_index).copied()?;
-        Some((line_index, row_offset))
+        let target = self.visual_row_base.saturating_add(index);
+        let mut low = 0usize;
+        let mut high = self.visual_starts.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if *self.visual_starts.get(mid)? <= target {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let line_index = low.saturating_sub(1);
+        let line_start = *self.visual_starts.get(line_index)?;
+        if line_start > target {
+            return None;
+        }
+        Some((line_index, target - line_start))
     }
 
     fn scrollback_materialize_row(&self, index: usize) -> Option<Vec<Cell>> {

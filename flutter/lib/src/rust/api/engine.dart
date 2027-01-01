@@ -405,6 +405,8 @@ abstract class Engine implements RustOpaqueInterface {
     required int limit,
   });
 
+  Future<TransferData?> filesTransfer({required String id});
+
   Future<OpResult> filesTransferCancel({required String id});
 
   Future<OpResult> filesTransferClear({required String id});

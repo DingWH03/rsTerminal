@@ -470,6 +470,11 @@ class Bridge extends BridgeContract {
   Future<int> filesRevision(String id) async =>
       (await engine.filesRevision(id: id)).toInt();
   @override
+  Future<TransferData?> filesTransfer(String id) async {
+    if (_remote != null) return null;
+    return engine.filesTransfer(id: id);
+  }
+  @override
   Future<OpResult> filesNavigate(String id, String pane, String path) async =>
       engine.filesNavigateOffload(id: id, pane: pane, path: path);
   @override

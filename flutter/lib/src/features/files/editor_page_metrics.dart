@@ -96,9 +96,31 @@ class EditorPageMetrics {
     final segmentEnd = endLine + 1 < _starts.length
         ? _starts[endLine + 1]
         : oldLength;
+    return applyEditWithSegments(
+      clampedStart,
+      clampedEnd,
+      replacement,
+      oldText.substring(segmentStart, clampedStart),
+      oldText.substring(clampedEnd, segmentEnd),
+      oldLength,
+    );
+  }
 
-    final prefix = oldText.substring(segmentStart, clampedStart);
-    final suffix = oldText.substring(clampedEnd, segmentEnd);
+  /// Apply an edit when the caller already extracted the affected-line prefix
+  /// and suffix (for example from a chunked virtual text store).
+  int applyEditWithSegments(
+    int start,
+    int end,
+    String replacement,
+    String prefix,
+    String suffix,
+    int oldLength,
+  ) {
+    final clampedStart = start.clamp(0, oldLength);
+    final clampedEnd = end.clamp(clampedStart, oldLength);
+    final startLine = lineIndexForOffset(clampedStart);
+    final endLine = lineIndexForOffset(clampedEnd);
+    final segmentStart = _starts[startLine];
     final merged = '$prefix$replacement$suffix';
     lastEditScannedCodeUnits = merged.length;
     final endsWithNewline = merged.endsWith('\n');

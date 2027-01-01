@@ -1,6 +1,6 @@
 # rsTerminal 协议与接口参考
 
-本文是 rsTerminal 各进程/端之间通信的索引说明。协议实现以 Rust 类型、对应 codec 与契约测试为准；改动接口需同步更新 FRB、Web codec、编辑器 IPC 与测试（见 [architecture.md](architecture.md) 与 [development.md](development.md)）。
+本文是 rsTerminal 各进程/端之间通信的索引说明。协议实现以 Rust 类型、对应 codec 与契约测试为准；改动接口需同步更新 FRB、Web codec、编辑器 IPC 与测试（见 [architecture/web.md](architecture/web.md)、[architecture/editor.md](architecture/editor.md) 与 [development.md](development.md)）。
 
 ## 1. 协议总览
 

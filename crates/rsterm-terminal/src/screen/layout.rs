@@ -103,10 +103,136 @@ impl LogicalCell {
 /// This represents one logical output line (e.g. one echo/ls output),
 /// which may be wider than the terminal and will be wrapped to visual rows during rendering.
 #[derive(Debug, Clone)]
+struct LineLayoutCache {
+    cols: usize,
+    /// Segment start cell offsets; always non-empty and starts with 0.
+    starts: Vec<u32>,
+    /// Columns consumed in the final segment after the last cell.
+    end_col: usize,
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct LogicalLine {
     pub id: u64,
     pub cells: Vec<LogicalCell>,
     pub dirty_auto: bool,
+    layout_cache: Option<Box<LineLayoutCache>>,
+}
+
+fn compute_line_layout_state(cells: &[LogicalCell], cols: usize) -> (Vec<u32>, usize) {
+    if cols == 0 || cells.is_empty() {
+        return (vec![0], 0);
+    }
+    let mut starts = vec![0u32];
+    let mut x = 0usize;
+    for (i, lc) in cells.iter().enumerate() {
+        let width = lc.width().max(1);
+        if x > 0 && x + width > cols {
+            starts.push(i as u32);
+            x = 0;
+        }
+        if width == 2 && x + 1 < cols {
+            x += 2;
+        } else {
+            x += 1;
+        }
+    }
+    (starts, x)
+}
+
+impl LogicalLine {
+    pub(super) fn new(id: u64, cells: Vec<LogicalCell>, dirty_auto: bool) -> Self {
+        Self {
+            id,
+            cells,
+            dirty_auto,
+            layout_cache: None,
+        }
+    }
+
+    pub(super) fn invalidate_layout(&mut self) {
+        self.layout_cache = None;
+    }
+
+    /// Build/refresh the cached visual-segment starts for `cols`.
+    pub(super) fn ensure_layout_cache(&mut self, cols: usize) {
+        if self
+            .layout_cache
+            .as_ref()
+            .is_some_and(|cache| cache.cols == cols)
+        {
+            return;
+        }
+        let (starts, end_col) = compute_line_layout_state(&self.cells, cols);
+        self.layout_cache = (starts.len() > 1).then(|| {
+            Box::new(LineLayoutCache {
+                cols,
+                starts,
+                end_col,
+            })
+        });
+    }
+
+    /// Append continuation cells and update the cached segment index in place.
+    pub(super) fn append_cells(&mut self, new_cells: Vec<LogicalCell>, cols: usize) {
+        let old_len = self.cells.len();
+        let Self {
+            cells,
+            layout_cache,
+            ..
+        } = self;
+        let mut starts;
+        let mut x;
+        if let Some(cache) = layout_cache
+            .as_deref_mut()
+            .filter(|cache| cache.cols == cols)
+        {
+            starts = std::mem::take(&mut cache.starts);
+            x = cache.end_col;
+        } else {
+            let (computed, end_col) = compute_line_layout_state(cells, cols);
+            starts = computed;
+            x = end_col;
+        }
+        cells.extend(new_cells);
+        if cols > 0 && old_len < cells.len() {
+            for (offset, lc) in cells[old_len..].iter().enumerate() {
+                let width = lc.width().max(1);
+                if x > 0 && x + width > cols {
+                    starts.push((old_len + offset) as u32);
+                    x = 0;
+                }
+                if width == 2 && x + 1 < cols {
+                    x += 2;
+                } else {
+                    x += 1;
+                }
+            }
+        }
+        *layout_cache = (starts.len() > 1).then(|| {
+            Box::new(LineLayoutCache {
+                cols,
+                starts,
+                end_col: x,
+            })
+        });
+    }
+
+    fn layout_cache_for(&self, cols: usize) -> Option<&LineLayoutCache> {
+        self.layout_cache
+            .as_deref()
+            .filter(|cache| cache.cols == cols)
+    }
+
+    pub(super) fn segment_starts(&self, cols: usize) -> Option<&[u32]> {
+        self.layout_cache_for(cols)
+            .map(|cache| cache.starts.as_slice())
+    }
+
+    pub(super) fn last_segment_start_cached(&self, cols: usize) -> Option<usize> {
+        self.layout_cache_for(cols)
+            .map(|cache| cache.starts.last().copied().unwrap_or(0) as usize)
+    }
 }
 
 /// One visual row produced by laying out a logical line at a given width.
@@ -511,46 +637,14 @@ pub(super) fn layout_logical_line_segments(
 /// Used when scrolling a screen image into scrollback without materializing
 /// every visual segment of the line.
 pub(super) fn last_logical_segment_start(line: &LogicalLine, cols: usize) -> usize {
+    if let Some(start) = line.last_segment_start_cached(cols) {
+        return start;
+    }
     if cols == 0 || line.cells.is_empty() {
         return 0;
     }
-    let mut x = 0usize;
-    let mut start = 0usize;
-    for (i, lc) in line.cells.iter().enumerate() {
-        let width = lc.width().max(1);
-        if x > 0 && x + width > cols {
-            x = 0;
-            start = i;
-        }
-        if width == 2 && x + 1 < cols {
-            x += 2;
-        } else {
-            x += 1;
-        }
-    }
-    start
-}
-
-/// Count visual rows a logical line wraps into without allocating rows.
-pub(super) fn visual_segment_count(line: &LogicalLine, cols: usize) -> usize {
-    if cols == 0 || line.cells.is_empty() {
-        return 1;
-    }
-    let mut rows = 1usize;
-    let mut x = 0usize;
-    for lc in &line.cells {
-        let width = lc.width().max(1);
-        if x > 0 && x + width > cols {
-            rows += 1;
-            x = 0;
-        }
-        if width == 2 && x + 1 < cols {
-            x += 2;
-        } else {
-            x += 1;
-        }
-    }
-    rows
+    let (starts, _) = compute_line_layout_state(&line.cells, cols);
+    starts.last().copied().unwrap_or(0) as usize
 }
 
 /// Layout one visual segment of a logical line on demand. Scrollback stores
@@ -577,29 +671,52 @@ pub(super) fn layout_logical_segment_at(
             wrapped: false,
         });
     }
+    if let Some(starts) = line.segment_starts(cols) {
+        let start = *starts.get(target)? as usize;
+        let end = starts
+            .get(target + 1)
+            .map(|value| *value as usize)
+            .unwrap_or(line.cells.len());
+        if target >= starts.len() {
+            return None;
+        }
+        let mut row = vec![Cell::default(); cols];
+        let mut x = 0usize;
+        for lc in &line.cells[start..end] {
+            let width = lc.width().max(1);
+            row[x] = lc.to_cell();
+            if width == 2 && x + 1 < cols {
+                row[x + 1] = lc.continuation();
+                x += 2;
+            } else {
+                x += 1;
+            }
+        }
+        if end < line.cells.len() {
+            for cell in row.iter_mut().skip(x) {
+                cell.ch = '\0';
+            }
+        }
+        return Some(VisualSegment {
+            row,
+            start,
+            end,
+            wrapped: target > 0,
+        });
+    }
+    let (starts, _) = compute_line_layout_state(&line.cells, cols);
+    if target >= starts.len() {
+        return None;
+    }
+    let start = starts[target] as usize;
+    let end = starts
+        .get(target + 1)
+        .map(|value| *value as usize)
+        .unwrap_or(line.cells.len());
     let mut row = vec![Cell::default(); cols];
     let mut x = 0usize;
-    let mut start = 0usize;
-    let mut segment_index = 0usize;
-    for (i, lc) in line.cells.iter().enumerate() {
+    for lc in &line.cells[start..end] {
         let width = lc.width().max(1);
-        if x > 0 && x + width > cols {
-            if segment_index == target {
-                for cell in row.iter_mut().skip(x) {
-                    cell.ch = '\0';
-                }
-                return Some(VisualSegment {
-                    row,
-                    start,
-                    end: i,
-                    wrapped: segment_index > 0,
-                });
-            }
-            segment_index += 1;
-            row = vec![Cell::default(); cols];
-            x = 0;
-            start = i;
-        }
         row[x] = lc.to_cell();
         if width == 2 && x + 1 < cols {
             row[x + 1] = lc.continuation();
@@ -608,11 +725,16 @@ pub(super) fn layout_logical_segment_at(
             x += 1;
         }
     }
-    (segment_index == target).then_some(VisualSegment {
+    if end < line.cells.len() {
+        for cell in row.iter_mut().skip(x) {
+            cell.ch = '\0';
+        }
+    }
+    Some(VisualSegment {
         row,
         start,
-        end: line.cells.len(),
-        wrapped: segment_index > 0,
+        end,
+        wrapped: target > 0,
     })
 }
 

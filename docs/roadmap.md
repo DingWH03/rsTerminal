@@ -76,7 +76,7 @@
 
 ## 3. 活跃问题修复与工程计划
 
-> 状态为 2026-12-29 文档整理时快照；详细验收证据与历史进展已压缩到 `archive/`，实现前请结合代码与 `testing.md` 确认现状。
+> 本文档只维护活跃计划与问题状态，不记录固定日期快照；当前版本见 [VERSION](../VERSION)，详细验收证据与历史进展已压缩到 `archive/`，实现前请结合代码与 `testing.md` 确认现状（`scripts/check-docs.py` 校验版本/链接/locale 一致性）。
 
 ### 3.1 P0
 
@@ -114,7 +114,7 @@
 | `R4-8` | 待办 | 架构/协议 | 依赖倒置清理、headless Engine 分阶段迁移、协议版本/能力协商与 codec 门禁 hermetic 化 |
 | `R4-9` | 进行中 | CI/发布 | 发布门禁、Windows/GPG 签名、SBOM/attestation、覆盖率与关键自动化补齐 |
 | `R4-11` | 进行中 | 测试/可观测性 | 覆盖率/模糊/基准流水线、Windows/Android 运行验证、结构化日志与诊断可观测性 |
-| `R4-12` | 待办 | 文档一致性 | 持续消除文档与实现/治理现状不一致，同步 locale/链接检查 |
+| `R4-12` | 进行中 | 文档一致性 | 已增加版本/链接/locale 自动检查与架构专题拆分；持续消除文档与实现/治理现状不一致 |
 | `ISSUE-001` | 待验收 | 终端/性能 | 终端帧 revision 失效收敛与共享帧；补多终端/多浏览器长跑基准 |
 | `ISSUE-003` | 待办 | 发布/治理 | 分支保护 ruleset、Required Checks、DCO 与 merge-commit 发布历史策略对齐 |
 | `ISSUE-015` | 待验收 | Windows/编辑器 | Windows 路径含 Editor 误判与独立编辑器入口可用性验证 |
@@ -143,7 +143,7 @@
 | `ISSUE-025` | 待办 | 编辑器 IPC | IPC 清理竞态、断连超时、未认证连接与 remote 桥缺口 |
 | `ISSUE-026` | 待办 | 设置/多端 | Web 多标签偏好同步与并发 `savePrefs` 旧快照覆盖 |
 | `ISSUE-027` | 待办 | 前端/体验 | noopener 误报、Web 字体导入/首帧阻塞、目录拖拽与多页 dirty 细节 |
-| `ISSUE-028` | 待办 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁 |
+| `ISSUE-028` | 待验收 | 本地化/文档 | locale 重复 key/占位符与全仓文档链接门禁已加入 `scripts/check-docs.py` |
 | `ISSUE-029` | 待办 | 打包/供应链 | Android versionCode 递增、发行版依赖/入口验证、cargo-audit 固定与静态检查（部分已修） |
 | `ISSUE-037` | 待验收 | 文件/拖拽 | Windows 远端普通文件拖出已实现虚拟文件流式直写（1 MiB 分块 + 持久 SFTP 顺序读流，不先完整落临时副本）；Linux/远端目录/无法直写场景保留临时目录回退并绑定来源会话生命周期，仅在关闭来源会话时清理；待 Windows 真机拖出验收，详见 [ADR-0011](adr/0011-windows-file-drag-direct-stream.md) |
 | `ISSUE-047` | 进行中 | 终端/验证 | Windows/macOS/Android 真机与真实 vim/neovim/tmux/htop/btop 抓包回放兼容矩阵；本轮新增单元/PTY/回归测试与 Linux AppImage 冒烟，真机与外部平台保持待实测；1.3.11 的 BiDi 映射/图像生命周期/tmux 持久 helper 仍以本地与容器回归为主 |
