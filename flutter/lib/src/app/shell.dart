@@ -61,7 +61,7 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
-  SidebarTab _tab = SidebarTab.active;
+  SidebarTab _tab = SidebarTab.home;
   bool _sidebarVisible = true;
   bool _taskSwitcherOpen = false;
   bool _terminalFullscreen = false;
