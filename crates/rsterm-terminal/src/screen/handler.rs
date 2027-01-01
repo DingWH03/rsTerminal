@@ -537,11 +537,11 @@ impl Screen {
                 let n = bounded(0, 1, self.rows);
                 self.insert_lines_images(self.cursor_y, n);
                 for _ in 0..n {
-                    self.cells.remove(self.scroll_bottom);
+                    let mut recycled = self.cells.remove(self.scroll_bottom);
                     self.wrapped.remove(self.scroll_bottom);
                     self.dirty_auto_rows.remove(self.scroll_bottom);
-                    let blank = self.blank_scroll_row();
-                    self.cells.insert(self.cursor_y, blank);
+                    recycled.fill(Cell::default());
+                    self.cells.insert(self.cursor_y, recycled);
                     self.wrapped.insert(self.cursor_y, false);
                     self.dirty_auto_rows.insert(self.cursor_y, false);
                 }
