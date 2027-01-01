@@ -3,6 +3,9 @@
 ## 1.3.13
 
 - 修复 Linux 桌面 Dock（COSMIC/XDG 桌面环境）将 RsTerminal 主窗口误显示为“RsTerminal Editor”的问题：独立编辑器改用独立应用 ID 与 `StartupWMClass`，主窗口继续使用原终端应用标识。
+- 修复 SFTP 后台工作线程在 Tokio runtime 上下文外使用 `JoinSet::spawn` 导致任务 panic、Android 等平台侧边栏独立文件管理面板显示“SFTP list request disconnected”的问题；改为显式绑定 SFTP worker runtime 调度并补充回归测试。
+- 滚动条交互优化：终端自定义滚动条与全局 Material 滚动条在触摸拖动或鼠标悬停/拖动时略微加粗，触摸端支持直接拖动滚动条滑块。
+- 触摸模式选词拖动优化：终端长按选词手柄扩大触控热区与圆点，文本编辑器触摸模式使用更大的 Material 风格选择手柄。
 
 ## 1.3.12
 
