@@ -47,6 +47,9 @@ Open **Settings** to change preferences; changes are saved to `prefs.json` and
 - **Connections**: saved SSH/local/serial/BLE connections, auth users, SSH keys.
 - **Files**: pane layout, view mode, hidden files, drag mode, remote-file
   monitor toggles.
+- **Memory**: live estimates for process RSS, terminal history/images/frame
+  caches, file and editor caches, connection queues, Web server caches and
+  client UI caches, including per-session usage.
 - **About / Permissions**: version, runtime paths, diagnostic export, update
   check and Android permission status.
 

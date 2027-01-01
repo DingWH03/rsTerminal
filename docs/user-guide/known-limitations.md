@@ -80,7 +80,10 @@ promise of a specific release date.
   `scrollback_lines` history (no scrollback byte cap); image data and history
   are still kept in memory only (no compressed/disk cache yet), images are not
   restored after closing the session, and the text editor intentionally keeps
-  its performance-first higher memory limits rather than a tight memory cap. BiDi/RTL display, cursor positioning, mouse
+  its performance-first higher memory limits rather than a tight memory cap.
+  Settings → Memory reports estimated retained buffers and per-session totals;
+  process RSS is only available on Linux/Android, and cold history compression
+  or disk spill caches remain future work. BiDi/RTL display, cursor positioning, mouse
   selection/highlights and non-ASCII shaping are supported; copied text keeps
   terminal logical order, so visual highlight on mixed RTL lines may be
   discontiguous, and complex shaping still depends on the platform font

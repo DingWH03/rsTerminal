@@ -14,6 +14,7 @@
    - 滚动缓冲只保留逻辑行（`LogicalLine`）与 `visual_starts` 前缀行号/计数；视觉行改为按需通过 `layout_logical_segment_at` 物化（返回拥有所有权的行），不再持久保存第二份全量 `visual_cache`。
    - 滚动缓冲严格保留 Profile `scrollback_lines` 设置的用户可回看行数（仅受现有硬上限 100000 行约束），不增加字节上限，也不因全局预算淘汰历史；移除重复视觉缓存已自然降低占用。
    - 隐藏终端在 `frame_wanted` 过期后清理发布帧、内部 `frame_cache` 与 `FrameRowCache`，再次显示时按需重建。
+   - 文件面板只保留规范目录列表，筛选/排序结果保存索引而非再次克隆条目字符串。
 2. **Web 与连接侧有界**：
    - Web 服务端帧缓存按编码后的 JSON 字节记账（默认 32 MiB，LRU 淘汰，经 `webPoll` 访问更新时间戳；保留至少一个帧避免单帧超过硬上限时无法交付），会话移除/刷新时扣减字节。
    - 连接线程到 Engine 的输出通道改为有界 `sync_channel`（64 个事件），读取线程在 UI/tick 落后时自然阻塞形成背压而不丢终端字节；PTY 单次 burst 上限 256 KiB；SSH 内部 SFTP/输出桥接改用有界 Tokio channel（`blocking_send`）。
@@ -51,6 +52,6 @@
 
 ## 验证
 
-- Rust UT/IT：滚动缓冲按需物化后的文本/reflow/搜索/自动着色/图像行为回归；`user_scrollback_line_limit_is_fully_retained`、`terminal_sessions_and_ports_share_engine_image_budget`、`hidden_terminal_caches_are_released_after_frame_request_expires`、`memory_report_tracks_scrollback_images_and_hidden_caches`、`web_frame_cache_evicts_oldest_frames_over_byte_budget`、`bounded_connection_queue_applies_backpressure_without_dropping`。
+- Rust UT/IT：滚动缓冲按需物化后的文本/reflow/搜索/自动着色/图像行为回归；`user_scrollback_line_limit_is_fully_retained`、`memory_diagnostics_reports_structured_engine_domains`、`entry_indices_filter_and_sort_without_cloning_entries`、`terminal_sessions_and_ports_share_engine_image_budget`、`hidden_terminal_caches_are_released_after_frame_request_expires`、`web_frame_cache_evicts_oldest_frames_over_byte_budget`、`bounded_connection_queue_applies_backpressure_without_dropping`、`memory_diagnostics_rpc_includes_web_cache_projection`。
 - Flutter UT：`weighted LRU evicts least-recently-used and oversized entries`、`terminal glyph layout cache stays bounded and clears on unmount`、图像像素预算/缓存释放测试。
 - 手工/后续：真实大输出慢消费者端到端压力、多会话 8×5000 行内存/延迟基准，以及冷历史压缩原型评估。

@@ -51,6 +51,17 @@
   uses `Ctrl+C/X/V` within its scope. Check shortcut overrides in Settings →
   Shortcuts. Multi-line paste may ask for confirmation.
 
+## Memory usage
+
+- **High memory usage / checking caches**: open **Settings → Memory** and press
+  refresh to inspect terminal history/images, frame caches, file/editor caches,
+  connection queues, Web server projections and client UI caches. Per-session
+  rows are sorted by estimated retained bytes. Values are estimates; process
+  RSS includes runtime/font/graphics overhead and is only shown on Linux/Android.
+  Large scrollback is retained in full by design; reduce the profile scrollback
+  line count if you need a smaller history. The text editor intentionally keeps
+  performance-first caches and does not have a tight memory cap.
+
 ## Connections
 
 - **SSH host key prompt**: verify the SHA256 fingerprint out-of-band before
