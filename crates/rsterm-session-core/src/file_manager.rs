@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use rsterm_fs::sftp::SftpClient;
 use rsterm_fs::{FileEntry, home_dir};
 
-use crate::listing::{FileSortKey, ListingFilter, recompute_entries};
+use crate::listing::{FileSortKey, ListingFilter, recompute_entry_indices};
 
 /// 粘贴目标面板。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,10 +288,10 @@ pub struct FilePaneState {
     pub path_edit: String,
     /// In-flight background local listing and the directory it belongs to.
     pub pending_local: Option<(PathBuf, std::sync::mpsc::Receiver<LocalPaneListing>)>,
-    /// Last `list_dir` result (unfiltered).
+    /// Last `list_dir` result (unfiltered, canonical copy).
     pub all_entries: Vec<FileEntry>,
-    /// Derived display list (filter + sort).
-    pub entries: Vec<FileEntry>,
+    /// Indices into `all_entries` for the filtered/sorted visible view.
+    pub visible_indices: Vec<usize>,
     pub selected: HashSet<usize>,
     pub select_mode: bool,
     pub focus_index: Option<usize>,
@@ -324,7 +324,7 @@ impl FilePaneState {
             path_edit,
             pending_local: None,
             all_entries: Vec::new(),
-            entries: Vec::new(),
+            visible_indices: Vec::new(),
             selected: HashSet::new(),
             select_mode: false,
             focus_index: None,
@@ -353,6 +353,12 @@ impl FilePaneState {
         }
     }
 
+    pub fn visible_entries(&self) -> impl Iterator<Item = &FileEntry> {
+        self.visible_indices
+            .iter()
+            .filter_map(|&index| self.all_entries.get(index))
+    }
+
     pub fn sync_path_edit_from_cwd(&mut self) {
         self.path_edit = self.cwd.display().to_string();
     }
@@ -368,7 +374,7 @@ impl FilePaneState {
             // Recursive results are applied asynchronously; keep current entries until then.
             return;
         }
-        self.entries = recompute_entries(
+        self.visible_indices = recompute_entry_indices(
             &self.all_entries,
             &self.listing_filter(),
             self.sort_key,
@@ -462,7 +468,8 @@ pub struct RemotePane {
     /// Editable path bar buffer.
     pub path_edit: String,
     pub all_entries: Vec<FileEntry>,
-    pub entries: Vec<FileEntry>,
+    /// Indices into `all_entries` for the filtered/sorted visible view.
+    pub visible_indices: Vec<usize>,
     pub selected: HashSet<usize>,
     pub select_mode: bool,
     pub focus_index: Option<usize>,
@@ -489,6 +496,12 @@ impl RemotePane {
         }
     }
 
+    pub fn visible_entries(&self) -> impl Iterator<Item = &FileEntry> {
+        self.visible_indices
+            .iter()
+            .filter_map(|&index| self.all_entries.get(index))
+    }
+
     pub fn sync_path_edit_from_cwd(&mut self) {
         self.path_edit = self.cwd.clone();
     }
@@ -503,7 +516,7 @@ impl RemotePane {
         if self.filter_recursive && !self.filter.trim().is_empty() {
             return;
         }
-        self.entries = recompute_entries(
+        self.visible_indices = recompute_entry_indices(
             &self.all_entries,
             &self.listing_filter(),
             self.sort_key,
@@ -728,7 +741,7 @@ impl FileManagerSession {
                 pending_navigate: None,
                 path_edit: "/".to_string(),
                 all_entries: Vec::new(),
-                entries: Vec::new(),
+                visible_indices: Vec::new(),
                 selected: HashSet::new(),
                 select_mode: false,
                 focus_index: None,

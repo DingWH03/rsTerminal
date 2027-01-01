@@ -631,8 +631,10 @@ impl Engine {
                         entries: names
                             .iter()
                             .map(|name| {
-                                let cached =
-                                    r.entries.iter().find(|e| e.name == *name).map(|e| e.is_dir);
+                                let cached = r
+                                    .visible_entries()
+                                    .find(|e| e.name == *name)
+                                    .map(|e| e.is_dir);
                                 (name.clone(), cached)
                             })
                             .collect(),
