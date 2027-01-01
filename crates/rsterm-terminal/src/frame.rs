@@ -3,7 +3,7 @@
 //! Pure terminal-domain logic lives here so Flutter/Web adapters only map the
 //! resulting frame data to their transport DTOs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rsterm_highlight::SyntaxPalette;
 
@@ -163,7 +163,9 @@ const MAX_CACHED_FRAME_CELLS: usize = 128 * 1024;
 
 pub struct FrameRowCache {
     context: Option<RowProjectionContext>,
-    rows: Vec<CachedProjectedRow>,
+    /// Cached rows keyed by absolute virtual line (or alt-screen row), so
+    /// scrolling or appending scrollback lines keeps unchanged rows reusable.
+    rows: HashMap<usize, CachedProjectedRow>,
     pub last_reused_rows: usize,
 }
 
@@ -171,26 +173,27 @@ impl FrameRowCache {
     pub fn new() -> Self {
         Self {
             context: None,
-            rows: Vec::new(),
+            rows: HashMap::new(),
             last_reused_rows: 0,
         }
     }
 
     pub fn cached_cells(&self) -> usize {
-        self.rows.iter().map(|row| row.cells.len()).sum()
+        self.rows.values().map(|row| row.cells.len()).sum()
     }
 
     /// Estimated heap + inline bytes retained by projected row caches.
     pub fn estimated_bytes(&self) -> usize {
-        let rows_bytes = self.rows.capacity() * std::mem::size_of::<CachedProjectedRow>();
+        let rows_bytes = self.rows.capacity()
+            * (std::mem::size_of::<usize>() + std::mem::size_of::<CachedProjectedRow>());
         let cells_bytes = self
             .rows
-            .iter()
+            .values()
             .map(|row| row.cells.capacity() * std::mem::size_of::<FrameCell>())
             .sum::<usize>();
         let link_bytes = self
             .rows
-            .iter()
+            .values()
             .map(|row| {
                 row.links.capacity() * std::mem::size_of::<FrameLink>()
                     + row
@@ -202,7 +205,7 @@ impl FrameRowCache {
             .sum::<usize>();
         let bidi_bytes = self
             .rows
-            .iter()
+            .values()
             .filter_map(|row| row.bidi.as_ref())
             .map(BidiRowLayout::estimated_bytes)
             .sum::<usize>();
@@ -223,7 +226,6 @@ impl Default for FrameRowCache {
 struct RowProjectionContext {
     rows: usize,
     cols: usize,
-    start: usize,
     in_alt: bool,
     auto_highlight: bool,
     auto_dark: bool,
@@ -483,7 +485,6 @@ pub fn build_frame_cached(
     let context = RowProjectionContext {
         rows,
         cols,
-        start,
         in_alt,
         auto_highlight,
         auto_dark,
@@ -503,20 +504,18 @@ pub fn build_frame_cached(
         cache.context = Some(context);
     }
     cache.last_reused_rows = 0;
+    let mut next_keys = Vec::with_capacity(rows);
     let mut next_rows = Vec::with_capacity(rows);
     for row in 0..rows {
-        let line = if in_alt {
-            screen.line_at_virtual(row)
-        } else {
-            screen.line_at_virtual(start + row)
-        };
+        let line_key = if in_alt { row } else { start + row };
+        next_keys.push(line_key);
+        let line = screen.line_at_virtual(line_key);
         let hash = hash_row(line.as_deref(), cols);
         let reused = if cache_enabled {
             cache
                 .rows
-                .get(row)
+                .remove(&line_key)
                 .filter(|cached| cached.hash == hash)
-                .cloned()
         } else {
             None
         };
@@ -606,7 +605,11 @@ pub fn build_frame_cached(
         screen.cursor_x
     };
     if cache_enabled {
-        cache.rows = next_rows;
+        let mut rows_map = HashMap::with_capacity(next_rows.len());
+        for (key, row) in next_keys.into_iter().zip(next_rows) {
+            rows_map.insert(key, row);
+        }
+        cache.rows = rows_map;
     }
     TerminalFrameData {
         session_id: view.session_id.to_string(),
@@ -919,6 +922,35 @@ mod tests {
             build_frame_cached(&term.screen, view(), &theme, false, 2, true, 0, &mut cache);
         assert_eq!(frame2.cells[0].code, 'X' as u32);
         assert!(cache.last_reused_rows >= 3);
+    }
+
+    #[test]
+    fn row_cache_reuses_rows_when_output_scrolls_scrollback() {
+        let mut term = Terminal::new(4, 20);
+        term.write(b"l0\r\nl1\r\nl2\r\nl3");
+        let mut cache = FrameRowCache::new();
+        let theme = FrameTheme {
+            fg: (220, 220, 220),
+            bg: (17, 17, 17),
+            palette: [(0, 0, 0); 16],
+        };
+        let view = || FrameView {
+            session_id: "s1",
+            rows: 4,
+            cols: 20,
+            scroll_offset: 0,
+        };
+        let first = build_frame_cached(&term.screen, view(), &theme, false, 1, true, 0, &mut cache);
+        assert_eq!(first.cells[0].code, 'l' as u32);
+        term.write(b"\r\nl4");
+        let second =
+            build_frame_cached(&term.screen, view(), &theme, false, 2, true, 0, &mut cache);
+        assert_eq!(second.cells[0].code, 'l' as u32);
+        assert!(
+            cache.last_reused_rows >= 3,
+            "new scrollback line must not invalidate unchanged viewport rows: {}",
+            cache.last_reused_rows
+        );
     }
 
     #[test]

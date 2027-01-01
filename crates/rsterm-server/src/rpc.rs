@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rust_lib_rsterm::api::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::state::{
     ServerContext, WaitKey, lock_cache, refresh_cache, refresh_frame_cache,
@@ -136,10 +136,10 @@ pub(crate) struct WebPollReply {
     delta: RuntimeDelta,
     frames: std::collections::BTreeMap<String, crate::wire::SharedRaw>,
     #[serde(rename = "terminalFiles")]
-    terminal_files: Map<String, Value>,
+    terminal_files: std::collections::BTreeMap<String, crate::wire::SharedRaw>,
     #[serde(rename = "filesFrames")]
-    files_frames: Map<String, Value>,
-    monitors: Map<String, Value>,
+    files_frames: std::collections::BTreeMap<String, crate::wire::SharedRaw>,
+    monitors: std::collections::BTreeMap<String, crate::wire::SharedRaw>,
 }
 
 pub(crate) fn dispatch_rpc(
@@ -411,6 +411,7 @@ pub(crate) fn dispatch_rpc(
         )),
         "filesFrame" => to_value(engine.files_frame(p_str(params, "id")?)),
         "filesRevision" => to_value(engine.files_revision(p_str(params, "id")?)),
+        "filesTransfer" => to_value(engine.files_transfer(p_str(params, "id")?)),
         "filesNavigate" => to_value(engine.files_navigate(
             p_str(params, "id")?,
             p_str(params, "pane")?,
@@ -723,7 +724,11 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     // Read open jobs from the engine directly. Mirroring them through the
     // background tick cache can resurrect a job just after takeFileOpenResult.
     let file_open_jobs = ctx.engine.open_jobs();
-    let open_jobs_signature = serde_json::to_string(&file_open_jobs).map_err(|e| e.to_string())?;
+    let open_jobs_signature = if file_open_jobs.is_empty() {
+        "[]".to_string()
+    } else {
+        serde_json::to_string(&file_open_jobs).map_err(|e| e.to_string())?
+    };
     let host_key_prompts = ctx.engine.host_key_prompts();
     let mut cache = lock_cache(&ctx.cache)?;
     let existing = cache.clients.contains_key(&client_id);
@@ -749,9 +754,12 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
     closed_ids.sort();
     let mut changed_ids = Vec::new();
     let mut frame_values = std::collections::BTreeMap::new();
-    let mut terminal_files_values = Map::new();
-    let mut files_frame_values = Map::new();
-    let mut monitor_values = Map::new();
+    let mut terminal_files_values: std::collections::BTreeMap<String, crate::wire::SharedRaw> =
+        std::collections::BTreeMap::new();
+    let mut files_frame_values: std::collections::BTreeMap<String, crate::wire::SharedRaw> =
+        std::collections::BTreeMap::new();
+    let mut monitor_values: std::collections::BTreeMap<String, crate::wire::SharedRaw> =
+        std::collections::BTreeMap::new();
     // The standalone /editor tab only needs text-edit events and docs; skip
     // terminal frames and file-manager monitors to save bandwidth on web.
     if !editor_only {
@@ -801,24 +809,24 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
             .map(|s| s.id.clone())
             .collect();
         cursor.frame_revs.retain(|id, _| terminal_ids.contains(id));
-        for (id, (revision, data)) in &cache.terminal_files {
+        for (id, (revision, value)) in &cache.terminal_files {
             if cursor.terminal_file_revs.get(id) != Some(revision) {
                 cursor.terminal_file_revs.insert(id.clone(), *revision);
                 terminal_files_values.insert(
                     id.clone(),
-                    json!({"revision": revision, "data": to_value(data)?}),
+                    crate::wire::SharedRaw(std::sync::Arc::clone(value)),
                 );
             }
         }
         cursor
             .terminal_file_revs
             .retain(|id, _| terminal_ids.contains(id));
-        for (id, (revision, frame)) in &cache.files_frames {
+        for (id, (revision, value)) in &cache.files_frames {
             if cursor.files_revs.get(id) != Some(revision) {
                 cursor.files_revs.insert(id.clone(), *revision);
                 files_frame_values.insert(
                     id.clone(),
-                    json!({"revision": revision, "frame": to_value(frame)?}),
+                    crate::wire::SharedRaw(std::sync::Arc::clone(value)),
                 );
             }
         }
@@ -829,12 +837,12 @@ fn web_poll_once(ctx: &ServerContext, params: &Value) -> Result<PollOutcome, Str
             .map(|s| s.id.clone())
             .collect();
         cursor.files_revs.retain(|id, _| files_ids.contains(id));
-        for (id, (revision, data)) in &cache.monitors {
+        for (id, (revision, value)) in &cache.monitors {
             if cursor.monitor_revs.get(id) != Some(revision) {
                 cursor.monitor_revs.insert(id.clone(), *revision);
                 monitor_values.insert(
                     id.clone(),
-                    json!({"revision": revision, "data": to_value(data)?}),
+                    crate::wire::SharedRaw(std::sync::Arc::clone(value)),
                 );
             }
         }

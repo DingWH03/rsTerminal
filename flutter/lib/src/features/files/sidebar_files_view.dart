@@ -77,7 +77,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     if (!mounted) return;
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
-    if (id == null) {
+    if (id == null || controller.sessionById(id)?.kind != 'terminal') {
       _pollGeneration++;
       _polling = false;
       _sessionId = null;
@@ -159,7 +159,7 @@ class _SidebarFilesViewState extends State<SidebarFilesView> {
     if (!mounted || _externalPolling) return;
     final controller = AppScope.of(context);
     final id = controller.activeSessionId;
-    if (id == null) return;
+    if (id == null || controller.sessionById(id)?.kind != 'terminal') return;
     _externalPolling = true;
     try {
       final items = await controller.bridge.filesPollExternal(id);

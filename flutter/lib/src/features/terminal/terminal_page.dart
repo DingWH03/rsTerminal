@@ -34,11 +34,13 @@ class _TerminalPageState extends State<TerminalPage> {
   List<TextSearchMatchData> _searchMatches = const [];
   int _searchIndex = 0;
   int _searchSeq = 0;
+  Timer? _searchDebounce;
   bool _keyboardFullActive = false;
   String? _keyboardProfileMode;
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchQuery.dispose();
     _searchFocus.dispose();
     _surface.dispose();
@@ -60,6 +62,7 @@ class _TerminalPageState extends State<TerminalPage> {
         }
       });
     } else {
+      _searchDebounce?.cancel();
       _searchSeq++;
       _searchMatches = const [];
       _searchIndex = 0;
@@ -78,6 +81,23 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   void _closeSearch() => _controller.setTerminalSearchVisible(false);
+
+  void _scheduleSearch() {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 180), () {
+      _searchDebounce = null;
+      if (mounted) unawaited(_runSearch());
+    });
+  }
+
+  Future<void> _submitSearch() async {
+    _searchDebounce?.cancel();
+    _searchDebounce = null;
+    await _runSearch();
+    if (!mounted || _searchMatches.isEmpty) return;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    _selectMatch(_searchIndex + (shift ? -1 : 1));
+  }
 
   Future<void> _runSearch() async {
     final query = _searchQuery.text;
@@ -307,11 +327,8 @@ class _TerminalPageState extends State<TerminalPage> {
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 8),
                   ),
-                  onChanged: (_) => unawaited(_runSearch()),
-                  onSubmitted: (_) {
-                    final shift = HardwareKeyboard.instance.isShiftPressed;
-                    _selectMatch(_searchIndex + (shift ? -1 : 1));
-                  },
+                  onChanged: (_) => _scheduleSearch(),
+                  onSubmitted: (_) => unawaited(_submitSearch()),
                 ),
               ),
               if (status.isNotEmpty)

@@ -38,7 +38,7 @@ pub fn list_dir(path: &Path) -> Result<Vec<FileEntry>, String> {
             group,
         });
     }
-    entries.sort_by_key(|e| e.sort_key());
+    entries.sort_by_cached_key(|e| e.sort_key());
     Ok(entries)
 }
 

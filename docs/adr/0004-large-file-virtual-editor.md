@@ -41,7 +41,7 @@
 ### 缓解
 
 - Rust/Flutter 均有针对 200 MiB 场景的单元/widget 测试（>8000 token、换行虚拟化、跨页行号、滚动条通知）。
-- 把架构与流畅性设计单独记录在 `architecture.md` §2.4。
+- 把架构与流畅性设计单独记录在 `architecture/editor.md`。
 
 ## 备选方案
 
@@ -58,6 +58,6 @@
 - 编辑器 widget 测试：虚拟窗口编辑/滚动/保存、自动换行大页面、跨页全局行号、滚动条通知过滤。
 - Flutter 完整测试 69 项（当时基线）与 Rust workspace 测试。
 
-> 实现更新（1.3.3，`ISSUE-002`）：分页/虚拟窗口之外，页面编辑改为增量 UTF-16 操作（`filesTextApplyEdit`）并在 Rust 应用/返回紧凑指标，Flutter 用 `EditorPageMetrics`/`EditorWrapMetrics` 局部更新受影响行与 Fenwick 折行前缀；搜索高亮由 Rust `filesTextSearchHighlights` 返回（与搜索同一 `regex` 语义）；保存/冲突/最终拼接仍在 Rust。折行行数的 `TextPainter` 测量仍由 Flutter 仅对受影响长行执行并按行缓存（宽度/字号变更时整页重算），当前页文本工作副本仍在 Flutter 状态中；结构说明见 [architecture.md](../architecture.md) §2.4。
+> 实现更新（1.3.3，`ISSUE-002`）：分页/虚拟窗口之外，页面编辑改为增量 UTF-16 操作（`filesTextApplyEdit`）并在 Rust 应用/返回紧凑指标，Flutter 用 `EditorPageMetrics`/`EditorWrapMetrics` 局部更新受影响行与 Fenwick 折行前缀；搜索高亮由 Rust `filesTextSearchHighlights` 返回（与搜索同一 `regex` 语义）；保存/冲突/最终拼接仍在 Rust。折行行数的 `TextPainter` 测量仍由 Flutter 仅对受影响长行执行并按行缓存（宽度/字号变更时整页重算），当前页文本工作副本仍在 Flutter 状态中；结构说明见 [architecture/editor.md](../architecture/editor.md)。
 
 > 页面尺寸更新（1.3.7）：恢复为 2 MiB 分页并将超长行切分阈值提高到 256 KiB，修复长行文件页面过小的问题。

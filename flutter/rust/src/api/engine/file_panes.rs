@@ -3,6 +3,43 @@
 use super::*;
 pub(super) use rsterm_engine::file_panes::*;
 
+pub(super) fn build_transfer_data(fm: &FileManagerSession) -> TransferData {
+    let transfer_snap = fm.transfer.read_ui();
+    TransferData {
+        active: transfer_snap.active,
+        progress: transfer_snap.progress as f64,
+        label: transfer_snap.label,
+        status_message: transfer_snap.status_message,
+        failed: transfer_snap.failed,
+        cancelled: transfer_snap.cancelled,
+        queued: fm.transfer.queue.len() as u32,
+        pending_files: transfer_snap.pending_files,
+        files: transfer_snap
+            .files
+            .iter()
+            .map(|file| super::super::types::TransferFileData {
+                name: file.name.clone(),
+                state: file.state.clone(),
+                progress: file.progress as f64,
+                bytes_done: file.bytes_done,
+                total_bytes: file.total_bytes,
+            })
+            .collect(),
+        tasks: fm
+            .transfer
+            .task_entries()
+            .into_iter()
+            .map(|task| TransferTaskData {
+                id: task.id,
+                label: task.label,
+                state: task.state.as_str().into(),
+                progress: task.progress as f64,
+                message: task.message,
+            })
+            .collect(),
+    }
+}
+
 pub(super) fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
     let mut panes = Vec::new();
     if let Some(remote) = fm.remote.as_ref() {
@@ -25,7 +62,6 @@ pub(super) fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
     }
     panes.push(local_pane_data("right", &fm.right));
 
-    let transfer_snap = fm.transfer.read_ui();
     FileManagerFrame {
         session_id: fm.id.clone(),
         title: fm.title.clone(),
@@ -52,39 +88,7 @@ pub(super) fn build_file_frame(fm: &FileManagerSession) -> FileManagerFrame {
             .map(|c| c.from_remote)
             .unwrap_or(false),
         status: fm.status.clone(),
-        transfer: TransferData {
-            active: transfer_snap.active,
-            progress: transfer_snap.progress as f64,
-            label: transfer_snap.label,
-            status_message: transfer_snap.status_message,
-            failed: transfer_snap.failed,
-            cancelled: transfer_snap.cancelled,
-            queued: fm.transfer.queue.len() as u32,
-            pending_files: transfer_snap.pending_files,
-            files: transfer_snap
-                .files
-                .iter()
-                .map(|file| super::super::types::TransferFileData {
-                    name: file.name.clone(),
-                    state: file.state.clone(),
-                    progress: file.progress as f64,
-                    bytes_done: file.bytes_done,
-                    total_bytes: file.total_bytes,
-                })
-                .collect(),
-            tasks: fm
-                .transfer
-                .task_entries()
-                .into_iter()
-                .map(|task| TransferTaskData {
-                    id: task.id,
-                    label: task.label,
-                    state: task.state.as_str().into(),
-                    progress: task.progress as f64,
-                    message: task.message,
-                })
-                .collect(),
-        },
+        transfer: build_transfer_data(fm),
     }
 }
 
@@ -179,7 +183,8 @@ pub(super) fn file_entry_data_named(name: &str, e: &rsterm_fs::FileEntry) -> Fil
 pub(super) fn walk_local_search(
     root: &Path,
     dir: &Path,
-    filter: &rsterm_session_core::ListingFilter,
+    matcher: &rsterm_session_core::NameMatcher,
+    show_hidden: bool,
     recursive: bool,
     cancel: &Arc<std::sync::atomic::AtomicBool>,
     out: &mut Vec<FileSearchResultData>,
@@ -195,7 +200,7 @@ pub(super) fn walk_local_search(
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        if !filter.show_hidden && entry.name.starts_with('.') {
+        if !show_hidden && entry.name.starts_with('.') {
             continue;
         }
         let path = local_fs::join_path(dir, &entry.name);
@@ -204,7 +209,7 @@ pub(super) fn walk_local_search(
             .unwrap_or(&path)
             .to_string_lossy()
             .into_owned();
-        if rsterm_session_core::name_matches(&entry.name, filter) {
+        if matcher.is_match(&entry.name) {
             let parent_path = path
                 .parent()
                 .map(|p| p.to_string_lossy().into_owned())
@@ -228,7 +233,16 @@ pub(super) fn walk_local_search(
             }
         }
         if entry.is_dir && recursive {
-            walk_local_search(root, &path, filter, true, cancel, out, depth + 1);
+            walk_local_search(
+                root,
+                &path,
+                matcher,
+                show_hidden,
+                true,
+                cancel,
+                out,
+                depth + 1,
+            );
         }
     }
 }
@@ -237,7 +251,8 @@ pub(super) fn walk_remote_search(
     client: &SftpClient,
     root: &str,
     dir: &str,
-    filter: &rsterm_session_core::ListingFilter,
+    matcher: &rsterm_session_core::NameMatcher,
+    show_hidden: bool,
     recursive: bool,
     cancel: &Arc<std::sync::atomic::AtomicBool>,
     out: &mut Vec<FileSearchResultData>,
@@ -253,11 +268,11 @@ pub(super) fn walk_remote_search(
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        if !filter.show_hidden && entry.name.starts_with('.') {
+        if !show_hidden && entry.name.starts_with('.') {
             continue;
         }
         let path = join_remote(dir, &entry.name);
-        if rsterm_session_core::name_matches(&entry.name, filter) {
+        if matcher.is_match(&entry.name) {
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -290,7 +305,17 @@ pub(super) fn walk_remote_search(
             }
         }
         if entry.is_dir && recursive {
-            walk_remote_search(client, root, &path, filter, true, cancel, out, depth + 1);
+            walk_remote_search(
+                client,
+                root,
+                &path,
+                matcher,
+                show_hidden,
+                true,
+                cancel,
+                out,
+                depth + 1,
+            );
         }
     }
 }

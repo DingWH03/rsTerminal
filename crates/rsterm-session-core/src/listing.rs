@@ -1,6 +1,6 @@
 //! File listing sort / filter helpers for file-manager panes.
 
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 
 use regex::Regex;
 use rsterm_fs::FileEntry;
@@ -33,31 +33,69 @@ impl ListingFilter {
     }
 }
 
-/// Returns whether `name` matches the filter query (ignores show_hidden).
-pub fn name_matches(name: &str, filter: &ListingFilter) -> bool {
-    let q = filter.query.trim();
-    if q.is_empty() {
-        return true;
-    }
-    if filter.regex {
-        let re = if filter.case_sensitive {
-            Regex::new(q)
+/// Precompiled name filter reused across a directory or recursive search.
+pub struct NameMatcher {
+    query: String,
+    query_lower: String,
+    case_sensitive: bool,
+    regex_filter: bool,
+    regex: Option<Regex>,
+}
+
+impl NameMatcher {
+    pub fn new(filter: &ListingFilter) -> Self {
+        let query = filter.query.trim().to_string();
+        let query_lower = query.to_lowercase();
+        let (regex_filter, regex) = if filter.regex && !query.is_empty() {
+            let pattern = if filter.case_sensitive {
+                query.clone()
+            } else {
+                format!("(?i){query}")
+            };
+            (true, Regex::new(&pattern).ok())
         } else {
-            Regex::new(&format!("(?i){q}"))
+            (false, None)
         };
-        match re {
-            Ok(re) => re.is_match(name),
-            Err(_) => false,
+        Self {
+            query,
+            query_lower,
+            case_sensitive: filter.case_sensitive,
+            regex_filter,
+            regex,
         }
-    } else if filter.case_sensitive {
-        name.contains(q)
-    } else {
-        name.to_lowercase().contains(&q.to_lowercase())
+    }
+
+    pub fn is_match(&self, name: &str) -> bool {
+        if self.query.is_empty() {
+            return true;
+        }
+        if self.regex_filter {
+            return self.regex.as_ref().is_some_and(|re| re.is_match(name));
+        }
+        if self.case_sensitive {
+            return name.contains(&self.query);
+        }
+        if name.is_ascii() && self.query_lower.is_ascii() {
+            let needle = self.query_lower.as_bytes();
+            if needle.is_empty() {
+                return true;
+            }
+            return name
+                .as_bytes()
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle));
+        }
+        name.to_lowercase().contains(&self.query_lower)
     }
 }
 
-fn matches_entry(entry: &FileEntry, filter: &ListingFilter) -> bool {
-    if !filter.show_hidden && entry.name.starts_with('.') {
+/// Returns whether `name` matches the filter query (ignores show_hidden).
+pub fn name_matches(name: &str, filter: &ListingFilter) -> bool {
+    NameMatcher::new(filter).is_match(name)
+}
+
+fn matches_entry(entry: &FileEntry, matcher: &NameMatcher, show_hidden: bool) -> bool {
+    if !show_hidden && entry.name.starts_with('.') {
         return false;
     }
     // Match against the file basename (last path segment) for nested names.
@@ -66,7 +104,22 @@ fn matches_entry(entry: &FileEntry, filter: &ListingFilter) -> bool {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(entry.name.as_str());
-    name_matches(base, filter)
+    matcher.is_match(base)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum PreparedValue {
+    Name(String),
+    Size(u64),
+    Modified(Option<std::time::SystemTime>),
+}
+
+fn prepared_value(entry: &FileEntry, sort_key: FileSortKey) -> PreparedValue {
+    match sort_key {
+        FileSortKey::Name => PreparedValue::Name(entry.name.to_lowercase()),
+        FileSortKey::Size => PreparedValue::Size(entry.size),
+        FileSortKey::Modified => PreparedValue::Modified(entry.modified),
+    }
 }
 
 /// Return indices into `all` for the current filtered/sorted view.
@@ -80,26 +133,15 @@ pub fn recompute_entry_indices(
     sort_key: FileSortKey,
     sort_asc: bool,
 ) -> Vec<usize> {
+    let matcher = NameMatcher::new(filter);
     let mut out: Vec<usize> = all
         .iter()
         .enumerate()
-        .filter(|(_, entry)| matches_entry(entry, filter))
+        .filter(|(_, entry)| matches_entry(entry, &matcher, filter.show_hidden))
         .map(|(index, _)| index)
         .collect();
     sort_entry_indices(all, &mut out, sort_key, sort_asc);
     out
-}
-
-fn compare_entries(a: &FileEntry, b: &FileEntry, sort_key: FileSortKey) -> Ordering {
-    let dir_ord = a.is_dir.cmp(&b.is_dir).reverse();
-    if dir_ord != Ordering::Equal {
-        return dir_ord;
-    }
-    match sort_key {
-        FileSortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        FileSortKey::Size => a.size.cmp(&b.size),
-        FileSortKey::Modified => a.modified.cmp(&b.modified),
-    }
 }
 
 pub fn sort_entry_indices(
@@ -108,13 +150,17 @@ pub fn sort_entry_indices(
     sort_key: FileSortKey,
     sort_asc: bool,
 ) {
-    out.sort_by(|&left, &right| {
-        let primary = match (all.get(left), all.get(right)) {
-            (Some(a), Some(b)) => compare_entries(a, b, sort_key),
-            _ => left.cmp(&right),
-        };
-        if sort_asc { primary } else { primary.reverse() }
-    });
+    if sort_asc {
+        out.sort_by_cached_key(|&index| {
+            all.get(index)
+                .map(|entry| (!entry.is_dir, prepared_value(entry, sort_key)))
+        });
+    } else {
+        out.sort_by_cached_key(|&index| {
+            all.get(index)
+                .map(|entry| (entry.is_dir, Reverse(prepared_value(entry, sort_key))))
+        });
+    }
 }
 
 /// Rebuild display `entries` from `all_entries` using filter / sort options.
@@ -131,18 +177,11 @@ pub fn recompute_entries(
 }
 
 pub fn sort_entries(out: &mut [FileEntry], sort_key: FileSortKey, sort_asc: bool) {
-    out.sort_by(|a, b| {
-        let dir_ord = a.is_dir.cmp(&b.is_dir).reverse();
-        if dir_ord != Ordering::Equal {
-            return dir_ord;
-        }
-        let primary = match sort_key {
-            FileSortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            FileSortKey::Size => a.size.cmp(&b.size),
-            FileSortKey::Modified => a.modified.cmp(&b.modified),
-        };
-        if sort_asc { primary } else { primary.reverse() }
-    });
+    if sort_asc {
+        out.sort_by_cached_key(|entry| (!entry.is_dir, prepared_value(entry, sort_key)));
+    } else {
+        out.sort_by_cached_key(|entry| (entry.is_dir, Reverse(prepared_value(entry, sort_key))));
+    }
 }
 
 #[cfg(test)]

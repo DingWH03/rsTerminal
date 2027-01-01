@@ -154,3 +154,31 @@ fn bench_eight_session_histories() {
     );
     drop(inputs);
 }
+
+/// `ENGINE-PERF-04`: a `yes`-like dense single-byte line stream should not
+/// trigger quadratic scrollback trimming or long after-burst cleanup tails.
+#[test]
+fn yes_like_burst_drains_without_quadratic_trimming() {
+    let dir = TempDir::new("perf-yes-burst");
+    let engine = test_engine(dir.path());
+    let id = "perf-yes";
+    let input = install_terminal(&engine, id);
+    let payload = b"y\n".repeat(32 * 1024);
+    inject_input(&engine, id, &input, ConnIn::Data(payload));
+    let started = Instant::now();
+    engine.tick();
+    let first_tick = started.elapsed();
+    let diagnostics = engine.memory_diagnostics();
+    // The 5000-line default history must be trimmed down to its configured cap.
+    assert_eq!(diagnostics.scrollback_lines, 5000);
+    // Additional ticks should be cheap (no huge dirty backlog/tail).
+    let started = Instant::now();
+    for _ in 0..5 {
+        engine.tick();
+    }
+    let followup = started.elapsed();
+    eprintln!(
+        "perf: yes-like 64KiB burst first_tick={first_tick:?} followup_5_ticks={followup:?} scrollback_lines={} rss_available={}",
+        diagnostics.scrollback_lines, diagnostics.rss_available
+    );
+}

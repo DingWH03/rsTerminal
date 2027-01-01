@@ -132,6 +132,7 @@ flutter/rust/src/api/engine/integration_tests/
 | `ENGINE-PERF-01` | `parallel_tick_smoke_measures_four_terminals` | `perf.rs` | 4 个脏终端并行 tick 均按稳定顺序返回变化，并输出本地耗时快照 |
 | `ENGINE-PERF-02` | `auto_color_budget_smoke_measures_large_log_output` | `perf.rs` | 大段日志输出按自动着色行预算处理并保留 backlog 立即唤醒，输出本地耗时快照 |
 | `ENGINE-PERF-03` | `long_wrapped_history_scroll_and_search_smoke` | `perf.rs`、`scripts/bench-memory.sh` | 长折行历史在按需物化后进行滚动与搜索，断言视图/搜索正确并输出耗时与内存诊断快照；`bench_eight_session_histories` 手动 release 基准覆盖 8 会话 × 5000 dense 行并输出 RSS/统计 |
+| `ENGINE-PERF-04` | `yes_like_burst_drains_without_quadratic_trimming` | `perf.rs` | 64 KiB `y\n` 极短行突发在单 tick 内完成并按配置裁剪到 5000 行历史，验证滚动缓冲前缀索引/脏队列不再二次退化并输出耗时快照 |
 | `WEB-RPC-03` | `memory_diagnostics_rpc_includes_web_cache_projection` | `crates/rsterm-server/tests/web_server/rpc.rs` | Web `memoryDiagnostics` 返回服务端帧缓存预算/条目、投影计数、会话明细与合计字节，且结构扁平可直接由共享 codec 解码 |
 | `ENGINE-LOCK-03` | `metadata_stores_do_not_depend_on_runtime_lock` | `lock.rs` | 持有 Runtime 锁时，文件打开任务与主机密钥提示读取仍可立即完成 |
 

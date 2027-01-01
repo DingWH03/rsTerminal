@@ -52,16 +52,18 @@ fn process_session_tick(slot: &SessionSlot, ctx: &TickContext, dirty: bool) -> S
             SessionEntry::Files(fm) => {
                 let mut changed = refresh_file_panes(fm);
                 let session_transfers = fm.transfer.is_busy();
-                if session_transfers {
-                    changed = true;
-                }
+                let mut transfer_changed = session_transfers;
                 if let Some(done) = fm.transfer.poll() {
                     apply_transfer_done(fm, done);
                     refresh_file_panes(fm);
                     changed = true;
+                    transfer_changed = true;
                 }
                 if changed {
                     fm.revision = fm.revision.wrapping_add(1);
+                }
+                if transfer_changed {
+                    fm.transfer_revision = fm.transfer_revision.wrapping_add(1);
                 }
                 return SessionTickOutcome::Files {
                     changed,
@@ -844,7 +846,7 @@ impl Engine {
         let mut closed_ids = Vec::new();
         let mut command_completions = Vec::new();
         let mut backlog_ids = Vec::new();
-        let mut any_terminal_changed = false;
+        let mut metadata_changed = false;
         let mut has_transfers = false;
         let (sessions_changed, focused_session_id, sessions_data) = {
             let mut st = self.runtime.lock_recover();
@@ -859,7 +861,11 @@ impl Engine {
                         info,
                     } => {
                         if let Some(info) = info {
-                            st.session_info_cache.insert(id.clone(), *info);
+                            let previous = st.session_info_cache.get(&id);
+                            if previous != Some(info.as_ref()) {
+                                st.session_info_cache.insert(id.clone(), *info);
+                                metadata_changed = true;
+                            }
                         }
                         if let Some((finish_seq, completion)) = finish {
                             st.command_finish_seen.insert(id.clone(), finish_seq);
@@ -875,7 +881,6 @@ impl Engine {
                         }
                         if changed {
                             changed_ids.push(id);
-                            any_terminal_changed = true;
                         }
                     }
                     SessionTickOutcome::Files {
@@ -888,7 +893,7 @@ impl Engine {
                     SessionTickOutcome::Noop => {}
                 }
             }
-            if any_terminal_changed {
+            if metadata_changed {
                 st.sessions_dirty = true;
             }
             if !closed_ids.is_empty() {

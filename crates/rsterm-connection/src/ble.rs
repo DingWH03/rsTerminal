@@ -423,20 +423,25 @@ impl MuxDecoder {
     fn push(&mut self, bytes: &[u8]) -> Vec<(u8, u8, Vec<u8>)> {
         self.buffer.extend_from_slice(bytes);
         let mut frames = Vec::new();
+        let mut offset = 0usize;
 
         loop {
-            if self.buffer.len() < 4 {
+            let remaining = &self.buffer[offset..];
+            if remaining.len() < 4 {
                 break;
             }
-            let port = self.buffer[0];
-            let frame_type = self.buffer[1];
-            let len = u16::from_le_bytes([self.buffer[2], self.buffer[3]]) as usize;
-            if self.buffer.len() < 4 + len {
+            let port = remaining[0];
+            let frame_type = remaining[1];
+            let len = u16::from_le_bytes([remaining[2], remaining[3]]) as usize;
+            if remaining.len() < 4 + len {
                 break;
             }
-            let payload = self.buffer[4..4 + len].to_vec();
-            self.buffer.drain(0..4 + len);
+            let payload = remaining[4..4 + len].to_vec();
             frames.push((port, frame_type, payload));
+            offset += 4 + len;
+        }
+        if offset > 0 {
+            self.buffer.drain(0..offset);
         }
 
         frames

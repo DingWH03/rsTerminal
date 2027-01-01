@@ -347,7 +347,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
   }
 
   void _handleControllerChanged() {
-    if (!mounted) return;
+    if (!mounted || !_active) return;
     final order = _dragOrderIds;
     if (order != null) {
       final currentIds = widget.controller.sessions
@@ -862,7 +862,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
           constraints.maxHeight,
           sessions.length,
         );
-        _activeGridLayout = layout;
+        if (_active) _activeGridLayout = layout;
         final hiddenCardId = !_active
             ? null
             : _phase == _SwitcherPhase.entering ||
@@ -871,13 +871,15 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
             : _phase == _SwitcherPhase.expanding
             ? _targetSessionId
             : null;
-        final grid = _buildGrid(
-          context,
-          layout,
-          sessions,
-          controller,
-          hiddenCardId,
-        );
+        final grid = _active
+            ? _buildGrid(
+                context,
+                layout,
+                sessions,
+                controller,
+                hiddenCardId,
+              )
+            : const SizedBox.shrink();
         final workspaceLayer = AnimatedBuilder(
           animation: _curve,
           builder: (context, child) {

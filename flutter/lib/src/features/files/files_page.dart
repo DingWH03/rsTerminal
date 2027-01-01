@@ -112,15 +112,41 @@ class _FilesPageState extends State<FilesPage> {
     try {
       final revision = await _controller.bridge.filesRevision(widget.sessionId);
       if (!mounted) return;
-      if (_frame != null && revision == _remoteRevision) {
+      final current = _frame;
+      if (current == null || revision != _remoteRevision) {
+        final frame = await _controller.bridge.filesFrame(widget.sessionId);
+        if (!mounted || frame == null) return;
         _lastPollError = null;
-        return;
+        _remoteRevision = revision;
+        _applyFrame(frame);
+      } else if (current.transfer.active) {
+        // Transfer progress is polled through a lightweight endpoint so large
+        // directory listings are not rebuilt/re-encoded on every tick.
+        final transfer = await _controller.bridge.filesTransfer(
+          widget.sessionId,
+        );
+        if (!mounted || transfer == null) return;
+        _lastPollError = null;
+        final latest = _frame;
+        if (latest != null && transfer != latest.transfer) {
+          setState(() {
+            _frame = FileManagerFrame(
+              sessionId: latest.sessionId,
+              title: latest.title,
+              mode: latest.mode,
+              panes: latest.panes,
+              activePane: latest.activePane,
+              clipboardCount: latest.clipboardCount,
+              clipboardCut: latest.clipboardCut,
+              clipboardFromRemote: latest.clipboardFromRemote,
+              status: latest.status,
+              transfer: transfer,
+            );
+          });
+        }
+      } else {
+        _lastPollError = null;
       }
-      final frame = await _controller.bridge.filesFrame(widget.sessionId);
-      if (!mounted || frame == null) return;
-      _lastPollError = null;
-      _remoteRevision = revision;
-      _applyFrame(frame);
     } catch (e) {
       if (_lastPollError != '$e') {
         _lastPollError = '$e';

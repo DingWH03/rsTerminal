@@ -13,6 +13,7 @@ import '../../shared/widgets.dart' show formatBytes;
 import '../../shared/app_toast.dart';
 import 'editor_search_utils.dart';
 import 'editor_page_metrics.dart';
+import 'editor_virtual_text.dart';
 import 'editor_state.dart';
 import 'editor_wrap_metrics.dart';
 import 'syntax/highlighting_text_controller.dart';
@@ -104,7 +105,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _suppressTextSync = false;
   TextEditingValue? _lastObservedValue;
   TextSelection? _virtualSelectionOverride;
-  String _virtualText = '';
+  final EditorVirtualText _virtualText = EditorVirtualText();
   String _windowText = '';
   int _windowStartLine = 0;
   int _windowEndLine = 0;
@@ -112,6 +113,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   bool _highlightSyncScheduled = false;
   int _lastCursorExtent = -1;
   String? _cursorTextRef;
+  int _cursorVirtualVersion = -1;
   List<TextHighlightSpanData> _highlightSpans = const [];
   BigInt? _highlightRevision;
   bool _highlightComplete = false;
@@ -124,6 +126,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
   Timer? _highlightRequestTimer;
   Timer? _highlightPollTimer;
   Timer? _highlightSyncTimer;
+  Timer? _searchHighlightSyncTimer;
   final List<({int start, int end, String replacement})> _pendingPageEdits = [];
   Future<bool>? _pageSyncFuture;
   bool _pageHasUnsyncedEdits = false;
@@ -165,7 +168,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _virtualVerticalScroll.addListener(_onEditorScroll);
     _pageFocus.addListener(_onPageFocusChanged);
     _syncedPageText = _data.content;
-    _virtualText = _data.content;
+    _virtualText.setText(_data.content);
     _size = _data.size;
     _modified = _data.modified;
     _pageRevision = _data.pageRevision > BigInt.zero
@@ -229,6 +232,7 @@ class _TextEditorDocumentState extends State<TextEditorDocument> {
     _highlightRequestTimer?.cancel();
     _highlightPollTimer?.cancel();
     _highlightSyncTimer?.cancel();
+    _searchHighlightSyncTimer?.cancel();
     _verticalScroll.removeListener(_onEditorScroll);
     _virtualVerticalScroll.removeListener(_onEditorScroll);
     _verticalScroll.dispose();

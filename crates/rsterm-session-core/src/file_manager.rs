@@ -112,6 +112,10 @@ pub struct TextEditInner {
     /// Newline count per page, used for global line numbering across pages.
     pub page_newlines: Vec<u32>,
     pub page_revisions: Vec<u64>,
+    /// Cached max display columns per page (invalidated to None when replaced).
+    pub page_max_columns: Vec<u32>,
+    /// Byte offset of the first line achieving `page_max_columns`.
+    pub page_max_line_starts: Vec<Option<usize>>,
     pub highlights: Vec<rsterm_highlight::HighlightHandle>,
     pub size: u64,
     pub modified: String,
@@ -126,6 +130,7 @@ impl TextEditInner {
     pub fn new(pages: Vec<String>, size: u64, modified: String) -> Self {
         let page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
         let page_revisions = vec![1; pages.len()];
+        let page_count = pages.len();
         let highlights = pages
             .iter()
             .map(|_| rsterm_highlight::HighlightHandle::new(1))
@@ -134,6 +139,8 @@ impl TextEditInner {
             pages,
             page_newlines,
             page_revisions,
+            page_max_columns: vec![0; page_count],
+            page_max_line_starts: vec![None; page_count],
             highlights,
             size,
             modified,
@@ -184,6 +191,50 @@ impl TextEditInner {
         if let Some(slot) = self.page_newlines.get_mut(page_index) {
             *slot = newlines;
         }
+        if let Some(slot) = self.page_max_columns.get_mut(page_index) {
+            *slot = 0;
+        }
+        if let Some(slot) = self.page_max_line_starts.get_mut(page_index) {
+            *slot = None;
+        }
+        self.search_cache = None;
+        let revision = self
+            .page_revisions
+            .get(page_index)
+            .copied()
+            .unwrap_or(1)
+            .wrapping_add(1)
+            .max(1);
+        if let Some(slot) = self.page_revisions.get_mut(page_index) {
+            *slot = revision;
+        }
+        if let Some(highlight) = self.highlights.get_mut(page_index) {
+            highlight.reset(revision);
+        }
+        true
+    }
+
+    /// Finish an in-place page edit: update newline/metric caches, invalidate
+    /// search results and bump the page revision/highlight revision.
+    pub fn mark_page_edited(
+        &mut self,
+        page_index: usize,
+        newlines: u32,
+        max_columns: u32,
+        max_line_start: usize,
+    ) -> bool {
+        if page_index >= self.pages.len() {
+            return false;
+        }
+        if let Some(slot) = self.page_newlines.get_mut(page_index) {
+            *slot = newlines;
+        }
+        if let Some(slot) = self.page_max_columns.get_mut(page_index) {
+            *slot = max_columns;
+        }
+        if let Some(slot) = self.page_max_line_starts.get_mut(page_index) {
+            *slot = Some(max_line_start);
+        }
         self.search_cache = None;
         let revision = self
             .page_revisions
@@ -214,6 +265,8 @@ impl TextEditInner {
             .max(1);
         self.page_newlines = pages.iter().map(|p| count_newlines(p)).collect();
         self.page_revisions = vec![next_revision; pages.len()];
+        self.page_max_columns = vec![0; pages.len()];
+        self.page_max_line_starts = vec![None; pages.len()];
         self.highlights = pages
             .iter()
             .map(|_| rsterm_highlight::HighlightHandle::new(next_revision))
@@ -288,6 +341,11 @@ pub struct FilePaneState {
     pub path_edit: String,
     /// In-flight background local listing and the directory it belongs to.
     pub pending_local: Option<(PathBuf, std::sync::mpsc::Receiver<LocalPaneListing>)>,
+    /// In-flight background directory mtime probe used for auto refresh.
+    pub pending_mtime_probe: Option<(
+        PathBuf,
+        std::sync::mpsc::Receiver<Option<std::time::SystemTime>>,
+    )>,
     /// Last `list_dir` result (unfiltered, canonical copy).
     pub all_entries: Vec<FileEntry>,
     /// Indices into `all_entries` for the filtered/sorted visible view.
@@ -323,6 +381,7 @@ impl FilePaneState {
             cwd: start,
             path_edit,
             pending_local: None,
+            pending_mtime_probe: None,
             all_entries: Vec::new(),
             visible_indices: Vec::new(),
             selected: HashSet::new(),
@@ -446,10 +505,7 @@ impl FileTransferState {
     }
 }
 
-pub type RemoteListPending = (
-    String,
-    std::sync::mpsc::Receiver<Result<Vec<FileEntry>, String>>,
-);
+pub type RemoteListPending = (String, rsterm_fs::sftp::ListDirReceiver);
 pub type RemoteDiskPending = (
     String,
     std::sync::mpsc::Receiver<Result<(u64, u64), String>>,
@@ -665,8 +721,12 @@ pub struct FileManagerSession {
     /// (`ssh_host`), not the local OS hostname.
     pub host: Option<String>,
     pub title: String,
-    /// Bumped whenever the UI-visible frame data may have changed.
+    /// Bumped whenever UI-visible listing/panel state may have changed.
+    /// Transfer progress uses [`Self::transfer_revision`] instead so large
+    /// directory frames are not rebuilt on every transfer tick.
     pub revision: u64,
+    /// Bumped when transfer progress/queue state may have changed.
+    pub transfer_revision: u64,
     /// Saved SSH profile id (for sidebar「新窗口」).
     pub saved_conn_id: Option<String>,
     pub mode: FileManagerMode,
@@ -726,6 +786,7 @@ impl FileManagerSession {
         Ok(Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            transfer_revision: 0,
             name: title.clone(),
             host: Some(host.to_string()),
             title,
@@ -781,6 +842,7 @@ impl FileManagerSession {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             revision: 0,
+            transfer_revision: 0,
             name: "File Manager".to_string(),
             host: None,
             title: "File Manager".to_string(),

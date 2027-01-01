@@ -36,7 +36,7 @@ extension _TextEditorLayout on _TextEditorDocumentState {
         final numberedLineCount = editorNumberedLineCount(
           lineCount: lineCount,
           hasNextPage: _pageIndex + 1 < _pageCount,
-          endsWithNewline: _fullText.endsWith('\n'),
+          endsWithNewline: _fullTextEndsWithNewline,
         );
         final maxLineNumber = math.max(lineCount, _totalLines);
         final gutterWidth =

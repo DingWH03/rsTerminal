@@ -166,6 +166,70 @@ fn line_slice_text(
     out.trim_end().to_string()
 }
 
+/// Build one virtual row's text plus per-character column/width metadata.
+/// Reuses `cell_text` so the hot search path does not allocate per cell.
+fn build_line_search_text(
+    screen: &Screen,
+    cells: &[rsterm_terminal::screen::Cell],
+    text: &mut String,
+    char_cols: &mut Vec<usize>,
+    char_widths: &mut Vec<usize>,
+    char_byte_starts: &mut Vec<usize>,
+    cell_text: &mut String,
+) {
+    text.clear();
+    char_cols.clear();
+    char_widths.clear();
+    char_byte_starts.clear();
+    for (col, cell) in cells.iter().enumerate().take(screen.cols) {
+        if cell.wide_continuation() {
+            continue;
+        }
+        cell_text.clear();
+        screen.push_cell_text(cell, cell_text);
+        if cell_text.is_empty() {
+            cell_text.push(' ');
+        }
+        let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation() {
+            2
+        } else {
+            1
+        };
+        for ch in cell_text.chars() {
+            char_byte_starts.push(text.len());
+            text.push(ch);
+            char_cols.push(col);
+            char_widths.push(width);
+        }
+    }
+    while text.ends_with(char::is_whitespace) {
+        text.pop();
+        char_cols.pop();
+        char_widths.pop();
+        char_byte_starts.pop();
+    }
+    char_byte_starts.push(text.len());
+}
+
+fn char_index_for_byte(byte_starts: &[usize], byte: usize) -> Option<usize> {
+    byte_starts.binary_search(&byte).ok()
+}
+
+fn build_kmp_prefix(needle: &[char]) -> Vec<usize> {
+    let mut prefix = vec![0usize; needle.len()];
+    let mut matched = 0usize;
+    for i in 1..needle.len() {
+        while matched > 0 && needle[i] != needle[matched] {
+            matched = prefix[matched - 1];
+        }
+        if needle[i] == needle[matched] {
+            matched += 1;
+            prefix[i] = matched;
+        }
+    }
+    prefix
+}
+
 /// Search terminal scrollback and visible rows line by line.
 pub fn search_screen(
     screen: &Screen,
@@ -176,11 +240,6 @@ pub fn search_screen(
     if query.is_empty() || max_matches == 0 {
         return Vec::new();
     }
-    let total = if screen.in_alternate_screen() {
-        screen.rows
-    } else {
-        screen.scrollback_lines() + screen.rows
-    };
     let needle_chars: Vec<char> = if case_sensitive {
         query.chars().collect()
     } else {
@@ -189,74 +248,86 @@ pub fn search_screen(
     if needle_chars.is_empty() {
         return Vec::new();
     }
+    let kmp_prefix = build_kmp_prefix(&needle_chars);
+    let total = if screen.in_alternate_screen() {
+        screen.rows
+    } else {
+        screen.scrollback_lines() + screen.rows
+    };
     let mut out = Vec::new();
+    let mut text = String::new();
+    let mut char_cols = Vec::new();
+    let mut char_widths = Vec::new();
+    let mut char_byte_starts = Vec::new();
+    let mut cell_text = String::new();
+    let mut hay = Vec::new();
+    let mut hay_source = Vec::new();
     for line in 0..total {
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
-        let cells = cells.as_ref();
-        let mut chars = Vec::new();
-        let mut cols = Vec::new();
-        let mut widths = Vec::new();
-        for (col, cell) in cells.iter().enumerate().take(screen.cols) {
-            if cell.wide_continuation() {
-                continue;
-            }
-            let mut text = String::new();
-            screen.push_cell_text(cell, &mut text);
-            let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation() {
-                2
-            } else {
-                1
-            };
-            if text.is_empty() {
-                chars.push(' ');
-                cols.push(col);
-                widths.push(width);
-            } else {
-                for ch in text.chars() {
-                    chars.push(ch);
-                    cols.push(col);
-                    widths.push(width);
+        build_line_search_text(
+            screen,
+            cells.as_ref(),
+            &mut text,
+            &mut char_cols,
+            &mut char_widths,
+            &mut char_byte_starts,
+            &mut cell_text,
+        );
+        if char_cols.len() < needle_chars.len() {
+            continue;
+        }
+        hay.clear();
+        hay_source.clear();
+        if case_sensitive {
+            hay.extend(text.chars());
+        } else {
+            for (index, ch) in text.chars().enumerate() {
+                for lower in ch.to_lowercase() {
+                    hay.push(lower);
+                    hay_source.push(index);
                 }
             }
         }
-        while chars.last().is_some_and(|ch| ch.is_whitespace()) {
-            chars.pop();
-            cols.pop();
-            widths.pop();
-        }
-        if chars.len() < needle_chars.len() {
-            continue;
-        }
-        let hay: Vec<char> = if case_sensitive {
-            chars.clone()
-        } else {
-            chars.iter().flat_map(|ch| ch.to_lowercase()).collect()
-        };
         if hay.len() < needle_chars.len() {
             continue;
         }
-        let preview: String = chars.iter().take(240).collect();
-        let mut start = 0usize;
-        while start + needle_chars.len() <= hay.len() {
-            if hay[start..start + needle_chars.len()] == needle_chars[..] {
-                let end = start + needle_chars.len() - 1;
-                if end < cols.len() {
-                    let col = cols[start];
-                    let length = cols[end] + widths[end] - col;
+        let mut preview: Option<String> = None;
+        let mut matched = 0usize;
+        for (i, ch) in hay.iter().enumerate() {
+            while matched > 0 && *ch != needle_chars[matched] {
+                matched = kmp_prefix[matched - 1];
+            }
+            if *ch == needle_chars[matched] {
+                matched += 1;
+            }
+            if matched == needle_chars.len() {
+                let start_hay = i + 1 - matched;
+                let start_src = if case_sensitive {
+                    start_hay
+                } else {
+                    hay_source[start_hay]
+                };
+                let end_src = if case_sensitive { i } else { hay_source[i] };
+                if end_src < char_cols.len() {
+                    let col = char_cols[start_src];
+                    let length = char_cols[end_src] + char_widths[end_src] - col;
+                    let preview = preview
+                        .get_or_insert_with(|| text.chars().take(240).collect())
+                        .clone();
                     out.push(TerminalSearchMatch {
                         line,
                         col,
                         length,
-                        preview: preview.clone(),
+                        preview,
                     });
                     if out.len() >= max_matches {
                         return out;
                     }
                 }
+                matched = kmp_prefix[matched - 1];
             }
-            start += 1;
         }
     }
     out
@@ -288,68 +359,53 @@ pub fn search_screen_regex(
         screen.scrollback_lines() + screen.rows
     };
     let mut out = Vec::new();
+    let mut text = String::new();
+    let mut char_cols = Vec::new();
+    let mut char_widths = Vec::new();
+    let mut char_byte_starts = Vec::new();
+    let mut cell_text = String::new();
     for line in 0..total {
         let Some(cells) = screen.line_at_virtual(line) else {
             continue;
         };
-        let cells = cells.as_ref();
-        let mut text = String::new();
-        let mut cols = Vec::new();
-        let mut widths = Vec::new();
-        let mut char_cols = Vec::new();
-        let mut char_widths = Vec::new();
-        for (col, cell) in cells.iter().enumerate().take(screen.cols) {
-            if cell.wide_continuation() {
-                continue;
-            }
-            let mut cell_text = String::new();
-            screen.push_cell_text(cell, &mut cell_text);
-            if cell_text.is_empty() {
-                cell_text.push(' ');
-            }
-            let width = if col + 1 < cells.len() && cells[col + 1].wide_continuation() {
-                2
-            } else {
-                1
-            };
-            text.push_str(&cell_text);
-            for _ in cell_text.chars() {
-                char_cols.push(col);
-                char_widths.push(width);
-            }
-            cols.push(col);
-            widths.push(width);
-        }
-        // Trim trailing whitespace for cleaner matches/previews.
-        while text.ends_with(char::is_whitespace) {
-            text.pop();
-            char_cols.pop();
-            char_widths.pop();
-            cols.pop();
-            widths.pop();
-        }
+        build_line_search_text(
+            screen,
+            cells.as_ref(),
+            &mut text,
+            &mut char_cols,
+            &mut char_widths,
+            &mut char_byte_starts,
+            &mut cell_text,
+        );
         if text.is_empty() {
             continue;
         }
-        let preview: String = text.chars().take(240).collect();
+        let mut preview: Option<String> = None;
         for found in regex.find_iter(&text) {
             if found.start() == found.end() {
                 continue;
             }
-            let start_char = text[..found.start()].chars().count();
-            let end_char = text[..found.end()].chars().count();
-            if end_char == 0 || start_char >= char_cols.len() {
+            let Some(start_idx) = char_index_for_byte(&char_byte_starts, found.start()) else {
+                continue;
+            };
+            let Some(end_char) = char_index_for_byte(&char_byte_starts, found.end()) else {
+                continue;
+            };
+            if end_char == 0 || start_idx >= char_cols.len() {
                 continue;
             }
             let end_idx = end_char.min(char_cols.len()) - 1;
-            let start_idx = start_char.min(char_cols.len() - 1);
+            let start_idx = start_idx.min(char_cols.len() - 1);
             let col = char_cols[start_idx];
             let end_col = char_cols[end_idx] + char_widths[end_idx];
+            let preview = preview
+                .get_or_insert_with(|| text.chars().take(240).collect())
+                .clone();
             out.push(TerminalSearchMatch {
                 line,
                 col,
                 length: end_col.saturating_sub(col).max(1),
-                preview: preview.clone(),
+                preview,
             });
             if out.len() >= max_matches {
                 return out;

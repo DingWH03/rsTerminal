@@ -94,6 +94,9 @@ pub fn split_text_pages(content: String) -> Vec<String> {
 
 pub fn utf16_offset_to_byte(text: &str, offset: u32) -> Option<usize> {
     let target = offset as usize;
+    if text.is_ascii() {
+        return (target <= text.len()).then_some(target);
+    }
     let mut units = 0usize;
     for (byte_index, ch) in text.char_indices() {
         if units == target {
@@ -128,30 +131,107 @@ pub fn apply_text_edit_in_place(
     Ok(())
 }
 
-pub fn text_line_metrics(text: &str) -> (u32, u32) {
-    let mut lines = 1u32;
+pub fn utf16_range_to_byte(text: &str, start: u32, end: u32) -> Option<(usize, usize, usize)> {
+    if end < start {
+        return None;
+    }
+    if text.is_ascii() {
+        let start = start as usize;
+        let end = end as usize;
+        return (start <= end && end <= text.len()).then_some((start, end, start));
+    }
+    let mut units = 0usize;
+    let mut start_byte = None;
+    let mut end_byte = None;
+    if start == 0 {
+        start_byte = Some(0);
+    }
+    if end == 0 {
+        end_byte = Some(0);
+    }
+    for (byte_index, ch) in text.char_indices() {
+        if units == start as usize && start_byte.is_none() {
+            start_byte = Some(byte_index);
+        }
+        if units == end as usize && end_byte.is_none() {
+            end_byte = Some(byte_index);
+        }
+        units += ch.len_utf16();
+        if units > end as usize {
+            break;
+        }
+    }
+    if units == start as usize && start_byte.is_none() {
+        start_byte = Some(text.len());
+    }
+    if units == end as usize && end_byte.is_none() {
+        end_byte = Some(text.len());
+    }
+    match (start_byte, end_byte) {
+        (Some(start_byte), Some(end_byte)) if start_byte <= end_byte => {
+            Some((start_byte, end_byte, start as usize))
+        }
+        _ => None,
+    }
+}
+
+pub fn text_line_columns(line: &str) -> u32 {
     let mut columns = 0u32;
-    let mut max_columns = 0u32;
-    for ch in text.chars() {
+    for ch in line.chars() {
         match ch {
-            '\n' => {
-                max_columns = max_columns.max(columns);
-                lines = lines.saturating_add(1);
-                columns = 0;
-            }
             '\t' => columns += 4 - (columns % 4),
             '\r' => {}
             _ => {
-                let width = if ch as u32 > 0x7f {
+                columns += if ch as u32 > 0x7f {
                     2 * ch.len_utf16() as u32
                 } else {
                     1
                 };
-                columns += width;
             }
         }
     }
-    max_columns = max_columns.max(columns);
+    columns
+}
+
+/// Compute line count, max display columns, and the byte offset of the first
+/// line reaching that maximum.
+pub fn text_metrics_with_longest_line(text: &str) -> (u32, u32, usize) {
+    let mut lines = 1u32;
+    let mut columns = 0u32;
+    let mut max_columns = 0u32;
+    let mut line_start = 0usize;
+    let mut max_line_start = 0usize;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '\n' => {
+                if columns > max_columns {
+                    max_columns = columns;
+                    max_line_start = line_start;
+                }
+                lines = lines.saturating_add(1);
+                columns = 0;
+                line_start = index + 1;
+            }
+            '\t' => columns += 4 - (columns % 4),
+            '\r' => {}
+            _ => {
+                columns += if ch as u32 > 0x7f {
+                    2 * ch.len_utf16() as u32
+                } else {
+                    1
+                };
+            }
+        }
+    }
+    if columns > max_columns {
+        max_columns = columns;
+        max_line_start = line_start;
+    }
+    (lines, max_columns, max_line_start)
+}
+
+pub fn text_line_metrics(text: &str) -> (u32, u32) {
+    let (lines, max_columns, _) = text_metrics_with_longest_line(text);
     (lines, max_columns)
 }
 
@@ -258,12 +338,17 @@ pub fn build_text_search_cache(
     Ok(cache)
 }
 
-pub fn text_line_preview(page: &str, byte_index: usize) -> String {
+pub fn text_line_bounds(page: &str, byte_index: usize) -> (usize, usize) {
+    let byte_index = byte_index.min(page.len());
     let line_start = page[..byte_index].rfind('\n').map(|p| p + 1).unwrap_or(0);
     let line_end = page[byte_index..]
         .find('\n')
         .map(|p| byte_index + p)
         .unwrap_or(page.len());
+    (line_start, line_end)
+}
+
+pub fn text_line_preview_range(page: &str, line_start: usize, line_end: usize) -> String {
     let line = page[line_start..line_end].trim_end_matches('\r');
     if line.char_indices().nth(140).is_some() {
         let cut = line
@@ -275,6 +360,11 @@ pub fn text_line_preview(page: &str, byte_index: usize) -> String {
     } else {
         line.to_string()
     }
+}
+
+pub fn text_line_preview(page: &str, byte_index: usize) -> String {
+    let (line_start, line_end) = text_line_bounds(page, byte_index);
+    text_line_preview_range(page, line_start, line_end)
 }
 
 pub fn looks_binary_bytes(bytes: &[u8]) -> bool {

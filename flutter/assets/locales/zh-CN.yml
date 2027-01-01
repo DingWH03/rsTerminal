@@ -673,12 +673,8 @@ language_zh: "中文"
 language_en: "English"
 
 # ---- 设置标签页 ----
-settings_tab_general: "通用"
-settings_tab_profiles: "配置文件"
-settings_tab_appearance: "外观"
 settings_tab_theme: "终端颜色"
 settings_tab_behavior: "终端行为"
-settings_tab_advanced: "高级"
 
 # ---- UI 主题 ----
 ui_theme: "界面主题"
@@ -696,37 +692,16 @@ settings_export_profile: "导出 (复制到剪贴板)"
 settings_import_profile: "导入 (从剪贴板)"
 
 # ---- 外观 ----
-settings_line_spacing: "行间距"
-settings_cell_width: "单元格宽度"
-settings_cursor_style: "光标样式"
-settings_bold_is_bright: "粗体使用亮色"
 
 # ---- 光标样式（闪烁变体） ----
-cursor_bar_blink: "Bar (闪烁)"
-cursor_block_blink: "Block (闪烁)"
-cursor_underline_blink: "Underline (闪烁)"
 
 # ---- 终端行为 ----
 settings_terminal_behavior: "终端行为"
 settings_terminal_behavior_desc: "终端类型、响铃与输入行为设置"
-settings_terminal_type: "终端类型"
-settings_bell: "响铃"
-settings_bell_off: "关闭"
-settings_bell_visual: "视觉闪烁"
-settings_bell_audible: "系统提示音"
-settings_bell_both: "视觉 + 声音"
-settings_bracketed_paste: "多行粘贴保护"
-settings_sgr_mouse: "增强鼠标支持"
-settings_auto_wrap: "自动换行"
-settings_word_separators: "单词分隔符"
 
 # ---- 环境变量 ----
-settings_env_vars: "环境变量"
-settings_env_vars_desc: "启动终端时设置的环境变量"
 
 # ---- 主题预设 ----
-settings_theme_preset: "主题预设"
-settings_theme_preset_desc: "选择内置配色方案"
 
 # ---- 分屏窗格颜色 ----
 

@@ -35,7 +35,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       _pageLayoutLoaded = true;
       _pageNewlines = next;
       _recalculatePageLineOffsets();
-      _updateCursorInfo(_fullText);
+      _updateCursorInfo(_virtualMode ? '' : _fullText);
       if (mounted) setState(() {});
     } catch (_) {
       // Fallback: keep page-local line metadata when layout is unavailable.
@@ -122,7 +122,6 @@ extension _TextEditorActions on _TextEditorDocumentState {
     int end,
     String replacement,
   ) {
-    final oldLineCount = _lineCount;
     final oldStartLine = _pageMetrics.lineIndexForOffset(start);
     final oldEndLine = _pageMetrics.lineIndexForOffset(end);
     final oldAffected = oldEndLine - oldStartLine + 1;
@@ -134,7 +133,6 @@ extension _TextEditorActions on _TextEditorDocumentState {
     );
     if (_wrapEnabled &&
         _wrapMetrics.isConfigured &&
-        _wrapMetrics.lineCount == oldLineCount &&
         _wrapTextStyle != null &&
         _wrapStrutStyle != null) {
       final rows = <int>[];
@@ -325,10 +323,11 @@ extension _TextEditorActions on _TextEditorDocumentState {
   }
 
   void _updateCursorInfo(String text) {
-    final fullText = _virtualMode ? _virtualText : text;
+    final virtual = _virtualMode;
+    final fullLength = virtual ? _virtualText.length : text.length;
     final selection = _effectiveSelection;
     final offset = selection.isValid
-        ? selection.extentOffset.clamp(0, fullText.length)
+        ? selection.extentOffset.clamp(0, fullLength)
         : 0;
     final lineIndex = _lineIndexForOffset(offset);
     final localLine = lineIndex + 1;
@@ -339,7 +338,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         : 0;
     var column = 1;
     for (var i = lineStart; i < offset; i++) {
-      final code = fullText.codeUnitAt(i);
+      final code = virtual ? _virtualText.codeUnitAt(i) : text.codeUnitAt(i);
       if (code == 9) {
         column += 4 - ((column - 1) % 4);
       } else if (code != 13) {
@@ -347,15 +346,22 @@ extension _TextEditorActions on _TextEditorDocumentState {
       }
     }
     final current = widget.handle.cursor.value;
+    final sameSource = virtual
+        ? _cursorVirtualVersion == _virtualText.version
+        : identical(text, _cursorTextRef);
     if (current.line == line &&
         current.column == column &&
         current.lineCount == lineCount &&
         offset == _lastCursorExtent &&
-        identical(fullText, _cursorTextRef)) {
+        sameSource) {
       return;
     }
     _lastCursorExtent = offset;
-    _cursorTextRef = fullText;
+    if (virtual) {
+      _cursorVirtualVersion = _virtualText.version;
+    } else {
+      _cursorTextRef = text;
+    }
     if (current.line != line ||
         current.column != column ||
         current.lineCount != lineCount) {
@@ -469,10 +475,9 @@ extension _TextEditorActions on _TextEditorDocumentState {
 
   void _selectAll() {
     if (_virtualMode) {
-      final full = _virtualText;
       _virtualSelectionOverride = TextSelection(
         baseOffset: 0,
-        extentOffset: full.length,
+        extentOffset: _virtualText.length,
       );
       final previousSuppress = _suppressTextSync;
       _suppressTextSync = true;
@@ -481,7 +486,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         extentOffset: _controller.text.length,
       );
       _suppressTextSync = previousSuppress;
-      _updateCursorInfo(full);
+      _updateCursorInfo('');
       _editorFocus.requestFocus();
       return;
     }
@@ -513,7 +518,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
       final queued = List.of(_pendingPageEdits);
       if (queued.isEmpty) {
         if (!_pageHasUnsyncedEdits) return true;
-        if (_fullText == _syncedPageText) {
+        if (!_virtualMode && _fullText == _syncedPageText) {
           _pageHasUnsyncedEdits = false;
           _syncedPageText = _fullText;
           _updateDirty();
@@ -562,7 +567,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         }
         if (ok && _pendingPageEdits.isEmpty) {
           _pageHasUnsyncedEdits = false;
-          _syncedPageText = _fullText;
+          if (!_virtualMode) _syncedPageText = _controller.text;
           if (mounted) _updateDirty();
         }
         _pageSyncFuture = null;
@@ -752,7 +757,7 @@ extension _TextEditorActions on _TextEditorDocumentState {
         _error = null;
       });
       _pageHasUnsyncedEdits = false;
-      _syncedPageText = _fullText;
+      if (!_virtualMode) _syncedPageText = _controller.text;
       _updateDirty();
       showAppToast(
         context,

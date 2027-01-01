@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::file_manager::{ExternalOpenState, TextEditState};
 use crate::files_cache::SessionFilesCache;
@@ -52,6 +53,20 @@ pub struct PortUiState {
 }
 
 /// UI-independent runtime and transport state for a terminal session.
+/// Cached foreground-command probe so output-only ticks do not read /proc
+/// repeatedly. The cache refreshes at most a few times per second.
+#[derive(Clone)]
+struct ActivityProbeEntry {
+    shell_pid: Option<u32>,
+    probed_at: Instant,
+    command: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ActivityProbeCache {
+    inner: std::sync::Mutex<Option<ActivityProbeEntry>>,
+}
+
 pub struct TerminalSessionCore {
     pub id: String,
     pub conn_type: ConnectionType,
@@ -71,6 +86,8 @@ pub struct TerminalSessionCore {
     pub scrollback_lines: usize,
     pub auto_highlight_enabled: bool,
     pub metrics: rsterm_remote::SessionMetrics,
+    /// Foreground-command probe cache used by [`ActiveSession::activity_label`].
+    pub activity_probe: ActivityProbeCache,
     /// SSH authentication result shared with the SSH worker thread.
     pub ssh_auth: Option<rsterm_connection::ssh_auth::SshAuthState>,
     /// Public key of the configured SSH key, used to build the install command.
@@ -298,9 +315,33 @@ impl ActiveSession {
         match self.core.conn_type {
             ConnectionType::Serial | ConnectionType::Ble => None,
             ConnectionType::Local | ConnectionType::Ssh => {
-                if let Some(cmd) =
-                    rsterm_platform::get().foreground_command(self.core.handle.shell_pid)
-                {
+                let pid = self.core.handle.shell_pid;
+                let now = Instant::now();
+                let cached = {
+                    let mut guard = self
+                        .core
+                        .activity_probe
+                        .inner
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let refresh = guard.as_ref().is_none_or(|entry| {
+                        entry.shell_pid != pid
+                            || now.saturating_duration_since(entry.probed_at)
+                                >= Duration::from_millis(250)
+                    });
+                    if refresh {
+                        let command = rsterm_platform::get().foreground_command(pid);
+                        *guard = Some(ActivityProbeEntry {
+                            shell_pid: pid,
+                            probed_at: now,
+                            command: command.clone(),
+                        });
+                        command
+                    } else {
+                        guard.as_ref().and_then(|entry| entry.command.clone())
+                    }
+                };
+                if let Some(cmd) = cached {
                     let label = rsterm_platform::get().truncate_label(&cmd, 32);
                     if !label.trim().is_empty() {
                         return Some(label);

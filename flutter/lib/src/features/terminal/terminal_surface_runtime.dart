@@ -384,8 +384,10 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
       if (_selectionToolbarEntry != null) {
         _selectionToolbarEntry!.markNeedsBuild();
       }
-      _updateImeWindowRect();
-      _scheduleImeWindowRectUpdate();
+      if (_imeConnection?.attached == true) {
+        _updateImeWindowRect();
+        _scheduleImeWindowRectUpdate();
+      }
     }
     _syncTerminalImages(frame);
   }
@@ -420,6 +422,16 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     _loadingImages.removeWhere((id) => !ids.contains(id));
     _terminalImageWidths.removeWhere((id, _) => !ids.contains(id));
     _terminalImageRetries.removeWhere((id, _) => !ids.contains(id));
+    if (ids.isEmpty &&
+        _loadingImages.isEmpty &&
+        _terminalImageWidths.isEmpty &&
+        _terminalImageRetries.isEmpty &&
+        _terminalImages.isEmpty &&
+        _terminalImagePixels.isEmpty &&
+        _terminalImageReservations.isEmpty &&
+        _terminalImageDecodeTokens.isEmpty) {
+      return;
+    }
     final profile = _profile();
     final metrics = profile == null
         ? null

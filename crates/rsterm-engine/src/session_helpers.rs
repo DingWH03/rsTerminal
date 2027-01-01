@@ -235,6 +235,7 @@ pub fn build_active_session_with_image_budget(
             scrollback_lines: profile.scrollback_lines,
             auto_highlight_enabled: true,
             metrics: opened.metrics,
+            activity_probe: Default::default(),
             ssh_auth: opened.ssh_auth,
             install_key_public_key: opened.install_key_public_key,
             session_sftp: opened.sftp,
