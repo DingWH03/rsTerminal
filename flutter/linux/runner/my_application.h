@@ -11,11 +11,15 @@ G_DECLARE_FINAL_TYPE(MyApplication,
 
 /**
  * my_application_new:
+ * @argc: number of command-line arguments
+ * @argv: command-line arguments
  *
- * Creates a new Flutter-based application.
+ * Creates a new Flutter-based application. The standalone editor invocation
+ * receives a distinct application id so desktop shells/docks do not conflate
+ * it with the main terminal window.
  *
  * Returns: a new #MyApplication.
  */
-MyApplication* my_application_new();
+MyApplication* my_application_new(int argc, char** argv);
 
 #endif  // FLUTTER_MY_APPLICATION_H_

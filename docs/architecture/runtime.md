@@ -20,7 +20,7 @@
 
 ## 3. Flutter 应用结构
 
-- 入口：`flutter/lib/main.dart`（桌面/移动；`--editor` 进入独立编辑器，主窗口启动先获取配置目录 `app.instance.lock` 单实例锁，失败显示启动错误页）与 `flutter/lib/main_web.dart`（加载内置 CJK 字体回退后启动共享应用）。
+- 入口：`flutter/lib/main.dart`（桌面/移动；`--editor` 进入独立编辑器，主窗口启动先获取配置目录 `app.instance.lock` 单实例锁，失败显示启动错误页）与 `flutter/lib/main_web.dart`（加载内置 CJK 字体回退后启动共享应用）。 Linux runner 也会按 `--editor`/编辑器入口为独立编辑器选择 `com.dingvero.rsterminal.editor` 应用 ID 与 `StartupWMClass`，与主窗口的 `com.dingvero.rsterminal` 区分，保证 COSMIC 等 Dock 正确关联窗口与桌面条目。
 - `lib/src/app/`：`app_controller*.dart` 按偏好/会话/编辑器/文件拆分 UI 派生状态与操作，不复制 Rust 业务逻辑；`bridge_io.dart`（FRB/编辑器 IPC）与 `bridge_web.dart`（HTTP JSON-RPC）实现共享 `BridgeContract`，analyzer/契约测试保证两端一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 Rust DTO 生成。
 - `shell*.dart`/`shell/`：主壳、侧边栏、任务切换器、标题栏与菜单；`SessionInfo` 提供稳定身份字段（`name`/`host`/`activity`/`label`），侧栏、任务切换器与标题栏共享同一身份/状态层级；侧栏支持活动会话排序并与任务切换器共享顺序。
 - `lib/src/features/`：`terminal/`、`files/`、`connections/`、`commands/`、`home/`、`monitor/`、`settings/`；`lib/src/rust/` 为 FRB 生成绑定（不手改）；`lib/src/app/editor_*` 为独立编辑器与 Web `/editor` 页面。

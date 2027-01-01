@@ -49,8 +49,20 @@ ThemeData buildAppTheme({required Brightness brightness, Color? seed}) {
   final colors = brightness == Brightness.dark
       ? AppColors.dark
       : AppColors.light;
+  final scrollbarIdle = appIsAndroid ? 4.0 : 8.0;
+  final scrollbarActive = appIsAndroid ? 6.0 : 10.0;
   return base.copyWith(
     extensions: [colors],
+    scrollbarTheme: ScrollbarThemeData(
+      // Allow thumb/track dragging on touch platforms as well as desktop.
+      interactive: true,
+      thickness: WidgetStateProperty.resolveWith((states) {
+        final active =
+            states.contains(WidgetState.hovered) ||
+            states.contains(WidgetState.dragged);
+        return active ? scrollbarActive : scrollbarIdle;
+      }),
+    ),
     // Android defaults to the shader-based InkSparkle splash, which has shown
     // rendering corruption on some Android GPU/Impeller combinations. Use the
     // canvas-safe ripple consistently across platforms.
