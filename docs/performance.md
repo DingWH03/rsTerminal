@@ -30,6 +30,8 @@
 
 - **终端内存治理基线**（1.3.11 开发线，本地 release 构建）：`scripts/bench-memory.sh` 中 `bench_eight_session_histories` 的 8 × 5000 行（80 列 dense）结果为 40000 行保留、`scrollback_bytes` 87,840,000、`accounted_bytes` 87,840,000、进程 RSS 约 109.1 MB、一次 tick 约 62.5 ms；`long_wrapped_history_scroll_and_search_smoke` 在 debug 下测得滚动帧约 1.45 ms、搜索约 6.32 ms（数据规模 300 行长折行），仅作趋势参考。以“设置 → 关于 → 内存诊断”与实际 RSS 为准，不同平台/构建/硬件会变化。
 
+- **极短行洪泛回归**（1.3.12）：`ENGINE-PERF-04` 用 64 KiB `y\n` 突发模拟 `yes`，修复前首次 tick 约 6.6 秒（滚动缓冲前缀索引线性搬移与脏队列扫描），修复后 release 首次 tick 约 11 ms、debug 约 84 ms，后续 5 个 tick 约 0.6 ms（release）；滚动历史仍严格保持配置的 5000 行。
+
 ## 3. 测量与回归方法
 
 - 优先使用现有引擎集成测试（`flutter/rust/src/api/engine/integration_tests/`）和 Flutter 测试（`flutter/test/`）中的确定性断言；性能断言需明确数据规模、平台和测量口径。
