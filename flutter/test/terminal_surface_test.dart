@@ -131,6 +131,8 @@ TerminalFrame _frame({
   bool mouseReporting = false,
   bool mouseReportDrag = false,
   bool mouseReportMotion = false,
+  int scrollOffset = 0,
+  int maxScrollOffset = 0,
   List<TerminalImageData> images = const [],
   List<TerminalBidiRowData> bidiRows = const [],
 }) {
@@ -144,8 +146,8 @@ TerminalFrame _frame({
     cursorRow: 0,
     cursorCol: 5,
     cursorVisible: true,
-    scrollOffset: 0,
-    maxScrollOffset: 0,
+    scrollOffset: scrollOffset,
+    maxScrollOffset: maxScrollOffset,
     viewportStart: 0,
     alternateScreen: false,
     bracketedPaste: false,
@@ -1298,4 +1300,121 @@ void main() {
       expect(TerminalImagePixelBudget.usedPixels, 0);
     },
   );
+
+  testWidgets('terminal scrollbar thickens on mouse hover and touch drag', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(_frame(maxScrollOffset: 100));
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 640,
+                height: 240,
+                child: TerminalSurface(
+                  sessionId: 's1',
+                  surfaceController: TerminalSurfaceController(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final thumb = find.byKey(const ValueKey('terminal-scrollbar-thumb'));
+    expect(thumb, findsOneWidget);
+    expect(tester.getSize(thumb).width, 5.0);
+    final rect = tester.getRect(find.byType(TerminalSurface));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset(rect.left + 40, rect.top + 30));
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(Offset(rect.right - 4, rect.top + 30));
+    await tester.pump();
+    expect(tester.getSize(thumb).width, 7.0);
+
+    await mouse.moveTo(Offset(rect.left + 40, rect.top + 30));
+    await tester.pump();
+    expect(tester.getSize(thumb).width, 5.0);
+
+    final drag = await tester.startGesture(
+      Offset(rect.right - 4, rect.top + 80),
+    );
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 24));
+    await tester.pump();
+    expect(tester.getSize(thumb).width, 7.0);
+    await drag.up();
+    await tester.pump();
+    expect(tester.getSize(thumb).width, 5.0);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('touch selection handles expose a larger target and knob', (
+    tester,
+  ) async {
+    final bridge = _TerminalBridge(_frame());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: _bootstrap(inputMode: 'touch'),
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 640,
+                height: 240,
+                child: TerminalSurface(
+                  sessionId: 's1',
+                  surfaceController: TerminalSurfaceController(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final rect = tester.getRect(find.byType(TerminalSurface));
+    await tester.longPressAt(rect.topLeft + const Offset(12, 12));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    final startHandle = find.byKey(
+      const ValueKey('terminal-selection-start-handle'),
+    );
+    final startKnob = find.byKey(
+      const ValueKey('terminal-selection-start-knob'),
+    );
+    expect(startHandle, findsOneWidget);
+    expect(startKnob, findsOneWidget);
+    expect(tester.getSize(startHandle), const Size(48, 48));
+    expect(tester.getSize(startKnob), const Size(22, 22));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }

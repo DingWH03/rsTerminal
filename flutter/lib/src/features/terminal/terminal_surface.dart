@@ -31,6 +31,10 @@ part 'terminal_surface_widgets.dart';
 part 'terminal_surface_runtime.dart';
 part 'terminal_surface_gestures.dart';
 
+/// Touch selection handles: generous hit target with a clear visible knob.
+const double _kTerminalSelectionHandleHitSize = 48.0;
+const double _kTerminalSelectionHandleKnobSize = 22.0;
+
 class CellPos {
   const CellPos(this.line, this.col);
   final int line;
@@ -914,13 +918,15 @@ class _TerminalSurfaceState extends State<TerminalSurface>
     final widgets = <Widget>[];
     final startRow = selection.$1.line - f.viewportStart;
     final endRow = selection.$2.line - f.viewportStart;
-    const handleSize = 30.0;
+    const handleSize = _kTerminalSelectionHandleHitSize;
     final maxLeft = math.max(0.0, f.cols * metrics.width - handleSize);
     final maxTop = math.max(0.0, f.rows * metrics.height - handleSize);
     if (startRow >= 0 && startRow < f.rows) {
       final startCol = f.visualColForLogical(startRow, selection.$1.col);
       widgets.add(
         _handle(
+          key: const ValueKey('terminal-selection-start-handle'),
+          knobKey: const ValueKey('terminal-selection-start-knob'),
           left: (startCol * metrics.width - handleSize / 2).clamp(0.0, maxLeft),
           top: ((startRow + 1) * metrics.height - handleSize / 2).clamp(
             0.0,
@@ -934,6 +940,8 @@ class _TerminalSurfaceState extends State<TerminalSurface>
       final endCol = f.visualColForLogical(endRow, selection.$2.col);
       widgets.add(
         _handle(
+          key: const ValueKey('terminal-selection-end-handle'),
+          knobKey: const ValueKey('terminal-selection-end-knob'),
           left: ((endCol + 1) * metrics.width - handleSize / 2).clamp(
             0.0,
             maxLeft,

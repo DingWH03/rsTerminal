@@ -12,6 +12,7 @@ import 'package:rsterm/src/features/files/editor_state.dart';
 import 'package:rsterm/src/features/files/syntax/highlighting_text_controller.dart';
 import 'package:rsterm/src/features/files/text_editor_dialog.dart';
 import 'package:rsterm/src/rust/api/types.dart';
+import 'package:rsterm/src/shared/text_selection_controls.dart';
 
 import 'test_support.dart';
 
@@ -285,6 +286,7 @@ class _EditorBridge extends Bridge {
 BootstrapData _bootstrap({
   bool editorWordWrap = false,
   bool editorShowSearch = false,
+  String inputMode = 'pointer',
 }) {
   final profile = newProfile().copyWith(isDefault: true);
   return BootstrapData(
@@ -302,7 +304,7 @@ BootstrapData _bootstrap({
     prefs: PrefsData(
       language: 'en',
       uiTheme: 'dark',
-      inputMode: 'pointer',
+      inputMode: inputMode,
       monitorRemoteFiles: false,
       checkUpdates: true,
       updateCheckPrompted: true,
@@ -349,11 +351,16 @@ _mountEditor(
   bool wrap = false,
   bool search = false,
   int initialRevision = 1,
+  String inputMode = 'pointer',
 }) async {
   final bridge = _EditorBridge(content, initialRevision: initialRevision);
   final controller = AppController(
     bridge: bridge,
-    bootstrap: _bootstrap(editorWordWrap: wrap, editorShowSearch: search),
+    bootstrap: _bootstrap(
+      editorWordWrap: wrap,
+      editorShowSearch: search,
+      inputMode: inputMode,
+    ),
     l10n: l10n,
     runtimeTicker: false,
   );
@@ -1009,6 +1016,25 @@ void main() {
     expect(await mounted.handle.save!.call(), isTrue);
     expect(mounted.bridge.saved, isNotNull);
     expect(mounted.bridge.updatedPage, 'hello!');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('touch mode editor uses the larger selection handles', (
+    tester,
+  ) async {
+    await _mountEditor(
+      tester,
+      l10n: l10n,
+      content: 'hello world',
+      inputMode: 'touch',
+    );
+    final editorFinder = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.maxLines == null,
+    );
+    expect(editorFinder, findsOneWidget);
+    final field = tester.widget<TextField>(editorFinder);
+    expect(field.selectionControls, same(appTouchTextSelectionControls));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
