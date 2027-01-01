@@ -26,6 +26,19 @@ pub(super) fn shell_command(inner_script: &str) -> String {
     format!("/bin/sh -c {}", posix_quote(inner_script))
 }
 
+/// Short stable command used by tmux `default-command` for runtime helpers.
+/// If the helper file was removed/corrupted, fall back to a plain login shell
+/// so a new tmux pane never fails to start.
+pub(super) fn run_script_with_fallback(path: &str, shell_path: &str) -> String {
+    let check = r#"if [ -r "$1" ]; then exec /bin/sh "$1"; else exec "$2" -l; fi"#;
+    format!(
+        "/bin/sh -c {} sh {} {}",
+        posix_quote(check),
+        posix_quote(path),
+        posix_quote(shell_path)
+    )
+}
+
 pub(super) fn posix_function(command: &str) -> String {
     let command = posix_quote(command);
     format!(
