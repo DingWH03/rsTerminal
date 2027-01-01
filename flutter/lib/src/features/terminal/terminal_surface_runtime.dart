@@ -116,8 +116,12 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
     final lastRow = endRow.clamp(0, frame.rows - 1);
     final startVisible = startRow >= 0 && startRow < frame.rows;
     final endVisible = endRow >= 0 && endRow < frame.rows;
-    final startCol = startVisible ? range.$1.col : 0;
-    final endCol = endVisible ? range.$2.col : frame.cols - 1;
+    final startCol = startVisible
+        ? frame.visualColForLogical(firstRow, range.$1.col)
+        : 0;
+    final endCol = endVisible
+        ? frame.visualColForLogical(lastRow, range.$2.col)
+        : frame.cols - 1;
     final left = (startCol * metrics.width).clamp(0.0, box.size.width);
     final right = ((endCol + 1) * metrics.width).clamp(0.0, box.size.width);
     final top = (firstRow * metrics.height).clamp(0.0, box.size.height);
@@ -387,64 +391,234 @@ extension _TerminalSurfaceRuntime on _TerminalSurfaceState {
   }
 
   void _syncTerminalImages(TerminalFrame frame) {
-    final ids = frame.images.map((image) => image.id).toSet();
-    final removed = _terminalImages.keys
-        .where((id) => !ids.contains(id))
-        .toList(growable: false);
+    final ids = frame.images.map((image) => image.imageId).toSet();
+    final removed = <int>{
+      ..._terminalImages.keys,
+      ..._terminalImageReservations.keys,
+      ..._terminalImageDecodeTokens.keys,
+      ..._terminalImagePixels.keys,
+    }.where((id) => !ids.contains(id)).toList(growable: false);
     if (removed.isNotEmpty) {
+      for (final id in removed) {
+        final reservation = _terminalImageReservations.remove(id);
+        if (reservation != null) {
+          TerminalImagePixelBudget.release(reservation.$2);
+        }
+        _loadingImages.remove(id);
+        _terminalImageDecodeTokens.remove(id);
+        _terminalImageWidths.remove(id);
+        _terminalImageRetries.remove(id);
+      }
       setState(() {
         for (final id in removed) {
           _terminalImages.remove(id)?.dispose();
+          final pixels = _terminalImagePixels.remove(id);
+          if (pixels != null) TerminalImagePixelBudget.release(pixels);
         }
       });
     }
     _loadingImages.removeWhere((id) => !ids.contains(id));
+    _terminalImageWidths.removeWhere((id, _) => !ids.contains(id));
+    _terminalImageRetries.removeWhere((id, _) => !ids.contains(id));
+    final profile = _profile();
+    final metrics = profile == null
+        ? null
+        : _CellMetrics.measure(profile, _zoom, _fontFamily);
+    final desiredWidths = <int, int>{};
     for (final image in frame.images) {
-      if (_terminalImages.containsKey(image.id) ||
-          _loadingImages.contains(image.id)) {
-        continue;
-      }
-      _loadingImages.add(image.id);
-      unawaited(_decodeTerminalImage(image));
+      final width = metrics == null
+          ? 512
+          : (image.cols * metrics.width).round().clamp(1, 2048);
+      final previous = desiredWidths[image.imageId] ?? 0;
+      if (width > previous) desiredWidths[image.imageId] = width;
+    }
+    for (final entry in desiredWidths.entries) {
+      final id = entry.key;
+      final targetWidth = entry.value;
+      if (_loadingImages.contains(id)) continue;
+      final loadedWidth = _terminalImageWidths[id];
+      if (loadedWidth != null && loadedWidth >= targetWidth) continue;
+      _loadingImages.add(id);
+      unawaited(_decodeTerminalImage(id, targetWidth));
     }
   }
 
-  Future<void> _decodeTerminalImage(TerminalImageData data) async {
+  static (int, int)? _pngDimensions(Uint8List bytes) {
+    if (bytes.length < 24 ||
+        bytes[0] != 0x89 ||
+        bytes[1] != 0x50 ||
+        bytes[2] != 0x4e ||
+        bytes[3] != 0x47 ||
+        bytes[12] != 0x49 ||
+        bytes[13] != 0x48 ||
+        bytes[14] != 0x44 ||
+        bytes[15] != 0x52) {
+      return null;
+    }
+    final data = ByteData.sublistView(bytes);
+    final width = data.getUint32(16, Endian.big);
+    final height = data.getUint32(20, Endian.big);
+    if (width == 0 || height == 0) return null;
+    return (width, height);
+  }
+
+  Future<void> _decodeTerminalImage(int imageId, int targetWidth) async {
+    final sessionId = widget.sessionId;
+    final token = ++_terminalImageDecodeSeq;
+    _terminalImageDecodeTokens[imageId] = token;
     ui.Image? decoded;
     ui.Codec? codec;
+    var reservedPixels = 0;
+    var servedWidth = targetWidth;
+    bool ownsReservation() {
+      return mounted &&
+          widget.sessionId == sessionId &&
+          _terminalImageReservations[imageId]?.$1 == token;
+    }
+
+    void clearLoading() {
+      if (_terminalImageDecodeTokens[imageId] == token) {
+        _terminalImageDecodeTokens.remove(imageId);
+        _loadingImages.remove(imageId);
+      }
+    }
+
+    void abandonReservation() {
+      final current = _terminalImageReservations[imageId];
+      if (current != null && current.$1 == token) {
+        _terminalImageReservations.remove(imageId);
+        TerminalImagePixelBudget.release(current.$2);
+      }
+      reservedPixels = 0;
+      clearLoading();
+    }
+
     try {
-      final metrics = _profile() == null
-          ? null
-          : _CellMetrics.measure(_profile()!, _zoom, _fontFamily);
-      final targetWidth = metrics == null
-          ? 512
-          : (data.cols * metrics.width).round().clamp(1, 2048);
+      final bytes = await _controller.bridge.terminalImageAsync(
+        sessionId,
+        imageId,
+      );
+      if (!mounted || widget.sessionId != sessionId) {
+        if (_terminalImageDecodeTokens[imageId] == token) {
+          _terminalImageDecodeTokens.remove(imageId);
+          _loadingImages.remove(imageId);
+        }
+        return;
+      }
+      if (bytes == null || bytes.isEmpty) {
+        clearLoading();
+        _scheduleImageRetry(imageId);
+        return;
+      }
+      final dimensions = _pngDimensions(bytes);
+      if (dimensions == null) {
+        clearLoading();
+        _scheduleImageRetry(imageId);
+        return;
+      }
+      final (sourceWidth, sourceHeight) = dimensions;
+      var candidateWidth = math.min(targetWidth, sourceWidth);
+      int pixelsFor(int width) {
+        final scaledHeight = math.max(
+          1,
+          (sourceHeight * (width / sourceWidth)).round(),
+        );
+        return width * scaledHeight;
+      }
+
+      // Shrink the decode target until the global decoded-pixel budget fits.
+      while (candidateWidth > 16 &&
+          pixelsFor(candidateWidth) > TerminalImagePixelBudget.maxPixels) {
+        candidateWidth = math.max(16, candidateWidth ~/ 2);
+      }
+      var estimatedPixels = pixelsFor(candidateWidth);
+      while (!TerminalImagePixelBudget.tryReserve(estimatedPixels)) {
+        if (candidateWidth <= 16) {
+          clearLoading();
+          _scheduleImageRetry(imageId);
+          return;
+        }
+        candidateWidth = math.max(16, candidateWidth ~/ 2);
+        estimatedPixels = pixelsFor(candidateWidth);
+      }
+      reservedPixels = estimatedPixels;
+      _terminalImageReservations[imageId] = (token, reservedPixels);
+      servedWidth = candidateWidth >= math.min(targetWidth, sourceWidth)
+          ? targetWidth
+          : candidateWidth;
       codec = await ui.instantiateImageCodec(
-        data.png,
-        targetWidth: targetWidth,
+        bytes,
+        targetWidth: candidateWidth,
       );
       final frame = await codec.getNextFrame();
       decoded = frame.image;
+      if (!ownsReservation()) {
+        throw StateError('stale image decode');
+      }
+      final actualWidth = frame.image.width;
+      final actualHeight = frame.image.height;
+      final actualPixels = math.max(1, actualWidth * actualHeight);
+      if (actualPixels > reservedPixels) {
+        final extra = actualPixels - reservedPixels;
+        if (!TerminalImagePixelBudget.tryReserve(extra)) {
+          throw StateError('image pixel budget exceeded');
+        }
+        reservedPixels = actualPixels;
+        _terminalImageReservations[imageId] = (token, reservedPixels);
+      } else if (actualPixels < reservedPixels) {
+        TerminalImagePixelBudget.release(reservedPixels - actualPixels);
+        reservedPixels = actualPixels;
+        _terminalImageReservations[imageId] = (token, reservedPixels);
+      }
     } catch (_) {
+      decoded?.dispose();
       decoded = null;
     } finally {
       codec?.dispose();
     }
-    _loadingImages.remove(data.id);
-    if (!mounted) {
+    final sameSession = mounted && widget.sessionId == sessionId;
+    if (!sameSession) {
       decoded?.dispose();
+      abandonReservation();
       return;
     }
+    final owned = _terminalImageReservations[imageId]?.$1 == token;
     final stillPresent =
-        _frame?.images.any((image) => image.id == data.id) ?? false;
-    if (!stillPresent || decoded == null) {
+        _frame?.images.any((image) => image.imageId == imageId) ?? false;
+    if (!owned || !stillPresent || decoded == null) {
       decoded?.dispose();
+      abandonReservation();
+      if (stillPresent) _scheduleImageRetry(imageId);
       return;
     }
+    clearLoading();
+    _terminalImageRetries.remove(imageId);
     setState(() {
-      _terminalImages[data.id]?.dispose();
-      _terminalImages[data.id] = decoded!;
+      _terminalImageReservations.remove(imageId);
+      final previousPixels = _terminalImagePixels.remove(imageId);
+      if (previousPixels != null) {
+        TerminalImagePixelBudget.release(previousPixels);
+      }
+      _terminalImages[imageId]?.dispose();
+      _terminalImages[imageId] = decoded!;
+      _terminalImagePixels[imageId] = reservedPixels;
+      _terminalImageWidths[imageId] = servedWidth;
     });
+  }
+
+  void _scheduleImageRetry(int imageId) {
+    final stillPresent =
+        _frame?.images.any((image) => image.imageId == imageId) ?? false;
+    if (!stillPresent) return;
+    final attempts = (_terminalImageRetries[imageId] ?? 0) + 1;
+    _terminalImageRetries[imageId] = attempts;
+    if (attempts <= 2) {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (!mounted) return;
+        final frame = _frame;
+        if (frame != null) _syncTerminalImages(frame);
+      });
+    }
   }
 
   void _applyNotification(TerminalFrame frame) {

@@ -9,6 +9,7 @@ mod fish;
 mod nu;
 mod posix;
 mod powershell;
+mod runtime;
 mod tcsh;
 mod tmux;
 mod xonsh;
@@ -111,15 +112,41 @@ pub fn prepare_local(
     user_nu_config: Option<&str>,
 ) -> Option<LocalLaunch> {
     let seq = next_temp_seq();
-    match ShellKind::detect(shell_path) {
-        ShellKind::Bash if cfg!(unix) => bash::prepare_local(seq, shell_path),
-        ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(seq, shell_path, original_zdotdir, home),
-        ShellKind::Fish if cfg!(unix) => fish::prepare_local(seq, shell_path),
+    let kind = ShellKind::detect(shell_path);
+    let tmux_default = if cfg!(unix)
+        && matches!(
+            kind,
+            ShellKind::Bash
+                | ShellKind::Zsh
+                | ShellKind::Fish
+                | ShellKind::Posix
+                | ShellKind::Xonsh
+        ) {
+        Some(runtime::ensure_local_tmux_entry(kind, shell_path)?)
+    } else {
+        None
+    };
+    match kind {
+        ShellKind::Bash if cfg!(unix) => {
+            bash::prepare_local(seq, shell_path, tmux_default.as_deref())
+        }
+        ShellKind::Zsh if cfg!(unix) => zsh::prepare_local(
+            seq,
+            shell_path,
+            original_zdotdir,
+            home,
+            tmux_default.as_deref(),
+        ),
+        ShellKind::Fish if cfg!(unix) => {
+            fish::prepare_local(seq, shell_path, tmux_default.as_deref())
+        }
         ShellKind::Posix if cfg!(all(unix, not(target_os = "android"))) => {
-            posix::prepare_local(seq, shell_path, original_env_file)
+            posix::prepare_local(seq, shell_path, original_env_file, tmux_default.as_deref())
         }
         ShellKind::Tcsh if cfg!(unix) => tcsh::prepare_local(seq, home),
-        ShellKind::Xonsh if cfg!(unix) => xonsh::prepare_local(seq, shell_path),
+        ShellKind::Xonsh if cfg!(unix) => {
+            xonsh::prepare_local(seq, shell_path, tmux_default.as_deref())
+        }
         ShellKind::Nu if cfg!(unix) => nu::prepare_local(seq, user_nu_config),
         ShellKind::PowerShell => powershell::prepare_local(seq),
         ShellKind::Cmd => cmd::prepare_local(),
@@ -146,18 +173,62 @@ pub fn remote_windows_command(powershell: Option<&str>) -> String {
 }
 
 pub fn prepare_remote(shell_path: &str, token: &str) -> Option<RemoteLaunch> {
+    prepare_remote_with_tmux(shell_path, token, None)
+}
+
+pub fn prepare_remote_with_tmux(
+    shell_path: &str,
+    token: &str,
+    tmux_default: Option<&str>,
+) -> Option<RemoteLaunch> {
     match ShellKind::detect(shell_path) {
-        ShellKind::Bash => Some(bash::prepare_remote(shell_path, token)),
-        ShellKind::Zsh => Some(zsh::prepare_remote(shell_path, token)),
-        ShellKind::Fish => Some(fish::prepare_remote(shell_path, token)),
-        ShellKind::Posix => Some(posix::prepare_remote(shell_path, token)),
+        ShellKind::Bash => Some(bash::prepare_remote(shell_path, token, tmux_default)),
+        ShellKind::Zsh => Some(zsh::prepare_remote(shell_path, token, tmux_default)),
+        ShellKind::Fish => Some(fish::prepare_remote(shell_path, token, tmux_default)),
+        ShellKind::Posix => Some(posix::prepare_remote(shell_path, token, tmux_default)),
         ShellKind::Tcsh => Some(tcsh::prepare_remote(shell_path, token)),
-        ShellKind::Xonsh => Some(xonsh::prepare_remote(shell_path, token)),
+        ShellKind::Xonsh => Some(xonsh::prepare_remote(shell_path, token, tmux_default)),
         ShellKind::Nu => Some(nu::prepare_remote(shell_path, token)),
         // Remote Windows OpenSSH shell integration is not injected until a
         // reliable cross-shell detection/bootstrap path is available.
         _ => None,
     }
+}
+
+/// Stable tmux helper files to upload for a remote user runtime base path.
+pub(crate) struct RemoteTmuxRuntime {
+    pub files: Vec<RemoteFile>,
+    pub entry_command: String,
+}
+
+pub(crate) fn prepare_remote_tmux(
+    shell_path: &str,
+    runtime_base: &str,
+) -> Option<RemoteTmuxRuntime> {
+    let kind = ShellKind::detect(shell_path);
+    if !matches!(
+        kind,
+        ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish | ShellKind::Posix | ShellKind::Xonsh
+    ) {
+        return None;
+    }
+    let bundle = runtime::prepare_remote_tmux(kind, shell_path, runtime_base)?;
+    Some(RemoteTmuxRuntime {
+        entry_command: tmux::run_script_with_fallback(&bundle.entry, shell_path),
+        files: bundle.files,
+    })
+}
+
+pub(crate) fn remote_runtime_base_command() -> &'static str {
+    runtime::remote_runtime_base_command()
+}
+
+pub(crate) fn validate_remote_runtime_base(base: &str) -> Option<&str> {
+    runtime::validate_runtime_base(base)
+}
+
+pub(crate) fn runtime_version_dir_name() -> String {
+    format!("v{}", runtime::RUNTIME_PROTOCOL_VERSION)
 }
 
 pub(super) fn base64_encode(bytes: &[u8]) -> String {
@@ -294,6 +365,72 @@ mod tests {
         assert!(plan.shell_exec.contains("-l -C"));
         assert!(plan.shell_exec.contains("source"));
         assert!(!plan.files[0].content.contains("ZDOTDIR"));
+    }
+
+    #[test]
+    fn remote_tmux_runtime_uses_versioned_private_paths_and_short_entry() {
+        for (kind_shell, dir_slug) in [
+            ("/bin/bash", "bash"),
+            ("/usr/bin/zsh", "zsh"),
+            ("/usr/bin/fish", "fish"),
+            ("/bin/dash", "posix"),
+            ("/usr/bin/xonsh", "xonsh"),
+        ] {
+            let runtime = prepare_remote_tmux(kind_shell, "/run/user/1000/rsterm")
+                .unwrap_or_else(|| panic!("tmux runtime for {kind_shell}"));
+            assert!(runtime.entry_command.starts_with("/bin/sh -c '"));
+            assert!(
+                runtime
+                    .entry_command
+                    .contains("/shell-integration/v1/tmux/")
+            );
+            assert!(
+                runtime
+                    .files
+                    .iter()
+                    .any(|file| file.path.ends_with("/entry.sh"))
+            );
+            for file in &runtime.files {
+                assert!(
+                    file.path.starts_with(&format!(
+                        "/run/user/1000/rsterm/shell-integration/v1/tmux/{dir_slug}/"
+                    )),
+                    "unexpected runtime path: {}",
+                    file.path
+                );
+                assert!(!file.path.contains("/tmp/rsterm-integration-"));
+            }
+            let hook = runtime
+                .files
+                .iter()
+                .find(|file| file.content.contains("default-command"))
+                .expect("hook file");
+            assert!(
+                hook.content
+                    .contains("/run/user/1000/rsterm/shell-integration/v1/tmux/")
+                    && hook.content.contains("entry.sh"),
+                "hook should call the stable entry: {}",
+                hook.content
+            );
+        }
+        assert!(prepare_remote_tmux("/bin/tcsh", "/tmp/rsterm-1000").is_none());
+    }
+
+    #[test]
+    fn remote_plan_prefers_stable_tmux_entry_over_session_path() {
+        let stable = "/bin/sh -c 'if [ -r \"$1\" ]; then exec /bin/sh \"$1\"; else exec \"$2\" -l; fi' sh '/run/user/1000/rsterm/shell-integration/v1/tmux/bash/k/entry.sh' '/bin/bash'";
+        let stable_plan =
+            prepare_remote_with_tmux("/bin/bash", "tok", Some(stable)).expect("bash plan");
+        let content = &stable_plan.files[0].content;
+        assert!(content.contains("set-option -g default-command"));
+        assert!(content.contains("/run/user/1000/rsterm/shell-integration/v1/tmux/bash/"));
+        assert!(content.contains("entry.sh"));
+        let fallback = prepare_remote("/bin/bash", "tok").expect("fallback plan");
+        assert!(
+            fallback.files[0]
+                .content
+                .contains("/tmp/rsterm-integration-tok/bashrc")
+        );
     }
 
     #[test]

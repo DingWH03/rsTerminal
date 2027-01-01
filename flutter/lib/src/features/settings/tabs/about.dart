@@ -8,8 +8,9 @@ const String _issuesUrl = '$_projectUrl/issues';
 const String _securityUrl = '$_projectUrl/blob/master/SECURITY.md';
 
 class _AboutSettings extends StatefulWidget {
-  const _AboutSettings({required this.controller});
+  const _AboutSettings({required this.controller, this.onOpenMemory});
   final AppController controller;
+  final VoidCallback? onOpenMemory;
 
   @override
   State<_AboutSettings> createState() => _AboutSettingsState();
@@ -41,6 +42,7 @@ class _AboutSettingsState extends State<_AboutSettings> {
     final scheme = Theme.of(context).colorScheme;
     final version = controller.appVersion.trim();
     return ListView(
+      key: const ValueKey('about-settings-scroll'),
       children: [
         AppSection(
           child: Column(
@@ -239,6 +241,32 @@ class _AboutSettingsState extends State<_AboutSettings> {
               ),
               const SizedBox(height: 8),
               _DiagnosticsActions(controller: controller),
+              if (widget.onOpenMemory != null) ...[
+                const SizedBox(height: 6),
+                const Divider(height: 1),
+                const SizedBox(height: 4),
+                AppSettingRow(
+                  key: const ValueKey('open-memory-diagnostics'),
+                  title: l10n.t('memory_diagnostics_title'),
+                  subtitle: l10n.t('memory_diagnostics_subtitle'),
+                  leading: AppIconBadge(
+                    icon: Icons.memory_outlined,
+                    color: scheme.primary,
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 5,
+                  ),
+                  onTap: widget.onOpenMemory,
+                ),
+              ],
             ],
           ),
         ),

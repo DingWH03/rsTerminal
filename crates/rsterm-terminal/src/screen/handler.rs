@@ -443,13 +443,37 @@ impl Screen {
                 match n {
                     0 => {
                         self.erase_cells_in_row(self.cursor_y, self.cursor_x, self.cols, false);
+                        if self.cursor_y < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(
+                                self.cursor_y,
+                                self.cursor_y,
+                                self.cursor_x,
+                                self.cols - 1,
+                            );
+                        }
                         for y in (self.cursor_y + 1)..self.rows {
                             self.erase_cells_in_row(y, 0, self.cols, false);
+                        }
+                        if self.cursor_y + 1 < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(
+                                self.cursor_y + 1,
+                                self.rows - 1,
+                                0,
+                                self.cols - 1,
+                            );
                         }
                     }
                     1 => {
                         for y in 0..self.cursor_y {
                             self.erase_cells_in_row(y, 0, self.cols, false);
+                        }
+                        if self.cursor_y > 0 && self.cols > 0 {
+                            self.remove_screen_images_in_rect(
+                                0,
+                                self.cursor_y - 1,
+                                0,
+                                self.cols - 1,
+                            );
                         }
                         self.erase_cells_in_row(
                             self.cursor_y,
@@ -457,16 +481,24 @@ impl Screen {
                             self.cursor_x.saturating_add(1),
                             false,
                         );
+                        if self.cursor_y < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(
+                                self.cursor_y,
+                                self.cursor_y,
+                                0,
+                                self.cursor_x.min(self.cols - 1),
+                            );
+                        }
                     }
                     2 => {
                         for y in 0..self.rows {
                             self.erase_cells_in_row(y, 0, self.cols, true);
                         }
-                        self.screen_images.clear();
+                        self.clear_screen_images();
                     }
                     3 => {
                         self.clear_scrollback();
-                        self.screen_images.clear();
+                        self.clear_all_images();
                     }
                     _ => {}
                 }
@@ -475,9 +507,29 @@ impl Screen {
                 let n = def(0, 0);
                 let y = self.cursor_y;
                 match n {
-                    0 => self.erase_cells_in_row(y, self.cursor_x, self.cols, false),
-                    1 => self.erase_cells_in_row(y, 0, self.cursor_x.saturating_add(1), false),
-                    2 => self.erase_cells_in_row(y, 0, self.cols, false),
+                    0 => {
+                        self.erase_cells_in_row(y, self.cursor_x, self.cols, false);
+                        if y < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(y, y, self.cursor_x, self.cols - 1);
+                        }
+                    }
+                    1 => {
+                        self.erase_cells_in_row(y, 0, self.cursor_x.saturating_add(1), false);
+                        if y < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(
+                                y,
+                                y,
+                                0,
+                                self.cursor_x.min(self.cols - 1),
+                            );
+                        }
+                    }
+                    2 => {
+                        self.erase_cells_in_row(y, 0, self.cols, false);
+                        if y < self.rows && self.cols > 0 {
+                            self.remove_screen_images_in_rect(y, y, 0, self.cols - 1);
+                        }
+                    }
                     _ => {}
                 }
             }

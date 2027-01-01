@@ -31,6 +31,7 @@ import 'app_log.dart';
 import 'app_icons.dart';
 import 'app_nav_icons.dart';
 import 'app_tokens.dart';
+import 'client_memory_stats.dart';
 import 'app_shortcuts.dart';
 import 'editor_chrome.dart';
 import 'platform_info.dart';
@@ -60,7 +61,7 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell> {
-  SidebarTab _tab = SidebarTab.active;
+  SidebarTab _tab = SidebarTab.home;
   bool _sidebarVisible = true;
   bool _taskSwitcherOpen = false;
   bool _terminalFullscreen = false;

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::ConnIn;
 use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -6,8 +8,8 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize};
 
 use crate::LocalConnectParams;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, emit_conn_data,
-    emit_conn_state, pty_burst, winchg,
+    ConnOut, ConnectionHandle, ConnectionState, RepaintNotifier, conn_event_channel,
+    emit_conn_data, emit_conn_state, pty_burst, winchg,
 };
 
 fn pty_size(rows: u16, cols: u16) -> PtySize {
@@ -147,7 +149,7 @@ pub fn connect_local(
     cols: u16,
 ) -> Result<ConnectionHandle, String> {
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
     let resize_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<(u16, u16)>));
     let writer_resize_slot = std::sync::Arc::clone(&resize_slot);
 
@@ -870,6 +872,127 @@ mod tests {
             drop(handle);
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn local_tmux_persistent_helper_survives_outer_session_close() {
+        use std::time::{Duration, Instant};
+        if std::process::Command::new("tmux")
+            .arg("-V")
+            .output()
+            .is_err()
+            || std::process::Command::new("bash")
+                .arg("--version")
+                .output()
+                .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "rsterm-tmux-persist-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let log = root.join("pane.log");
+        let socket = format!("rsterm-tmux-persist-{}", uuid::Uuid::new_v4().simple());
+        let mut env_vars = std::collections::HashMap::new();
+        env_vars.insert("HOME".to_string(), root.to_string_lossy().into_owned());
+        env_vars.insert("TERM".to_string(), "xterm-256color".to_string());
+        let params = LocalConnectParams {
+            shell: Some("bash".into()),
+            working_dir: Some(root.to_string_lossy().into_owned()),
+            env_vars,
+        };
+        let mut handle = connect_local(&params, 24, 100).expect("spawn bash");
+        std::thread::sleep(Duration::from_millis(250));
+        handle.send(format!("tmux -L {socket} new-session -d -s t\n").into_bytes());
+        std::thread::sleep(Duration::from_millis(500));
+        // Close the outer rsTerminal shell/session: its temporary integration
+        // files are cleaned up while the detached tmux server keeps running.
+        handle.send(b"exit\n".to_vec());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let closed = handle
+                .drain()
+                .into_iter()
+                .any(|event| matches!(event, ConnIn::StateChanged(ConnectionState::Closed)));
+            if closed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(handle);
+        std::thread::sleep(Duration::from_millis(150));
+
+        let pane = std::process::Command::new("tmux")
+            .args([
+                "-L",
+                &socket,
+                "new-window",
+                "-d",
+                "-t",
+                "t",
+                "-P",
+                "-F",
+                "#{pane_id}",
+            ])
+            .output()
+            .expect("tmux new-window");
+        assert!(
+            pane.status.success(),
+            "tmux new-window failed: {}",
+            String::from_utf8_lossy(&pane.stderr)
+        );
+        let pane_id = String::from_utf8_lossy(&pane.stdout).trim().to_string();
+        assert!(!pane_id.is_empty());
+        let pipe_cmd = format!("cat >> '{}'", log.display());
+        let status = std::process::Command::new("tmux")
+            .args(["-L", &socket, "pipe-pane", "-o", "-t", &pane_id, &pipe_cmd])
+            .status()
+            .expect("tmux pipe-pane");
+        assert!(status.success());
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = std::process::Command::new("tmux")
+            .args(["-L", &socket, "send-keys", "-t", &pane_id, "C-l"])
+            .status();
+        let _ = std::process::Command::new("tmux")
+            .args([
+                "-L",
+                &socket,
+                "send-keys",
+                "-t",
+                &pane_id,
+                "printf RS_TMUX_PERSIST_ok",
+                "Enter",
+            ])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut pane_output = String::new();
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(&log) {
+                pane_output = text;
+                if pane_output.contains("RS_TMUX_PERSIST_ok")
+                    && pane_output.contains("133;A")
+                    && pane_output.contains("133;B")
+                    && pane_output.contains("]7;file://")
+                {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::process::Command::new("tmux")
+            .args(["-L", &socket, "kill-server"])
+            .status();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            pane_output.contains("RS_TMUX_PERSIST_ok")
+                && pane_output.contains("133;A")
+                && pane_output.contains("133;B")
+                && pane_output.contains("]7;file://"),
+            "persistent tmux new pane missing integration: {pane_output:?}"
+        );
     }
 
     #[cfg(unix)]

@@ -18,6 +18,11 @@
 | [0010](0010-documentation-information-architecture.md) | 文档信息架构：功能清单、路线图与历史归档 | Accepted | features/roadmap/archive、公开与内部文档分层、缺失文档补齐 |
 | [0011](0011-windows-file-drag-direct-stream.md) | Windows 文件拖出直写（虚拟文件流） | Accepted | Windows 虚拟文件流直写、临时目录回退、会话清理 |
 | [0012](0012-async-ui-ffi-bounded-shutdown.md) | UI 线程无阻塞 FFI 与有界关闭/清理 | Accepted | 异步轮询、阻塞池隔离、SFTP/IPC/窗口超时、UI 停顿诊断 |
+| [0013](0013-bidi-visual-logical-mapping.md) | 终端 BiDi 行布局与视觉/逻辑坐标统一映射 | Accepted | Rust 行布局、视觉/逻辑映射、命中/选区/渲染 |
+| [0014](0014-image-store-and-logical-anchors.md) | 内容寻址图像存储、逻辑行锚点与帧引用 | Accepted | ImageStore、滚动缓冲锚点、帧引用与异步取图 |
+| [0015](0015-persistent-shell-integration-runtime.md) | tmux 持久化 Shell 集成运行时 helper | Accepted | 私有运行时目录、版本化 helper、wrapper 回退 |
+| [0016](0016-memory-governance.md) | 内存治理基础：滚动缓冲按需物化、缓存上限与背压 | Accepted | 逻辑行按需物化、历史不设字节上限、隐藏缓存释放、Web/连接/flutter 缓存与背压 |
+| [0017](0017-memory-diagnostics-page.md) | 结构化内存诊断 DTO 与设置页 | Accepted | 跨域统计、RSS、会话明细、Web 合并、设置页与目录索引去重 |
 
 ## ADR 状态约定
 

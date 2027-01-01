@@ -3,18 +3,22 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-use rsterm_connection::{ConnIn, ConnectionHandle, ConnectionState, RepaintNotifier};
+use rsterm_connection::{
+    ConnIn, ConnSender, ConnectionHandle, ConnectionState, RepaintNotifier, conn_event_channel,
+};
 use rsterm_remote::status::SessionMetrics;
 use rsterm_terminal::screen::AutoColor;
 
-use super::super::session_helpers::{OpenedTerminal, build_active_session};
+use super::super::session_helpers::{
+    OpenedTerminal, build_active_session, build_active_session_with_image_budget,
+};
 use super::super::sessions::TICK_DRAIN_MAX_BYTES;
 use super::super::*;
 use super::{TempDir, test_engine};
 
-fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
+fn dummy_handle() -> (ConnectionHandle, ConnSender) {
     let (out_tx, _out_rx) = mpsc::channel();
-    let (in_tx, in_rx) = mpsc::channel();
+    let (in_tx, in_rx) = conn_event_channel();
     let handle = ConnectionHandle::new(
         out_tx,
         in_rx,
@@ -25,7 +29,7 @@ fn dummy_handle() -> (ConnectionHandle, mpsc::Sender<ConnIn>) {
     (handle, in_tx)
 }
 
-pub(super) fn inject_input(engine: &Engine, id: &str, tx: &mpsc::Sender<ConnIn>, event: ConnIn) {
+pub(super) fn inject_input(engine: &Engine, id: &str, tx: &ConnSender, event: ConnIn) {
     tx.send(event).expect("inject terminal input");
     engine
         .runtime
@@ -34,7 +38,7 @@ pub(super) fn inject_input(engine: &Engine, id: &str, tx: &mpsc::Sender<ConnIn>,
         .notify_session(id);
 }
 
-pub(super) fn install_terminal(engine: &Engine, id: &str) -> mpsc::Sender<ConnIn> {
+pub(super) fn install_terminal(engine: &Engine, id: &str) -> ConnSender {
     install_terminal_with_profile(engine, id, &TerminalProfile::default())
 }
 
@@ -42,7 +46,7 @@ fn install_terminal_with_profile(
     engine: &Engine,
     id: &str,
     profile: &TerminalProfile,
-) -> mpsc::Sender<ConnIn> {
+) -> ConnSender {
     let (handle, in_tx) = dummy_handle();
     let config = SavedConnection::new_local("Test Terminal", Some("/bin/sh"));
     let opened = OpenedTerminal {
@@ -52,7 +56,13 @@ fn install_terminal_with_profile(
         ssh_auth: None,
         install_key_public_key: None,
     };
-    let mut active = build_active_session(opened, &config, profile, None);
+    let mut active = build_active_session_with_image_budget(
+        opened,
+        &config,
+        profile,
+        None,
+        Some(std::sync::Arc::clone(&engine.image_budget)),
+    );
     active.core.id = id.to_string();
     engine
         .sessions
@@ -162,7 +172,7 @@ fn mouse_and_wheel_input_use_lock_free_route() {
     let engine = test_engine(dir.path());
     engine.catalog().prefs.general.terminal_auto_highlight = false;
     let (out_tx, out_rx) = mpsc::channel();
-    let (in_tx, in_rx) = mpsc::channel();
+    let (in_tx, in_rx) = conn_event_channel();
     let handle = ConnectionHandle::new(
         out_tx,
         in_rx,
@@ -498,6 +508,88 @@ fn terminal_frame_caches_projection_and_applies_shared_palette() {
 }
 
 #[test]
+fn terminal_frame_references_images_and_fetches_blob_by_content_id() {
+    let dir = TempDir::new("terminal-images");
+    let engine = test_engine(dir.path());
+    let id = "terminal-image-test";
+    let input = install_terminal(&engine, id);
+    // 2x2 red Sixel image decoded to PNG in the terminal.
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::Data(b"\x1bPq\"1;1;2;2#1;2;100;0;0#1~~\x1b\\".to_vec()),
+    );
+    engine.tick();
+    let frame = engine.terminal_frame(id.to_string()).expect("frame");
+    assert_eq!(frame.images.len(), 1);
+    let placement = &frame.images[0];
+    assert!(placement.image_id > 0);
+    let bytes = engine
+        .terminal_image(id.to_string(), placement.image_id)
+        .expect("image bytes");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(engine.terminal_image(id.to_string(), 99_999).is_none());
+    assert!(
+        engine
+            .terminal_image("missing".into(), placement.image_id)
+            .is_none()
+    );
+}
+
+#[test]
+fn terminal_sessions_and_ports_share_engine_image_budget() {
+    let dir = TempDir::new("terminal-image-budget");
+    let engine = test_engine(dir.path());
+    install_terminal(&engine, "budget-a");
+    install_terminal(&engine, "budget-b");
+    for id in ["budget-a", "budget-b"] {
+        let slot = engine.sessions.get(id).expect("session");
+        let entry = slot.lock();
+        let term = entry.as_terminal().expect("terminal");
+        let budget = term.core.terminal.image_budget().expect("budget");
+        assert!(Arc::ptr_eq(&budget, &engine.image_budget));
+    }
+    // Inactive port terminals created when switching ports inherit the same
+    // shared budget and release their bytes when replaced/dropped.
+    let slot = engine.sessions.get("budget-a").expect("session");
+    let entry = slot.lock();
+    let term = entry.as_terminal().expect("terminal");
+    let terminal = &term.core.terminal;
+    assert!(Arc::ptr_eq(
+        &terminal.image_budget().expect("budget"),
+        &engine.image_budget
+    ));
+    // Exercise ActiveSession port switching through a fresh session handle.
+    let (handle, _in_tx) = dummy_handle();
+    let config = SavedConnection::new_local("Budget Ports", Some("/bin/sh"));
+    let opened = OpenedTerminal {
+        handle,
+        metrics: SessionMetrics::new(),
+        sftp: None,
+        ssh_auth: None,
+        install_key_public_key: None,
+    };
+    let mut active = build_active_session_with_image_budget(
+        opened,
+        &config,
+        &TerminalProfile::default(),
+        None,
+        Some(Arc::clone(&engine.image_budget)),
+    );
+    active.switch_to_port(1);
+    assert!(Arc::ptr_eq(
+        &active.core.terminal.image_budget().expect("port budget"),
+        &engine.image_budget
+    ));
+    active.switch_to_port(0);
+    assert!(Arc::ptr_eq(
+        &active.core.terminal.image_budget().expect("active budget"),
+        &engine.image_budget
+    ));
+}
+
+#[test]
 fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let dir = TempDir::new("terminal-revisions");
     let engine = test_engine(dir.path());
@@ -523,6 +615,62 @@ fn terminal_frame_revisions_are_per_session_and_config_bumps_all() {
     let b2 = engine.terminal_frame("terminal-b".into()).unwrap().revision;
     assert_ne!(a2, a1);
     assert_ne!(b2, b1, "config change affects every terminal profile view");
+}
+
+#[test]
+fn memory_report_tracks_scrollback_images_and_hidden_caches() {
+    let dir = TempDir::new("terminal-memory-report");
+    let engine = test_engine(dir.path());
+    let id = "memory-report";
+    let input = install_terminal(&engine, id);
+    inject_input(
+        &engine,
+        id,
+        &input,
+        ConnIn::Data(b"hello\r\nworld".to_vec()),
+    );
+    engine.tick();
+    let _ = engine.terminal_frame(id.to_string());
+    let report = engine.memory_report();
+    assert!(report.contains("terminals=1"), "{report}");
+    assert!(report.contains("scrollback_bytes="), "{report}");
+    assert!(report.contains("image_bytes=0"), "{report}");
+    assert!(
+        report.contains("row_cache_cells=") && !report.contains("row_cache_cells=0"),
+        "{report}"
+    );
+    assert!(report.contains("published_frames=1"), "{report}");
+    assert!(report.contains("global_images="), "{report}");
+}
+
+#[test]
+fn hidden_terminal_caches_are_released_after_frame_request_expires() {
+    let dir = TempDir::new("terminal-hidden-cache");
+    let engine = test_engine(dir.path());
+    let id = "hidden-cache";
+    let input = install_terminal(&engine, id);
+    inject_input(&engine, id, &input, ConnIn::Data(b"hello".to_vec()));
+    engine.tick();
+    let frame = engine.terminal_frame(id.to_string()).expect("frame");
+    assert_eq!(frame.cells[0].code, 'h' as u32);
+    {
+        let slot = engine.sessions.get(id).expect("slot");
+        let mut entry = slot.lock();
+        let term = entry.as_terminal_mut().expect("terminal");
+        assert!(term.frame_cache.is_some());
+        assert!(term.row_cache.cached_cells() > 0);
+    }
+    {
+        let slot = engine.sessions.get(id).expect("slot");
+        slot.clear_frame_request();
+    }
+    engine.tick();
+    let slot = engine.sessions.get(id).expect("slot");
+    let mut entry = slot.lock();
+    let term = entry.as_terminal_mut().expect("terminal");
+    assert!(term.frame_cache.is_none());
+    assert_eq!(term.row_cache.cached_cells(), 0);
+    assert!(slot.published_frame().is_none());
 }
 
 #[test]

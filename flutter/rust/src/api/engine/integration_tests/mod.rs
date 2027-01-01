@@ -12,6 +12,7 @@ mod concurrency;
 mod diagnostics;
 mod files;
 mod lock;
+mod memory;
 mod perf;
 mod terminal;
 
@@ -59,6 +60,9 @@ fn test_engine(config_dir: &Path) -> Engine {
         drag_temp_dirs: Arc::new(Mutex::new(HashMap::new())),
         drag_streams: Arc::new(Mutex::new(HashMap::new())),
         tick_gate: Arc::new(Mutex::new(())),
+        image_budget: rsterm_terminal::screen::ImageBudget::new(
+            rsterm_terminal::screen::DEFAULT_GLOBAL_IMAGE_BYTES,
+        ),
         sessions: Arc::new(SessionRegistry::new()),
         catalog: Arc::new(Mutex::new(Arc::new(Catalog {
             persist,

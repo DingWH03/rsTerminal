@@ -23,7 +23,10 @@ pub use file_manager::{
     TransferTaskState,
 };
 pub use files_cache::{SessionFilesCache, tick_session_files};
-pub use listing::{FileSortKey, ListingFilter, name_matches, recompute_entries, sort_entries};
+pub use listing::{
+    FileSortKey, ListingFilter, name_matches, recompute_entries, recompute_entry_indices,
+    sort_entries, sort_entry_indices,
+};
 pub use terminal::{
     ActiveSession, PortCoreState, PortUiState, TerminalSessionCore, normalize_paste_text,
     paste_payload,

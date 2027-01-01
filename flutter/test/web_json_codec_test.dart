@@ -233,7 +233,7 @@ void main() {
       expect(keys, fields, reason: '$name codec keys drifted from DTO fields');
       checked++;
     }
-    expect(checked, 59);
+    expect(checked, 63);
   });
   test('file drag DTO round-trips Windows shell id list bytes', () {
     final drag = FileDragData(
@@ -255,5 +255,42 @@ void main() {
     expect(decoded.virtualFiles.single.streamId, 'stream-1');
     expect(decoded.virtualFiles.single.name, 'remote.bin');
     expect(decoded.virtualFiles.single.size, BigInt.from(12));
+  });
+  test('memory diagnostics DTO preserves 64-bit counters and session rows', () {
+    final decoded = decodeMemoryDiagnosticsData({
+      'capturedAtMs': 1700000000000,
+      'processRssBytes': 123456789012,
+      'rssAvailable': true,
+      'accountedBytes': 42000000000,
+      'engineAccountedBytes': 30000000000,
+      'sessions': 1,
+      'terminalSessions': 1,
+      'scrollbackBytes': 17000000000,
+      'webCacheAvailable': true,
+      'webFrameCacheBytes': 4096,
+      'webFrameCacheLimit': 33554432,
+      'sessionDetails': [
+        {
+          'id': 's1',
+          'name': 'Local',
+          'kind': 'terminal',
+          'estimatedBytes': 24000000000,
+          'scrollbackLines': 5000,
+          'publishedFrame': true,
+        },
+      ],
+    });
+    expect(decoded.processRssBytes, BigInt.from(123456789012));
+    expect(decoded.scrollbackBytes, BigInt.from(17000000000));
+    expect(decoded.webCacheAvailable, isTrue);
+    expect(
+      decoded.sessionDetails.single.estimatedBytes,
+      BigInt.from(24000000000),
+    );
+    final roundTrip = decodeMemoryDiagnosticsData(
+      encodeMemoryDiagnosticsData(decoded),
+    );
+    expect(roundTrip.webFrameCacheLimit, BigInt.from(33554432));
+    expect(roundTrip.sessionDetails.single.scrollbackLines, BigInt.from(5000));
   });
 }

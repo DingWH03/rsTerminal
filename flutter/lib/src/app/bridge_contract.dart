@@ -24,6 +24,7 @@ abstract class BridgeContract {
     int maxLines = 160,
     int maxBytes = 16384,
   });
+  Future<MemoryDiagnosticsData> memoryDiagnostics();
   Future<OpResult> savePrefs(PrefsData prefs);
   Future<OpResult> saveConnection(ConnectionData data);
   Future<OpResult> importSshConfig();
@@ -92,6 +93,9 @@ abstract class BridgeContract {
   /// Async frame fetch so frame projection, copying and FFI serialization
   /// stay off the Flutter UI isolate.
   Future<TerminalFrame?> terminalFrameAsync(String id);
+
+  /// Fetch PNG bytes for one image content id referenced by a frame.
+  Future<Uint8List?> terminalImageAsync(String id, int imageId);
   Future<int> terminalFilesRevision(String id);
   void sendBytes(String id, Uint8List bytes);
   void sendText(String id, String text);

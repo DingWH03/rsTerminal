@@ -71,15 +71,31 @@ promise of a specific release date.
 - **SSH**: some ProxyJump/port-forwarding runtime failures may only surface in
   logs/session warnings; full UI warning surfacing is in progress.
 - **Terminal graphics and BiDi text**: Sixel, Kitty PNG inline graphics and
-  iTerm2 inline images are supported with bounded size/count; images are
-  anchored to the live screen and are not preserved in scrollback. BiDi/RTL
-  display, cursor positioning and non-ASCII shaping are supported, while
-  selection columns remain terminal logical grid columns.
+  iTerm2 inline images are supported with bounded size/count. Images are
+  deduplicated by content, preserved with scrollback, follow reflow and are
+  released when history/limits evict them; image bytes are fetched on demand
+  by content id rather than embedded in every frame. Per-engine image byte and
+  client decoded-pixel budgets are enforced, and scrollback materializes
+  visual rows on demand while retaining the full user-configured
+  `scrollback_lines` history (no scrollback byte cap); image data and history
+  are still kept in memory only (no compressed/disk cache yet), images are not
+  restored after closing the session, and the text editor intentionally keeps
+  its performance-first higher memory limits rather than a tight memory cap.
+  Settings → About → Memory diagnostics reports estimated retained buffers and per-session totals;
+  process RSS is only available on Linux/Android, and cold history compression
+  or disk spill caches remain future work. BiDi/RTL display, cursor positioning, mouse
+  selection/highlights and non-ASCII shaping are supported; copied text keeps
+  terminal logical order, so visual highlight on mixed RTL lines may be
+  discontiguous, and complex shaping still depends on the platform font
+  engine.
 - **Shell integration**: bash/zsh/fish/POSIX sh-dash-ksh, tcsh/csh, xonsh and
   nushell (best-effort) are supported locally or over SSH; older fish falls
   back to a plain login shell. tmux pane injection covers bash/zsh/fish/POSIX
-  sh/xonsh. Remote Windows OpenSSH uses PowerShell/pwsh or cmd best-effort.
-  Nushell, remote Windows OpenSSH and tmux inside less common shells still need
+  sh/xonsh and uses versioned private runtime helpers so new panes keep
+  integration after the app/session closes while the tmux server survives;
+  helper files stay under the user's runtime directory until logout/version
+  cleanup. Remote Windows OpenSSH uses PowerShell/pwsh or cmd best-effort.
+  Nushell, remote Windows OpenSSH and remote tmux helper behavior still need
   real-host verification.
 
 ## Updates and diagnostics

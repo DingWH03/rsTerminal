@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use rust_lib_rsterm::api::engine::Engine;
 use rust_lib_rsterm::api::types::{
-    FileManagerFrame, MonitorData, SessionFilesData, SessionInfo, TextEditEventData,
+    FileManagerFrame, MemoryDiagnosticsData, MonitorData, SessionFilesData, SessionInfo,
+    TextEditEventData,
 };
 use rust_lib_rsterm::server_support::terminal_frame_if_changed;
 
@@ -59,12 +60,21 @@ pub(crate) struct ClientCursor {
 }
 
 /// Server-side projection of the Rust engine consumed by web clients.
+pub(crate) const DEFAULT_MAX_WEB_FRAME_BYTES: usize = 32 * 1024 * 1024;
+
 #[derive(Default)]
 pub(crate) struct WebCache {
     pub(crate) sessions: Vec<SessionInfo>,
     pub(crate) session_version: u64,
     pub(crate) focused: Option<String>,
     pub(crate) frames: HashMap<String, CachedTerminalFrame>,
+    /// Latest known frame revision per session, kept even when the encoded
+    /// frame was evicted for byte budget so unchanged frames are not re-encoded.
+    pub(crate) frame_revisions: HashMap<String, u64>,
+    pub(crate) frames_bytes: usize,
+    pub(crate) frame_clock: u64,
+    /// 0 means use DEFAULT_MAX_WEB_FRAME_BYTES; tests may override directly.
+    pub(crate) max_frame_bytes: usize,
     pub(crate) terminal_files: HashMap<String, (u64, SessionFilesData)>,
     pub(crate) files_frames: HashMap<String, (u64, FileManagerFrame)>,
     pub(crate) monitors: HashMap<String, (u64, MonitorData)>,
@@ -77,6 +87,78 @@ pub(crate) struct WebCache {
 }
 
 impl WebCache {
+    pub(crate) fn frame_budget(&self) -> usize {
+        if self.max_frame_bytes == 0 {
+            DEFAULT_MAX_WEB_FRAME_BYTES
+        } else {
+            self.max_frame_bytes
+        }
+    }
+
+    pub(crate) fn insert_cached_frame(&mut self, id: String, mut frame: CachedTerminalFrame) {
+        self.frame_clock = self.frame_clock.wrapping_add(1).max(1);
+        frame.last_used = self.frame_clock;
+        if let Some(old) = self.frames.remove(&id) {
+            self.frames_bytes = self.frames_bytes.saturating_sub(old.bytes);
+        }
+        self.frames_bytes = self.frames_bytes.saturating_add(frame.bytes);
+        self.frames.insert(id, frame);
+        self.evict_frames_to_budget();
+    }
+
+    pub(crate) fn evict_frames_to_budget(&mut self) {
+        let budget = self.frame_budget();
+        while self.frames.len() > 1 && self.frames_bytes > budget {
+            let Some(oldest) = self
+                .frames
+                .iter()
+                .min_by_key(|(_, frame)| frame.last_used)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.frames.remove(&oldest) {
+                self.frames_bytes = self.frames_bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+
+    pub(crate) fn touch_frame(&mut self, id: &str) {
+        self.frame_clock = self.frame_clock.wrapping_add(1).max(1);
+        let clock = self.frame_clock;
+        if let Some(frame) = self.frames.get_mut(id) {
+            frame.last_used = clock;
+        }
+    }
+
+    pub(crate) fn retain_frames(&mut self, keep: &HashSet<String>) {
+        self.frames.retain(|id, frame| {
+            let keep_frame = keep.contains(id);
+            if !keep_frame {
+                self.frames_bytes = self.frames_bytes.saturating_sub(frame.bytes);
+            }
+            keep_frame
+        });
+        self.frame_revisions.retain(|id, _| keep.contains(id));
+    }
+
+    /// Add server-side projection cache occupancy to an engine snapshot.
+    pub(crate) fn apply_memory_diagnostics(&self, data: &mut MemoryDiagnosticsData) {
+        data.web_cache_available = true;
+        data.web_frame_cache_entries = self.frames.len() as u32;
+        data.web_frame_cache_bytes = self.frames_bytes as u64;
+        data.web_frame_cache_limit = self.frame_budget() as u64;
+        data.web_session_entries = self.sessions.len() as u32;
+        data.web_terminal_files_entries = self.terminal_files.len() as u32;
+        data.web_files_frame_entries = self.files_frames.len() as u32;
+        data.web_monitor_entries = self.monitors.len() as u32;
+        data.web_client_cursors = self.clients.len() as u32;
+        data.web_cached_text_events = self.text_events.len() as u32;
+        data.accounted_bytes = data
+            .engine_accounted_bytes
+            .saturating_add(self.frames_bytes as u64);
+    }
+
     pub(crate) fn wait_key(&self, editor_only: bool) -> WaitKey {
         let mut generations = self.generations;
         if editor_only {
@@ -330,13 +412,14 @@ pub(crate) fn update_cached_terminal_frame(
     frame: &rust_lib_rsterm::api::types::TerminalFrame,
 ) -> bool {
     let changed = cache
-        .frames
+        .frame_revisions
         .get(&frame.session_id)
-        .is_none_or(|old| old.revision != frame.revision);
+        .is_none_or(|revision| *revision != frame.revision);
     if changed {
         cache
-            .frames
-            .insert(frame.session_id.clone(), encode_terminal_frame(frame));
+            .frame_revisions
+            .insert(frame.session_id.clone(), frame.revision);
+        cache.insert_cached_frame(frame.session_id.clone(), encode_terminal_frame(frame));
         cache.bump_frames();
     }
     changed
@@ -351,14 +434,14 @@ fn refresh_terminal_frames(engine: &Engine, cache: &mut WebCache) -> bool {
         .map(|s| s.id.clone())
         .collect();
     for id in &terminal_ids {
-        let since = cache.frames.get(id).map(|frame| frame.revision);
+        let since = cache.frame_revisions.get(id).copied();
         if let Some(frame) = terminal_frame_if_changed(engine, id, since)
             && update_cached_terminal_frame(cache, &frame)
         {
             changed = true;
         }
     }
-    cache.frames.retain(|id, _| terminal_ids.contains(id));
+    cache.retain_frames(&terminal_ids);
     changed
 }
 
@@ -463,6 +546,59 @@ mod tests {
         assert!(update_cached_terminal_frame(&mut cache, &make(2)));
         assert_eq!(cache.generations.frames, bump.wrapping_add(1));
         assert_eq!(cache.frames["s1"].revision, 2);
+    }
+
+    #[test]
+    fn web_frame_cache_evicts_oldest_frames_over_byte_budget() {
+        use rust_lib_rsterm::api::types::{TerminalCellData, TerminalFrame};
+
+        let make = |id: &str, cols: usize| TerminalFrame {
+            session_id: id.into(),
+            revision: 1,
+            rows: 1,
+            cols: cols as u32,
+            cells: vec![
+                TerminalCellData {
+                    code: 'A' as u32,
+                    fg: 1,
+                    bg: 2,
+                    flags: 0,
+                    ..Default::default()
+                };
+                cols
+            ],
+            ..Default::default()
+        };
+        let first = make("first", 400);
+        let second = make("second", 400);
+        let first_bytes = encode_terminal_frame(&first).bytes;
+        assert!(first_bytes > 100);
+        let mut cache = WebCache {
+            max_frame_bytes: first_bytes + 1,
+            ..Default::default()
+        };
+        assert!(update_cached_terminal_frame(&mut cache, &first));
+        assert!(cache.frames.contains_key("first"));
+        assert_eq!(cache.frames_bytes, first_bytes);
+        // Touching the first frame makes it recently used, then adding the
+        // second overflows the budget and evicts the untouched/recent policy
+        // appropriately: the newly inserted frame is newest, so only one can
+        // remain and `first` is older after second insert? touch first first.
+        cache.touch_frame("first");
+        assert!(update_cached_terminal_frame(&mut cache, &second));
+        assert_eq!(cache.frames.len(), 1);
+        assert!(cache.frames_bytes <= cache.frame_budget());
+        assert!(cache.frames.contains_key("second"));
+        assert!(!cache.frames.contains_key("first"));
+        // An evicted frame with an unchanged revision is not re-encoded.
+        assert!(!update_cached_terminal_frame(&mut cache, &first));
+        assert!(!cache.frames.contains_key("first"));
+        assert_eq!(cache.frames.len(), 1);
+        // Removing the session subtracts the cached frame size and revisions.
+        cache.retain_frames(&HashSet::new());
+        assert!(cache.frames.is_empty());
+        assert!(cache.frame_revisions.is_empty());
+        assert_eq!(cache.frames_bytes, 0);
     }
 
     #[test]

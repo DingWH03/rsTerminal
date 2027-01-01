@@ -80,6 +80,50 @@ fn authenticated_http_contract_and_host_policy() {
     );
 }
 
+/// `WEB-AUTH-04`: terminal image blob endpoint shares API auth/Host policy and
+/// validates query parameters before looking up image bytes.
+#[test]
+fn terminal_image_endpoint_requires_auth_and_validates_parameters() {
+    let env = TestEnv::new("terminal-image-auth");
+    let server = env.start_server(&["--token", "integration-secret"]);
+
+    let unauth = http_request(
+        &server.base,
+        "GET",
+        "/api/terminal-image?id=missing&imageId=1",
+        &[],
+        None,
+    );
+    assert_eq!(unauth.status, 403);
+
+    let missing_params = http_request(
+        &server.base,
+        "GET",
+        "/api/terminal-image",
+        &[("X-Rsterm-Token", "integration-secret")],
+        None,
+    );
+    assert_eq!(missing_params.status, 400);
+
+    let bad_image = http_request(
+        &server.base,
+        "GET",
+        "/api/terminal-image?id=missing&imageId=abc",
+        &[("X-Rsterm-Token", "integration-secret")],
+        None,
+    );
+    assert_eq!(bad_image.status, 400);
+
+    let unknown = http_request(
+        &server.base,
+        "GET",
+        "/api/terminal-image?id=missing&imageId=1",
+        &[("X-Rsterm-Token", "integration-secret")],
+        None,
+    );
+    assert_eq!(unknown.status, 404);
+}
+
 /// `WEB-AUTH-02`: static responses carry security headers/CSP and support ETag
 /// conditional requests. `/healthz` reports the baseline security headers too.
 #[test]

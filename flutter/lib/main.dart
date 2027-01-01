@@ -42,6 +42,15 @@ String? _argAfter(List<String> args, String flag) {
   return null;
 }
 
+class _StartupMessageError implements Exception {
+  const _StartupMessageError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
@@ -149,7 +158,6 @@ Future<void> _runAppStartup(List<String> args) async {
     );
     return;
   }
-  await desktopWindow.init();
   if (Platform.isAndroid) {
     try {
       final dir = await getApplicationSupportDirectory();
@@ -161,6 +169,14 @@ Future<void> _runAppStartup(List<String> args) async {
       }
     }
   }
+  final instanceLock = acquireAppInstanceLock();
+  if (!instanceLock.ok) {
+    throw _StartupMessageError(
+      instanceLock.message ??
+          'RsTerminal is already running / RsTerminal 已在运行中',
+    );
+  }
+  await desktopWindow.init();
   if (databaseNeedsUnlock()) {
     final unlockL10n = await L10n.load('system');
     final unlocked = Completer<void>();

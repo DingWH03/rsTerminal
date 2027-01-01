@@ -1059,7 +1059,7 @@ fn scrollback_logical_line_preserves_content_on_shrink() {
 
     let all_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         all_text.contains("AAAAA"),
@@ -1089,7 +1089,7 @@ fn scrollback_logical_line_merges_on_widen() {
 
     let new_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         new_text.contains("AAAA"),
@@ -1149,7 +1149,7 @@ fn scrollback_hard_newline_preserves_separate_logical_lines() {
     // Both keywords should be present somewhere in scrollback.
     let all_text: String = (0..term.screen.scrollback_lines())
         .filter_map(|i| term.screen.scrollback_row(i))
-        .flat_map(|row| row.iter().map(|c| c.ch))
+        .flat_map(|row| row.into_iter().map(|c| c.ch))
         .collect();
     assert!(
         all_text.contains("FIRST"),
@@ -1557,12 +1557,9 @@ fn auto_colors_survive_scrollback_and_resize_reflow() {
     assert_eq!(first[6].auto_color(), AutoColor::Number);
 
     term.resize(4, 8);
-    let rows = (0..term.screen.scrollback_lines())
-        .filter_map(|line| term.screen.scrollback_row(line))
-        .chain(term.screen.cells.iter().map(Vec::as_slice));
     let mut error_cells = 0usize;
     let mut number_cells = 0usize;
-    for row in rows {
+    let mut count_row = |row: &[Cell]| {
         error_cells += row
             .iter()
             .filter(|cell| cell.auto_color() == AutoColor::LogError)
@@ -1571,6 +1568,14 @@ fn auto_colors_survive_scrollback_and_resize_reflow() {
             .iter()
             .filter(|cell| cell.auto_color() == AutoColor::Number)
             .count();
+    };
+    for line in 0..term.screen.scrollback_lines() {
+        if let Some(row) = term.screen.scrollback_row(line) {
+            count_row(&row);
+        }
+    }
+    for row in &term.screen.cells {
+        count_row(row);
     }
     assert!(error_cells >= 5, "ERROR tokens lost across reflow");
     assert!(number_cells >= 10, "number tokens lost across reflow");
@@ -2263,4 +2268,170 @@ fn images_follow_scroll_regions_and_are_clamped_on_resize() {
     term.resize(5, 20);
     assert_eq!(term.screen.screen_images()[0].row, 4);
     assert!(term.screen.screen_images()[0].cols <= 20);
+}
+
+#[test]
+fn images_survive_scrollback_reflow_and_checkpoint_frames() {
+    let mut term = Terminal::new(4, 20);
+    term.set_zsh_quirks(false);
+    let b64 = tiny_png_b64();
+    // Place an image at row 0, then scroll it into history.
+    term.write(format!("\x1b[1;1H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    let content_id = term.screen.screen_images()[0].image_id;
+    term.write(b"line1\r\nline2\r\nline3\r\nline4\r\nline5");
+    assert!(
+        term.screen.screen_images().is_empty(),
+        "image scrolled off the live screen"
+    );
+    assert!(term.screen.image_bytes(content_id).is_some());
+    let scrollback_rows = term.screen.scrollback_lines();
+    assert!(scrollback_rows > 0);
+    let all = term
+        .screen
+        .viewport_images(0, scrollback_rows + term.screen.rows);
+    let image = all
+        .iter()
+        .find(|image| image.image_id == content_id)
+        .expect("scrollback image visible in virtual history");
+    assert_eq!(image.col, 0);
+
+    // Frame projection at the top of history includes the image placement and
+    // only carries a content reference, not PNG bytes.
+    let theme = crate::frame::FrameTheme {
+        fg: (220, 220, 220),
+        bg: (30, 30, 30),
+        palette: [(0, 0, 0); 16],
+    };
+    let mut cache = crate::frame::FrameRowCache::new();
+    let max_scroll = term.screen.max_scroll_offset(4);
+    assert!(max_scroll > 0);
+    let frame = crate::frame::build_frame_cached(
+        &term.screen,
+        crate::frame::FrameView {
+            session_id: "s",
+            rows: 4,
+            cols: 20,
+            scroll_offset: max_scroll as u32,
+        },
+        &theme,
+        false,
+        1,
+        false,
+        0,
+        &mut cache,
+    );
+    assert!(
+        frame
+            .images
+            .iter()
+            .any(|image| image.image_id == content_id)
+    );
+    assert!(frame.images.iter().all(|image| image.row < 4));
+
+    // Resize reflow keeps the anchored placement accessible and bounded.
+    term.resize(4, 9);
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.iter().any(|image| image.image_id == content_id));
+    term.resize(4, 20);
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    let image = all
+        .iter()
+        .find(|image| image.image_id == content_id)
+        .expect("image survives reflow");
+    assert!(image.cols <= 20);
+}
+
+#[test]
+fn alternate_screen_isolation_and_ed2_ed3_image_lifecycle() {
+    let mut term = Terminal::new(4, 20);
+    term.set_zsh_quirks(false);
+    let b64 = tiny_png_b64();
+    term.write(format!("\x1b[1;1H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    let main_id = term.screen.screen_images()[0].image_id;
+
+    // Alternate screen starts empty and does not leak its images back.
+    term.write(b"\x1b[?1049h");
+    assert!(term.screen.screen_images().is_empty());
+    term.write(format!("\x1b[2;2H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    term.write(b"\x1b[?1049l");
+    assert_eq!(term.screen.screen_images().len(), 1);
+    assert_eq!(term.screen.screen_images()[0].image_id, main_id);
+
+    // Scroll the main image into history, place another on screen.
+    term.write(b"\r\n\r\n\r\n\r\n");
+    assert!(term.screen.screen_images().is_empty());
+    term.write(format!("\x1b[1;3H\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    assert_eq!(term.screen.screen_images().len(), 1);
+    // ED 2 clears the live screen placement but keeps scrollback history.
+    term.write(b"\x1b[2J");
+    assert!(term.screen.screen_images().is_empty());
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.iter().any(|image| image.image_id == main_id));
+    // ED 3 clears scrollback images and releases unreferenced blobs.
+    term.write(b"\x1b[3J");
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 4);
+    assert!(all.is_empty());
+    assert!(term.screen.image_bytes(main_id).is_none());
+}
+
+#[test]
+fn scrollback_trim_releases_scrollback_image_placements() {
+    let mut term = Terminal::new(3, 10);
+    term.set_zsh_quirks(false);
+    term.screen.set_scrollback_limit(1);
+    let b64 = tiny_png_b64();
+    term.write(format!("\x1b]1337;File=inline=1;width=2;height=1:{b64}\x07").as_bytes());
+    let content_id = term.screen.screen_images()[0].image_id;
+    for i in 0..8 {
+        term.write(format!("line{i}\r\n").as_bytes());
+    }
+    let all = term
+        .screen
+        .viewport_images(0, term.screen.scrollback_lines() + 3);
+    assert!(all.iter().all(|image| image.image_id != content_id));
+    assert!(term.screen.image_bytes(content_id).is_none());
+}
+
+#[test]
+fn user_scrollback_line_limit_is_fully_retained() {
+    // 5000 dense 80-column lines exceed the former 8 MiB byte cap; the
+    // configured line count must still be retained in full.
+    let mut term = Terminal::new(2, 80);
+    term.set_zsh_quirks(false);
+    term.screen.set_scrollback_limit(5000);
+    let payload = "x".repeat(66);
+    for i in 0..5200 {
+        term.write(format!("line-{i:04}-{payload}\r\n").as_bytes());
+    }
+    assert_eq!(
+        term.screen.scrollback_lines(),
+        5000,
+        "configured history lines must be retained in full"
+    );
+    assert!(term.screen.scrollback_memory_bytes() > 8 * 1024 * 1024);
+    let first = term.screen.scrollback_row(0).expect("oldest retained row");
+    let first_text: String = first.into_iter().map(|c| c.ch).collect();
+    assert!(
+        first_text.contains("line-0199-"),
+        "oldest retained line present: {first_text}"
+    );
+    let last = term
+        .screen
+        .scrollback_row(term.screen.scrollback_lines() - 1)
+        .expect("newest retained row");
+    let last_text: String = last.into_iter().map(|c| c.ch).collect();
+    assert!(
+        last_text.contains("line-5197-") || last_text.contains("line-5198-"),
+        "recent history present: {last_text}"
+    );
 }

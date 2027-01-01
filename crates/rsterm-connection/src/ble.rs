@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use crate::BleConnectParams;
 use crate::{
-    ConnIn, ConnOut, ConnectionHandle, ConnectionPort, ConnectionPortKind, ConnectionState,
-    RepaintNotifier, emit_conn_port_data, emit_conn_ports_changed, emit_conn_state,
+    ConnOut, ConnectionHandle, ConnectionPort, ConnectionPortKind, ConnectionState,
+    RepaintNotifier, conn_event_channel, emit_conn_port_data, emit_conn_ports_changed,
+    emit_conn_state,
 };
 
 // ---------------------------------------------------------------------------
@@ -523,7 +524,7 @@ pub fn connect_ble(params: &BleConnectParams) -> Result<ConnectionHandle, String
     let device_name = params.device.clone();
 
     let (to_conn_tx, to_conn_rx) = mpsc::channel::<ConnOut>();
-    let (from_conn_tx, from_conn_rx) = mpsc::channel::<ConnIn>();
+    let (from_conn_tx, from_conn_rx) = conn_event_channel();
 
     let from_tx = from_conn_tx.clone();
     let repaint = RepaintNotifier::default();

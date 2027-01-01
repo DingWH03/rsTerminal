@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app.dart';
+import 'package:rsterm/src/app/client_memory_stats.dart';
 import 'package:rsterm/src/app/bridge.dart';
 import 'package:rsterm/src/app/l10n.dart';
 import 'package:rsterm/src/app/models.dart';
@@ -316,6 +317,8 @@ void main() {
   testWidgets('task switcher skips motion with reduced-motion setting', (
     tester,
   ) async {
+    ClientMemoryDiagnostics.reset();
+    addTearDown(ClientMemoryDiagnostics.reset);
     final bridge = _SidebarBridge(_bootstrap());
     final controller = AppController(
       bridge: bridge,
@@ -355,6 +358,9 @@ void main() {
     expect(find.byKey(const ValueKey('switcher-overlay')), findsNothing);
     expect(controller.taskSwitcherOpen, isFalse);
     expect(closed, 1);
+    expect(ClientMemoryDiagnostics.taskSwitcherTerminalFrames, 0);
+    expect(ClientMemoryDiagnostics.taskSwitcherFileFrames, 0);
+    expect(ClientMemoryDiagnostics.taskSwitcherSnapshots, 0);
   });
 
   testWidgets('monitor view renders initial data after async poll', (
@@ -1198,6 +1204,33 @@ void main() {
     expect(bridge.focusCalls, 0);
     // Both views read the same session projection order.
     expect(find.text('1. Alpha'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  testWidgets('root shell opens on the workbench home tab by default', (
+    tester,
+  ) async {
+    final bridge = _SidebarBridge(_bootstrap());
+    final controller = AppController(
+      bridge: bridge,
+      bootstrap: bridge.data,
+      l10n: l10n,
+      runtimeTicker: false,
+    );
+    addTearDown(controller.dispose);
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      AppScope(
+        controller: controller,
+        child: const MaterialApp(home: RootShell()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text(l10n.t('home_quick_start')), findsWidgets);
+    expect(find.text(l10n.t('home_recent_connections')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

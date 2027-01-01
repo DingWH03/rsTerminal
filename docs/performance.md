@@ -28,12 +28,15 @@
 - **输入快路径与资源上限**（1.3.8）：`send_bytes`/`send_text`/鼠标/滚轮通过独立 `InputRoute` 与原子协议快照投递，不等待会话锁；`scroll` 在会话锁被 tick 占用时排队到原子槽并在下一次取帧/tick 应用（`ENGINE-TERMINAL-16/17`）。编辑外部修改检查改为后台线程并将并发限制为 8，文件打开任务全局并发上限为 8 且无进展 3 分钟超时回收（有进度不会超时），完成结果按完成时间保留 5 分钟供 UI 取用，外部打开文件探测移出会话锁；SFTP 上传/下载/读写仅保留单请求超时，Web 请求体读取改为空闲超时，慢速持续有进度的传输不会被固定总时长截断；本地目录复制失败不留下目标半成品（`failed_directory_copy_cleans_staging_and_destination`）。
 - **交互延迟与锁边界**（1.3.6 开发线）：`FLUTTER-WAKE-01` 验证唤醒即时 tick 与在途 tick 合并；`ENGINE-TERMINAL-INPUT-01` 验证 Runtime 锁被持有时 `send_bytes` 仍可直接投递连接；`ENGINE-LOCK-02` 验证 Catalog 保存不等待 Runtime 锁；`ENGINE-TERMINAL-07` 验证大输出按预算分批并触发续帧；`ENGINE-TERMINAL-08`/`09`/`10` 验证会话锁独立、多脏终端并行 tick 与忙会话不阻塞其他终端；`tick_pool_runs_jobs_concurrently` 验证持久 worker 池任务重叠执行；`ENGINE-FILES-05` 验证本地目录枚举异步提交；`FLUTTER-FRAME-01` 验证异步取帧合并在途刷新；`engine_wake_interrupts_tick_wait` 验证 Web tick 可被 Engine 事件打断等待；暂未形成固定 release 延迟基准。
 
+- **终端内存治理基线**（1.3.11 开发线，本地 release 构建）：`scripts/bench-memory.sh` 中 `bench_eight_session_histories` 的 8 × 5000 行（80 列 dense）结果为 40000 行保留、`scrollback_bytes` 87,840,000、`accounted_bytes` 87,840,000、进程 RSS 约 109.1 MB、一次 tick 约 62.5 ms；`long_wrapped_history_scroll_and_search_smoke` 在 debug 下测得滚动帧约 1.45 ms、搜索约 6.32 ms（数据规模 300 行长折行），仅作趋势参考。以“设置 → 关于 → 内存诊断”与实际 RSS 为准，不同平台/构建/硬件会变化。
+
 ## 3. 测量与回归方法
 
 - 优先使用现有引擎集成测试（`flutter/rust/src/api/engine/integration_tests/`）和 Flutter 测试（`flutter/test/`）中的确定性断言；性能断言需明确数据规模、平台和测量口径。
 - Web 帧编码/解码测量可用 `flutter/test/terminal_frame_wire_test.dart` 与测试命令；大文件编辑指标可用 `flutter/test/editor_page_metrics_test.dart`。
 - 新增热点改动应说明：基准场景、算法/数据结构变化、内存/分配或锁持有变化、最坏情况边界；禁止仅凭单次 `debug` 数字声称生产性能。
-- 后续计划：固定 release benchmark 脚本、锁等待/帧延迟指标、Windows/Android 运行时验证、覆盖率与 fuzz 基准（见 [roadmap.md](roadmap.md) `R4-11`/`R4-9`）。
+- 内存/历史/长折行专项可运行 `scripts/bench-memory.sh`（Rust debug smoke + release 8×5000 基准；若环境有 `flutter` 还会运行 Flutter 内存缓存测试）。“设置 → 关于 → 内存诊断”可查看当前窗口各域估算、预算进度和会话排名。
+- 后续计划：将 `scripts/bench-memory.sh` 的 release 基准纳入 CI 趋势记录、补充锁等待/帧延迟指标、Windows/Android 运行时验证、覆盖率与 fuzz 基准（见 [roadmap.md](roadmap.md) `R4-11`/`R4-9`）。
 
 ## 4. 已知瓶颈与待办
 

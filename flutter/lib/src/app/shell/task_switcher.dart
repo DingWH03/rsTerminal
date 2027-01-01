@@ -199,10 +199,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     widget.controller.removeListener(_handleControllerChanged);
     _refreshTimer?.cancel();
     _dragAutoScrollTimer?.cancel();
-    for (final image in _previewSnapshots.values) {
-      image.dispose();
-    }
-    _previewSnapshots.clear();
+    _releaseInactivePreviewFrames();
     _gridScroll.dispose();
     _curve.dispose();
     _anim.dispose();
@@ -256,6 +253,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _targetSessionId = null;
     _selecting = false;
     _clearDragState();
+    _releaseInactivePreviewFrames();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
     if (mounted) setState(() {});
     widget.onClosed();
@@ -286,7 +284,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     if (boundary == null || !boundary.hasSize) return;
     try {
       final image = await boundary.toImage(pixelRatio: 1.0);
-      if (!mounted) {
+      if (!mounted || !_active) {
         image.dispose();
         return;
       }
@@ -297,6 +295,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         final oldest = _previewSnapshots.keys.first;
         _previewSnapshots.remove(oldest)?.dispose();
       }
+      _publishClientMemoryStats();
       if (mounted && _active && _phase == _SwitcherPhase.entering) {
         setState(() {});
       }
@@ -321,6 +320,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     _targetSessionId = null;
     _selecting = false;
     _clearDragState();
+    _releaseInactivePreviewFrames();
     if (wasOpen) widget.controller.setTaskSwitcherOpen(false);
   }
 
@@ -335,6 +335,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
       _stopRefreshTimer();
       widget.controller.setTaskSwitcherOpen(false);
       _clearDragState();
+      _releaseInactivePreviewFrames();
       setState(() {
         _active = false;
         _phase = _SwitcherPhase.idle;
@@ -408,6 +409,7 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     for (final session in controller.sessions) {
       _cardKeys.putIfAbsent(session.id, GlobalKey.new);
       _previewKeys.putIfAbsent(session.id, GlobalKey.new);
+      if (!_active) continue;
       if (session.kind == 'terminal') {
         if (!_terminalFrames.containsKey(session.id)) {
           unawaited(
@@ -421,16 +423,49 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
         unawaited(_loadFilePreview(session.id));
       }
     }
+    _publishClientMemoryStats();
+  }
+
+  void _releaseInactivePreviewFrames() {
+    _terminalFrames.clear();
+    _terminalRevisions.clear();
+    _fileFrames.clear();
+    for (final image in _previewSnapshots.values) {
+      image.dispose();
+    }
+    _previewSnapshots.clear();
+    _publishClientMemoryStats();
+  }
+
+  void _publishClientMemoryStats() {
+    var terminalCells = 0;
+    for (final frame in _terminalFrames.values) {
+      terminalCells += frame.cells.length;
+    }
+    var fileEntries = 0;
+    for (final frame in _fileFrames.values) {
+      for (final pane in frame.panes) {
+        fileEntries += pane.entries.length;
+      }
+    }
+    ClientMemoryDiagnostics.updateTaskSwitcher(
+      terminalFrames: _terminalFrames.length,
+      fileFrames: _fileFrames.length,
+      snapshots: _previewSnapshots.length,
+      terminalCells: terminalCells,
+      fileEntries: fileEntries,
+    );
   }
 
   Future<void> _loadTerminalPreview(String id, int revision) async {
     if (!_loadingTerminalFrames.add(id)) return;
     try {
       final frame = await widget.controller.bridge.terminalFrameAsync(id);
-      if (!mounted || frame == null) return;
+      if (!mounted || frame == null || !_active) return;
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _terminalFrames[id] = frame;
       _terminalRevisions[id] = revision;
+      _publishClientMemoryStats();
       if (_active && _phase == _SwitcherPhase.open) setState(() {});
     } catch (_) {
     } finally {
@@ -442,9 +477,10 @@ class TaskSwitcherStageState extends State<TaskSwitcherStage>
     if (!_loadingFileFrames.add(id)) return;
     try {
       final frame = await widget.controller.bridge.filesFrame(id);
-      if (!mounted || frame == null) return;
+      if (!mounted || frame == null || !_active) return;
       if (!widget.controller.sessions.any((s) => s.id == id)) return;
       _fileFrames[id] = frame;
+      _publishClientMemoryStats();
       if (_active && _phase == _SwitcherPhase.open) setState(() {});
     } catch (_) {
     } finally {

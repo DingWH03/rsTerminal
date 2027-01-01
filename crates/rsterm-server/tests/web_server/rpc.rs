@@ -122,3 +122,32 @@ fn session_reorder_rpc_updates_shared_order() {
     assert_eq!(body["ok"], json!(true), "{body}");
     assert_eq!(body["result"]["ok"], json!(false), "{body}");
 }
+
+/// `WEB-RPC-03`: memory diagnostics includes both engine counts and server
+/// projection cache occupancy without exposing sensitive session content.
+#[test]
+fn memory_diagnostics_rpc_includes_web_cache_projection() {
+    let env = TestEnv::new("rpc-memory-diagnostics");
+    let server = env.start_server(&[]);
+    let opened = rpc_ok(&server.base, "openFileManager", json!({}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+
+    let diagnostics = rpc_ok(&server.base, "memoryDiagnostics", json!({}));
+    assert_eq!(diagnostics["webCacheAvailable"], json!(true));
+    assert_eq!(diagnostics["webFrameCacheLimit"], json!(33_554_432u64));
+    assert_eq!(diagnostics["fileSessions"], json!(1));
+    assert!(
+        diagnostics["webSessionEntries"].as_u64().unwrap_or(0) >= 1,
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics["delegatedFields"].is_null(),
+        "diagnostics must stay a flat structured DTO: {diagnostics}"
+    );
+    assert!(diagnostics["sessionDetails"].is_array(), "{diagnostics}");
+    assert!(
+        diagnostics["engineAccountedBytes"].is_number(),
+        "{diagnostics}"
+    );
+    assert!(diagnostics["accountedBytes"].is_number(), "{diagnostics}");
+}

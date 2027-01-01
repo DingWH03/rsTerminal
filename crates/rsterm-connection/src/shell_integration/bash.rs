@@ -38,10 +38,6 @@ case "${PS1:-}" in
   *"133;B"*) ;;
   *) PS1="${PS1-}\[\e]133;B\e\\\]" ;;
 esac
-if [ -n "${__RSTERM_TMP_RC:-}" ]; then
-  rm -f -- "$__RSTERM_TMP_RC"
-  unset __RSTERM_TMP_RC
-fi
 "#;
 
 /// Startup files sourced before the integration hooks for an interactive,
@@ -52,8 +48,12 @@ if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"; elif [ -f "$HOME/
 [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 "#;
 
-fn base_rcfile_content() -> String {
-    format!("{STARTUP}{INTEGRATION}")
+fn rcfile_content_with(tmux_default: Option<&str>) -> String {
+    let mut content = format!("{STARTUP}{INTEGRATION}");
+    if let Some(default_command) = tmux_default {
+        content.push_str(&tmux::posix_function(default_command));
+    }
+    content
 }
 
 fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
@@ -66,23 +66,36 @@ fn pane_inner_script(shell_path: &str, rc_path: &str) -> String {
 
 #[cfg(test)]
 pub(super) fn rcfile_content() -> String {
-    let default = tmux::shell_command(&pane_inner_script("bash", "/tmp/rsterm-test-bashrc"));
-    rcfile_content_with("bash", &default)
+    rcfile_content_with(Some("/bin/sh '/tmp/rsterm-test-entry.sh'"))
 }
 
-fn rcfile_content_with(_shell_path: &str, default_command: &str) -> String {
-    format!(
-        "{}{}",
-        base_rcfile_content(),
-        tmux::posix_function(default_command)
-    )
+pub(super) fn stable_tmux_files(
+    shell_path: &str,
+    dir: &str,
+    entry_path: &str,
+) -> Vec<(String, String)> {
+    let rc_path = format!("{dir}/integration.bash");
+    let rc = rcfile_content_with(Some(&tmux::run_script_with_fallback(
+        entry_path, shell_path,
+    )));
+    let entry = format!(
+        "#!/bin/sh\n__RSTERM_INTEGRITY_GUARD__\nif [ -r {rc} ]; then exec {shell} --rcfile {rc} -i; fi\nexec {shell} -l\n",
+        rc = posix_quote(&rc_path),
+        shell = posix_quote(shell_path)
+    );
+    vec![
+        ("integration.bash".to_string(), rc),
+        ("entry.sh".to_string(), entry),
+    ]
 }
 
-pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
+pub(super) fn prepare_local(
+    seq: u64,
+    _shell_path: &str,
+    tmux_default: Option<&str>,
+) -> Option<LocalLaunch> {
     let path = std::env::temp_dir().join(format!("rsterm-bash-{}-{seq}.rc", std::process::id()));
-    let path_text = path.to_string_lossy().into_owned();
-    let default = tmux::shell_command(&pane_inner_script(shell_path, &path_text));
-    let content = rcfile_content_with(shell_path, &default);
+    let content = rcfile_content_with(tmux_default);
     write_private_file(&path, &content).ok()?;
     Some(LocalLaunch {
         args: vec![
@@ -95,9 +108,16 @@ pub(super) fn prepare_local(seq: u64, shell_path: &str) -> Option<LocalLaunch> {
     })
 }
 
-pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
+pub(super) fn prepare_remote(
+    shell_path: &str,
+    token: &str,
+    tmux_default: Option<&str>,
+) -> RemoteLaunch {
     let dir = format!("/tmp/rsterm-integration-{token}");
     let path = format!("{dir}/bashrc");
+    let default = tmux_default
+        .map(ToString::to_string)
+        .unwrap_or_else(|| tmux::shell_command(&pane_inner_script(shell_path, &path)));
     let shell_exec = format!(
         "exec {} --rcfile {} -i",
         posix_quote(shell_path),
@@ -106,10 +126,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
     RemoteLaunch {
         dir,
         files: vec![RemoteFile {
-            content: rcfile_content_with(
-                shell_path,
-                &tmux::shell_command(&pane_inner_script(shell_path, &path)),
-            ),
+            content: rcfile_content_with(Some(&default)),
             path,
         }],
         shell_exec,

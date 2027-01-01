@@ -32,10 +32,6 @@ case "${PROMPT:-}" in
   *"133;B"*) ;;
   *) PROMPT="${PROMPT:-}"$'%{\e]133;B\e\\%}' ;;
 esac
-if [[ -n "${__RSTERM_TMP_ZSH_DIR:-}" ]]; then
-  rm -rf -- "$__RSTERM_TMP_ZSH_DIR"
-  unset __RSTERM_TMP_ZSH_DIR
-fi
 "#;
 
 fn zsh_env_rc(shim_dir: &str) -> String {
@@ -96,7 +92,8 @@ ZDOTDIR={shim}
     )
 }
 
-fn zsh_rc_base() -> String {
+fn zsh_rc_content(tmux_default: Option<&str>) -> String {
+    let tmux_setup = tmux_default.map(tmux::posix_function).unwrap_or_default();
     format!(
         r#"if [[ "${{__rs_zdotdir_set:-0}}" == 1 ]]; then
   ZDOTDIR="${{__rs_user_zdotdir:-$HOME}}"
@@ -119,7 +116,7 @@ else
   unset ZDOTDIR
 fi
 unset __rs_user_zdotdir __rs_zdotdir_set
-{INTEGRATION}"#
+{INTEGRATION}{tmux_setup}"#
     )
 }
 
@@ -131,14 +128,40 @@ fn pane_inner_script(shell_path: &str, shim_dir: &str) -> String {
     )
 }
 
-fn zsh_rc_with(shim_dir: &str, shell_path: &str) -> String {
-    let command = tmux::shell_command(&pane_inner_script(shell_path, shim_dir));
-    format!("{}{}", zsh_rc_base(), tmux::posix_function(&command))
+pub(super) fn stable_tmux_files(
+    shell_path: &str,
+    dir: &str,
+    entry_path: &str,
+) -> Vec<(String, String)> {
+    let default = tmux::run_script_with_fallback(entry_path, shell_path);
+    let entry = format!(
+        r#"#!/bin/sh
+__RSTERM_INTEGRITY_GUARD__
+if [ ! -r {zshenv} ] || [ ! -r {zprofile} ] || [ ! -r {zshrc} ]; then exec {shell} -l; fi
+if [ -n "${{ZDOTDIR+x}}" ]; then __rs_u="$ZDOTDIR"; __rs_s=1; else __rs_u="$HOME"; __rs_s=0; fi
+export _RSTERM_USER_ZDOTDIR="$__rs_u" _RSTERM_ZDOTDIR_WAS_SET="$__rs_s"
+unset __rs_u __rs_s
+ZDOTDIR={dir}
+export ZDOTDIR
+exec {shell} -l
+"#,
+        zshenv = posix_quote(&format!("{dir}/.zshenv")),
+        zprofile = posix_quote(&format!("{dir}/.zprofile")),
+        zshrc = posix_quote(&format!("{dir}/.zshrc")),
+        dir = posix_quote(dir),
+        shell = posix_quote(shell_path)
+    );
+    vec![
+        (".zshenv".to_string(), zsh_env_rc(dir)),
+        (".zprofile".to_string(), zsh_profile_rc(dir)),
+        (".zshrc".to_string(), zsh_rc_content(Some(&default))),
+        ("entry.sh".to_string(), entry),
+    ]
 }
 
 #[cfg(test)]
 fn zsh_rc() -> String {
-    zsh_rc_with("/tmp/rsterm-zsh-test", "zsh")
+    zsh_rc_content(Some("/bin/sh '/tmp/rsterm-test-entry.sh'"))
 }
 
 fn location_env(original_zdotdir: Option<&str>, home: &str) -> Vec<(&'static str, String)> {
@@ -153,9 +176,10 @@ fn location_env(original_zdotdir: Option<&str>, home: &str) -> Vec<(&'static str
 
 pub(super) fn prepare_local(
     seq: u64,
-    shell_path: &str,
+    _shell_path: &str,
     original_zdotdir: Option<&str>,
     home: &str,
+    tmux_default: Option<&str>,
 ) -> Option<LocalLaunch> {
     let dir: PathBuf =
         std::env::temp_dir().join(format!("rsterm-zsh-{}-{seq}", std::process::id()));
@@ -163,7 +187,7 @@ pub(super) fn prepare_local(
     let files = [
         (".zshenv", zsh_env_rc(&dir_text)),
         (".zprofile", zsh_profile_rc(&dir_text)),
-        (".zshrc", zsh_rc_with(&dir_text, shell_path)),
+        (".zshrc", zsh_rc_content(tmux_default)),
     ];
     if create_private_dir(&dir).is_err() {
         return None;
@@ -183,8 +207,15 @@ pub(super) fn prepare_local(
     })
 }
 
-pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
+pub(super) fn prepare_remote(
+    shell_path: &str,
+    token: &str,
+    tmux_default: Option<&str>,
+) -> RemoteLaunch {
     let dir = format!("/tmp/rsterm-integration-{token}");
+    let default = tmux_default
+        .map(ToString::to_string)
+        .unwrap_or_else(|| tmux::shell_command(&pane_inner_script(shell_path, &dir)));
     let files = vec![
         RemoteFile {
             path: format!("{dir}/.zshenv"),
@@ -196,7 +227,7 @@ pub(super) fn prepare_remote(shell_path: &str, token: &str) -> RemoteLaunch {
         },
         RemoteFile {
             path: format!("{dir}/.zshrc"),
-            content: zsh_rc_with(&dir, shell_path),
+            content: zsh_rc_content(Some(&default)),
         },
     ];
     let shell_exec = format!(

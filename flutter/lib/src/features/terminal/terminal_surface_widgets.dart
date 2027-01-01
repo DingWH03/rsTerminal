@@ -172,6 +172,7 @@ class _CellMetrics {
       textDirection: TextDirection.ltr,
     )..layout();
     final width = math.max(1.0, tp.width * profile.cellWidthScale);
+    tp.dispose();
     // Integer logical row height plus a tiny paint overlap avoids sub-pixel
     // seams between adjacent background/selection rows on fractional DPRs.
     final height = math
@@ -182,21 +183,49 @@ class _CellMetrics {
 }
 
 class _TerminalGlyphCache {
-  static final Map<String, TextPainter> _entries = {};
-  static const int _maxEntries = 4096;
+  static const int _maxEntries = ClientMemoryDiagnostics.glyphCacheMaxEntries;
+  static const int _maxWeight = ClientMemoryDiagnostics.glyphCacheMaxWeight;
+  static final WeightedLruCache<String, TextPainter> _entries =
+      WeightedLruCache<String, TextPainter>(
+        maxWeight: _maxWeight,
+        maxEntries: _maxEntries,
+        weightOf: (key, painter) =>
+            64 + key.length * 4 + painter.width.round().clamp(0, 4096),
+        onEvict: (painter) => painter.dispose(),
+      );
 
   static TextPainter get(String key, TextStyle style, String text) {
-    final cached = _entries[key];
+    final cached = _entries.get(key);
     if (cached != null) return cached;
-    if (_entries.length >= _maxEntries) _entries.clear();
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
     )..layout();
-    _entries[key] = tp;
+    _entries.put(key, tp);
+    _reportStats();
     return tp;
   }
+
+  static void clear() {
+    _entries.clear();
+    _reportStats();
+  }
+
+  static void _reportStats() {
+    ClientMemoryDiagnostics.updateGlyphCache(
+      entries: _entries.length,
+      weight: _entries.totalWeight,
+    );
+  }
+
+  static int get cachedEntries => _entries.length;
+  static int get cachedWeight => _entries.totalWeight;
 }
+
+/// Test/diagnostic hooks for the bounded terminal glyph layout cache.
+int debugTerminalGlyphCacheEntries() => _TerminalGlyphCache.cachedEntries;
+int debugTerminalGlyphCacheWeight() => _TerminalGlyphCache.cachedWeight;
+void debugTerminalGlyphCacheClear() => _TerminalGlyphCache.clear();
 
 class _TerminalPainter extends CustomPainter {
   _TerminalPainter({
@@ -351,7 +380,7 @@ class _TerminalPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     for (final image in frame.images) {
-      final decoded = images[image.id];
+      final decoded = images[image.imageId];
       if (decoded == null) continue;
       final dst = Rect.fromLTWH(
         image.col * metrics.width,
@@ -374,35 +403,6 @@ class _TerminalPainter extends CustomPainter {
     canvas.restore();
   }
 
-  static bool _isRtlCode(int code) =>
-      (code >= 0x0590 && code <= 0x08ff) ||
-      (code >= 0xfb1d && code <= 0xfdff) ||
-      (code >= 0xfe70 && code <= 0xfeff) ||
-      (code >= 0x10800 && code <= 0x10fff) ||
-      (code >= 0x1e800 && code <= 0x1efff);
-
-  static bool _containsRtl(String text) {
-    for (final rune in text.runes) {
-      if (_isRtlCode(rune)) return true;
-    }
-    return false;
-  }
-
-  bool _rowHasRtl(int rowIndex) {
-    for (var col = 0; col < frame.cols; col++) {
-      final index = rowIndex + col;
-      final code = frame.cellCodeAt(index);
-      final grapheme = frame.cellGraphemeAt(index);
-      final text = frame.clusterText(grapheme);
-      if (text != null) {
-        if (_containsRtl(text)) return true;
-      } else if (_isRtlCode(code)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   TextDecoration? _decorationFor(int flags) {
     final decorations = <TextDecoration>[];
     if (flags & 4 != 0) decorations.add(TextDecoration.underline);
@@ -423,80 +423,115 @@ class _TerminalPainter extends CustomPainter {
     };
   }
 
-  /// Shape/paint a row containing RTL text as one TextPainter paragraph so
-  /// BiDi reordering and shaping work across mixed styles and scripts.
-  void _paintRtlRow(Canvas canvas, int rowIndex, double y) {
-    final cellCount = frame.cells.length;
-    final spans = <InlineSpan>[];
-    final buffer = StringBuffer();
-    var runFg = -1;
-    var runFlags = -1;
-    var runUnderline = -1;
-    var hasContent = false;
-    void flush() {
-      if (buffer.isEmpty) return;
-      final base = _style(runFg, runFlags);
-      final decoration = _decorationFor(runFlags);
-      final color = runUnderline == 0 ? Color(runFg) : Color(runUnderline);
-      final style = decoration == null
-          ? base
-          : base.copyWith(
-              decoration: decoration,
-              decorationColor: color,
-              decorationStyle: _decorationStyleFor(runFlags),
-            );
-      spans.add(TextSpan(text: buffer.toString(), style: style));
-      buffer.clear();
-    }
-
-    for (var col = 0; col < frame.cols;) {
-      final index = rowIndex + col;
-      if (index < 0 || index >= cellCount) break;
-      final flags = frame.cellFlagsAt(index);
-      if (flags & 0x80 != 0) {
-        col++;
-        continue;
-      }
-      final nextIndex = rowIndex + col + 1;
-      final wide =
-          col + 1 < frame.cols &&
-          nextIndex < cellCount &&
-          (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
-      final span = wide ? 2 : 1;
-      final fg = frame.cellFgAt(index);
-      final styleFlags = flags & 0x3E7F;
-      final underline = frame.cellUnderlineColorAt(index);
-      if (fg != runFg || styleFlags != runFlags || underline != runUnderline) {
-        flush();
-        runFg = fg;
-        runFlags = styleFlags;
-        runUnderline = underline;
-      }
-      final rawCode = frame.cellCodeAt(index);
-      final code = rawCode == 0 ? 32 : rawCode;
-      final grapheme = frame.cellGraphemeAt(index);
-      String text;
-      if (flags & 0x200 != 0) {
-        text = ' '; // conceal preserves cell width
-      } else {
-        text = frame.clusterText(grapheme) ?? String.fromCharCode(code);
-      }
-      if (code != 32 || grapheme != 0) hasContent = true;
-      buffer.write(text);
-      col += span;
-    }
-    flush();
-    if (!hasContent || spans.isEmpty) return;
-    final tp = TextPainter(
-      text: TextSpan(
-        children: spans,
-        style: _style(runFg < 0 ? frame.cellFgAt(rowIndex) : runFg, 0),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
+  TextStyle _spanStyle(int fg, int flags, int underlineColor) {
+    final base = _style(fg, flags);
+    final decoration = _decorationFor(flags);
+    if (decoration == null) return base;
+    final color = underlineColor == 0 ? Color(fg) : Color(underlineColor);
+    return base.copyWith(
+      decoration: decoration,
+      decorationColor: color,
+      decorationStyle: _decorationStyleFor(flags),
     );
-    tp.layout();
-    tp.paint(canvas, Offset(0, y + (metrics.height - tp.height) / 2));
+  }
+
+  /// Paint a row containing RTL text following Rust's visual-order runs. Each
+  /// run is shaped in its own direction and placed at its visual column; style
+  /// changes inside a run stay in logical order for the paragraph shaper.
+  void _paintRtlRow(
+    Canvas canvas,
+    int rowIndex,
+    TerminalBidiRowData layout,
+    double y,
+  ) {
+    final cellCount = frame.cells.length;
+    final rowBase = rowIndex * frame.cols;
+    for (final run in layout.runs) {
+      final startCol = run.startCol.clamp(0, frame.cols);
+      final runEnd = (run.startCol + run.cols).clamp(startCol, frame.cols);
+      if (runEnd <= startCol) continue;
+      final spans = <InlineSpan>[];
+      final buffer = StringBuffer();
+      var runFg = -1;
+      var runFlags = -1;
+      var runUnderline = -1;
+      var hasContent = false;
+      void flush() {
+        if (buffer.isEmpty) return;
+        spans.add(
+          TextSpan(
+            text: buffer.toString(),
+            style: _spanStyle(runFg, runFlags, runUnderline),
+          ),
+        );
+        buffer.clear();
+      }
+
+      var col = startCol;
+      while (col < runEnd) {
+        final index = rowBase + col;
+        if (index < 0 || index >= cellCount) break;
+        final flags = frame.cellFlagsAt(index);
+        if (flags & 0x80 != 0) {
+          col++;
+          continue;
+        }
+        final nextIndex = rowBase + col + 1;
+        final wide =
+            col + 1 < frame.cols &&
+            nextIndex < cellCount &&
+            (frame.cellFlagsAt(nextIndex) & 0x80) != 0;
+        final span = wide ? 2 : 1;
+        final fg = frame.cellFgAt(index);
+        final styleFlags = flags & 0x3E7F;
+        final underline = frame.cellUnderlineColorAt(index);
+        if (fg != runFg ||
+            styleFlags != runFlags ||
+            underline != runUnderline) {
+          flush();
+          runFg = fg;
+          runFlags = styleFlags;
+          runUnderline = underline;
+        }
+        final rawCode = frame.cellCodeAt(index);
+        final code = rawCode == 0 ? 32 : rawCode;
+        final grapheme = frame.cellGraphemeAt(index);
+        String text;
+        if (flags & 0x200 != 0) {
+          text = ' ';
+        } else {
+          text = frame.clusterText(grapheme) ?? String.fromCharCode(code);
+        }
+        if (code != 32 || grapheme != 0) hasContent = true;
+        buffer.write(text);
+        col += span;
+      }
+      flush();
+      if (!hasContent || spans.isEmpty) continue;
+      final runWidth = run.cols * metrics.width;
+      final direction = run.level.isOdd ? TextDirection.rtl : TextDirection.ltr;
+      final tp = TextPainter(
+        text: TextSpan(
+          children: spans,
+          style: _style(
+            runFg < 0 ? frame.cellFgAt(rowBase + startCol) : runFg,
+            0,
+          ),
+        ),
+        textDirection: direction,
+        maxLines: 1,
+        textAlign: TextAlign.start,
+      );
+      tp.layout(minWidth: runWidth, maxWidth: runWidth);
+      tp.paint(
+        canvas,
+        Offset(
+          run.visualCol * metrics.width,
+          y + (metrics.height - tp.height) / 2,
+        ),
+      );
+      tp.dispose();
+    }
   }
 
   @override
@@ -549,8 +584,9 @@ class _TerminalPainter extends CustomPainter {
     for (var row = 0; row < frame.rows; row++) {
       final y = row * metrics.height;
       final rowIndex = row * frame.cols;
-      if (_rowHasRtl(rowIndex)) {
-        _paintRtlRow(canvas, rowIndex, y);
+      final bidiRow = frame.bidiRowAt(row);
+      if (bidiRow != null && bidiRow.runs.isNotEmpty) {
+        _paintRtlRow(canvas, rowIndex, bidiRow, y);
         continue;
       }
       var col = 0;
@@ -695,6 +731,9 @@ class _TerminalPainter extends CustomPainter {
         col = cur;
       }
     }
+    for (final tp in regular.values) {
+      tp.dispose();
+    }
     _paintLinkUnderlines(canvas);
   }
 
@@ -708,28 +747,35 @@ class _TerminalPainter extends CustomPainter {
       final from = match.offset.clamp(0, frame.cols - 1);
       final to = (match.offset + match.length - 1).clamp(from, frame.cols - 1);
       final current = index == searchCurrentIndex;
-      canvas.drawRect(
-        Rect.fromLTWH(
-          from * metrics.width,
-          row * metrics.height,
-          (to - from + 1) * metrics.width,
-          metrics.height + 0.5,
-        ),
-        Paint()..color = base.withValues(alpha: current ? .58 : .28),
-      );
-      if (current) {
+      for (final span in frame.visualSpansForLogicalSpan(
+        row,
+        from,
+        to - from + 1,
+      )) {
+        final (spanFrom, spanTo) = span;
         canvas.drawRect(
           Rect.fromLTWH(
-            from * metrics.width,
+            spanFrom * metrics.width,
             row * metrics.height,
-            (to - from + 1) * metrics.width,
-            metrics.height,
+            (spanTo - spanFrom + 1) * metrics.width,
+            metrics.height + 0.5,
           ),
-          Paint()
-            ..color = base.withValues(alpha: .95)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.2,
+          Paint()..color = base.withValues(alpha: current ? .58 : .28),
         );
+        if (current) {
+          canvas.drawRect(
+            Rect.fromLTWH(
+              spanFrom * metrics.width,
+              row * metrics.height,
+              (spanTo - spanFrom + 1) * metrics.width,
+              metrics.height,
+            ),
+            Paint()
+              ..color = base.withValues(alpha: .95)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+        }
       }
     }
   }
@@ -739,6 +785,22 @@ class _TerminalPainter extends CustomPainter {
     if (sel == null) return;
     final (start, end) = sel;
     final color = Color(profile.theme.selection);
+    void paintLogicalRange(int row, int from, int to) {
+      if (to < from) return;
+      for (final span in frame.visualSpansForLogicalRange(row, from, to)) {
+        final (spanFrom, spanTo) = span;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            spanFrom * metrics.width,
+            row * metrics.height,
+            (spanTo - spanFrom + 1) * metrics.width,
+            metrics.height + 0.5,
+          ),
+          Paint()..color = color,
+        );
+      }
+    }
+
     if (rectangularSelection) {
       final firstLine = math.min(start.line, end.line);
       final lastLine = math.max(start.line, end.line);
@@ -747,15 +809,7 @@ class _TerminalPainter extends CustomPainter {
       for (var row = 0; row < frame.rows; row++) {
         final line = frame.viewportStart + row;
         if (line < firstLine || line > lastLine) continue;
-        canvas.drawRect(
-          Rect.fromLTWH(
-            from * metrics.width,
-            row * metrics.height,
-            (to - from + 1) * metrics.width,
-            metrics.height + 0.5,
-          ),
-          Paint()..color = color,
-        );
+        paintLogicalRange(row, from, to);
       }
       return;
     }
@@ -764,16 +818,7 @@ class _TerminalPainter extends CustomPainter {
       if (line < start.line || line > end.line) continue;
       final from = line == start.line ? start.col : 0;
       final to = line == end.line ? end.col : frame.cols - 1;
-      if (to < from) continue;
-      canvas.drawRect(
-        Rect.fromLTWH(
-          from * metrics.width,
-          row * metrics.height,
-          (to - from + 1) * metrics.width,
-          metrics.height + 0.5,
-        ),
-        Paint()..color = color,
-      );
+      paintLogicalRange(row, from, to);
     }
   }
 
@@ -786,10 +831,19 @@ class _TerminalPainter extends CustomPainter {
     for (final link in frame.links) {
       final row = link.row;
       if (row < 0 || row >= frame.rows) continue;
-      final x = link.col * metrics.width;
-      final width = link.length * metrics.width;
       final y = (row + 1) * metrics.height - 1.5;
-      canvas.drawLine(Offset(x, y), Offset(x + width, y), paint);
+      for (final span in frame.visualSpansForLogicalSpan(
+        row,
+        link.col,
+        link.length,
+      )) {
+        final (from, to) = span;
+        canvas.drawLine(
+          Offset(from * metrics.width, y),
+          Offset((to + 1) * metrics.width, y),
+          paint,
+        );
+      }
     }
   }
 
