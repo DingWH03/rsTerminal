@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app_nav_icons.dart';
 import 'package:rsterm/src/app/shell.dart';
+import 'package:rsterm/src/shared/anchored_menu.dart';
 import 'package:rsterm/src/shared/app_toast.dart';
 import 'package:rsterm/src/shared/motion.dart';
 
@@ -115,5 +116,53 @@ void main() {
     await tester.pump();
     expect(actionCalled, isTrue);
     expect(find.text('Copied'), findsNothing);
+  });
+
+  testWidgets('anchored menu opens above an anchor near the bottom edge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              Positioned(
+                left: 300,
+                top: 350,
+                child: AnchoredMenuButton(
+                  tooltip: 'edit',
+                  menuWidth: 160,
+                  entries: [
+                    for (var i = 0; i < 5; i++)
+                      AnchoredMenuItem(label: 'Item $i', onSelected: () {}),
+                  ],
+                  child: const SizedBox(
+                    width: 30,
+                    height: 30,
+                    child: Icon(Icons.more_vert),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Item 0'), findsOneWidget);
+    expect(find.text('Item 4'), findsOneWidget);
+    for (var i = 0; i < 5; i++) {
+      final rect = tester.getRect(find.text('Item $i'));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThan(350));
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(400));
+    }
   });
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -115,6 +116,8 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
   bool _open = false;
   bool _hovered = false;
   bool _alignRight = false;
+  bool _openAbove = false;
+  Offset _menuOffset = Offset.zero;
   double _menuWidth = 220;
 
   @override
@@ -167,14 +170,54 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
     final overlay = Overlay.of(context, rootOverlay: true);
     final overlayBox = overlay.context.findRenderObject() as RenderBox?;
     var alignRight = false;
+    var openAbove = false;
+    var menuOffset = Offset.zero;
     var menuWidth = widget.menuWidth;
     if (anchorBox != null && overlayBox != null && overlayBox.hasSize) {
-      final topLeft = anchorBox.localToGlobal(Offset.zero);
-      final width = overlayBox.size.width;
+      const margin = 8.0;
+      const gap = 2.0;
+      final overlaySize = overlayBox.size;
+      final topLeft = overlayBox.globalToLocal(
+        anchorBox.localToGlobal(Offset.zero),
+      );
+      final width = overlaySize.width;
       alignRight = topLeft.dx + anchorBox.size.width / 2 > width / 2;
-      menuWidth = widget.menuWidth.clamp(160.0, width - 16);
+      menuWidth = widget.menuWidth.clamp(
+        160.0,
+        math.max(160.0, width - margin * 2),
+      );
+      final menuHeight = _estimateMenuHeight(widget.entries);
+      final anchorTop = topLeft.dy;
+      final anchorBottom = topLeft.dy + anchorBox.size.height;
+      final anchorLeft = topLeft.dx;
+      final anchorRight = topLeft.dx + anchorBox.size.width;
+
+      final fitsBelow =
+          anchorBottom + gap + menuHeight <= overlaySize.height - margin;
+      final fitsAbove = anchorTop - gap - menuHeight >= margin;
+      if (fitsBelow) {
+        openAbove = false;
+      } else if (fitsAbove) {
+        openAbove = true;
+      } else {
+        final spaceBelow = overlaySize.height - margin - (anchorBottom + gap);
+        final spaceAbove = anchorTop - gap - margin;
+        openAbove = spaceAbove > spaceBelow;
+      }
+      final rawTop = openAbove ? anchorTop - menuHeight : anchorBottom;
+      final desiredTop = openAbove
+          ? anchorTop - gap - menuHeight
+          : anchorBottom + gap;
+      final maxTop = math.max(margin, overlaySize.height - menuHeight - margin);
+      final clampedTop = desiredTop.clamp(margin, maxTop).toDouble();
+      final rawLeft = alignRight ? anchorRight - menuWidth : anchorLeft;
+      final maxLeft = math.max(margin, width - menuWidth - margin);
+      final clampedLeft = rawLeft.clamp(margin, maxLeft).toDouble();
+      menuOffset = Offset(clampedLeft - rawLeft, clampedTop - rawTop);
     }
     _alignRight = alignRight;
+    _openAbove = openAbove;
+    _menuOffset = menuOffset;
     _menuWidth = menuWidth;
     _open = true;
     final entry = OverlayEntry(builder: _buildOverlay);
@@ -211,7 +254,9 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
           opacity: t,
           child: Transform.scale(
             scale: 0.86 + 0.14 * t,
-            alignment: _alignRight ? Alignment.topRight : Alignment.topLeft,
+            alignment: _openAbove
+                ? (_alignRight ? Alignment.bottomRight : Alignment.bottomLeft)
+                : (_alignRight ? Alignment.topRight : Alignment.topLeft),
             child: child,
           ),
         );
@@ -227,11 +272,13 @@ class _AnchoredMenuButtonState extends State<AnchoredMenuButton>
         CompositedTransformFollower(
           link: _link,
           showWhenUnlinked: false,
-          targetAnchor: _alignRight
-              ? Alignment.bottomRight
-              : Alignment.bottomLeft,
-          followerAnchor: _alignRight ? Alignment.topRight : Alignment.topLeft,
-          offset: const Offset(0, 2),
+          targetAnchor: _openAbove
+              ? (_alignRight ? Alignment.topRight : Alignment.topLeft)
+              : (_alignRight ? Alignment.bottomRight : Alignment.bottomLeft),
+          followerAnchor: _openAbove
+              ? (_alignRight ? Alignment.bottomRight : Alignment.bottomLeft)
+              : (_alignRight ? Alignment.topRight : Alignment.topLeft),
+          offset: _menuOffset,
           child: TapRegion(
             groupId: _tapGroup,
             behavior: HitTestBehavior.opaque,
