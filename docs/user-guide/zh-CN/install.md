@@ -96,7 +96,7 @@ Release 按 ABI 拆分：
 # 打开 http://主机:7337/?token=<token>，随后换取 HttpOnly Cookie
 ```
 
-HTTPS 反向代理、`--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE=1`、systemd、容器与域名白名单见 [Web 部署与安全](../../web-deployment.md)。服务端配置目录由运行用户的 `XDG_CONFIG_HOME`/HOME 决定，建议为 systemd/容器显式设置 `XDG_CONFIG_HOME`。升级时停止服务、替换程序并保留配置目录；卸载删除程序并可选删除配置目录。
+HTTPS 反向代理、`--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE=1`、systemd、容器与域名白名单见 [Web 部署与安全](../../web-deployment.md)。服务端配置目录为运行用户下的 `rsterminal-server`（与桌面版 `rsterminal` 分离，可同时运行；由 `XDG_CONFIG_HOME`/HOME 决定），建议为 systemd/容器显式设置 `XDG_CONFIG_HOME`。升级时停止服务、替换程序并保留配置目录；卸载删除程序并可选删除配置目录。
 
 ## 从源码构建
 

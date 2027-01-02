@@ -8,7 +8,8 @@ RsTerminal 的配置与数据保存在本地文件中。大部分选项可在应
 
 | 平台 | 默认配置目录 |
 |------|--------------|
-| Linux 桌面 / Linux Web 服务端 | `$XDG_CONFIG_HOME/rsterminal` 或 `~/.config/rsterminal` |
+| Linux 桌面 | `$XDG_CONFIG_HOME/rsterminal` 或 `~/.config/rsterminal` |
+| Linux Web 服务端（`rsterm-server`） | `$XDG_CONFIG_HOME/rsterminal-server` 或 `~/.config/rsterminal-server` |
 | Windows 桌面 | `%APPDATA%\rsTerminal\rsTerminal\config` |
 | Android | 应用私有数据目录 `/config`（在关于页显示） |
 
@@ -51,7 +52,7 @@ RsTerminal 的配置与数据保存在本地文件中。大部分选项可在应
 
 | 变量 | 作用 |
 |------|------|
-| `XDG_CONFIG_HOME` | 修改 Linux 与 `rsterm-server` 的配置根目录（配置目录为 `$XDG_CONFIG_HOME/rsterminal`） |
+| `XDG_CONFIG_HOME` | 修改 Linux 与 `rsterm-server` 的配置根目录（桌面版为 `$XDG_CONFIG_HOME/rsterminal`，服务端为 `$XDG_CONFIG_HOME/rsterminal-server`） |
 | `RSTERM_KNOWN_HOSTS` | 覆盖 SSH `known_hosts` 文件路径 |
 | `RSTERM_DB_PASSWORD` | 启动 `rsterm-server` 时解锁加密数据库的密码（请通过受限环境/Secret 提供，勿写入命令历史） |
 | `SSH_AUTH_SOCK` | Unix-like 系统上 SSH agent 认证使用的 socket |

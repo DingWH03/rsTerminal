@@ -20,9 +20,10 @@
 ## Startup / database
 
 - **"Database is already in use by another process"**: another RsTerminal
-  instance (main window/editor/server) holds `app.db.lock`. Close the other
-  process, especially a `rsterm-server` using the same config directory, then
-  restart.
+  instance (main window/editor/server) holds `app.db.lock`. Close the other process (for example another server using the same
+  `rsterminal-server` directory, or an editor sharing the desktop directory),
+  then restart. A default desktop and server installation use separate config
+  directories and can run together.
 - **Encrypted database asks for password / cannot unlock**: enter the database
   password. If `db.key` was removed, auto-unlock is unavailable. A wrong
   password or corrupted `app.db` fails closed; restore a backup. See

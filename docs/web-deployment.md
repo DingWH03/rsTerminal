@@ -101,7 +101,7 @@ ReadWritePaths=/var/lib/rsterm
 WantedBy=multi-user.target
 ```
 
-`rsterm-server` 的配置目录由运行用户的环境决定；上例通过 `XDG_CONFIG_HOME=/var/lib/rsterm/config` 把持久化配置/数据库放在允许写入且受保护的运行目录，不要给服务用户整个宿主可写权限。
+`rsterm-server` 的配置目录由运行用户的环境决定，默认使用独立的 `rsterminal-server` 子目录（与桌面版 `rsterminal` 分离）；上例通过 `XDG_CONFIG_HOME=/var/lib/rsterm/config` 将实际目录变为 `/var/lib/rsterm/config/rsterminal-server`，把持久化配置/数据库放在允许写入且受保护的运行目录，不要给服务用户整个宿主可写权限。
 
 ## 4. 容器示例
 

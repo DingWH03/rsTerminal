@@ -9,7 +9,7 @@ RsTerminal 所有数据都保存在本地，没有云同步。实际配置目录
 | Linux 桌面 | `$XDG_CONFIG_HOME/rsterminal` 或 `~/.config/rsterminal` |
 | Windows 桌面 | `%APPDATA%\rsTerminal\rsTerminal\config` |
 | Android | 应用私有支持目录下的 `/config`（设置 → 关于可见路径） |
-| Web 服务端 | 运行用户的配置目录（默认同上 Linux；建议 systemd/容器显式设置 `XDG_CONFIG_HOME`） |
+| Web 服务端 | `$XDG_CONFIG_HOME/rsterminal-server` 或 `~/.config/rsterminal-server`（独立于桌面版，可与桌面版同时运行；建议 systemd/容器显式设置 `XDG_CONFIG_HOME`） |
 
 目录内文件：
 

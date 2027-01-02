@@ -10,7 +10,8 @@ The exact path is shown in **Settings → About → Runtime**.
 
 | Platform | Default config directory |
 |----------|--------------------------|
-| Linux desktop / Linux Web server | `$XDG_CONFIG_HOME/rsterminal` or `~/.config/rsterminal` |
+| Linux desktop | `$XDG_CONFIG_HOME/rsterminal` or `~/.config/rsterminal` |
+| Linux Web server (`rsterm-server`) | `$XDG_CONFIG_HOME/rsterminal-server` or `~/.config/rsterminal-server` |
 | Windows desktop | `%APPDATA%\rsTerminal\rsTerminal\config` |
 | Android | App-private support directory `/config` (shown in About) |
 
@@ -61,7 +62,7 @@ Open **Settings** to change preferences; changes are saved to `prefs.json` and
 
 | Variable | Effect |
 |----------|--------|
-| `XDG_CONFIG_HOME` | Changes the config root on Linux and `rsterm-server` (config directory becomes `$XDG_CONFIG_HOME/rsterminal`) |
+| `XDG_CONFIG_HOME` | Changes the config root on Linux and `rsterm-server` (desktop: `$XDG_CONFIG_HOME/rsterminal`, server: `$XDG_CONFIG_HOME/rsterminal-server`) |
 | `RSTERM_KNOWN_HOSTS` | Override path of the SSH `known_hosts` file |
 | `RSTERM_DB_PASSWORD` | Unlock password for an encrypted database when starting `rsterm-server` (pass through a secret/restricted environment, not the shell history) |
 | `SSH_AUTH_SOCK` | SSH agent socket used for SSH agent authentication on Unix-like systems |

@@ -20,7 +20,7 @@
 
 ## 3. Flutter 应用结构
 
-- 入口：`flutter/lib/main.dart`（桌面/移动；`--editor` 进入独立编辑器，主窗口启动先获取配置目录 `app.instance.lock` 单实例锁，失败显示启动错误页）与 `flutter/lib/main_web.dart`（加载内置 CJK 字体回退后启动共享应用）。 Linux runner 也会按 `--editor`/编辑器入口为独立编辑器选择 `com.dingvero.rsterminal.editor` 应用 ID 与 `StartupWMClass`，与主窗口的 `com.dingvero.rsterminal` 区分，保证 COSMIC 等 Dock 正确关联窗口与桌面条目。
+- 入口：`flutter/lib/main.dart`（桌面/移动；`--editor` 进入独立编辑器，主窗口启动先获取配置目录 `app.instance.lock` 单实例锁，失败显示紧凑的已在运行提示窗口）与 `flutter/lib/main_web.dart`（加载内置 CJK 字体回退后启动共享应用）。 Linux runner 也会按 `--editor`/编辑器入口为独立编辑器选择 `com.dingvero.rsterminal.editor` 应用 ID 与 `StartupWMClass`，与主窗口的 `com.dingvero.rsterminal` 区分，保证 COSMIC 等 Dock 正确关联窗口与桌面条目。
 - `lib/src/app/`：`app_controller*.dart` 按偏好/会话/编辑器/文件拆分 UI 派生状态与操作，不复制 Rust 业务逻辑；`bridge_io.dart`（FRB/编辑器 IPC）与 `bridge_web.dart`（HTTP JSON-RPC）实现共享 `BridgeContract`，analyzer/契约测试保证两端一致；`web_json_codec.dart` 由 `scripts/generate_web_codec.py` 从 Rust DTO 生成。
 - `shell*.dart`/`shell/`：主壳、侧边栏、任务切换器、标题栏与菜单；`SessionInfo` 提供稳定身份字段（`name`/`host`/`activity`/`label`），侧栏、任务切换器与标题栏共享同一身份/状态层级；侧栏支持活动会话排序并与任务切换器共享顺序。
 - `lib/src/features/`：`terminal/`、`files/`、`connections/`、`commands/`、`home/`、`monitor/`、`settings/`；`lib/src/rust/` 为 FRB 生成绑定（不手改）；`lib/src/app/editor_*` 为独立编辑器与 Web `/editor` 页面。
@@ -28,7 +28,7 @@
 ## 4. 持久化、日志与安全边界
 
 - `rsterm-data` 使用 SQLite 持久化连接、用户、SSH 密钥、终端 Profile、偏好与命令；可选数据库加密：随机数据密钥由用户口令经 Argon2id 派生 KEK 包装，数据库 AES-256-GCM 加密，自动解锁密钥 `db.key` 与库同目录、权限受限；启用/关闭加密采用原子落盘与失败清理，目录/库异常 fail-closed 阻止写入。
-- 主应用单实例锁 `app.instance.lock` 使用跨进程独占文件锁；独立编辑器与 `rsterm-server` 不获取该主窗口锁。
+- 主应用单实例锁 `app.instance.lock` 使用跨进程独占文件锁；独立编辑器与 `rsterm-server` 不获取该主窗口锁。`rsterm-server` 的配置目录使用 `rsterminal-server` 后缀（`rsterm-data::set_config_dir_suffix`），与桌面版 `rsterminal` 目录分离，可同时运行。
 - 凭据明文只作为输入；UI DTO 只返回 `has_*` 标记，敏感类型 `Debug` 脱敏，内存凭据/密钥材料使用 `zeroize`；临时文件/目录使用 0700/0600 权限并避免可预测路径/竞争。
 - `rsterm-config` 定义默认偏好、主题与 Profile；主题导入支持 iTerm2 `.itermcolors` 与 Windows Terminal JSON；字体导入校验 `.ttf/.otf/.ttc` 并复制到配置目录 `fonts/`。
 - `rsterm-logging` 统一 Rust/Flutter 日志转发、轮转与保留，提供日志路径、尾部截断与脱敏的单一事实源；诊断/关于页通过认证 RPC 获取已脱敏日志摘录。

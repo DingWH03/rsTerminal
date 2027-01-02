@@ -10,7 +10,7 @@ directory is shown in **Settings → About → Runtime**.
 | Linux desktop | `$XDG_CONFIG_HOME/rsterminal` or `~/.config/rsterminal` | XDG path; used by local app and Rust core |
 | Windows desktop | `%APPDATA%\rsTerminal\rsTerminal\config` | Roaming AppData |
 | Android | App-private support directory + `/config` | Managed by Android app sandbox; shown in About |
-| Web server | Running user's config dir (`$XDG_CONFIG_HOME/rsterminal` or `~/.config/rsterminal`) | Override with `XDG_CONFIG_HOME` in systemd/container |
+| Web server | `$XDG_CONFIG_HOME/rsterminal-server` or `~/.config/rsterminal-server` | Independent from the desktop directory, so both can run; override with `XDG_CONFIG_HOME` in systemd/container |
 
 Inside the config directory:
 

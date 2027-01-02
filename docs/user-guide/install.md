@@ -164,7 +164,8 @@ Non-loopback binds require an access token:
 For HTTPS reverse proxy, `--secure-cookie`/`RSTERM_WEB_SECURE_COOKIE=1`,
 systemd, containers, and host allowlists, read
 [web-deployment.md](../web-deployment.md). The server stores data in the
-running user's config directory (set `XDG_CONFIG_HOME` for service isolation).
+running user's `rsterminal-server` config directory (separate from the desktop
+`rsterminal` directory; set `XDG_CONFIG_HOME` for service isolation).
 
 Upgrade: stop the server, replace the binary/web bundle (keep the config
 directory), start again. Uninstall: stop service and delete the bundle;
