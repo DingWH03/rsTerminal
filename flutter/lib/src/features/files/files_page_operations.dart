@@ -28,9 +28,15 @@ extension _FilesPageOperations on _FilesPageState {
       _openEntry(pane, rel, true);
       return;
     }
+    final keyboard = HardwareKeyboard.instance;
+    final hasModifier =
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed;
     final now = DateTime.now();
     final tapKey = '${pane.pane}|${pane.cwd}|$rel';
     final isDouble =
+        !hasModifier &&
         onDoubleTap != null &&
         _lastTapKey == tapKey &&
         _lastTapAt != null &&
@@ -53,21 +59,36 @@ extension _FilesPageOperations on _FilesPageState {
     List<_VisibleRow> rows,
   ) {
     final keyboard = HardwareKeyboard.instance;
+    final shift = keyboard.isShiftPressed;
+    final ctrl = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final anchor = _anchor[pane.pane];
     setState(() {
       _activePane = pane.pane;
-      if (keyboard.isShiftPressed && _anchor[pane.pane] != null) {
+      if (shift && anchor != null) {
         final names = rows.map((r) => r.relativePath).toList(growable: false);
-        final a = names.indexOf(_anchor[pane.pane]!);
+        final a = names.indexOf(anchor);
         final b = names.indexOf(rel);
         if (a >= 0 && b >= 0) {
-          selected
-            ..clear()
-            ..addAll(names.sublist(a < b ? a : b, (a > b ? a : b) + 1));
+          final start = a < b ? a : b;
+          final end = (a > b ? a : b) + 1;
+          final range = names.sublist(start, end);
+          if (ctrl) {
+            selected.addAll(range);
+          } else {
+            selected
+              ..clear()
+              ..addAll(range);
+          }
           return;
         }
       }
-      if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      if (ctrl) {
         if (!selected.add(rel)) selected.remove(rel);
+        _anchor[pane.pane] = rel;
+        return;
+      }
+      if (selected.length == 1 && selected.contains(rel)) {
+        selected.clear();
       } else {
         selected
           ..clear()
@@ -75,6 +96,17 @@ extension _FilesPageOperations on _FilesPageState {
       }
       _anchor[pane.pane] = rel;
     });
+  }
+
+  void _tapBlank(FilePaneData pane) {
+    final selected = _selectedFor(pane.pane);
+    final hadSelection = selected.isNotEmpty || _anchor[pane.pane] != null;
+    if (hadSelection) {
+      _clearSelection(pane);
+    } else {
+      _lastTapKey = null;
+      _lastTapAt = null;
+    }
   }
 
   Future<void> _refresh() async {
@@ -300,18 +332,19 @@ extension _FilesPageOperations on _FilesPageState {
     final names = selected.contains(rel)
         ? selected.toList(growable: false)
         : [rel];
-    final entries = <(String, String, IconData)>[
+    final scheme = Theme.of(context).colorScheme;
+    final entries = <(String, String, AppFileGlyph)>[
       if (isDir)
-        ('open', l10n.t('open'), Icons.folder_open_outlined)
+        ('open', l10n.t('open'), AppFileGlyph.folder)
       else ...[
-        ('open', l10n.t('open'), Icons.open_in_new_outlined),
-        ('open_with', l10n.t('open_with'), Icons.apps_outlined),
+        ('open', l10n.t('open'), AppFileGlyph.file),
+        ('open_with', l10n.t('open_with'), AppFileGlyph.sliders),
       ],
-      ('rename', l10n.t('rename'), Icons.drive_file_rename_outline),
-      ('copy', l10n.t('copy'), Icons.copy),
-      ('cut', l10n.t('cut'), Icons.content_cut),
-      ('delete', l10n.t('delete'), Icons.delete_outline),
-      ('info', l10n.t('file_properties'), Icons.info_outline),
+      ('rename', l10n.t('rename'), AppFileGlyph.rename),
+      ('copy', l10n.t('copy'), AppFileGlyph.copy),
+      ('cut', l10n.t('cut'), AppFileGlyph.cut),
+      ('delete', l10n.t('delete'), AppFileGlyph.delete),
+      ('info', l10n.t('file_properties'), AppFileGlyph.info),
     ];
     String? action;
     if (FileInteractionPolicy.of(context).useTouchMenu) {
@@ -335,7 +368,13 @@ extension _FilesPageOperations on _FilesPageState {
                 for (final entry in entries)
                   ListTile(
                     dense: true,
-                    leading: Icon(entry.$3, size: 19),
+                    leading: AppFileGlyphIcon(
+                      entry.$3,
+                      size: 19,
+                      color: entry.$1 == 'delete'
+                          ? scheme.error
+                          : scheme.onSurfaceVariant,
+                    ),
                     title: Text(entry.$2),
                     onTap: () => Navigator.pop(context, entry.$1),
                   ),
@@ -355,7 +394,13 @@ extension _FilesPageOperations on _FilesPageState {
           for (final entry in entries)
             AnchoredMenuItem(
               label: entry.$2,
-              icon: entry.$3,
+              leading: AppFileGlyphIcon(
+                entry.$3,
+                size: 16,
+                color: entry.$1 == 'delete'
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
+              ),
               onSelected: () {},
             ),
         ],
@@ -451,7 +496,7 @@ extension _FilesPageOperations on _FilesPageState {
                         );
                         if (context.mounted) Navigator.pop(context);
                       },
-                      icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                      icon: const AppFileGlyphIcon(AppFileGlyph.stop, size: 16),
                       label: Text(l10n.t('stop')),
                     ),
                   if (frame.transfer.failed)
@@ -462,7 +507,10 @@ extension _FilesPageOperations on _FilesPageState {
                         );
                         if (context.mounted) Navigator.pop(context);
                       },
-                      icon: const Icon(Icons.replay, size: 16),
+                      icon: const AppFileGlyphIcon(
+                        AppFileGlyph.refresh,
+                        size: 16,
+                      ),
                       label: Text(l10n.t('fm_retry')),
                     ),
                   TextButton(
@@ -505,13 +553,13 @@ extension _FilesPageOperations on _FilesPageState {
                           children: [
                             Row(
                               children: [
-                                Icon(
+                                AppFileGlyphIcon(
                                   switch (t.state) {
-                                    'done' => Icons.check_circle_outline,
-                                    'failed' => Icons.error_outline,
-                                    'cancelled' => Icons.cancel_outlined,
-                                    'running' => Icons.swap_vert,
-                                    _ => Icons.schedule,
+                                    'done' => AppFileGlyph.check,
+                                    'failed' => AppFileGlyph.alert,
+                                    'cancelled' => AppFileGlyph.stop,
+                                    'running' => AppFileGlyph.transfers,
+                                    _ => AppFileGlyph.clock,
                                   },
                                   size: 16,
                                   color: failed

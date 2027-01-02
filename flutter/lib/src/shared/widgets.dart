@@ -95,12 +95,14 @@ class EmptyState extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
+    this.iconWidget,
     this.hint,
     this.action,
     this.dense = false,
   });
 
   final IconData icon;
+  final Widget? iconWidget;
   final String title;
   final String? hint;
   final Widget? action;
@@ -123,11 +125,13 @@ class EmptyState extends StatelessWidget {
                 color: theme.colorScheme.surfaceContainerHighest,
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                icon,
-                size: dense ? 18 : 24,
-                color: theme.colorScheme.primary,
-              ),
+              child:
+                  iconWidget ??
+                  Icon(
+                    icon,
+                    size: dense ? 18 : 24,
+                    color: theme.colorScheme.primary,
+                  ),
             ),
             SizedBox(height: dense ? 6 : 10),
             Text(
