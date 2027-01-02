@@ -23,6 +23,7 @@
 | [0015](0015-persistent-shell-integration-runtime.md) | tmux 持久化 Shell 集成运行时 helper | Accepted | 私有运行时目录、版本化 helper、wrapper 回退 |
 | [0016](0016-memory-governance.md) | 内存治理基础：滚动缓冲按需物化、缓存上限与背压 | Accepted | 逻辑行按需物化、历史不设字节上限、隐藏缓存释放、Web/连接/flutter 缓存与背压 |
 | [0017](0017-memory-diagnostics-page.md) | 结构化内存诊断 DTO 与设置页 | Accepted | 跨域统计、RSS、会话明细、Web 合并、设置页与目录索引去重 |
+| [0018](0018-global-backend-agent.md) | 全局后端 Agent（目标架构） | Proposed | 工作区级上下文、Rust Agent 运行时、AgentTool 枚举、权限审批与审计、分阶段目标 |
 
 ## ADR 状态约定
 
