@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../app/app.dart';
+import '../../app/app_file_icons.dart';
 import '../../app/app_log.dart';
 import '../../app/app_shortcuts.dart';
 import '../../app/app_tokens.dart';
@@ -376,8 +377,8 @@ class _FilesPageState extends State<FilesPage> {
                       active,
                       l10n,
                       constraints.maxWidth,
+                      selected,
                     ),
-                    const Divider(height: 1),
                     Expanded(
                       child: showBoth
                           ? Row(
@@ -404,8 +405,6 @@ class _FilesPageState extends State<FilesPage> {
                             )
                           : _paneView(context, active, l10n),
                     ),
-                    if (selected.isNotEmpty)
-                      _selectionBar(context, active, selected, l10n),
                     FileActivityFooter(
                       l10n: l10n,
                       storageTotal: active.storageTotal,
@@ -456,6 +455,8 @@ class _FilesPageState extends State<FilesPage> {
             ui.suggestions = [];
           });
           _pageFocus.requestFocus();
+        } else if (ui.searchOpen) {
+          _closeSearch(active, ui);
         } else if (ui.search.text.isNotEmpty || ui.searchResults != null) {
           _clearSearch(active, ui);
         } else {

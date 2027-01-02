@@ -11,6 +11,7 @@ class _PaneUi {
   Timer? autocompleteDebounce;
   bool searchInitialized = false;
   bool editingPath = false;
+  bool searchOpen = false;
   bool recursive = true;
   bool regex = false;
   bool caseSensitive = false;

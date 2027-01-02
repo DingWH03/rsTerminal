@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/app_file_icons.dart';
 import '../../app/app_tokens.dart';
 
 import '../../app/l10n.dart';
@@ -110,12 +111,12 @@ class FileActivityFooter extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
+              AppFileGlyphIcon(
                 t.active
-                    ? Icons.swap_vert
+                    ? AppFileGlyph.transfers
                     : failed
-                    ? Icons.error_outline
-                    : Icons.check_circle_outline,
+                    ? AppFileGlyph.alert
+                    : AppFileGlyph.check,
                 size: 15,
                 color: failed ? scheme.error : scheme.primary,
               ),
@@ -143,19 +144,19 @@ class FileActivityFooter extends StatelessWidget {
                 ),
               if (t.active && onCancelTransfer != null)
                 _footerIcon(
-                  icon: Icons.stop_circle_outlined,
+                  glyph: AppFileGlyph.stop,
                   tooltip: l10n.t('stop'),
                   onPressed: onCancelTransfer!,
                 ),
               if (failed && onRetryTransfer != null)
                 _footerIcon(
-                  icon: Icons.replay,
+                  glyph: AppFileGlyph.refresh,
                   tooltip: l10n.t('fm_retry'),
                   onPressed: onRetryTransfer!,
                 ),
               if (onShowTransferQueue != null)
                 _footerIcon(
-                  icon: Icons.list_alt,
+                  glyph: AppFileGlyph.transfers,
                   tooltip: l10n.t('fm_transfer_tasks'),
                   onPressed: onShowTransferQueue!,
                 ),
@@ -220,15 +221,15 @@ class FileActivityFooter extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
+              AppFileGlyphIcon(
                 failed
-                    ? Icons.error_outline
+                    ? AppFileGlyph.alert
                     : cancelled
-                    ? Icons.block
+                    ? AppFileGlyph.stop
                     : done
-                    ? Icons.check
-                    : Icons.description_outlined,
-                size: 11,
+                    ? AppFileGlyph.check
+                    : AppFileGlyph.file,
+                size: 12,
                 color: color,
               ),
               const SizedBox(width: 4),
@@ -286,7 +287,11 @@ class FileActivityFooter extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.file_open_outlined, size: 14, color: scheme.primary),
+              AppFileGlyphIcon(
+                AppFileGlyph.file,
+                size: 14,
+                color: scheme.primary,
+              ),
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
@@ -308,7 +313,7 @@ class FileActivityFooter extends StatelessWidget {
                 ),
               if (onCancelOpenJob != null)
                 _footerIcon(
-                  icon: Icons.close,
+                  glyph: AppFileGlyph.close,
                   tooltip: l10n.t('cancel'),
                   onPressed: () => onCancelOpenJob!(job.jobId),
                 ),
@@ -385,14 +390,14 @@ class FileActivityFooter extends StatelessWidget {
   }
 
   Widget _footerIcon({
-    required IconData icon,
+    required AppFileGlyph glyph,
     required String tooltip,
     required VoidCallback onPressed,
   }) {
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: 15),
+      icon: AppFileGlyphIcon(glyph, size: 15),
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 24, height: 24),
       style: IconButton.styleFrom(

@@ -27,8 +27,6 @@ extension _FilesPageRender on _FilesPageState {
         ),
         child: Column(
           children: [
-            _paneHeader(context, pane, ui, l10n),
-            if (ui.suggestions.isNotEmpty) _suggestionsView(pane, ui),
             if (pane.error != null)
               Container(
                 width: double.infinity,
@@ -42,114 +40,11 @@ extension _FilesPageRender on _FilesPageState {
                   ),
                 ),
               ),
-            const Divider(height: 1),
             Expanded(
               child: _paneBody(context, pane, ui, selected, l10n, touch),
             ),
-            Container(
-              height: 23,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              color: scheme.surfaceContainerLow,
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      '${pane.entries.length} · ${pane.cwd}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: scheme.onSurfaceVariant,
-                        fontFamily: 'RsTerminalMono',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _paneHeader(
-    BuildContext context,
-    FilePaneData pane,
-    _PaneUi ui,
-    dynamic l10n,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    if (ui.editingPath) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(6, 4, 6, 3),
-        child: TextField(
-          controller: ui.path,
-          focusNode: ui.pathFocus,
-          autofocus: true,
-          style: const TextStyle(fontFamily: 'RsTerminalMono', fontSize: 12),
-          decoration: InputDecoration(
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: 7,
-            ),
-            prefixIcon: const Icon(Icons.folder_outlined, size: 15),
-            suffixIconConstraints: const BoxConstraints(
-              minWidth: 28,
-              minHeight: 28,
-            ),
-            suffixIcon: _iconTap(Icons.close, l10n.t('cancel'), () {
-              setState(() {
-                ui.editingPath = false;
-                ui.path.text = pane.cwd;
-                ui.suggestions = [];
-              });
-              _pageFocus.requestFocus();
-            }),
-          ),
-          onSubmitted: (value) {
-            setState(() {
-              ui.editingPath = false;
-              ui.suggestions = [];
-            });
-            _pageFocus.requestFocus();
-            unawaited(_navigate(pane.pane, value.trim()));
-          },
-          onChanged: (value) => _requestAutocomplete(pane.pane, value),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(3, 4, 4, 3),
-      child: Row(
-        children: [
-          if (pane.pane == 'remote')
-            Padding(
-              padding: const EdgeInsets.only(right: 5),
-              child: Icon(
-                Icons.cloud_outlined,
-                size: 15,
-                color: scheme.primary,
-              ),
-            ),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => ui.editingPath = true),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: _breadcrumbs(context, pane, ui)),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            l10n.t('fm_items', {'count': pane.entries.length}),
-            style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
-          ),
-        ],
       ),
     );
   }
@@ -199,8 +94,8 @@ extension _FilesPageRender on _FilesPageState {
         children.add(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Icon(
-              Icons.chevron_right,
+            child: AppFileGlyphIcon(
+              AppFileGlyph.chevronRight,
               size: 14,
               color: scheme.onSurfaceVariant.withValues(alpha: .65),
             ),
@@ -253,13 +148,26 @@ extension _FilesPageRender on _FilesPageState {
       return const Center(child: CircularProgressIndicator());
     }
     final content = pane.entries.isEmpty
-        ? EmptyState(icon: Icons.folder_open, title: l10n.t('empty_folder'))
+        ? EmptyState(
+            icon: Icons.folder_open,
+            iconWidget: AppFileGlyphIcon(
+              AppFileGlyph.folder,
+              size: 26,
+              color: Theme.of(context).colorScheme.primary,
+              filled: true,
+            ),
+            title: l10n.t('empty_folder'),
+          )
         : _isGrid(_controller.prefs.fileViewMode)
         ? _entriesGrid(context, pane, ui, selected, l10n, touch)
         : _isDetails(_controller.prefs.fileViewMode)
         ? _entriesDetails(context, pane, ui, selected, l10n, touch)
         : _entriesList(context, pane, ui, selected, l10n, touch);
-    return _paneDropRegion(pane, ui, content);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _tapBlank(pane),
+      child: _paneDropRegion(pane, ui, content),
+    );
   }
 
   List<_VisibleRow> _visibleRows(FilePaneData pane, _PaneUi ui) {
@@ -404,196 +312,221 @@ extension _FilesPageRender on _FilesPageState {
     final rows = _visibleRows(pane, ui);
     final l10nZh = l10n.isZh == true;
     final scheme = Theme.of(context).colorScheme;
-    final showPermissions = pane.entries.any(
+    final hasPermissions = pane.entries.any(
       (e) => e.permissions != null && e.permissions!.isNotEmpty,
     );
-    Widget headerCell(
-      String label,
-      String key, {
-      required Alignment alignment,
-    }) {
-      final active = ui.sortKey == key;
-      final arrow = ui.sortAsc ? Icons.arrow_upward : Icons.arrow_downward;
-      return InkWell(
-        onTap: () => unawaited(_sortBy(pane, ui, key)),
-        child: Align(
-          alignment: alignment,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (active) ...[
-                Icon(arrow, size: 12, color: scheme.primary),
-                const SizedBox(width: 2),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: active ? scheme.primary : scheme.onSurfaceVariant,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        Container(
-          height: 26,
-          padding: const EdgeInsets.only(left: 2, right: 6),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerLow,
-            border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
-          ),
-          child: Row(
-            children: [
-              const SizedBox(width: 15),
-              const SizedBox(width: 16),
-              const SizedBox(width: 5),
-              Expanded(
-                child: headerCell(
-                  l10n.t('fm_col_name'),
-                  'name',
-                  alignment: Alignment.centerLeft,
-                ),
-              ),
-              if (showPermissions) ...[
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 140,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final showPermissions = width >= 560 && hasPermissions;
+        final modifiedWidth = width >= 520 ? 108.0 : 84.0;
+        final sizeWidth = width >= 520 ? 64.0 : 50.0;
+        Widget headerCell(
+          String label,
+          String key, {
+          required Alignment alignment,
+        }) {
+          final active = ui.sortKey == key;
+          final arrow = ui.sortAsc
+              ? AppFileGlyph.arrowUp
+              : AppFileGlyph.arrowDown;
+          return InkWell(
+            onTap: () => unawaited(_sortBy(pane, ui, key)),
+            child: Align(
+              alignment: alignment,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (active) ...[
+                    AppFileGlyphIcon(arrow, size: 13, color: scheme.primary),
+                    const SizedBox(width: 2),
+                  ],
+                  Flexible(
                     child: Text(
-                      l10n.t('fm_col_permissions_owner'),
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 10.5,
-                        color: scheme.onSurfaceVariant,
+                        color: active
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
                   ),
-                ),
-              ],
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 108,
-                child: headerCell(
-                  l10n.t('fm_col_modified'),
-                  'modified',
-                  alignment: Alignment.centerRight,
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            Container(
+              height: 26,
+              padding: const EdgeInsets.only(left: 2, right: 6),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                border: Border(
+                  bottom: BorderSide(color: scheme.outlineVariant),
                 ),
               ),
-              const SizedBox(width: 10),
-              SizedBox(
-                width: 64,
-                child: headerCell(
-                  l10n.t('fm_col_size'),
-                  'size',
-                  alignment: Alignment.centerRight,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            physics: _fileScrollPhysics,
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final row = rows[index];
-              if (row.loading) {
-                return KeyedSubtree(
-                  key: ValueKey('${pane.pane}:details:loading:$index'),
-                  child: FileLoadingRow(depth: row.depth),
-                );
-              }
-              if (row.error != null) {
-                return KeyedSubtree(
-                  key: ValueKey('${pane.pane}:details:error:$index'),
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      left: 30 + row.depth * 16.0,
-                      top: 4,
-                      bottom: 4,
-                    ),
-                    child: Text(
-                      '${l10n.t('fm_children_load_failed')}: ${row.error}',
-                      style: TextStyle(fontSize: 11, color: scheme.error),
+              child: Row(
+                children: [
+                  const SizedBox(width: 15),
+                  const SizedBox(width: 16),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: headerCell(
+                      l10n.t('fm_col_name'),
+                      'name',
+                      alignment: Alignment.centerLeft,
                     ),
                   ),
-                );
-              }
-              final e = row.entry!;
-              final rel = row.relativePath;
-              final isSelected = selected.contains(rel);
-              final rowWidget = FileDetailRow(
-                name: e.name,
-                isDir: e.isDir,
-                isSymlink: e.isSymlink,
-                modifiedLabel: formatFileTime(e.modified, l10nZh),
-                modifiedTooltip: formatFileFullTime(e.modified),
-                sizeLabel: _metaRight(l10n, ui, rel, e),
-                permissions: showPermissions ? (e.permissions ?? '—') : null,
-                ownerGroup: showPermissions
-                    ? formatOwnerGroup(e.owner, e.group)
-                    : null,
-                depth: row.depth,
-                expanded: row.expanded,
-                loadingChildren: ui.loadingChildren.contains(rel),
-                selected: isSelected,
-                dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
-                onTap: () => _tapEntry(
-                  pane,
-                  rel,
-                  e.isDir,
-                  selected,
-                  rows,
-                  onDoubleTap: touch
-                      ? null
-                      : () => _openEntry(pane, rel, e.isDir),
-                ),
-                onLongPress: touch
-                    ? () => _showEntryMenu(
-                        pane,
-                        rel,
-                        e.isDir,
-                        e.name,
-                        selected,
-                        null,
-                      )
-                    : () {},
-                onSecondaryTapDown: touch
-                    ? null
-                    : (details) => _showEntryMenu(
-                        pane,
-                        rel,
-                        e.isDir,
-                        e.name,
-                        selected,
-                        details.globalPosition,
+                  if (showPermissions) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 140,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          l10n.t('fm_col_permissions_owner'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                onToggleExpand: e.isDir ? () => _toggleFolder(pane, rel) : null,
-              );
-              final draggable = _wrapDraggable(
-                rowWidget,
-                pane,
-                _dragNames(rel, selected),
-              );
-              return KeyedSubtree(
-                key: ValueKey('${pane.pane}:details:$rel'),
-                child: e.isDir
-                    ? _folderDropRegion(pane, ui, rel, draggable)
-                    : draggable,
-              );
-            },
-          ),
-        ),
-      ],
+                    ),
+                  ],
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: modifiedWidth,
+                    child: headerCell(
+                      l10n.t('fm_col_modified'),
+                      'modified',
+                      alignment: Alignment.centerRight,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: sizeWidth,
+                    child: headerCell(
+                      l10n.t('fm_col_size'),
+                      'size',
+                      alignment: Alignment.centerRight,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                physics: _fileScrollPhysics,
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                itemCount: rows.length,
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  if (row.loading) {
+                    return KeyedSubtree(
+                      key: ValueKey('${pane.pane}:details:loading:$index'),
+                      child: FileLoadingRow(depth: row.depth),
+                    );
+                  }
+                  if (row.error != null) {
+                    return KeyedSubtree(
+                      key: ValueKey('${pane.pane}:details:error:$index'),
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          left: 30 + row.depth * 16.0,
+                          top: 4,
+                          bottom: 4,
+                        ),
+                        child: Text(
+                          '${l10n.t('fm_children_load_failed')}: ${row.error}',
+                          style: TextStyle(fontSize: 11, color: scheme.error),
+                        ),
+                      ),
+                    );
+                  }
+                  final e = row.entry!;
+                  final rel = row.relativePath;
+                  final isSelected = selected.contains(rel);
+                  final rowWidget = FileDetailRow(
+                    name: e.name,
+                    isDir: e.isDir,
+                    isSymlink: e.isSymlink,
+                    modifiedLabel: formatFileTime(e.modified, l10nZh),
+                    modifiedTooltip: formatFileFullTime(e.modified),
+                    sizeLabel: _metaRight(l10n, ui, rel, e),
+                    permissions: showPermissions
+                        ? (e.permissions ?? '—')
+                        : null,
+                    ownerGroup: showPermissions
+                        ? formatOwnerGroup(e.owner, e.group)
+                        : null,
+                    permissionsWidth: 140,
+                    modifiedWidth: modifiedWidth,
+                    sizeWidth: sizeWidth,
+                    depth: row.depth,
+                    expanded: row.expanded,
+                    loadingChildren: ui.loadingChildren.contains(rel),
+                    selected: isSelected,
+                    dropHover: _dropHover.containsKey('${pane.pane}|$rel'),
+                    onTap: () => _tapEntry(
+                      pane,
+                      rel,
+                      e.isDir,
+                      selected,
+                      rows,
+                      onDoubleTap: touch
+                          ? null
+                          : () => _openEntry(pane, rel, e.isDir),
+                    ),
+                    onLongPress: touch
+                        ? () => _showEntryMenu(
+                            pane,
+                            rel,
+                            e.isDir,
+                            e.name,
+                            selected,
+                            null,
+                          )
+                        : () {},
+                    onSecondaryTapDown: touch
+                        ? null
+                        : (details) => _showEntryMenu(
+                            pane,
+                            rel,
+                            e.isDir,
+                            e.name,
+                            selected,
+                            details.globalPosition,
+                          ),
+                    onToggleExpand: e.isDir
+                        ? () => _toggleFolder(pane, rel)
+                        : null,
+                  );
+                  final draggable = _wrapDraggable(
+                    rowWidget,
+                    pane,
+                    _dragNames(rel, selected),
+                  );
+                  return KeyedSubtree(
+                    key: ValueKey('${pane.pane}:details:$rel'),
+                    child: e.isDir
+                        ? _folderDropRegion(pane, ui, rel, draggable)
+                        : draggable,
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -740,6 +673,11 @@ extension _FilesPageRender on _FilesPageState {
               ? EmptyState(
                   dense: true,
                   icon: Icons.search_off,
+                  iconWidget: AppFileGlyphIcon(
+                    AppFileGlyph.search,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
                   title: l10n.t('fm_search_no_results'),
                 )
               : ListView.builder(
