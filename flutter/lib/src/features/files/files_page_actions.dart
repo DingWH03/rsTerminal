@@ -38,7 +38,7 @@ extension _FilesPageActions on _FilesPageState {
         });
         return true;
       case 'files.search':
-        ui.searchFocus.requestFocus();
+        _openSearch(active, ui);
         return true;
       case 'files.editPath':
         setState(() => ui.editingPath = true);
@@ -88,7 +88,7 @@ extension _FilesPageActions on _FilesPageState {
         if (ui.search.text.isNotEmpty || ui.searchResults != null) {
           _clearSearch(active, ui);
         }
-        setState(() => selected.clear());
+        _clearSelection(active);
         return true;
       default:
         return false;
@@ -387,12 +387,19 @@ extension _FilesPageActions on _FilesPageState {
   Widget _suggestionsView(FilePaneData pane, _PaneUi ui) {
     final items = ui.suggestions;
     if (items.isEmpty) return const SizedBox.shrink();
-    return Material(
-      elevation: 4,
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .7)),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 150),
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 2),
           children: [
             for (final path in items)
               InkWell(
@@ -410,14 +417,26 @@ extension _FilesPageActions on _FilesPageState {
                     horizontal: 10,
                     vertical: 6,
                   ),
-                  child: Text(
-                    path,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'RsTerminalMono',
-                      fontSize: 11.5,
-                    ),
+                  child: Row(
+                    children: [
+                      AppFileGlyphIcon(
+                        AppFileGlyph.folder,
+                        size: 14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'RsTerminalMono',
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

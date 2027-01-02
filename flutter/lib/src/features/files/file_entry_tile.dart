@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app.dart';
+import '../../app/app_file_icons.dart';
 import '../../app/app_tokens.dart';
 
 /// Compact modified time for the two-line file row. Full timestamp is shown in
@@ -204,21 +205,22 @@ class FileEntryTile extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
-                    child: Icon(
+                    child: AppFileGlyphIcon(
                       expanded
-                          ? Icons.expand_more_rounded
-                          : Icons.chevron_right_rounded,
-                      size: compact ? 15 : 16,
+                          ? AppFileGlyph.chevronDown
+                          : AppFileGlyph.chevronRight,
+                      size: compact ? 16 : 17,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
                 )
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
-              Icon(
-                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                size: compact ? 16 : 17,
+              AppFileGlyphIcon(
+                isDir ? AppFileGlyph.folder : AppFileGlyph.file,
+                size: compact ? 19 : 20,
                 color: iconColor,
+                filled: isDir,
               ),
               SizedBox(width: compact ? 4 : 5),
               Expanded(
@@ -243,9 +245,9 @@ class FileEntryTile extends StatelessWidget {
                         if (isSymlink)
                           Padding(
                             padding: const EdgeInsets.only(left: 4),
-                            child: Icon(
-                              Icons.link,
-                              size: 13,
+                            child: AppFileGlyphIcon(
+                              AppFileGlyph.link,
+                              size: 14,
                               color: scheme.primary,
                             ),
                           ),
@@ -460,14 +462,13 @@ class FileGridTile extends StatelessWidget {
                   : Stack(
                       alignment: Alignment.center,
                       children: [
-                        Icon(
-                          isDir
-                              ? Icons.folder_rounded
-                              : Icons.insert_drive_file_outlined,
-                          size: 34,
+                        AppFileGlyphIcon(
+                          isDir ? AppFileGlyph.folder : AppFileGlyph.file,
+                          size: 40,
                           color: isDir
                               ? AppColors.of(context).warning
                               : scheme.onSurfaceVariant,
+                          filled: isDir,
                         ),
                         if (isSymlink)
                           Positioned(
@@ -479,9 +480,9 @@ class FileGridTile extends StatelessWidget {
                                 color: scheme.surfaceContainerHigh,
                                 shape: BoxShape.circle,
                               ),
-                              child: Icon(
-                                Icons.link,
-                                size: 12,
+                              child: AppFileGlyphIcon(
+                                AppFileGlyph.link,
+                                size: 13,
                                 color: scheme.primary,
                               ),
                             ),
@@ -552,6 +553,9 @@ class FileDetailRow extends StatelessWidget {
     this.isSymlink = false,
     this.permissions,
     this.ownerGroup,
+    this.permissionsWidth = 140,
+    this.modifiedWidth = 108,
+    this.sizeWidth = 64,
     this.reserveChevronGutter = true,
     this.depth = 0,
     this.expanded = false,
@@ -574,6 +578,9 @@ class FileDetailRow extends StatelessWidget {
   final String sizeLabel;
   final String? permissions;
   final String? ownerGroup;
+  final double permissionsWidth;
+  final double modifiedWidth;
+  final double sizeWidth;
   final bool reserveChevronGutter;
   final int depth;
   final bool expanded;
@@ -620,10 +627,10 @@ class FileDetailRow extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onToggleExpand,
-                    child: Icon(
+                    child: AppFileGlyphIcon(
                       expanded
-                          ? Icons.expand_more_rounded
-                          : Icons.chevron_right_rounded,
+                          ? AppFileGlyph.chevronDown
+                          : AppFileGlyph.chevronRight,
                       size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
@@ -631,12 +638,13 @@ class FileDetailRow extends StatelessWidget {
                 )
               else if (reserveChevronGutter)
                 const SizedBox(width: 15),
-              Icon(
-                isDir ? Icons.folder_rounded : Icons.insert_drive_file_outlined,
-                size: 16,
+              AppFileGlyphIcon(
+                isDir ? AppFileGlyph.folder : AppFileGlyph.file,
+                size: 19,
                 color: isDir
                     ? AppColors.of(context).warning
                     : scheme.onSurfaceVariant,
+                filled: isDir,
               ),
               const SizedBox(width: 5),
               Expanded(
@@ -656,9 +664,9 @@ class FileDetailRow extends StatelessWidget {
                     if (isSymlink)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Icon(
-                          Icons.link,
-                          size: 13,
+                        child: AppFileGlyphIcon(
+                          AppFileGlyph.link,
+                          size: 14,
                           color: scheme.primary,
                         ),
                       ),
@@ -685,7 +693,7 @@ class FileDetailRow extends StatelessWidget {
               if (permissions != null && permissions!.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 SizedBox(
-                  width: 140,
+                  width: permissionsWidth,
                   child: Tooltip(
                     message: [
                       permissions!,
@@ -712,7 +720,7 @@ class FileDetailRow extends StatelessWidget {
               ],
               const SizedBox(width: 8),
               SizedBox(
-                width: 108,
+                width: modifiedWidth,
                 child: Tooltip(
                   message: modifiedTooltip,
                   waitDuration: const Duration(milliseconds: 500),
@@ -731,7 +739,7 @@ class FileDetailRow extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               SizedBox(
-                width: 64,
+                width: sizeWidth,
                 child: Text(
                   sizeLabel,
                   maxLines: 1,
