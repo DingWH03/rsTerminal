@@ -79,6 +79,10 @@ impl TickWake {
 }
 
 fn main() {
+    // Keep the headless server's config/database/logs in a sibling directory
+    // so it can run alongside the desktop application without sharing locks or
+    // data.
+    rsterm_data::set_config_dir_suffix("-server");
     // Browser clients cannot consume native virtual-file streams; keep the
     // headless server on the materialized temporary-path fallback.
     set_direct_file_drag_enabled(false);

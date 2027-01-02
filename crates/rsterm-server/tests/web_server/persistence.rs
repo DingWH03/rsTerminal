@@ -18,6 +18,10 @@ fn catalog_and_prefs_survive_server_restart() {
             config_dir.starts_with(&env.config_root_display()),
             "test server escaped isolated config dir: {config_dir}"
         );
+        assert!(
+            config_dir.ends_with("rsterminal-server"),
+            "server must use the -server config directory suffix: {config_dir}"
+        );
         assert_eq!(bootstrap["connections"], json!([]));
 
         let mut prefs = bootstrap["prefs"].clone();

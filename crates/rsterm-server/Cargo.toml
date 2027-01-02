@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 rust_lib_rsterm = { path = "../../flutter/rust" }
+rsterm-data = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 log = "0.4"
