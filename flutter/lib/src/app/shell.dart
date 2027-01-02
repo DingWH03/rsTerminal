@@ -638,7 +638,9 @@ class _RootShellState extends State<RootShell> {
         children: [
           Positioned.fill(child: scaffold),
           Positioned(
-            top: (desktop || appIsWeb) && !fullscreen ? 42 : 54,
+            top: (desktop || appIsWeb) && !fullscreen
+                ? kDesktopTitleBarHeight + 8
+                : 54,
             right: 12,
             child: SafeArea(
               child: OpenJobsProgressCard(

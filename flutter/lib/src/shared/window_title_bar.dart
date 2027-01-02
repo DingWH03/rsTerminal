@@ -8,6 +8,9 @@ import '../app/window_chrome.dart';
 import 'anchored_menu.dart';
 import 'motion.dart';
 
+/// Height of the custom desktop title bars.
+const double kDesktopTitleBarHeight = 30.0;
+
 /// Compact text menu button used in the custom desktop title bar.
 class TitleBarMenuButton extends StatelessWidget {
   const TitleBarMenuButton({
@@ -29,7 +32,7 @@ class TitleBarMenuButton extends StatelessWidget {
       entries: entries,
       menuWidth: menuWidth,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         child: Text(
           label,
           style: TextStyle(fontSize: 12.5, color: scheme.onSurface),
@@ -157,8 +160,8 @@ class _WindowButtonState extends State<_WindowButton> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: kMotionFast,
-            width: 36,
-            height: 33,
+            width: 34,
+            height: kDesktopTitleBarHeight - 1,
             color: bg,
             child: Icon(widget.icon, size: 14, color: fg),
           ),

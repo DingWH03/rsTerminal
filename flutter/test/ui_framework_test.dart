@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rsterm/src/app/app_nav_icons.dart';
+import 'package:rsterm/src/app/startup_error_app.dart';
 import 'package:rsterm/src/app/shell.dart';
 import 'package:rsterm/src/shared/anchored_menu.dart';
 import 'package:rsterm/src/shared/app_toast.dart';
@@ -164,5 +165,20 @@ void main() {
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(400));
     }
+  });
+
+  testWidgets('startup notice renders a compact message with close action', (
+    tester,
+  ) async {
+    var closed = false;
+    await tester.pumpWidget(
+      StartupNoticeApp(
+        message: 'RsTerminal is already running / RsTerminal 已在运行中',
+        onClose: () => closed = true,
+      ),
+    );
+    expect(find.textContaining('already running'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    expect(closed, isTrue);
   });
 }

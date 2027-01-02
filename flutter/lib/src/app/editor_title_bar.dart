@@ -43,7 +43,7 @@ class EditorTitleBar extends StatelessWidget {
     return Material(
       color: scheme.surfaceContainerLow,
       child: Container(
-        height: 34,
+        height: kDesktopTitleBarHeight,
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
         ),
@@ -296,7 +296,7 @@ class _EditorSwitcherTitleState extends State<EditorSwitcherTitle> {
                   : widget.l10n.t('editor_window_title'),
               waitDuration: const Duration(milliseconds: 550),
               child: Container(
-                height: 28,
+                height: 26,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
                   color: _hover && hasDocs

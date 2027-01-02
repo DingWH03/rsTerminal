@@ -18,6 +18,8 @@ class DesktopWindowController extends ChangeNotifier {
     Size minimumSize = const Size(kDesktopMinWidth, kDesktopMinHeight),
     String title = 'RsTerminal',
     bool preventClose = false,
+    bool resizable = true,
+    bool nativeTitleBar = false,
   }) async {}
 
   Future<void> minimize() async {}

@@ -255,84 +255,117 @@ class _DesktopTitleBar extends StatelessWidget {
     final controller = AppScope.of(context);
     final l10n = controller.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final leftControls = <Widget>[
+      const SizedBox(width: 2),
+      if (!wide)
+        _CompactIconButton(
+          icon: Icons.menu,
+          tooltip: l10n.t('menu_view_sidebar'),
+          onPressed: onOpenDrawer,
+          iconSize: 16,
+          buttonSize: 26,
+        ),
+      _CompactIconButton(
+        icon: Icons.terminal_rounded,
+        tooltip: 'RsTerminal',
+        onPressed: onHome,
+        iconSize: 17,
+        buttonSize: 26,
+        color: scheme.primary,
+      ),
+      if (wide)
+        _MenuBar(
+          onOpenSidebar: onOpenSidebar,
+          onHome: onHome,
+          sidebarVisible: sidebarVisible,
+          onToggleSidebar: onToggleSidebar,
+          terminalStatusBar: controller.prefs.terminalStatusBar,
+          onToggleTerminalStatusBar: () => controller.setTerminalStatusBar(
+            !controller.prefs.terminalStatusBar,
+          ),
+          terminalSearchVisible: controller.terminalSearchVisible,
+          onToggleTerminalSearch: controller.toggleTerminalSearch,
+          terminalFullscreen: terminalFullscreen,
+          canFullscreen: controller.focusedSession?.kind == 'terminal',
+          onToggleFullscreen: onToggleFullscreen,
+        ),
+    ];
+    final rightControls = <Widget>[
+      _rightMenuButton(
+        context: context,
+        controller: controller,
+        onHome: onHome,
+        onOpenSidebar: onOpenSidebar,
+        terminalFullscreen: terminalFullscreen,
+        onToggleFullscreen: onToggleFullscreen,
+        iconSize: 16,
+        buttonSize: 26,
+      ),
+      const SizedBox(width: 2),
+      if (showWindowControls)
+        WindowControlButtons(l10n: l10n, onClose: onClose),
+    ];
     return Material(
       color: scheme.surfaceContainerLow,
       child: Container(
-        height: 34,
+        height: kDesktopTitleBarHeight,
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
         ),
-        child: Row(
-          children: [
-            const SizedBox(width: 2),
-            if (!wide)
-              _CompactIconButton(
-                icon: Icons.menu,
-                tooltip: l10n.t('menu_view_sidebar'),
-                onPressed: onOpenDrawer,
-                iconSize: 16,
-                buttonSize: 28,
-              ),
-            _CompactIconButton(
-              icon: Icons.terminal_rounded,
-              tooltip: 'RsTerminal',
-              onPressed: onHome,
-              iconSize: 18,
-              buttonSize: 28,
-              color: scheme.primary,
-            ),
-            if (wide)
-              _MenuBar(
-                onOpenSidebar: onOpenSidebar,
-                onHome: onHome,
-                sidebarVisible: sidebarVisible,
-                onToggleSidebar: onToggleSidebar,
-                terminalStatusBar: controller.prefs.terminalStatusBar,
-                onToggleTerminalStatusBar: () => controller
-                    .setTerminalStatusBar(!controller.prefs.terminalStatusBar),
-                terminalSearchVisible: controller.terminalSearchVisible,
-                onToggleTerminalSearch: controller.toggleTerminalSearch,
-                terminalFullscreen: terminalFullscreen,
-                canFullscreen: controller.focusedSession?.kind == 'terminal',
-                onToggleFullscreen: onToggleFullscreen,
-              ),
-            Expanded(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onPanStart: (_) => desktopWindow.startDragging(),
-                      onDoubleTap: () => desktopWindow.toggleMaximize(),
-                      child: const SizedBox.expand(),
-                    ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Center the session title against the full window width, not the
+            // leftover gap between the left and right control groups.
+            final sideReserve = wide ? 380.0 : 150.0;
+            final titleMaxWidth = math.max(
+              0.0,
+              constraints.maxWidth - sideReserve * 2,
+            );
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (_) => desktopWindow.startDragging(),
+                    onDoubleTap: () => desktopWindow.toggleMaximize(),
+                    child: const SizedBox.expand(),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: _ActiveWindowTitle(
-                      active: taskSwitcherOpen,
-                      onTap: onToggleTaskSwitcher,
-                      onDragStart: () => desktopWindow.startDragging(),
-                    ),
+                ),
+                Positioned.fill(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: leftControls,
+                          ),
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: titleMaxWidth),
+                        child: _ActiveWindowTitle(
+                          active: taskSwitcherOpen,
+                          onTap: onToggleTaskSwitcher,
+                          onDragStart: () => desktopWindow.startDragging(),
+                        ),
+                      ),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: rightControls,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            _rightMenuButton(
-              context: context,
-              controller: controller,
-              onHome: onHome,
-              onOpenSidebar: onOpenSidebar,
-              terminalFullscreen: terminalFullscreen,
-              onToggleFullscreen: onToggleFullscreen,
-              iconSize: 16,
-              buttonSize: 28,
-            ),
-            const SizedBox(width: 2),
-            if (showWindowControls)
-              WindowControlButtons(l10n: l10n, onClose: onClose),
-          ],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

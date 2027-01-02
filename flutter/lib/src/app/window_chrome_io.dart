@@ -39,11 +39,14 @@ class DesktopWindowController extends ChangeNotifier {
     Size minimumSize = const Size(kDesktopMinWidth, kDesktopMinHeight),
     String title = 'RsTerminal',
     bool preventClose = false,
+    bool resizable = true,
+    bool nativeTitleBar = false,
   }) async {
     if (!platformSupported || _active) return;
     try {
       await windowManager.ensureInitialized();
       if (preventClose) await windowManager.setPreventClose(true);
+      if (!resizable) await windowManager.setResizable(false);
       var workSize = Size(maxInitialWidth, maxInitialHeight);
       var workOrigin = Offset.zero;
       try {
@@ -69,8 +72,10 @@ class DesktopWindowController extends ChangeNotifier {
           center: !small,
           minimumSize: small ? null : minimumSize,
           title: title,
-          titleBarStyle: TitleBarStyle.hidden,
-          windowButtonVisibility: false,
+          titleBarStyle: nativeTitleBar
+              ? TitleBarStyle.normal
+              : TitleBarStyle.hidden,
+          windowButtonVisibility: nativeTitleBar,
         ),
         () async {
           if (small) {
